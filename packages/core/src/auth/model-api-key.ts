@@ -280,6 +280,7 @@ export async function ensureModelApiKey(
       if (created)
         reportAuthExchange(options.onAuthExchange, {
           kind: "model-api-key",
+          via: "Console Token",
           profile: configName ?? "default",
           persisted: true,
         });

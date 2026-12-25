@@ -253,7 +253,7 @@ bl text chat --batch --model qwen-plus --message "你好" --timeout 3600
 
 ### 阿里云 OAuth（推荐）
 
-`bl auth login --oauth` 使用授权码与 PKCE 获取 OAuth 凭据，再置换 STS；STS 同时用于获取百炼 Console token 和签名调用 OpenAPI。`--console-site <domestic|international>` 选择站点（缺省 `domestic`）。正式 IAM 应用 ID 与授权/换票端点已按站点内置，线上首次登录无需任何端点参数：
+`bl auth login --oauth` 使用授权码与 PKCE 获取 OAuth 凭据，登录后按需兑换临时 STS 和 Console Token。线上 AK/SK 登录仅校验调用方身份。首次调用需要兑换凭证时，CLI 会提示使用了哪种凭证。`--console-site <domestic|international>` 选择站点（缺省 `domestic`）。正式 IAM 应用 ID 与授权/换票端点已按站点内置，线上首次登录无需任何端点参数：
 
 ```bash
 bl auth login --oauth --config aliyun

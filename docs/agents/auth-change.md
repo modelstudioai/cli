@@ -62,7 +62,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `bl auth login --console` 更新 `access_token` 以及回调携带的 console 作用域字段；浏览器只负责回传 Console 登录态。兼容旧回调中携带的普通 Key。缺 Key 的推理命令通过 core 的 `ensureModelApiKey` 按需创建，不由浏览器建 Key，也不创建或配置 Token Plan
 - 线上 `bl auth login --open-api` **不带** AK/SK：打开控制台 `/aksk-guide` 浏览器引导（不等浏览器回传、不启本地 callback；SecretKey 不会经页面回传）。URL 与粘贴命令必须在等待打开器之前打印（顺序规则与 `login-console.ts`「先注册回调再打开」一致），并且这条等待**由引导自己选择上限**：`openInBrowser(url, { timeoutMs: 5000 })`——Linux `xdg-open` 在部分桌面会挂到浏览器退出，不设上限就会占住终端、用户无法粘贴后续命令。被上限杀掉归类为「未确认」（`isOpenPathTimeout`），文案不得说成失败，也不得宣称「已打开」；结果文案不得与警告重复同一句「请手动打开上方地址」；exit 仍为 0。支持 `--no-browser` 只打印 URL，以及 `--console-site` 选择国内/国际站。粘贴命令**无条件回显**引导页实际使用的 `--console-site`（含显式 `domestic`）与按 `recoveryConfigName` 解析出的 `--config`，使粘贴回来等价于「引导页站点 + 目标 Profile」
 - `shared/local-server.ts` 的 `openPath` / `openInBrowser`：**等待上限是 opt-in，默认不设 `timeout`**。这条是硬约束，不要改成全局默认——`config/ui.ts` 的 `/api/agent/open`、`/api/asset/open` 把 reject 映射成 HTTP 400，`config ui` 启动与 `login-console.ts` 把 reject 说成「无法打开默认浏览器」；给它们加默认上限会把「已经打开但慢」误报成失败。要上限的调用方显式传 `timeoutMs`，并**必须**用 `isOpenPathTimeout(error)` 分支出「未确认」。上限生效靠的是到点 `SIGTERM` 杀掉子进程：`child.unref()` 单独不够，`execFile` 的 stdout/stderr 管道句柄仍会 ref 住事件循环（实测仍等满）
-- `bl auth login --open-api --access-key-id … --access-key-secret …`：调用 OpenAPI 生成 CLI `access_token`，通过目标 Console 网关的只读 `loginInfo` 校验后，才一并写入 `access_key_id` / `access_key_secret` / `access_token` 和实际 `console_region` / `console_site`；失败不覆盖原凭证、不激活 Profile。一次成功登录同时产生 `openapi` 与 `console` 域凭证。`--console-site` 在 guide 与带 AK/SK 落盘路径均可用，且落盘路径必须尊重它：`resolveCLIAccessTokenTarget` / `generateCLIAccessToken` / `validateConsoleAccessToken` 三跳都要用同一个由 `flags.consoleSite || settings.consoleSite || "domestic"` 解析出的站点（`generateCLIAccessToken` 内部会重算 target，漏一跳就回到旧值）。`region × site` 在 `console/gateway.ts` 是二维合法表，无需联动改 region
+- 线上 AK/SK 登录按所选站点签名调用 GetCallerIdentity，验证通过后保存凭据和地域，不覆盖独立的 Console Token。预发没有独立 STS 地址，保留预发控制面校验，禁止转发至线上。
 - **命令自有 flag 与 `settings` 的同名字段**：`create-cli.ts` 只把全局 flag 与凭证域 flag（`GLOBAL_FLAGS` + `credentialFlagDefs(cmd)`）放进 `sources`，命令 `flags` map 里声明的键只进 `ctx.flags`。因此 `auth: "none"` 这类命令里，`settings.<field>` **读不到用户传的 flag**，而 `validate()` 收到的是 `ctx.flags`——于是出现「校验放行、执行时静默忽略」的窗口。凡是 run 里要用到命令自有 flag，必须显式 `flags.X || settings.X`，不得只读 `settings.X`；新增这类 flag 时补一条「flag 与 Profile 默认值不一致时以 flag 为准」的用例（`tests/auth-login-openapi-site.test.ts` 是模板）。`--dry-run` 提前 return 的分支不会覆盖这类缺陷，不能作为「flag 生效」的证据
 - `auth status` 未配置 OpenAPI 时提示：先 `auth login --open-api` 按引导获取 AccessKey；若已有则用 `--access-key-id` / `--access-key-secret` 直接配置。缺凭证的 AUTH hint 同样指向 `auth login --open-api`，并保留成对 flag / env 说明
 - `bl auth logout --console` 只清 `access_token`
@@ -90,7 +90,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 ### Console 浏览器回调与人工导入
 
 - 正式浏览器回调缺少站点或地域时，使用本次登录目标补齐。`loginInfo` 只补充账号 UID，遥测开关和查询结果都不改变保存的站点或地域。
-- `--console` 和 `--oauth` 登录按目标站点取 `loginInfo` 的 `data.DataV2.data.data.aliyun`，仅在业务 `loginStatus=ALIYUN_LOGINED` 时使用已验证的账号 ID。ID 按字符串保存，优先有效 `parentUid`。身份采集遵守遥测开关。只有正式浏览器回调需要额外请求，其余入口复用已有校验响应。账号字段缺失时，原登录验证规则继续生效。
+- `--console` 登录按目标站点取 `loginInfo` 的 `data.DataV2.data.data.aliyun`，仅在业务 `loginStatus=ALIYUN_LOGINED` 时使用已验证的账号 ID。ID 按字符串保存，优先有效 `parentUid`。身份采集遵守遥测开关。只有正式浏览器回调需要额外请求，其余入口复用已有校验响应。账号字段缺失时，原登录验证规则继续生效。
 - 账号 UID 绑定到对应环境的配置文件、Profile、Console 目标与凭证。自然过期或同一 OAuth 会话续期仍可沿用。退出对应登录或更换凭证移除旧归属。存量补录仅读取当前保存的 Console token 或 OAuth 缓存 token，无可用会话时继续按设备归因。API Key 鉴权命令统一按设备归因，模型 Key 或 Base URL 变更独立于 Console UID 绑定。
 
 - 浏览器回调只监听 `127.0.0.1`，校验随机 `state`，只对本次控制台 Origin 返回 CORS 头；仅可信 Origin 明确请求 PNA 时返回 `Access-Control-Allow-Private-Network: true`。错误响应也必须可被可信页面读取，不能返回通配 Origin。
@@ -124,7 +124,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - 自动建 Key 时只为本次创建设置 `switchAgent`，不改默认身份。校验目标空间及官方端点后，向 `createApiKey4AgentV4` 发送 `Data.reqDTO`，核对响应中的 `workspace_id` 后保存。未指定空间时，仅自动建 Key 会查询唯一的默认空间（`defaultAgent === true`）。无匹配或多个匹配时提示指定空间，不创建 Key。
 - 查询工作空间和创建 Key 时复用有效的 OAuth Console Token，仅切换空间不会触发重新兑换。自动续期或 UID 查询失败均不阻止保存 Key。单次命令开始后，若用户改动所选 Profile 的凭据或目标，停止本轮兑换或自动建 Key。等待锁、发出建 Key 请求和写回结果时均检查，避免使用另一个账号的 Key。自动建 Key 期间若用户手动配置了 Key，保留用户配置并停止本次调用。只有同一目标下由并发命令自动创建、来源记录与 Key 匹配时才复用。
 - 同一 Client 共享在途换票。跨进程在同一把兑换锁内回读、按需签发和保存，只复用签名身份、目标作用域一致且未被拒绝或过期的 Token。显式 `--console-switch-agent` 不修改 Profile 默认值。同一套静态 AK/SK 并发更新默认 Token 时，代理换票独立完成，不复用或覆盖新签发的默认 Token。环境变量和 flag 提供的临时签名凭证换得的 Token 不落盘。
-- 新 Token 在业务请求前保存，自动兑换通过标准错误流提示。OAuth 退出或切换导致保存中止时，停止本次命令，不提示已保存。账号 UID 依照遥测开关单独查询，失败不影响业务。收到结构化 `NotLogined`（包括 HTTP 401/403）时记录本次被拒的 Token，原请求不重放，下次命令再准备凭证。
+- OAuth 登录保存授权码兑换所得的会话，首次业务调用再按需获取 STS 和 Console Token。新 Token 在业务请求前保存。标准错误流提示兑换来源（OAuth、AK/SK、STS 或 Console Token），不打印凭证内容。OAuth 退出或切换导致保存中止时，停止本次命令，不提示已保存。账号 UID 依照遥测开关单独查询，失败不影响业务。收到结构化 `NotLogined`（包括 HTTP 401/403）时记录本次被拒的 Token，原请求不重放，下次命令再准备凭证。
 - 兑换超时、断连或限流时最多补发一次。服务端要求等待超过命令超时时间时直接冷却。补发仍因上述原因失败时，按同一兑换范围冷却至少 5 分钟。只重试远端兑换，配置写入失败不会触发再次签发。
 - `auth status` / AuthStore 快照仅展示当前凭证，不换票、不在线验证、不增加“可换票”等推断状态。静态 dry-run 不换票；需要 Console 只读请求的 prepare/dry-run 按原规则鉴权。登录/退出、根帮助与配置 UI 不随此次换票接入改写。
 - `refreshAccessToken()` 独立调用时默认用只读 `loginInfo` 验证；调用方提供 `validateToken` 时由其完成验证，允许持久化时在回调成功后落盘。Client 的共享换票由 `ConsoleSession` 单独管理。未传入已解析凭证且当前 Profile 缺少 AK/SK 时返回 `null`，不跨 Profile 借用凭证。

@@ -4,6 +4,7 @@ import {
   ExitCode,
   CONSOLE_AUTH_FLAGS,
   generateCLIAccessToken,
+  getOpenApiCallerIdentity,
   resolveCLIAccessTokenTarget,
   validateConsoleAccessToken,
   getModelProfilePreset,
@@ -147,9 +148,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Obtains a Console session with automatic renewal and temporary STS credentials for OpenAPI signing",
+          "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Obtains STS credentials and a Console session on demand",
         "zh-CN":
-          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话（自动续期），并派生用于 OpenAPI 签名的临时 STS 凭证",
+          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。首次调用时按需兑换 STS 凭证和控制台会话",
       },
     },
     ...ALIYUN_OAUTH_LOGIN_FLAGS,
@@ -192,9 +193,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Interactive Console or OpenAPI: prefer --oauth. It gives a console session plus temporary STS for OpenAPI — no permanent AccessKey required.",
+        "Interactive Console or OpenAPI: prefer --oauth. It obtains a console session and temporary STS on demand — no permanent AccessKey required.",
       "zh-CN":
-        "交互式 Console / OpenAPI：优先 --oauth。一次登录同时拿到控制台会话和临时 STS，不必先配长期 AccessKey。",
+        "交互式 Console / OpenAPI：优先 --oauth。登录后按需自动兑换临时 STS 和控制台会话，兑换时提示所用凭证。",
     },
     {
       "en-US":
@@ -551,42 +552,62 @@ export default defineCommand({
           {
             text:
               ctx.localize({
-                "en-US": "Would save AccessKey credentials and generate a CLI access token.",
-                "zh-CN": "将保存 AccessKey 凭证并生成 CLI access token。",
+                "en-US": "Would validate and save AccessKey credentials.",
+                "zh-CN": "将校验并保存 AccessKey 凭证。",
               }) + (preview ? `\n${ctx.localize(preview.text)}` : ""),
           },
         );
         return;
       }
       const target = resolveCLIAccessTokenTarget(effectiveSettings);
-      const gateway = pre ? requirePreConsoleGateway(pre, target) : undefined;
       ctx.output.progress({
-        "en-US": "Generating CLI access token...",
-        "zh-CN": "正在生成 CLI access token...",
+        "en-US": "Validating AccessKey credentials...",
+        "zh-CN": "正在校验 AccessKey 凭证...",
       });
-      const resp = await generateCLIAccessToken({
-        identity,
-        settings: effectiveSettings,
-        debug: deps.debug,
-        baseUrl: ctx.client.baseUrl,
-        accessKeyId: flags.accessKeyId!,
-        accessKeySecret: flags.accessKeySecret!,
-      });
-      const accessToken = resp.cliAccessToken;
-      const accountUid = await validateConsoleAccessToken(
-        { ...target, ...(gateway ? { gateway } : {}), token: accessToken },
-        effectiveSettings,
-        { identity, debug: deps.debug },
-      );
-      await store.login({
-        access_key_id: flags.accessKeyId,
-        access_key_secret: flags.accessKeySecret,
-        access_token: accessToken,
+      const signer = { accessKeyId: flags.accessKeyId!, accessKeySecret: flags.accessKeySecret! };
+      const request = { identity, settings: effectiveSettings, baseUrl: ctx.client.baseUrl };
+      const patch = {
+        access_key_id: signer.accessKeyId,
+        access_key_secret: signer.accessKeySecret,
         console_region: target.region,
         console_site: target.site,
-        accountUid: effectiveSettings.telemetry ? accountUid : undefined,
-        accountScope: target,
-      });
+      };
+      if (pre) {
+        // Pre-release has no STS host. Keep verification inside its control plane.
+        const gateway = requirePreConsoleGateway(pre, target);
+        const { cliAccessToken } = await generateCLIAccessToken({
+          ...request,
+          ...signer,
+          debug: deps.debug,
+        });
+        const accountUid = await validateConsoleAccessToken(
+          { ...target, gateway, token: cliAccessToken },
+          effectiveSettings,
+          { identity, debug: deps.debug },
+        );
+        await store.login({
+          ...patch,
+          access_token: cliAccessToken,
+          accountUid: effectiveSettings.telemetry ? accountUid : undefined,
+          accountScope: target,
+        });
+      } else {
+        const caller = await getOpenApiCallerIdentity(
+          request,
+          { ...signer, source: "flag" },
+          target.site,
+        );
+        if (
+          typeof caller?.AccountId !== "string" ||
+          !caller.AccountId.trim() ||
+          caller.Success === false
+        )
+          throw new BailianError(
+            "Cannot verify the AccessKey account. / 无法确认 AccessKey 对应的账号。",
+            ExitCode.GENERAL,
+          );
+        await store.login(patch);
+      }
       finish(
         "openapi",
         ctx.localize({

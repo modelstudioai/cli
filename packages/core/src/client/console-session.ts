@@ -490,6 +490,12 @@ export class ConsoleSession {
         if (!dryRun)
           reportAuthExchange(this.deps.onAuthExchange, {
             kind: "console-token",
+            via:
+              credential.method === "aliyun-oauth"
+                ? "OAuth"
+                : credential.securityToken
+                  ? "STS"
+                  : "AK/SK",
             profile: configName ?? "default",
             persisted: persist,
           });

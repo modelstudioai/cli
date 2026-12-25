@@ -204,7 +204,7 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
 }
 
 export function authExchangeReporter(output: CommandOutput): AuthExchangeReporter {
-  return ({ kind, profile, persisted }) => {
+  return ({ kind, via, profile, persisted }) => {
     const labels = {
       "oauth-sts": ["OAuth STS credentials", "OAuth STS 凭证"],
       "console-token": ["Console Token", "控制台 Token"],
@@ -215,14 +215,14 @@ export function authExchangeReporter(output: CommandOutput): AuthExchangeReporte
       code: "AUTH_CREDENTIAL_EXCHANGED",
       message: persisted
         ? {
-            "en-US": `Automatically obtained ${english} and saved it to Profile "${profile}".`,
-            "zh-CN": `已自动获取${chinese}并保存到 Profile「${profile}」。`,
+            "en-US": `Automatically obtained ${english} using ${via} and saved it to Profile "${profile}".`,
+            "zh-CN": `已使用 ${via} 自动获取${chinese}并保存到 Profile「${profile}」。`,
           }
         : {
-            "en-US": `Automatically obtained temporary ${english} for this command.`,
-            "zh-CN": `已为本次命令自动获取临时${chinese}。`,
+            "en-US": `Automatically obtained temporary ${english} using ${via} for this command.`,
+            "zh-CN": `已为本次命令使用 ${via} 自动获取临时${chinese}。`,
           },
-      details: { kind, profile, persisted },
+      details: { kind, via, profile, persisted },
     });
   };
 }

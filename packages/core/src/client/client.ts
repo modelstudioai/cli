@@ -596,7 +596,11 @@ export class Client {
           ? openApiAccountSources.file.aliyun_oauth?.console_site
           : settings.consoleSite;
       const response = await getOpenApiCallerIdentity(
-        { identity, settings, baseUrl: this.deps.baseUrl },
+        {
+          identity,
+          settings: { ...settings, timeout: Math.min(settings.timeout, 1) },
+          baseUrl: this.deps.baseUrl,
+        },
         credential,
         site,
       );

@@ -21,12 +21,9 @@ import {
   PRE_MODEL_STUDIO_HOST,
   UsageError,
   aliyunAuthorizationUrl,
-  consoleCredentialKey,
   createOAuthProofKey,
   defaultConsoleRegion,
   exchangeAliyunCode,
-  exchangeAliyunSts,
-  generateCLIAccessToken,
   intlPreEndpointsConfirmed,
   normalizeOAuthUrl,
   normalizeOpenApiHost,
@@ -37,7 +34,6 @@ import {
   resolveModelStudioHost,
   revokeAliyunTokens,
   unconfirmedIntlPreError,
-  validateConsoleAccessToken,
   validatePreConsoleRegion,
   type AliyunOAuthProfile,
   type AliyunOAuthSession,
@@ -748,43 +744,10 @@ export async function runAliyunOAuthLogin(
     session = await exchangeAliyunCode(profile, code, proof.verifier, redirectUri, oauthDeps);
     secrets.push(session.accessToken, session.refreshToken);
     assertActive(signal, deps);
-    session.sts = await exchangeAliyunSts(profile, session.accessToken, oauthDeps);
-    secrets.push(session.sts.accessKeyId, session.sts.accessKeySecret, session.sts.securityToken);
-    assertActive(signal, deps);
-    const settings: Settings = {
-      ...deps.settings,
-      consoleRegion: profile.console_region,
-      consoleSite: profileSite(profile),
-      consoleSwitchAgent: undefined,
-    };
-    const { cliAccessToken } = await generateCLIAccessToken({
-      identity: deps.identity,
-      settings,
-      baseUrl: normalizeOAuthUrl(`https://${profile.modelstudio_host}`, true),
-      modelStudioHost: profile.modelstudio_host,
-      accessKeyId: session.sts.accessKeyId,
-      accessKeySecret: session.sts.accessKeySecret,
-      securityToken: session.sts.securityToken,
-      signal,
-    });
-    secrets.push(cliAccessToken);
-    assertActive(signal, deps);
-    const target = {
-      region: profile.console_region,
-      site: profileSite(profile),
-      gateway: profile.console_gateway,
-    };
-    const accountUid = await validateConsoleAccessToken(
-      { ...target, token: cliAccessToken },
-      settings,
-      { identity: deps.identity, signal },
-    );
-    assertActive(signal, deps);
-    // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
-    session.consoleTokens = { [consoleCredentialKey(target)]: { token: cliAccessToken } };
+    // Persist authorization before any STS or Console exchange. Providers obtain
+    // credentials lazily for the first command that actually needs them.
     profile.access_token_expires_at = session.accessTokenExpiresAt;
-    profile.sts_expires_at = session.sts.expiresAt;
-    await deps.authStore.loginAliyun(profile, session, settings.telemetry ? accountUid : undefined);
+    await deps.authStore.loginAliyun(profile, session);
     saved = true;
     deps.output.result(
       { authenticated: true, method: "aliyun", config, console: true, openapi: true },

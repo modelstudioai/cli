@@ -10,6 +10,7 @@ import { withFileLock } from "../utils/file-lock.ts";
 export type AuthExchangeKind = "oauth-sts" | "console-token" | "model-api-key";
 export type AuthExchangeReporter = (event: {
   kind: AuthExchangeKind;
+  via: "OAuth" | "AK/SK" | "STS" | "Console Token";
   profile: string;
   persisted: boolean;
 }) => void;

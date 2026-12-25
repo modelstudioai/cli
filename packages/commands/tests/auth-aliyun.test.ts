@@ -22,7 +22,6 @@ import {
   BailianError,
   ExitCode,
   buildSettings,
-  consoleCredentialKey,
   httpTransport,
   type AliyunOAuthProfile,
   type AliyunOAuthSession,
@@ -67,28 +66,16 @@ const SECRETS = {
   securityToken: "test-sts-security-token-secret",
   cliAccessToken: "test-cli-access-token-secret",
 };
-const STAGES = ["token", "sts", "generate", "gateway"] as const;
-type Stage = (typeof STAGES)[number];
-const STAGE_PATHS: Record<Stage, string> = {
-  token: "/v1/token",
-  sts: "/v1/exchange",
-  generate: "/modelstudio/cli/generateAccessToken",
-  gateway: "/cli/api.json",
-};
 interface RecordedRequest {
   url: URL;
   init: RequestInit;
 }
 let isolation: IsolatedHomeHandle;
 let requests: RecordedRequest[];
-let failStage: Stage | undefined;
-let pauseStage:
-  | { stage: Stage; hold: (signal: RequestInit["signal"]) => Promise<Response> }
-  | undefined;
+let failToken: boolean;
+let pauseToken: ((signal: RequestInit["signal"]) => Promise<Response>) | undefined;
 let revokeFails: boolean;
-let stsExpiresAt: number;
 let accessTokenIssuedAt: number;
-let returnAccount: boolean;
 let activeProbes: { controller: AbortController; outcome: Promise<unknown> }[];
 let fetchMock: MockInstance<typeof httpTransport.fetch>;
 let unexpectedStdout: MockInstance<typeof process.stdout.write>;
@@ -118,12 +105,10 @@ beforeEach(() => {
   isolation = enterIsolatedHome();
   requests = [];
   activeProbes = [];
-  failStage = undefined;
-  pauseStage = undefined;
+  failToken = false;
+  pauseToken = undefined;
   revokeFails = false;
-  stsExpiresAt = Date.now() + 3600_000;
   accessTokenIssuedAt = 0;
-  returnAccount = false;
   // Injected writers own module output; accidental global writes are a regression.
   unexpectedStdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   unexpectedStderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -141,90 +126,28 @@ beforeEach(() => {
     if (isOAuth && url.pathname === "/v1/revoke") {
       return new Response(null, { status: revokeFails ? 503 : 200 });
     }
-    let stage: Stage;
-    if (isOAuth && url.pathname === "/v1/token") stage = "token";
-    else if (isOAuth && url.pathname === "/v1/exchange") stage = "sts";
-    else if (
-      [
-        ENDPOINTS.modelstudioHost,
-        DEFAULT_ENDPOINTS.modelstudioHost,
-        INTL_DEFAULT_ENDPOINTS.modelstudioHost,
-        PRE_MODEL_STUDIO_HOST,
-        PRE_INTL_MODEL_STUDIO_HOST,
-      ].some((hostname) => url.href === `https://${hostname}/modelstudio/cli/generateAccessToken`)
-    )
-      stage = "generate";
-    else if (
-      [
-        ENDPOINTS.consoleGateway,
-        DEFAULT_ENDPOINTS.consoleGateway,
-        INTL_DEFAULT_ENDPOINTS.consoleGateway,
-        PRE_CONSOLE_GATEWAY,
-        PRE_INTL_CONSOLE_GATEWAY,
-      ].includes(url.origin) &&
-      url.pathname === "/cli/api.json"
-    )
-      stage = "gateway";
-    else throw new Error(`Unexpected mocked endpoint: ${url.origin}${url.pathname}`);
-    if (pauseStage?.stage === stage) return pauseStage.hold(init.signal);
-    if (stage === failStage) {
-      if (stage === "gateway")
-        return jsonResponse({
-          data: {
-            success: false,
-            errorCode: "ValidationDenied",
-            errorMsg: `Denied ${SECRETS.cliAccessToken}`,
-            requestId: "mock-request-id",
-          },
-        });
-      const tokenForm = stage === "token" ? new URLSearchParams(stringBody(init.body)) : undefined;
-      const echoedSecrets = tokenForm
-        ? `${tokenForm.get("code")} ${tokenForm.get("code_verifier")}`
-        : stage === "sts"
-          ? SECRETS.accessToken
-          : `${SECRETS.accessKeyId} ${SECRETS.accessKeySecret} ${SECRETS.securityToken}`;
+    if (!isOAuth || url.pathname !== "/v1/token")
+      throw new Error("Unexpected exchange during OAuth login");
+    if (pauseToken) return pauseToken(init.signal);
+    if (failToken) {
+      const form = new URLSearchParams(stringBody(init.body));
       return jsonResponse(
-        { Success: false, Code: "MockDenied", Message: `Denied ${echoedSecrets}` },
+        {
+          Success: false,
+          Code: "MockDenied",
+          Message: "Denied " + form.get("code") + " " + form.get("code_verifier"),
+        },
         403,
       );
     }
-    switch (stage) {
-      case "token":
-        accessTokenIssuedAt = Date.now();
-        return jsonResponse({
-          access_token: SECRETS.accessToken,
-          refresh_token: SECRETS.refreshToken,
-          expires_in: 1800,
-          token_type: "Bearer",
-          scope: ALIYUN_CLI_SCOPE,
-        });
-      case "sts":
-        return jsonResponse({
-          AccessKeyId: SECRETS.accessKeyId,
-          AccessKeySecret: SECRETS.accessKeySecret,
-          SecurityToken: SECRETS.securityToken,
-          Expiration: new Date(stsExpiresAt).toISOString(),
-        });
-      case "generate":
-        return jsonResponse({ cliAccessToken: SECRETS.cliAccessToken });
-      case "gateway":
-        if (returnAccount)
-          return jsonResponse({
-            data: {
-              success: true,
-              DataV2: {
-                data: {
-                  success: true,
-                  data: {
-                    loginStatus: "ALIYUN_LOGINED",
-                    aliyun: { uid: "193456789012345678", parentUid: "123456789012345678" },
-                  },
-                },
-              },
-            },
-          });
-        return jsonResponse({ data: { success: true } });
-    }
+    accessTokenIssuedAt = Date.now();
+    return jsonResponse({
+      access_token: SECRETS.accessToken,
+      refresh_token: SECRETS.refreshToken,
+      expires_in: 1800,
+      token_type: "Bearer",
+      scope: ALIYUN_CLI_SCOPE,
+    });
   });
 });
 
@@ -434,7 +357,7 @@ test("login 命令声明 --oauth 开关与双语 flags，站点/地域 choices �
     });
 });
 
-test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE、随机 loopback 端口且不猜 Console TTL", async () => {
+test("OAuth 使用 PKCE 和随机 loopback 端口，保存授权后不提前兑换 STS 或 Console Token", async () => {
   const listen = vi.spyOn(http.Server.prototype, "listen");
   const createServer = vi.spyOn(http, "createServer");
   const probe = launch({}, { quiet: true, verbose: true });
@@ -456,12 +379,7 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
   expect(result.headers["cache-control"]).toBe("no-store");
   expect(result.headers["referrer-policy"]).toBe("no-referrer");
   expect(result.body).not.toContain(SECRETS.code);
-  expect(requests.map((request) => request.url.pathname)).toEqual([
-    "/v1/token",
-    "/v1/exchange",
-    "/modelstudio/cli/generateAccessToken",
-    "/cli/api.json",
-  ]);
+  expect(requests.map((request) => request.url.pathname)).toEqual(["/v1/token"]);
   for (const request of requests) expect(request.init.method).toBe("POST");
   const token = requests[0]!;
   expect(new Headers(token.init.headers).get("content-type")).toBe(
@@ -481,48 +399,6 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
     redirect_uri: `http://127.0.0.1:${callback.port}/oauth/callback`,
     code_verifier: verifier,
   });
-  const exchange = requests[1]!;
-  expect(new Headers(exchange.init.headers).get("authorization")).toBe(
-    `Bearer ${SECRETS.accessToken}`,
-  );
-  expect(exchange.init.body).toBeUndefined();
-  expect(exchange.init.redirect).toBe("error");
-  const generate = requests[2]!;
-  const generateHeaders = new Headers(generate.init.headers);
-  expect(generate.url.host).toBe(ENDPOINTS.modelstudioHost);
-  expect(generateHeaders.get("x-acs-action")).toBe("GenerateCLIAccessToken");
-  expect(generateHeaders.get("x-acs-version")).toBe("2026-02-10");
-  expect(generateHeaders.get("x-acs-security-token")).toBe(SECRETS.securityToken);
-  expect(generateHeaders.get("authorization")).toContain(`Credential=${SECRETS.accessKeyId}`);
-  expect(generateHeaders.get("authorization")).not.toContain(SECRETS.accessKeySecret);
-  expect(generate.init.body).toBeUndefined();
-  const gateway = requests[3]!;
-  expect(gateway.url.origin).toBe(ENDPOINTS.consoleGateway);
-  expect(gateway.url.searchParams.get("api")).toBe(
-    "zeldaEasy.cornerstone-portal.cs-console.loginInfo",
-  );
-  expect(gateway.url.searchParams.get("product")).toBe("sfm_bailian");
-  expect(gateway.url.searchParams.get("action")).toBe("BroadScopeAspnGateway");
-  expect(gateway.init.redirect).toBe("error");
-  expect(new Headers(gateway.init.headers).get("authorization")).toBe(
-    `Bearer ${SECRETS.cliAccessToken}`,
-  );
-  const gatewayForm = new URLSearchParams(stringBody(gateway.init.body));
-  expect(gatewayForm.get("region")).toBe("cn-beijing");
-  expect(JSON.parse(gatewayForm.get("params")!)).toEqual({
-    Api: "zeldaEasy.cornerstone-portal.cs-console.loginInfo",
-    V: "1.0",
-    Data: {
-      cornerstoneParam: {
-        protocol: "V2",
-        console: "ONE_CONSOLE",
-        productCode: "p_efm",
-        switchUserType: 3,
-        consoleSite: "BAILIAN_ALIYUN",
-        cli: { channel: "bailian-cli", tags: { t1: "public", t2: "bl", t3: "test" } },
-      },
-    },
-  });
   expect(probe.save).toHaveBeenCalledTimes(1);
   const [profile, session] = probe.save.mock.calls[0]!;
   expect(profile).toEqual({
@@ -537,25 +413,13 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
     console_enabled: true,
     openapi_enabled: true,
     access_token_expires_at: session.accessTokenExpiresAt,
-    sts_expires_at: stsExpiresAt,
   });
   expect(session.accessToken).toBe(SECRETS.accessToken);
   expect(session.refreshToken).toBe(SECRETS.refreshToken);
   expect(session.accessTokenExpiresAt).toBeGreaterThanOrEqual(accessTokenIssuedAt + 1800_000);
   expect(session.accessTokenExpiresAt).toBeLessThanOrEqual(Date.now() + 1800_000);
-  expect(session.sts).toEqual({
-    accessKeyId: SECRETS.accessKeyId,
-    accessKeySecret: SECRETS.accessKeySecret,
-    securityToken: SECRETS.securityToken,
-    expiresAt: stsExpiresAt,
-  });
-  expect(session.consoleTokens).toEqual({
-    [consoleCredentialKey({
-      region: "cn-beijing",
-      site: "domestic",
-      gateway: ENDPOINTS.consoleGateway,
-    })]: { token: SECRETS.cliAccessToken },
-  });
+  expect(session.sts).toBeUndefined();
+  expect(session.consoleTokens).toBeUndefined();
   expect(JSON.parse(probe.stdout.join(""))).toEqual({
     authenticated: true,
     method: "aliyun",
@@ -595,7 +459,7 @@ test.each(["text", "json"] as const)(
 );
 
 test.each(["en-US", "zh-CN"] as const)(
-  "无浏览器模式在其它设备授权后粘回 URL，复用 PKCE 和四段换票且不监听端口 (%s)",
+  "无浏览器模式在其它设备授权后粘回 URL，复用 PKCE 并仅兑换授权码且不监听端口 (%s)",
   async (language) => {
     const input = new PassThrough();
     const listen = vi.spyOn(http.Server.prototype, "listen");
@@ -615,7 +479,7 @@ test.each(["en-US", "zh-CN"] as const)(
     expect(new URL(authUrl).searchParams.get("code_challenge")).toBe(
       createHash("sha256").update(form.get("code_verifier")!, "ascii").digest("base64url"),
     );
-    expect(requests.map((request) => request.url.pathname)).toEqual(Object.values(STAGE_PATHS));
+    expect(requests.map((request) => request.url.pathname)).toEqual(["/v1/token"]);
     expect(probe.save).toHaveBeenCalledTimes(1);
     expect(probe.stderr.map((line) => JSON.parse(line))).toEqual([
       { warning: { message: expect.stringContaining("ssh -t") } },
@@ -991,24 +855,20 @@ test("预先取消的信号在 proof/监听/浏览器/网络之前失败", async
   assertSignalCleanup(probe);
 });
 
-test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得的 RT", async (stage) => {
+test("取消授权码兑换时不保存凭证", async () => {
   const started = deferred<RequestInit["signal"]>();
   const released = deferred<void>();
   const timeout = vi.spyOn(AbortSignal, "timeout");
-  revokeFails = stage === "gateway";
-  pauseStage = {
-    stage,
-    async hold(signal) {
-      const onAbort = () => released.resolve(undefined);
-      signal?.addEventListener("abort", onAbort, { once: true });
-      started.resolve(signal);
-      try {
-        await released.promise;
-        throw new DOMException(SECRETS.accessToken, "AbortError");
-      } finally {
-        signal?.removeEventListener("abort", onAbort);
-      }
-    },
+  pauseToken = async (signal) => {
+    const onAbort = () => released.resolve(undefined);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    started.resolve(signal);
+    try {
+      await released.promise;
+      throw new DOMException(SECRETS.accessToken, "AbortError");
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   };
   const probe = launch();
   try {
@@ -1030,19 +890,7 @@ test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得�
     expect(probe.reporter.error(error)).toBe(130);
     expect(probe.save).not.toHaveBeenCalled();
     expect(probe.stdout).toEqual([]);
-    const expectedPaths = STAGES.slice(0, STAGES.indexOf(stage) + 1).map(
-      (requestStage) => STAGE_PATHS[requestStage],
-    );
-    if (stage !== "token") {
-      expectedPaths.push("/v1/revoke");
-      const revoke = requests.at(-1)!;
-      expect(revoke.init.signal?.aborted).toBe(false);
-      expect(timeout).toHaveBeenLastCalledWith(5000);
-      expect(new URLSearchParams(stringBody(revoke.init.body)).get("token")).toBe(
-        SECRETS.refreshToken,
-      );
-    }
-    expect(requests.map(({ url }) => url.pathname)).toEqual(expectedPaths);
+    expect(requests.map(({ url }) => url.pathname)).toEqual(["/v1/token"]);
     assertNoSecrets(probe);
     assertSignalCleanup(probe);
   } finally {
@@ -1051,8 +899,8 @@ test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得�
   }
 });
 
-test.each(STAGES)("%s下游失败不保存 Profile；已获得 RT 时尽力撤销且不泄漏凭据", async (stage) => {
-  failStage = stage;
+test("授权码兑换失败不保存 Profile 或泄漏凭证", async () => {
+  failToken = true;
   const probe = launch();
   expect((await localRequest(callbackUrl(await probe.authUrl))).status).toBe(200);
   const error = await probe.outcome;
@@ -1060,27 +908,8 @@ test.each(STAGES)("%s下游失败不保存 Profile；已获得 RT 时尽力撤�
   expect(error).toMatchObject({ exitCode: ExitCode.GENERAL });
   expect(probe.save).not.toHaveBeenCalled();
   expect(probe.stdout).toEqual([]);
-  const revocations = requests.filter((request) => request.url.pathname === "/v1/revoke");
-  expect(revocations).toHaveLength(stage === "token" ? 0 : 1);
-  if (stage !== "token") {
-    expect(Object.fromEntries(new URLSearchParams(stringBody(revocations[0]!.init.body)))).toEqual({
-      client_id: ALIYUN_CLI_CLIENT_ID,
-      token: SECRETS.refreshToken,
-    });
-    expect(revocations[0]!.init.redirect).toBe("error");
-  }
-  if (stage === "gateway")
-    expect(error).toMatchObject({
-      api: { apiCode: "ValidationDenied", requestId: "mock-request-id" },
-    });
+  expect(requests.map(({ url }) => url.pathname)).toEqual(["/v1/token"]);
   probe.reporter.error(error);
-  expect(
-    requests
-      .filter((request) => request.url.pathname !== "/v1/revoke")
-      .map((request) => request.url.pathname),
-  ).toEqual(
-    STAGES.slice(0, STAGES.indexOf(stage) + 1).map((requestStage) => STAGE_PATHS[requestStage]),
-  );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
 });
@@ -1113,8 +942,8 @@ test("保存失败时撤销新 RT，撤销失败不掩盖主错误或打印凭�
     new BailianError(
       `Store failed ${SECRETS.refreshToken}`,
       ExitCode.GENERAL,
-      `Do not expose ${SECRETS.accessKeySecret}`,
-      { cause: new Error(SECRETS.securityToken) },
+      `Do not expose ${SECRETS.accessToken}`,
+      { cause: new Error(SECRETS.code) },
     ),
   );
   await localRequest(callbackUrl(await probe.authUrl));
@@ -1201,12 +1030,7 @@ test.each([false, true])(
     expect(new URLSearchParams(stringBody(requests[0]!.init.body)).get("client_id")).toBe(
       "override-client",
     );
-    expect(requests[2]!.url.host).toBe(
-      overrideEndpoints ? DEFAULT_ENDPOINTS.modelstudioHost : ENDPOINTS.modelstudioHost,
-    );
-    expect(requests[3]!.url.origin).toBe(
-      overrideEndpoints ? DEFAULT_ENDPOINTS.consoleGateway : ENDPOINTS.consoleGateway,
-    );
+    expect(requests).toHaveLength(1);
     expect(probe.describe).toHaveBeenCalledTimes(1);
   },
 );
@@ -1239,19 +1063,13 @@ test.each([
   expect(probe.save).not.toHaveBeenCalled();
 });
 
-test("线上首次登录零参数使用内置默认端点完成全链路", async () => {
-  returnAccount = true;
+test("线上首次登录零参数使用内置 OAuth 端点", async () => {
   const probe = launch({}, { omitEndpoints: true });
   const { authUrl } = await finish(probe);
   const authorization = new URL(authUrl);
   expect(authorization.origin).toBe(new URL(ALIYUN_AUTHORIZATION_URL).origin);
   expect(authorization.searchParams.get("client_id")).toBe(ALIYUN_CLI_CLIENT_ID);
-  expect(requests.map(({ url }) => url.origin)).toEqual([
-    ALIYUN_OAUTH_BASE_URL,
-    ALIYUN_OAUTH_BASE_URL,
-    `https://${DEFAULT_ENDPOINTS.modelstudioHost}`,
-    DEFAULT_ENDPOINTS.consoleGateway,
-  ]);
+  expect(requests.map(({ url }) => url.origin)).toEqual([ALIYUN_OAUTH_BASE_URL]);
   expect(probe.save).toHaveBeenCalledWith(
     expect.objectContaining({
       client_id: ALIYUN_CLI_CLIENT_ID,
@@ -1262,7 +1080,6 @@ test("线上首次登录零参数使用内置默认端点完成全链路", async
       console_region: "cn-beijing",
     }),
     expect.any(Object),
-    "123456789012345678",
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1279,31 +1096,14 @@ test.each([
     "modelstudioHost" in options ? DEFAULT_ENDPOINTS.modelstudioHost : ENDPOINTS.modelstudioHost;
   const consoleGateway =
     "consoleGateway" in options ? DEFAULT_ENDPOINTS.consoleGateway : ENDPOINTS.consoleGateway;
-  expect(requests.map((request) => request.url.pathname)).toEqual([
-    "/v1/token",
-    "/v1/exchange",
-    "/modelstudio/cli/generateAccessToken",
-    "/cli/api.json",
-  ]);
-  expect(requests[2]!.url.host).toBe(modelstudioHost);
-  expect(new Headers(requests[2]!.init.headers).get("x-acs-security-token")).toBe(
-    SECRETS.securityToken,
-  );
-  expect(requests[3]!.url.origin).toBe(consoleGateway);
-  expect(new Headers(requests[3]!.init.headers).get("authorization")).toBe(
-    `Bearer ${SECRETS.cliAccessToken}`,
-  );
+  expect(requests.map((request) => request.url.pathname)).toEqual(["/v1/token"]);
   expect(probe.save).toHaveBeenCalledTimes(1);
   const [profile, session] = probe.save.mock.calls[0]!;
   expect(profile).toMatchObject({
     modelstudio_host: modelstudioHost,
     console_gateway: consoleGateway,
   });
-  expect(session.consoleTokens).toEqual({
-    [consoleCredentialKey({ region: "cn-beijing", site: "domestic", gateway: consoleGateway })]: {
-      token: SECRETS.cliAccessToken,
-    },
-  });
+  expect(session.consoleTokens).toBeUndefined();
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
 });
@@ -1386,12 +1186,7 @@ test("预发 OAuth 登录绑定预设端点，不请求线上网关", async () =
     { omitEndpoints: true, preControlPlane: { consoleGateway: PRE_CONSOLE_GATEWAY } },
   );
   await finish(probe);
-  expect(requests.map(({ url }) => url.origin)).toEqual([
-    PRE_ALIYUN_OAUTH_BASE_URL,
-    PRE_ALIYUN_OAUTH_BASE_URL,
-    `https://${PRE_MODEL_STUDIO_HOST}`,
-    PRE_CONSOLE_GATEWAY,
-  ]);
+  expect(requests.map(({ url }) => url.origin)).toEqual([PRE_ALIYUN_OAUTH_BASE_URL]);
   expect(probe.save).toHaveBeenCalledWith(
     expect.objectContaining({
       modelstudio_host: PRE_MODEL_STUDIO_HOST,
@@ -1399,7 +1194,6 @@ test("预发 OAuth 登录绑定预设端点，不请求线上网关", async () =
       bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
-    undefined,
   );
   assertNoSecrets(probe);
 });
@@ -1491,12 +1285,7 @@ test("国际站线上 OAuth 登录绑定国际线上端点，不请求国内或�
   const { authUrl } = await finish(probe);
   expect(new URL(authUrl).origin).toBe(new URL(INTL_ALIYUN_AUTHORIZATION_URL).origin);
   expect(new URL(authUrl).searchParams.get("client_id")).toBe(INTL_ALIYUN_CLI_CLIENT_ID);
-  expect(requests.map(({ url }) => url.origin)).toEqual([
-    INTL_ALIYUN_OAUTH_BASE_URL,
-    INTL_ALIYUN_OAUTH_BASE_URL,
-    `https://${INTL_DEFAULT_ENDPOINTS.modelstudioHost}`,
-    INTL_DEFAULT_ENDPOINTS.consoleGateway,
-  ]);
+  expect(requests.map(({ url }) => url.origin)).toEqual([INTL_ALIYUN_OAUTH_BASE_URL]);
   expect(probe.save).toHaveBeenCalledWith(
     expect.objectContaining({
       client_id: INTL_ALIYUN_CLI_CLIENT_ID,
@@ -1508,7 +1297,6 @@ test("国际站线上 OAuth 登录绑定国际线上端点，不请求国内或�
       console_gateway: INTL_DEFAULT_ENDPOINTS.consoleGateway,
     }),
     expect.any(Object),
-    undefined,
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1539,12 +1327,7 @@ test("国际预发 OAuth 登录绑定国际预设端点，不请求国内或线�
   );
   const { authUrl } = await finish(probe);
   expect(new URL(authUrl).origin).toBe(new URL(PRE_INTL_ALIYUN_AUTHORIZATION_URL!).origin);
-  expect(requests.map(({ url }) => url.origin)).toEqual([
-    PRE_INTL_ALIYUN_OAUTH_BASE_URL,
-    PRE_INTL_ALIYUN_OAUTH_BASE_URL,
-    `https://${PRE_INTL_MODEL_STUDIO_HOST}`,
-    PRE_INTL_CONSOLE_GATEWAY,
-  ]);
+  expect(requests.map(({ url }) => url.origin)).toEqual([PRE_INTL_ALIYUN_OAUTH_BASE_URL]);
   expect(probe.save).toHaveBeenCalledWith(
     expect.objectContaining({
       client_id: PRE_INTL_ALIYUN_CLI_CLIENT_ID,
@@ -1555,7 +1338,6 @@ test("国际预发 OAuth 登录绑定国际预设端点，不请求国内或线�
       bailiancontrol_host: PRE_INTL_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
-    undefined,
   );
   assertNoSecrets(probe);
 });
@@ -1630,22 +1412,11 @@ test("线上国内显式地域覆盖落盘与网关路由，OAuth 换票端点�
   const probe = launch({ consoleRegion: "ap-southeast-1" });
   await finish(probe);
   expect(requests[0]!.url.origin).toBe(ENDPOINTS.oauthBaseUrl);
-  expect(requests[1]!.url.origin).toBe(ENDPOINTS.oauthBaseUrl);
-  expect(requests[2]!.url.host).toBe(ENDPOINTS.modelstudioHost);
-  const gateway = requests[3]!;
-  expect(gateway.url.origin).toBe(ENDPOINTS.consoleGateway);
-  expect(gateway.url.searchParams.get("action")).toBe("IntlBroadScopeAspnGateway");
-  expect(new URLSearchParams(stringBody(gateway.init.body)).get("region")).toBe("ap-southeast-1");
+  expect(requests).toHaveLength(1);
   const [profile, session] = probe.save.mock.calls[0]!;
   expect(profile.console_region).toBe("ap-southeast-1");
   expect(profile).not.toHaveProperty("console_site");
-  expect(session.consoleTokens).toEqual({
-    [consoleCredentialKey({
-      region: "ap-southeast-1",
-      site: "domestic",
-      gateway: ENDPOINTS.consoleGateway,
-    })]: { token: SECRETS.cliAccessToken },
-  });
+  expect(session.consoleTokens).toBeUndefined();
   assertNoSecrets(probe);
 });
 

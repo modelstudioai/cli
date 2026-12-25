@@ -504,6 +504,7 @@ export function createOpenApiCredentialProvider(
             if (!deps.dryRun)
               reportAuthExchange(deps.onAuthExchange, {
                 kind: "oauth-sts",
+                via: "OAuth",
                 profile: boundSources.configName ?? "default",
                 persisted: true,
               });

@@ -151,7 +151,7 @@ export function getOpenApiCallerIdentity(
 ): Promise<{ IdentityType?: unknown; UserId?: unknown; AccountId?: unknown; Success?: boolean }> {
   const client = new Client({
     identity: deps.identity,
-    settings: { ...deps.settings, timeout: Math.min(deps.settings.timeout, 1) },
+    settings: deps.settings,
     baseUrl: deps.baseUrl,
     openApiCred: signer,
   });

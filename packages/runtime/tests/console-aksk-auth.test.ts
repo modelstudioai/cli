@@ -703,7 +703,8 @@ test("CLI output remains the business result and emits a machine-readable creden
     expect(JSON.parse(result.stderr)).toMatchObject({
       warning: {
         code: "AUTH_CREDENTIAL_EXCHANGED",
-        details: { kind: "console-token", persisted: false },
+        message: expect.stringContaining("STS"),
+        details: { kind: "console-token", via: "STS", persisted: false },
       },
     });
     expect(requests.generations()).toHaveLength(1);

@@ -490,7 +490,7 @@ describe("e2e: auth", () => {
         { BAILIAN_CONFIG_DIR: configDir },
       );
       expect(persistWithSite.exitCode, persistWithSite.stderr).toBe(0);
-      expect(persistWithSite.stdout).toMatch(/Would save AccessKey credentials/);
+      expect(persistWithSite.stdout).toMatch(/Would validate and save AccessKey credentials/);
 
       const noBrowserWithKeys = await runCommandE2e(AUTH_ROUTES, [
         "auth",
@@ -536,14 +536,14 @@ describe("e2e: auth", () => {
         },
       );
       expect(exitCode, stderr).toBe(0);
-      expect(stdout).toContain("Would save AccessKey credentials");
+      expect(stdout).toContain("Would validate and save AccessKey credentials");
       expect(existsSync(join(configDir, "config.json"))).toBe(false);
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
   });
 
-  test.each(["success", "NotLogined", "network", "invalid-response", "empty-token"])(
+  test.each(["success", "denied", "network", "invalid-response", "missing-account"])(
     "auth login --open-api 校验 %s 后才写入并激活 Profile",
     async (outcome) => {
       await withIsolatedHome(async (home, configDir) => {
@@ -564,34 +564,14 @@ describe("e2e: auth", () => {
           requests.push(endpoint.hostname);
           expect(readConfigFile("token-plan")).toEqual(previous);
           expect(readConfigProfiles().active).toBe("default");
-          if (endpoint.pathname === "/modelstudio/cli/generateAccessToken") {
-            return new Response(
-              JSON.stringify({ cliAccessToken: outcome === "empty-token" ? " " : "new-token" }),
-            );
-          }
-          expect(endpoint.searchParams.get("api")).toBe(
-            "zeldaEasy.cornerstone-portal.cs-console.loginInfo",
-          );
-          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new-token");
-          const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
-          expect(payload.Data.cornerstoneParam.switchAgent).toBe(123);
-          expect(payload.Data.cornerstoneParam.cli).toEqual({
-            channel: "bailian-cli",
-            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
-          });
+          expect(new Headers(init?.headers).get("x-acs-action")).toBe("GetCallerIdentity");
+          expect(new Headers(init?.headers).get("authorization")).toContain("Credential=mock-ak");
           if (outcome === "network") throw new TypeError("fetch failed");
-          if (outcome === "NotLogined") {
-            return new Response(
-              JSON.stringify({
-                data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-              }),
-            );
-          }
-          if (outcome === "invalid-response") return new Response("{}");
-          return new Response(
-            JSON.stringify({
-              data: { success: true, DataV2: { data: { data: { aliyun: { uid: "test-user" } } } } },
-            }),
+          if (outcome === "denied")
+            return Response.json({ Code: "Forbidden", Message: "denied" }, { status: 403 });
+          if (outcome === "invalid-response") return new Response("invalid");
+          return Response.json(
+            outcome === "success" ? { AccountId: "123456789", IdentityType: "Account" } : {},
           );
         };
         try {
@@ -623,7 +603,6 @@ describe("e2e: auth", () => {
             expect(result.exitCode, result.stderr).toBe(0);
             expect(readConfigFile("token-plan")).toMatchObject({
               ...previous,
-              access_token: "new-token",
               access_key_id: "mock-ak",
               access_key_secret: "mock-secret",
               console_region: "ap-southeast-1",
@@ -635,14 +614,7 @@ describe("e2e: auth", () => {
             expect(readConfigProfiles().active).toBe("default");
           }
           expect(readConfigFile().access_token).toBe("default-token");
-          expect(requests).toEqual(
-            outcome === "empty-token"
-              ? ["modelstudio.ap-southeast-1.aliyuncs.com"]
-              : [
-                  "modelstudio.ap-southeast-1.aliyuncs.com",
-                  "bailian-singapore-cs.alibabacloud.com",
-                ],
-          );
+          expect(requests).toEqual(["sts.ap-southeast-1.aliyuncs.com"]);
         } finally {
           httpTransport.fetch = originalFetch;
         }

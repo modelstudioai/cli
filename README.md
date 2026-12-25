@@ -254,7 +254,7 @@ Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL
 
 ### Aliyun OAuth (Recommended)
 
-`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
+`bl auth login --oauth` uses an authorization code and PKCE. Online AccessKey login verifies the caller identity. The CLI obtains temporary STS credentials and Console tokens on demand and reports which credential it used. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
 
 ```bash
 bl auth login --oauth --config aliyun

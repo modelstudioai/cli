@@ -58,6 +58,7 @@ export type {
   ModelConnectionProvenance,
 } from "./types.ts";
 export {
+  getOpenApiCallerIdentity,
   generateCLIAccessToken,
   refreshAccessToken,
   resolveCLIAccessTokenTarget,
