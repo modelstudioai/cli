@@ -526,15 +526,16 @@ describe("e2e: managed-agent usage", () => {
     },
   );
 
-  test("a public model gateway alone does not select a workspace", async () => {
+  test("a public model gateway is preserved for the service", async () => {
     const result = await runCommandInProcess(
       ROUTES,
       ["managed-agent", "usage", "summary", ...SESSION_ARGS, "--dry-run", "--output", "json"],
       { ...OFFLINE_ENV, DASHSCOPE_BASE_URL: REGIONS.cn },
     );
-    expect(result.exitCode, result.stderr).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(JSON.parse(result.stderr).error.message).toContain("workspace endpoint is required");
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      base_url: REGIONS.cn + "/api/v1/agentstudio",
+    });
   });
 
   test.each([

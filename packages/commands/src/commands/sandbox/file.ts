@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { agentStudioFilesPath, BailianError, defineCommand, ExitCode } from "bailian-cli-core";
-import { redactConnectionCredentials, sandboxOrigin, WORKSPACE_FLAG } from "./shared.ts";
+import { redactConnectionCredentials, WORKSPACE_FLAG } from "./shared.ts";
 
 const UPLOAD_SOURCE = "sandbox_template";
 
@@ -66,7 +66,7 @@ export const sandboxFileUpload = defineCommand({
     },
   ],
   async run(ctx) {
-    const endpoint = sandboxOrigin(ctx.client.baseUrl) + agentStudioFilesPath();
+    const endpoint = ctx.client.baseUrl + agentStudioFilesPath();
     const filename = ctx.flags.filename ?? basename(ctx.flags.path);
     const mimeType = ctx.flags.mimeType ?? "application/octet-stream";
     if (ctx.settings.dryRun) {

@@ -136,9 +136,8 @@ export default defineSkillCommand({
     },
     {
       "en-US":
-        "Use a Beijing workspace endpoint for the Skill API. When no URL is configured, --workspace-id selects the workspace. International sites default to the public OSS registry.",
-      "zh-CN":
-        "北京站使用工作空间专属地址。未配置地址时可用 --workspace-id 指定空间。国际站默认查询公开 OSS Registry。",
+        "The Skill API uses the configured base URL. International sites default to the public OSS registry.",
+      "zh-CN": "Skill API 使用当前配置的服务地址。国际站默认查询公开 OSS Registry。",
     },
     {
       "en-US":

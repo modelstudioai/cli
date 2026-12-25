@@ -3,7 +3,6 @@ import {
   BailianError,
   ExitCode,
   UsageError,
-  requireWorkspaceGateway,
   parsexEndpoint,
   submitParsexTask,
   type CommandContext,
@@ -233,18 +232,12 @@ function redactUrl(value: string): string {
   }
 }
 
-export function resolveParsexBaseUrl(
-  ctx: Pick<CommandContext, "client" | "settings"> & { flags: { workspaceId?: string } },
-): string {
-  return requireWorkspaceGateway(ctx.client.baseUrl);
-}
-
 export async function runSubmit(
   ctx: Pick<CommandContext, "client" | "settings" | "output"> & { flags: { workspaceId?: string } },
   operation: ParsexOperation,
   body: ParsexSubmitRequest,
 ): Promise<void> {
-  const baseUrl = resolveParsexBaseUrl(ctx);
+  const baseUrl = ctx.client.baseUrl;
   const endpoint = parsexEndpoint(baseUrl, operation, "submit");
   if (ctx.settings.dryRun) {
     ctx.output.result({ endpoint, method: "POST", request: redactParsexRequest(body) });

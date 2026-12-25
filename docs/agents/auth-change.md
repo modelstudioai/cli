@@ -31,18 +31,17 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 同一命令同时支持公开来源和鉴权来源时，先确定来源，再通过 `requiresApiKey` 声明是否需要 API Key。Skill 命令遵循以下规则。
 
-- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 默认只使用云端目录。Skill OpenAPI 校验生效地址为北京工作空间或用户代理，不覆盖显式地址。
+- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 默认只使用云端目录。Skill OpenAPI 沿用全局解析的地址。
 - 国内站的 `skill update` 和 `skill update --all` 先更新所选范围内已安装的云端 Skill，再更新 OSS Skill。所选范围内只有 OSS 安装记录时，无需 API Key。
 - `skill list` 和 `skill update` 指定 `--name` 或 `--source oss` 时只访问 OSS，无需 API Key，包括 `skill update --name all`。指定 `--code` 或 `--source store` 时只访问 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
-- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
+- 国际站的 `skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，直接访问当前配置的网关。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
 - `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装。
-- 国内站安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。国际站 `skill add --name` 和 `skill add --all` 跳过 MCP 自动配置并发出警告，继续安装 OSS Skill。显式指定 `--with-mcp false` 时不发出此警告。
+- 安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。指定 `--with-mcp false` 可跳过依赖检查。
 
-### MCP 端点与鉴权
+### 服务端能力与网关
 
-- MCP 服务管理（`list/get/activate/deactivate/connect/create/update/delete`）和 `mcp tool search/list/call` 使用普通 API Key 和北京工作空间专属地址。显式代理原样保留。没有地址时由 core 统一按空间生成，业务模块只校验。
-- 命中国际站官方模型地址，或未显式配置模型地址且生效 Profile 的站点或地域为国际站时，上述命令在自动建 Key 或发起业务请求前返回 `USAGE`。不得自动回退到北京。
-- `mcp tools` 和 `mcp call` 走 MCP 协议。国内站沿用模型地址，保留自定义上游，国际站须显式指定 `--url`。该端点会收到 API Key。`mcp disconnect` 仅操作本地注册，可离线执行。
+- 所有模型域命令共用 core 解析出的地址。业务层只拼接 API 路径，不根据域名、地域或 Key 前缀拦截请求。保留凭证、URL 格式、空间身份和业务参数校验。服务端失败按原错误返回，不切换网关重试。
+- MCP 服务管理和工具查询沿用模型地址。`mcp tools`、`mcp call` 允许用 `--url` 指定接收 API Key 的可信端点。`mcp disconnect` 仅操作本地注册，可离线执行。
 
 ### 可选 console 副凭证
 

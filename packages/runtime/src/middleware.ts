@@ -264,7 +264,7 @@ function selectApiKeyTarget(ctx: RunContext) {
     apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
     if (!apiKeyRequirement) return;
   }
-  return { capability, selection, apiKeyRequirement, validateEndpoint: target?.validateEndpoint };
+  return { capability, selection, apiKeyRequirement };
 }
 
 /**
@@ -440,7 +440,6 @@ export const authStage: Middleware = async (ctx, next) => {
         throw err;
       }
     }
-    apiTarget.validateEndpoint?.();
     if (missingKey) {
       const provisioned = await ensureModelApiKey(apiSources, {
         ...modelOptions,

@@ -29,8 +29,8 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-function fixture(workspaceId?: string) {
-  const apiOrigin = workspaceId ? `https://${workspaceId}.cn-beijing.maas.aliyuncs.com` : origin;
+function fixture(workspaceId?: string, region = "cn-beijing") {
+  const apiOrigin = workspaceId ? `https://${workspaceId}.${region}.maas.aliyuncs.com` : origin;
   const home = realpathSync(mkdtempSync(join(tmpdir(), "bl-skill-lifecycle-")));
   temporary.push(home);
   const project = join(home, "project");
@@ -506,8 +506,8 @@ test("international cloud selectors cannot silently target an OSS package with t
     ["update", "--source", "store"],
   ]) {
     const result = await run(args, international);
-    expect(result.exitCode, result.stderr).toBe(2);
-    expect(result.stderr).toMatch(/oss/i);
+    expect(result.exitCode, result.stderr).toBe(3);
+    expect(result.stderr).toMatch(/API key/i);
     expect(result.stdout).toBe("");
   }
   expect(requests).toEqual([]);
@@ -1001,52 +1001,20 @@ test("manual MCP setup preserves local installation and reports a console link",
   expect(existsSync(join(project, ".cursor", "skills", "reader", "SKILL.md"))).toBe(true);
 });
 
-test("international OSS installs skip MCP dependencies with or without a key", async () => {
-  const { home, run, requests, state } = fixture();
+test("OSS install checks MCP on the international origin unless disabled", async () => {
+  const { run, requests, state } = fixture("ws-sg", "ap-southeast-1");
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
-  const installed = join(home, "config", "skills", "reader");
   const args = ["add", "--name", "reader"];
-  const workspace = {
-    DASHSCOPE_BASE_URL: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
-    BAILIAN_WORKSPACE_ID: "ws-sg",
-  };
-  const preview = await run([...args, "--with-mcp", "true", "--dry-run"], workspace);
+  const env = { DASHSCOPE_BASE_URL: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com" };
+  const preview = await run([...args, "--with-mcp", "true", "--dry-run"], env);
   expect(preview.exitCode, preview.stderr).toBe(0);
-  expect(preview.stderr).toContain("SKILL_MCP_SKIPPED");
-  expect(JSON.parse(preview.stdout)).toMatchObject({
-    mcp_dependency_status: "disabled",
-    mcp_dep_results: [],
-  });
-  expect(existsSync(installed)).toBe(false);
-
-  const result = await run(["add", "--all"], {
-    DASHSCOPE_BASE_URL: core.REGIONS.intl,
-    DASHSCOPE_API_KEY: "",
-  });
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(result.stderr).toContain("SKILL_MCP_SKIPPED");
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    summary: { succeeded: 1, failed: 0 },
-    mcp_dependency_status: "disabled",
-    mcp_dep_results: [],
-  });
-  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toContain("Public fixture");
-  expect(readFileSync(join(installed, "mcp-config.json"), "utf8")).toBe(state.manifest);
-  writeFileSync(
-    join(home, "config", "config.json"),
-    JSON.stringify({ console_site: "international" }),
-  );
-  const consoleOnly = await run([...args, "--workspace-id", "ws-sg"], { DASHSCOPE_BASE_URL: "" });
-  expect(consoleOnly.exitCode, consoleOnly.stderr).toBe(0);
-  expect(consoleOnly.stderr).toContain("SKILL_MCP_SKIPPED");
-  expect(JSON.parse(consoleOnly.stdout).mcp_dependency_status).toBe("disabled");
-  const silent = await run([...args, "--with-mcp", "false"], workspace);
-  expect(silent.exitCode, silent.stderr).toBe(0);
-  expect(silent.stderr).not.toContain("SKILL_MCP_SKIPPED");
-  expect(requests.every((path) => ["/index.json", "/reader/skill.tar.br"].includes(path))).toBe(
-    true,
-  );
+  expect(requests).toContain("/api/v1/mcp/servers/market-finance");
   expect(state.active.has("market-finance")).toBe(false);
+  requests.length = 0;
+  const offline = await run([...args, "--with-mcp", "false"], { ...env, DASHSCOPE_API_KEY: "" });
+  expect(offline.exitCode, offline.stderr).toBe(0);
+  expect(JSON.parse(offline.stdout).mcp_dependency_status).toBe("disabled");
+  expect(requests.every((path) => !path.includes("/mcp/"))).toBe(true);
 });
 
 test("OSS dependency activation honors the command workspace over the environment workspace", async () => {

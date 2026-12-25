@@ -1,11 +1,6 @@
 // Shared building blocks for the Agent security commands (bl agents security *).
 //
-// AgentStudio uses the same per-workspace host scheme as the knowledge admin
-// plane, so the --workspace-id flag and its three-level resolver are reused
-// from there rather than duplicated — keeping the "workspace required" error
-// identical across both command groups.
 import {
-  requireWorkspaceGateway,
   type LocalizedText,
   type SecurityAlert,
   type SecurityOverview,
@@ -16,7 +11,7 @@ import { resolveWorkspaceId, WORKSPACE_FLAG } from "../knowledge/shared.ts";
 export { resolveWorkspaceId, WORKSPACE_FLAG };
 
 export function resolveSecurityHost(ctx: { client: { baseUrl: string } }): string {
-  return requireWorkspaceGateway(ctx.client.baseUrl, "cn-beijing");
+  return ctx.client.baseUrl;
 }
 
 /** Locale selector supplied by the command context (`ctx.localize`). */

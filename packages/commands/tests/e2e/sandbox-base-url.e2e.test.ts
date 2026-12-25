@@ -84,6 +84,13 @@ describe("e2e: Sandbox shared base URL resolution", () => {
       expectedOrigin: "https://dashscope.aliyuncs.com",
     },
     {
+      name: "trial is preserved for a legacy profile without an origin",
+      args: [],
+      envBaseUrl: "",
+      config: { api_key: "offline-key" },
+      expectedOrigin: "https://trial.cn-beijing.maas.aliyuncs.com",
+    },
+    {
       name: "without any base URL the workspace endpoint is preserved",
       args: ["--workspace-id", "ws-test"],
       envBaseUrl: "",
@@ -102,9 +109,12 @@ describe("e2e: Sandbox shared base URL resolution", () => {
     });
   });
 
-  test("an unconfigured URL still requires a workspace, while malformed URLs fail validation", async () => {
+  test("malformed URLs fail validation", async () => {
     const env = makeConfigEnv();
-    for (const args of [[], ["--base-url", "invalid"], ["--base-url", "file:///tmp/gateway"]]) {
+    for (const args of [
+      ["--base-url", "invalid"],
+      ["--base-url", "file:///tmp/gateway"],
+    ]) {
       const result = await runCommandE2e(
         ROUTES,
         [
@@ -120,9 +130,7 @@ describe("e2e: Sandbox shared base URL resolution", () => {
         env,
       );
       expect(result.exitCode).toBe(2);
-      expect(JSON.parse(result.stderr).error.message).toMatch(
-        /Workspace ID|Invalid model base URL/,
-      );
+      expect(JSON.parse(result.stderr).error.message).toMatch(/Invalid model base URL/);
     }
   });
 

@@ -43,18 +43,28 @@ describe("e2e: memory list", () => {
     expect(stderr).toMatch(/unknown.*memory-library-id/i);
   });
 
-  test("缺 workspace 时报 USAGE (2)", async () => {
-    const { stderr, exitCode } = await runCommandE2e(
+  test("只有 trial 地址时仍能生成原请求", async () => {
+    const { stdout, stderr, exitCode } = await runCommandE2e(
       MEMORY_LIST_ROUTES,
-      ["memory", "list", "--user-id", "user1", "--api-key", "sk-fake", "--output", "json"],
+      [
+        "memory",
+        "list",
+        "--user-id",
+        "user1",
+        "--api-key",
+        "sk-fake",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",
         BAILIAN_CONFIG_DIR: "/tmp",
       },
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/workspace.*required/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("https://trial.cn-beijing.maas.aliyuncs.com/");
   });
 
   test("裸调用（无任何 flag）打 help 并 exit 0", async () => {

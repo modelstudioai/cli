@@ -134,14 +134,14 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
     JSON.stringify({ workspace_id: "ws-config", base_url: "https://dashscope.aliyuncs.com" }),
   );
   const savedHost = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
-  for (const flags of [
-    ["--workspace-id", "ws-flag"],
-    ["--base-url", savedHost, "--workspace-id", "ws-override"],
-    ["--base-url", REGIONS.cn],
-  ]) {
-    const result = await run(["search", ...flags], env);
-    expect(result.exitCode, result.stderr).toBe(2);
-  }
+  const mismatch = await run(
+    ["search", "--base-url", savedHost, "--workspace-id", "ws-override"],
+    env,
+  );
+  expect(mismatch.exitCode, mismatch.stderr).toBe(2);
+  await search(["--workspace-id", "ws-flag"]);
+  const trial = "https://trial.cn-beijing.maas.aliyuncs.com";
+  for (const base of [trial, REGIONS.intl]) await search(["--base-url", base, "--source", "store"]);
   await search([], { DASHSCOPE_BASE_URL: origin });
   await search(["--base-url", "https://override.example.test"], { DASHSCOPE_BASE_URL: origin });
   writeFileSync(path, JSON.stringify({ base_url: savedHost }));
@@ -171,6 +171,9 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
     "https://ws-config.cn-beijing.maas.aliyuncs.com",
     "https://ws-env.cn-beijing.maas.aliyuncs.com",
     "https://ws-flag.cn-beijing.maas.aliyuncs.com",
+    REGIONS.cn,
+    trial,
+    REGIONS.intl,
     origin,
     "https://override.example.test",
     savedHost,
@@ -183,10 +186,8 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
   const invalid = await run(["search", "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
-  const publicHost = await run(["list"], { ...env, DASHSCOPE_BASE_URL: REGIONS.cn });
-  expect(publicHost.exitCode, publicHost.stderr).toBe(2);
-  expect(publicHost.stderr).toContain("--workspace-id");
-  expect(requests).toHaveLength(7);
+  await search(["--base-url", REGIONS.cn]);
+  expect(requests.at(-1)).toBe(REGIONS.cn);
 });
 
 test("international search uses only the public index, including preview, filtering and pagination", async () => {
@@ -232,12 +233,7 @@ test("international search uses only the public index, including preview, filter
     url: registry + "/index.json",
     limit: 2,
   });
-  for (const flags of [
-    ["--type", "PRIVATE"],
-    ["--source", "store"],
-    ["--source", "cloud"],
-    ["--source", "oss", "--type", "private"],
-  ]) {
+  for (const flags of [["--source", "oss", "--type", "private"]]) {
     const result = await run(["search", ...flags], env);
     expect(result.exitCode, result.stderr).toBe(2);
     expect(result.stderr).toMatch(/OSS/);

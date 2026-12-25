@@ -30,23 +30,22 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                                                                                              |
-| --------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`       | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                          |
-| `--source <oss\|store>`     | string  | no       | Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only. |
-| `--agent <agent\|all>`      | string  | no       | Target agent ID, or all detected agents                                                                                                  |
-| `--scope <user\|project>`   | string  | no       | Installation scope (default user)                                                                                                        |
-| `--skill-version <version>` | string  | no       | Install and pin this exact version                                                                                                       |
-| `--with-mcp <bool>`         | boolean | no       | Read serverCode entries from mcp-config.json beside SKILL.md and activate inactive dependencies (default true).                          |
-| `--all`                     | switch  | no       | Install all skills from the public OSS registry                                                                                          |
-| `--name <name,...>`         | string  | no       | Public OSS registry skill names, separated by commas                                                                                     |
-| `--code <code,...>`         | string  | no       | Skill codes returned by skill search --source store, separated by commas                                                                 |
-| `--api-key <key>`           | string  | no       | API key                                                                                                                                  |
-| `--base-url <url>`          | string  | no       | API base URL                                                                                                                             |
+| Flag                        | Type    | Required | Description                                                                                                     |
+| --------------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`       | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                 |
+| `--source <oss\|store>`     | string  | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry.                   |
+| `--agent <agent\|all>`      | string  | no       | Target agent ID, or all detected agents                                                                         |
+| `--scope <user\|project>`   | string  | no       | Installation scope (default user)                                                                               |
+| `--skill-version <version>` | string  | no       | Install and pin this exact version                                                                              |
+| `--with-mcp <bool>`         | boolean | no       | Read serverCode entries from mcp-config.json beside SKILL.md and activate inactive dependencies (default true). |
+| `--all`                     | switch  | no       | Install all skills from the public OSS registry                                                                 |
+| `--name <name,...>`         | string  | no       | Public OSS registry skill names, separated by commas                                                            |
+| `--code <code,...>`         | string  | no       | Skill codes returned by skill search --source store, separated by commas                                        |
+| `--api-key <key>`           | string  | no       | API key                                                                                                         |
+| `--base-url <url>`          | string  | no       | API base URL                                                                                                    |
 
 #### Notes
 
-- On international sites, --name and --all install public OSS skills without checking or activating MCP dependencies. Use --with-mcp false to suppress the warning.
 - Use --dry-run to inspect the selected package versions and preview MCP activation. Installation activates inactive dependencies and may incur charges. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.
 
 #### Examples
@@ -128,22 +127,22 @@ bl skill init
 
 #### Flags
 
-| Flag                      | Type   | Required | Description                                                                                                                              |
-| ------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                          |
-| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only. |
-| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                                                                     |
-| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                                                                 |
-| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                                                                  |
-| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                                                                        |
-| `--status <s,...>`        | string | no       | Comma-separated installation states                                                                                                      |
-| `--api-key <key>`         | string | no       | API key                                                                                                                                  |
-| `--base-url <url>`        | string | no       | API base URL                                                                                                                             |
+| Flag                      | Type   | Required | Description                                                                                   |
+| ------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                               |
+| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
+| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                          |
+| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                      |
+| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                       |
+| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                             |
+| `--status <s,...>`        | string | no       | Comma-separated installation states                                                           |
+| `--api-key <key>`         | string | no       | API key                                                                                       |
+| `--base-url <url>`        | string | no       | API base URL                                                                                  |
 
 #### Notes
 
 - In Beijing, list combines store and oss results by default. Same-name skills keep separate rows and installation states. Untracked paths appear once as local. Use --source store or --code for OpenAPI only, or --source oss or --name for OSS only.
-- Use a Beijing workspace endpoint for the Skill API. When no URL is configured, --workspace-id selects the workspace. International sites default to the public OSS registry.
+- The Skill API uses the configured base URL. International sites default to the public OSS registry.
 - States: installed, outdated, not-installed, missing (tracked path absent), untracked (local files without a lock record).
 
 #### Examples
@@ -187,13 +186,13 @@ bl skill list --agent cursor --scope project --status installed,outdated
 
 #### Flags
 
-| Flag                      | Type   | Required | Description                                                                                                                              |
-| ------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only. |
-| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                                                                  |
-| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                                                                        |
-| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                                                                     |
-| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                                                                 |
+| Flag                      | Type   | Required | Description                                                                                   |
+| ------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
+| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                       |
+| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                             |
+| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                          |
+| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                      |
 
 #### Examples
 
@@ -220,21 +219,21 @@ bl skill remove --code skill_example --agent cursor --scope project --dry-run
 
 #### Flags
 
-| Flag                         | Type   | Required | Description                                                                                                                              |
-| ---------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`        | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                          |
-| `--source <oss\|store>`      | string | no       | Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only. |
-| `--keyword <text>`           | string | no       | Search skill names and descriptions                                                                                                      |
-| `--type <official\|private>` | string | no       | Filter by skill type (case-insensitive). Private skills are available only from store.                                                   |
-| `--page <n>`                 | number | no       | Starting page (default 1)                                                                                                                |
-| `--page-size <n>`            | number | no       | Results per request (1–100, default 30)                                                                                                  |
-| `--limit <n>`                | number | no       | Maximum results across pages (default one page)                                                                                          |
-| `--api-key <key>`            | string | no       | API key                                                                                                                                  |
-| `--base-url <url>`           | string | no       | API base URL                                                                                                                             |
+| Flag                         | Type   | Required | Description                                                                                   |
+| ---------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`        | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                               |
+| `--source <oss\|store>`      | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
+| `--keyword <text>`           | string | no       | Search skill names and descriptions                                                           |
+| `--type <official\|private>` | string | no       | Filter by skill type (case-insensitive). Private skills are available only from store.        |
+| `--page <n>`                 | number | no       | Starting page (default 1)                                                                     |
+| `--page-size <n>`            | number | no       | Results per request (1–100, default 30)                                                       |
+| `--limit <n>`                | number | no       | Maximum results across pages (default one page)                                               |
+| `--api-key <key>`            | string | no       | API key                                                                                       |
+| `--base-url <url>`           | string | no       | API base URL                                                                                  |
 
 #### Notes
 
-- Searching with --source store uses a workspace endpoint and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.
+- Searching with --source store uses the configured base URL and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.
 - page_start and page_end identify the requested pages within the 10000-record window. installations lists managed, missing and untracked locations.
 
 #### Examples
@@ -262,18 +261,18 @@ bl skill search --page 2 --page-size 10 --limit 25
 
 #### Flags
 
-| Flag                      | Type   | Required | Description                                                                                                                              |
-| ------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                          |
-| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only. |
-| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                                                                  |
-| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                                                                        |
-| `--diff`                  | switch | no       | Show changed files, or the required download in a preview                                                                                |
-| `--all`                   | switch | no       | Update all installed skills in the selected scope (default)                                                                              |
-| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                                                                     |
-| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                                                                 |
-| `--api-key <key>`         | string | no       | API key                                                                                                                                  |
-| `--base-url <url>`        | string | no       | API base URL                                                                                                                             |
+| Flag                      | Type   | Required | Description                                                                                   |
+| ------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                               |
+| `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
+| `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                       |
+| `--scope <user\|project>` | string | no       | Installation scope (default user)                                                             |
+| `--diff`                  | switch | no       | Show changed files, or the required download in a preview                                     |
+| `--all`                   | switch | no       | Update all installed skills in the selected scope (default)                                   |
+| `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                          |
+| `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                      |
+| `--api-key <key>`         | string | no       | API key                                                                                       |
+| `--base-url <url>`        | string | no       | API base URL                                                                                  |
 
 #### Notes
 

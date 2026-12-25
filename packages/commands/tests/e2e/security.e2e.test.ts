@@ -19,18 +19,18 @@ describe("e2e: agents security overview", () => {
     expect(stderr).toMatch(/--workspace-id/i);
   });
 
-  test("缺 workspace 时报 USAGE (2)", async () => {
-    const { stderr, exitCode } = await runCommandE2e(
+  test("只有 trial 地址时仍能生成原请求", async () => {
+    const { stdout, stderr, exitCode } = await runCommandE2e(
       SECURITY_ROUTES,
-      ["agents", "security", "overview", "--api-key", "sk-fake", "--output", "json"],
+      ["agents", "security", "overview", "--api-key", "sk-fake", "--dry-run", "--output", "json"],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",
         BAILIAN_CONFIG_DIR: "/tmp",
       },
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/workspace.*required/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("https://trial.cn-beijing.maas.aliyuncs.com/");
   });
 
   test("--dry-run 由 workspace 推导 AgentStudio 域名，不发请求", async () => {

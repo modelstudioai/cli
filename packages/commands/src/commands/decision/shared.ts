@@ -9,7 +9,6 @@ import {
   readTextFromPathOrStdin,
   stripDecisionTrainingFields,
   unwrapDecisionQuestions,
-  requireWorkspaceGateway,
   type Client,
   type DecisionAnswer,
   type DecisionQuestion,
@@ -174,7 +173,7 @@ export function buildDecisionInput(flags: DecisionInputFlags, localize: Localize
 }
 
 export function resolveDecisionEndpoint(client: Pick<Client, "baseUrl">): string {
-  return requireWorkspaceGateway(client.baseUrl) + decisionPath();
+  return client.baseUrl + decisionPath();
 }
 
 function formatProbability(value: unknown): string {

@@ -130,12 +130,6 @@ export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
   return classifyModelHost(endpointUrl) === "international";
 }
 
-/** A public model gateway, trial host or Token Plan host cannot identify a workspace. */
-export function isBeijingWorkspaceEndpoint(baseUrl: string): boolean {
-  const gateway = modelGateway(baseUrl);
-  return gateway.kind === "workspace" && gateway.region === "cn-beijing";
-}
-
 /**
  * True for Singapore (ap-southeast-1) model hosts: the public intl DashScope
  * domain and ap-southeast-1 workspace / regional POP hosts. Used to align

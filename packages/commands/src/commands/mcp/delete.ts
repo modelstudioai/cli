@@ -1,5 +1,4 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
-import { resolveMcpApiTarget } from "./api-target.ts";
 import { defineCommand, getConfigDir, type CommandRisk } from "bailian-cli-core";
 import { registeredMcpAgents } from "./agent-config.ts";
 import {
@@ -29,7 +28,6 @@ export default defineCommand<typeof flags, ServerWrite>({
     "zh-CN": "永久删除自定义 MCP 服务",
   },
   auth: "apiKey",
-  resolveApiTarget: resolveMcpApiTarget,
   flags,
   risk,
   usageArgs: "--server <code> [flags]",

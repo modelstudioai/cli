@@ -161,16 +161,15 @@ describe("decision command helpers", () => {
     ).toThrow(/Invalid decision request/);
   });
 
-  test("Endpoint 复用全局空间地址或代理，拒绝 trial", () => {
+  test("Endpoint 直接使用所选网关或代理", () => {
     for (const baseUrl of [
+      "https://trial.cn-beijing.maas.aliyuncs.com",
+      "https://dashscope.aliyuncs.com",
       "https://ws_test.ap-southeast-1.maas.aliyuncs.com",
       "https://example.test",
     ]) {
       expect(resolveDecisionEndpoint({ baseUrl })).toBe(baseUrl + "/compatible-mode/v1/systemone");
     }
-    expect(() =>
-      resolveDecisionEndpoint({ baseUrl: "https://trial.cn-beijing.maas.aliyuncs.com" }),
-    ).toThrow(/workspace endpoint/i);
   });
 
   test("文本输出：每题一行，score 显示概率最高的等级", () => {

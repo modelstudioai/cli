@@ -151,9 +151,7 @@ describe("resolveSecurityHost", () => {
     "https://" + PRE_DASHSCOPE_HOST,
     "https://trial.cn-beijing.maas.aliyuncs.com",
   ])("does not silently replace %s", (baseUrl) => {
-    expect(() => resolveSecurityHost({ client: { baseUrl } })).toThrow(
-      /workspace endpoint is required/i,
-    );
+    expect(resolveSecurityHost({ client: { baseUrl } })).toBe(baseUrl);
   });
   test("non-gateway baseUrl is kept as an explicit host override", () => {
     expect(

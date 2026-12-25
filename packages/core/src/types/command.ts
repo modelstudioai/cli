@@ -388,7 +388,7 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   description: LocalizedText;
   /**
    * Select a service or public catalog using the effective Profile, before
-   * requesting credentials. Validate the origin before creating a missing key.
+   * requesting credentials.
    */
   resolveApiTarget?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize" | "output"> & {
@@ -398,7 +398,7 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
       consoleRegion?: string;
       consoleSite?: Settings["consoleSite"];
     },
-  ) => { flags?: ParsedFlags<F>; validateEndpoint?: () => void } | undefined;
+  ) => { flags: ParsedFlags<F> } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /** Commands with their own credentials must never inherit the Profile account. */

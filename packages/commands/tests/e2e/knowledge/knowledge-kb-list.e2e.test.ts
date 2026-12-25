@@ -21,18 +21,18 @@ describe("e2e: knowledge kb list", () => {
     expect(stderr).toMatch(/--workspace-id/i);
   });
 
-  test("缺 workspace 时报 USAGE (2)", async () => {
-    const { stderr, exitCode } = await runCommandE2e(
+  test("只有 trial 地址时仍能生成原请求", async () => {
+    const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_LIST_ROUTES,
-      ["knowledge", "list", "--api-key", "sk-fake", "--output", "json"],
+      ["knowledge", "list", "--api-key", "sk-fake", "--dry-run", "--output", "json"],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",
         BAILIAN_CONFIG_DIR: "/tmp",
       },
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/workspace.*required/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("https://trial.cn-beijing.maas.aliyuncs.com/");
   });
 
   test("--dry-run 输出 endpoint (query string 含分页/过滤参数)", async () => {

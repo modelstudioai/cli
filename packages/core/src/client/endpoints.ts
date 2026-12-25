@@ -1,4 +1,4 @@
-import { modelGateway, requireWorkspaceGateway } from "../config/model-gateway.ts";
+import { modelGateway } from "../config/model-gateway.ts";
 import { ONLINE_BATCH_DASHSCOPE_ORIGIN, workspaceMaaSOrigin } from "../config/control-plane.ts";
 import { UsageError } from "../errors/base.ts";
 
@@ -7,10 +7,7 @@ import { UsageError } from "../errors/base.ts";
 // Keep the string form for existing callers of the standalone SDK builders.
 type WorkspaceTarget = string | { readonly baseUrl: string };
 function workspaceEndpoint(target: WorkspaceTarget, path: string): string {
-  const origin =
-    typeof target === "string"
-      ? workspaceMaaSBaseUrl(target)
-      : requireWorkspaceGateway(target.baseUrl);
+  const origin = typeof target === "string" ? workspaceMaaSBaseUrl(target) : target.baseUrl;
   return origin + path;
 }
 

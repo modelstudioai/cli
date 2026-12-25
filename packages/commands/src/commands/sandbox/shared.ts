@@ -3,7 +3,6 @@ import {
   BailianError,
   ExitCode,
   sandboxApiPath,
-  requireWorkspaceGateway,
   type Client,
   type FlagsDef,
   type LocalizedText,
@@ -99,11 +98,7 @@ export function resolveSandboxEndpoint(
   ctx: { client: Pick<Client, "baseUrl"> },
   path: string,
 ): string {
-  return sandboxOrigin(ctx.client.baseUrl) + sandboxApiPath(path);
-}
-
-export function sandboxOrigin(baseUrl: string): string {
-  return requireWorkspaceGateway(baseUrl, "cn-beijing", { allowLegacy: true });
+  return ctx.client.baseUrl + sandboxApiPath(path);
 }
 
 function asJsonObject(value: unknown, source: string): JsonObject {

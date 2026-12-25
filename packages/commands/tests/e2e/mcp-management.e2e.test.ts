@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -220,13 +219,10 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   await list(configured, [], { DASHSCOPE_API_KEY: "" });
   await list(fromEnv, [], { DASHSCOPE_API_KEY: "", ...workspaceEnv });
   await list(fromFlag, workspaceFlag, { DASHSCOPE_API_KEY: "", ...workspaceEnv });
-  for (const baseUrl of [REGIONS.cn, saved]) {
-    const conflict = await run([...args, "--base-url", baseUrl, ...workspaceFlag], env);
-    expect(conflict.exitCode, conflict.stderr).toBe(2);
-    expect(urls).toEqual([]);
-  }
-  const legacy = await run(args, { ...env, DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
-  expect(legacy.exitCode, legacy.stderr).toBe(2);
+  const conflict = await run([...args, "--base-url", saved, ...workspaceFlag], env);
+  expect(conflict.exitCode, conflict.stderr).toBe(2);
+  expect(urls).toEqual([]);
+  await list(REGIONS.cn, [], { DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
   writeFileSync(path, JSON.stringify({ base_url: saved }));
   await list(saved);
 
@@ -234,12 +230,14 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   const missing = await run(args, env);
   expect(missing.exitCode, missing.stderr).toBe(3);
   expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
-  const publicHost = await run([...args, "--base-url", REGIONS.cn], env);
-  expect(publicHost.exitCode, publicHost.stderr).toBe(2);
-  expect(publicHost.stderr).toContain("--workspace-id");
-  const remotePreview = await run(["get", ...target, "--base-url", REGIONS.cn, "--dry-run"], env);
-  expect(remotePreview.exitCode, remotePreview.stderr).toBe(2);
-  expect(remotePreview.stderr).toContain("--workspace-id");
+  for (const base of [
+    REGIONS.cn,
+    REGIONS.intl,
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+    "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
+  ]) {
+    await list(base, ["--base-url", base]);
+  }
   const invalid = await run([...args, "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
   const preview = await run([...args, "--dry-run"], { ...env, ...workspaceEnv });
@@ -247,81 +245,38 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   expect(urls).toEqual([]);
 });
 
-test("MCP OpenAPI rejects international targets before requesting a key or contacting a server", async ({
+test("MCP returns the service error without retrying a different host", async ({
   onTestFinished,
 }) => {
-  const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("Unexpected request"));
+  const urls: string[] = [];
+  const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    urls.push(new Request(input, init).url);
+    return Response.json(
+      { code: "Forbidden", message: "Denied by the selected gateway" },
+      { status: 403 },
+    );
+  });
   onTestFinished(() => fetch.mockRestore());
-  const env = {
+  const base = "https://trial.cn-beijing.maas.aliyuncs.com";
+  const result = await run(["tool", "list", ...target, "--base-url", base], {
     BAILIAN_CONFIG_DIR: directory,
-    DASHSCOPE_API_KEY: "",
-    DASHSCOPE_BASE_URL: "",
-    BAILIAN_ACCESS_KEY_ID: "",
-    BAILIAN_ACCESS_KEY_SECRET: "",
-    ALIBABA_CLOUD_ACCESS_KEY_ID: "",
-    ALIBABA_CLOUD_ACCESS_KEY_SECRET: "",
-  };
-  const path = join(directory, "config.json");
-  for (const [args, profile] of [
-    [
-      ["tool", "list", ...target],
-      { api_key: "offline-key", base_url: "https://ws_sg.ap-southeast-1.maas.aliyuncs.com" },
-    ],
-    [["tool", "search", "--query", "weather", "--base-url", REGIONS.intl], {}],
-    [["tool", "call", ...target, "--tool", "forecast"], { console_site: "international" }],
-    [["list"], { console_region: "ap-southeast-1", access_token: "offline-console-token" }],
-    [["update", ...target, "--name", "renamed"], { base_url: REGIONS.intl }],
-    [["delete", ...target, "--yes"], { base_url: REGIONS.intl }],
-    [["activate", ...target, "--no-browser"], { base_url: REGIONS.intl }],
-    [["deactivate", ...target], { base_url: REGIONS.intl }],
-    [
-      ["get", ...target],
-      {
-        api_key: "offline-key",
-        _model_key_origin: {
-          binding: createHash("sha256").update("offline-key").digest("hex"),
-          origin: REGIONS.intl,
-          workspaceId: "ws-sg",
-          workspaceOrigin: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
-        },
-      },
-    ],
-    [
-      createArgs,
-      {
-        base_url: REGIONS.us,
-        active_config: "plan",
-        plan: { api_key_capabilities: ["text.chat"] },
-      },
-    ],
-  ] as const) {
-    const config = JSON.stringify(profile);
-    writeFileSync(path, config);
-    const result = await run([...args, "--workspace-id", "ws-flag"], env, {
-      modelKeyProvisioning: true,
-    });
-    expect(result.exitCode, `mcp ${args[0]} ${result.stderr}`).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(JSON.parse(result.stderr).error.message).toContain("MCP");
-    expect(fetch).not.toHaveBeenCalled();
-    expect(readFileSync(path, "utf8")).toBe(config);
-  }
+  });
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(result.stderr).toContain("Denied by the selected gateway");
+  expect(urls).toEqual([base + item + "/tools"]);
 });
 
-test("native MCP sessions require a trusted URL on international sites and keep domestic defaults", async () => {
+test("native MCP uses the selected origin unless a trusted URL is given", async () => {
   const url = `${origin}/protocol`;
   const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: REGIONS.intl };
   for (const args of [
     ["tools", ...target],
     ["call", "--target", `${code}.forecast`],
   ]) {
-    const blocked = await run(args, { ...env, DASHSCOPE_API_KEY: "" });
-    expect(blocked.exitCode, blocked.stderr).toBe(2);
-    expect(JSON.parse(blocked.stderr).error.message).toContain("--url");
     const explicit = await run([...args, "--url", url, "--dry-run"], env);
     expect(explicit.exitCode, explicit.stderr).toBe(0);
     expect(JSON.parse(explicit.stdout).url).toBe(url);
-    for (const base of [REGIONS.cn, origin]) {
+    for (const base of [REGIONS.cn, REGIONS.intl, origin]) {
       const preview = await run([...args, "--dry-run"], { ...env, DASHSCOPE_BASE_URL: base });
       expect(preview.exitCode, preview.stderr).toBe(0);
       expect(JSON.parse(preview.stdout).url).toBe(`${base}/api/v1/mcps/${code}/mcp`);
@@ -1055,8 +1010,8 @@ describe("native Agent registration", () => {
       ...international,
       DASHSCOPE_API_KEY: "",
     });
-    expect(blocked.exitCode, blocked.stderr).toBe(2);
-    expect(JSON.parse(blocked.stderr).error.message).toContain("MCP");
+    expect(blocked.exitCode, blocked.stderr).toBe(3);
+    expect(blocked.stderr).toMatch(/API key/i);
     expect(readFileSync(projectPath, "utf8")).toBe(original);
     expect(readFileSync(manifestPath, "utf8")).toBe(manifest);
     const offline = { ...local, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "http://127.0.0.1:1" };

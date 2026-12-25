@@ -16,7 +16,6 @@ import {
   PARSEX_NOTE,
   readOssConfig,
   redactParsexRequest,
-  resolveParsexBaseUrl,
   WORKSPACE_FLAG,
 } from "./shared.ts";
 
@@ -125,7 +124,7 @@ export function createResultCommand(operation: ParsexOperation) {
     },
     async run(ctx) {
       const { flags, settings } = ctx;
-      const baseUrl = resolveParsexBaseUrl(ctx);
+      const baseUrl = ctx.client.baseUrl;
       const endpoint = parsexEndpoint(baseUrl, operation, "result");
       const ossConfig = await readOssConfig(flags.ossConfigFile, false);
       const body: ParsexResultRequest = {

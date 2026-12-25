@@ -1,5 +1,4 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
-import { resolveMcpApiTarget } from "./api-target.ts";
 import { BailianError, defineCommand, formatCommand, type CommandContext } from "bailian-cli-core";
 import { withStateLock } from "../shared/state-lock.ts";
 import {
@@ -182,7 +181,6 @@ export default defineCommand<typeof flags, Prepared>({
     "zh-CN": "将百炼 MCP 服务接入 Agent 原生配置",
   },
   auth: "apiKey",
-  resolveApiTarget: resolveMcpApiTarget,
   flags,
   usageArgs:
     "--server <code> --transport <streamable-http|sse> --agent <agent|all> [--scope <user|project>] [--and-activate[=true|false]] [--dry-run]",

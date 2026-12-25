@@ -385,7 +385,7 @@ test.each(["en-US", "zh-CN"])(
     expect(calls.at(-1)?.query).toEqual({});
   },
 );
-test("missing workspace is reported locally in both languages", async () => {
+test("memory commands keep the trial origin in both languages", async () => {
   for (const language of ["en-US", "zh-CN"]) {
     writeFileSync(join(folder, "config.json"), JSON.stringify({ language }));
     for (const entry of cases) {
@@ -394,8 +394,8 @@ test("missing workspace is reported locally in both languages", async () => {
         ["memory", ...entry.path.split(" "), ...entry.args, "--dry-run", "--output", "json"],
         { ...env, BAILIAN_WORKSPACE_ID: "" },
       );
-      expect(result.exitCode, result.stderr).toBe(2);
-      expect(result.stderr).toContain(language === "en-US" ? "Workspace ID" : "工作空间 ID");
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
     }
   }
   expect(calls).toHaveLength(0);

@@ -1,12 +1,5 @@
 import { createManagedApiContext, resolveBailianApiBaseUrl, UserError } from "@openagentpack/sdk";
-import {
-  BailianError,
-  type Client,
-  ExitCode,
-  modelGateway,
-  requireWorkspaceGateway,
-  UsageError,
-} from "bailian-cli-core";
+import { BailianError, type Client, ExitCode, modelGateway, UsageError } from "bailian-cli-core";
 import { type HostContext, installSdkTransport } from "./transport.ts";
 
 export interface ManagedApiHost extends HostContext {
@@ -15,7 +8,7 @@ export interface ManagedApiHost extends HostContext {
 }
 
 function workspaceEndpointOverride(baseUrl: string, workspaceId?: string) {
-  const endpointWorkspaceId = modelGateway(requireWorkspaceGateway(baseUrl)).workspaceId;
+  const endpointWorkspaceId = modelGateway(baseUrl).workspaceId;
   if (endpointWorkspaceId && workspaceId && endpointWorkspaceId !== workspaceId.toLowerCase()) {
     throw new UsageError(
       "The AgentStudio Base URL does not match the workspace ID. / AgentStudio Base URL 与工作空间 ID 不一致。",

@@ -151,8 +151,8 @@ describe("e2e: knowledge chat", () => {
     expect(stderr).toMatch(/--agent-id|Usage:/i);
   });
 
-  test("缺少 --workspace-id 时非零退出并提示", async () => {
-    const { stderr, exitCode } = await runCommandE2e(
+  test("只有 trial 地址时仍能生成原请求", async () => {
+    const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_CHAT_ROUTES,
       // Fake key + isolated config dir: keep the local config's workspace_id/api_key from leaking in
       [
@@ -164,6 +164,7 @@ describe("e2e: knowledge chat", () => {
         "aid_test",
         "--api-key",
         "sk-fake",
+        "--dry-run",
         "--output",
         "json",
       ],
@@ -173,8 +174,8 @@ describe("e2e: knowledge chat", () => {
         BAILIAN_CONFIG_DIR: "/tmp",
       },
     );
-    expect(exitCode).not.toBe(0);
-    expect(stderr).toMatch(/workspace.*required/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("https://trial.cn-beijing.maas.aliyuncs.com/");
   });
 
   test("--dry-run 输出 endpoint 和 request body", async () => {

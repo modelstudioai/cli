@@ -669,17 +669,10 @@ test("service routing runs before provisioning and shares the selected flags wit
     requiresApiKey: (flags) => !flags.anonymous,
     resolveApiTarget({ flags, workspaceId }) {
       if (workspaceId === "public") return { flags: { ...flags, anonymous: true } };
-      return {
-        validateEndpoint() {
-          throw new Error("Missing workspace");
-        },
-      };
+      return undefined;
     },
     async run() {},
   });
-  const context = makeContext(["catalog"], { config: "company-plan" }, {}, command);
-  context.provisionModelKey = true;
-  await expect(runAuth(context)).rejects.toThrow("Missing workspace");
   const anonymous = makeContext(
     ["catalog"],
     { config: "company-plan" },

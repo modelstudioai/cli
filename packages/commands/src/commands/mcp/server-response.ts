@@ -5,7 +5,6 @@ import {
   type ClientRequestOpts,
   type CommandContext,
 } from "bailian-cli-core";
-import { requireMcpEndpoint } from "./api-target.ts";
 
 export type McpRequestContext = Pick<CommandContext, "client" | "localize" | "settings">;
 
@@ -64,7 +63,6 @@ export interface ServerDto {
 }
 
 export async function requestMcpData<Data>(ctx: McpRequestContext, options: ClientRequestOpts) {
-  requireMcpEndpoint(ctx);
   const response = await ctx.client.requestJson<{
     success: boolean;
     data?: Data;

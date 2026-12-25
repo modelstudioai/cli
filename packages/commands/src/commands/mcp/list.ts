@@ -1,5 +1,4 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
-import { resolveMcpApiTarget } from "./api-target.ts";
 import { homedir } from "node:os";
 import {
   BailianError,
@@ -28,7 +27,6 @@ export default defineCommand({
     "zh-CN": "列出已启用的 MCP 服务及其本地 Agent 注册",
   },
   auth: "apiKey",
-  resolveApiTarget: resolveMcpApiTarget,
   usageArgs: "[--name <text>] [--type <official|private>] [--page <n>] [--page-size <n>]",
   flags: {
     ...WORKSPACE_FLAG,
@@ -67,9 +65,8 @@ export default defineCommand({
   },
   notes: [
     {
-      "en-US":
-        "MCP OpenAPI requires a Beijing workspace. Use --workspace-id to select it. International sites do not support this API.",
-      "zh-CN": "MCP OpenAPI 需要北京工作空间，可通过 --workspace-id 指定。国际站暂不支持该接口。",
+      "en-US": "MCP requests use the selected model base URL. Use --base-url to override it.",
+      "zh-CN": "MCP 使用当前模型服务地址，可用 --base-url 指定其他地址。",
     },
     {
       "en-US":

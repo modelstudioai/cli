@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  BailianError,
-  ExitCode,
-  isBeijingWorkspaceEndpoint,
   defineCommand,
   fetchSkillsIndex,
   formatCommand,
@@ -167,86 +164,37 @@ async function checkInstalled(ctx: Context, source: SkillSource, offline: boolea
 
 export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
   updateCheck,
-  localDryRun,
   ...command
 }: Command<F, Prepared> & {
   updateCheck?: "oss" | "offline" | "update";
-  localDryRun?: boolean;
 }): Command<F, Prepared> {
   return defineCommand({
     ...command,
     resolveApiTarget(target) {
-      const { flags, settings, localize, output, baseUrl } = target;
+      const { flags } = target;
       const selection: Selection = flags as Selection;
       const combined = updateCheck === "update" && combinesSources(selection);
-      const source = combined ? "store" : skillSource(selection);
-      const host = workspaceApiSite(target);
-      // Only matching store installations require a workspace and key. Keep the
-      // international fallback below so it can still explain the OSS-only run.
+      // Explicit store selections always reach the configured service.
       if (
-        combined &&
-        host !== "international" &&
-        !selectedEntries({ ...selection, source: "store" }).length
+        selection.code !== undefined ||
+        selection.source === "store" ||
+        selection.type?.toLowerCase() === "private" ||
+        (!combined && skillSource(selection) === "oss")
       )
-        return { flags: { ...flags, source: "oss" } };
-      // A configured proxy owns its routes. Never retry API errors on another origin.
-      if (host === "unknown") return;
-      if (host === "international") {
-        // Only add with MCP enabled needs optional credentials for an OSS package.
-        if (source === "oss") {
-          output.warning({
-            code: "SKILL_MCP_SKIPPED",
-            message: {
-              "en-US":
-                "MCP OpenAPI is unavailable on international sites. Skipping MCP dependency checks and activation for this OSS install.",
-              "zh-CN":
-                "国际站暂不支持 MCP OpenAPI。本次仅安装 OSS Skill，跳过 MCP 依赖检查和开通。",
-            },
-          });
-          return { flags: { ...flags, withMcp: false } };
-        }
-        if (
-          selection.code !== undefined ||
-          selection.source === "store" ||
-          selection.type?.toLowerCase() === "private"
-        ) {
-          throw new BailianError(
-            localize({
-              "en-US":
-                "Skill OpenAPI is unavailable on international sites. Omit --source store and --type private to browse public OSS skills. Use --name with an OSS skill name instead of --code.",
-              "zh-CN":
-                "国际站暂不支持 Skill OpenAPI。请省略 --source store 和 --type private 浏览公开 OSS Skill，指定单个 Skill 时请用 --name 传入 OSS 名称，不能使用 --code。",
-            }),
-            ExitCode.USAGE,
-          );
-        }
-        output.warning({
+        return;
+      if (workspaceApiSite(target) === "international") {
+        target.output.warning({
           code: "SKILL_OSS_FALLBACK",
           message: {
             "en-US":
-              "Skill OpenAPI is unavailable on international sites. Using the public OSS registry.",
-            "zh-CN": "国际站暂不支持 Skill OpenAPI，已改用公开 OSS Registry。",
+              "International profiles default to the public OSS registry. Use --source store to query the configured endpoint.",
+            "zh-CN": "国际站默认使用公开 OSS 目录。可用 --source store 查询当前配置的服务地址。",
           },
         });
         return { flags: { ...flags, source: "oss" } };
       }
-      if (localDryRun && settings.dryRun) return;
-      return {
-        validateEndpoint() {
-          if (isBeijingWorkspaceEndpoint(baseUrl)) return;
-          // An OSS package without MCP dependencies needs no workspace.
-          if (source === "oss") return;
-          throw new BailianError(
-            localize({
-              "en-US":
-                "Cloud skills require a workspace endpoint. Pass --workspace-id, set BAILIAN_WORKSPACE_ID or workspace_id, or pass the workspace API Host as --base-url.",
-              "zh-CN":
-                "云端 Skill 需要工作空间专属地址。请传入 --workspace-id，配置 BAILIAN_WORKSPACE_ID 或 workspace_id，或用 --base-url 指定工作空间 API Host。",
-            }),
-            ExitCode.USAGE,
-          );
-        },
-      };
+      if (combined && !selectedEntries({ ...selection, source: "store" }).length)
+        return { flags: { ...flags, source: "oss" } };
     },
     async run(ctx) {
       try {

@@ -221,7 +221,7 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
   });
   test("dry-run resolves workspace precedence and origin overrides without credentials", async () => {
     const args = ["parse", "result", "--biz-id", "biz"];
-    expect((await dry(args)).exitCode).toBe(2);
+    expect((await dry(args)).stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
     await writeFile(
       join(directory, "config.json"),
       JSON.stringify({ language: "en-US", telemetry: false, workspace_id: "ws-profile" }),

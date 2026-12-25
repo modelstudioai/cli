@@ -26,9 +26,8 @@ export const sourceFlag = {
   valueHint: "<oss|store>",
   description: {
     "en-US":
-      "Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only.",
-    "zh-CN":
-      "store 通过北京工作空间专属地址访问 Skill OpenAPI，oss 使用公开 OSS 目录。国际站仅支持 oss。",
+      "Select store for the Skill OpenAPI at the configured base URL or oss for the public registry.",
+    "zh-CN": "store 使用当前配置的服务地址访问 Skill OpenAPI，oss 使用公开 OSS 目录。",
   },
 } as const;
 export const selectorFlags = {

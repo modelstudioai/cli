@@ -62,7 +62,6 @@ async function getCloudSkill(ctx: Context, code: string, inspectPackage: boolean
 }
 
 export default defineSkillCommand({
-  localDryRun: true,
   description: {
     "en-US": "Get skill details, installed versions and paths from the public registry or OpenAPI",
     "zh-CN": "查看 OSS Registry 或 OpenAPI 的 Skill 详情、已安装版本和路径",

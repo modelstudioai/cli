@@ -26,7 +26,6 @@ const defaultPageSize = 30;
 const maxWindow = 10_000;
 
 export default defineSkillCommand({
-  localDryRun: true,
   description: {
     "en-US": "Search the workspace or public OSS registry and show local skill installations",
     "zh-CN": "在工作空间或公开 OSS Registry 中搜索 Skill 并查看本地安装情况",
@@ -81,9 +80,9 @@ export default defineSkillCommand({
   notes: [
     {
       "en-US":
-        "Searching with --source store uses a workspace endpoint and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.",
+        "Searching with --source store uses the configured base URL and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.",
       "zh-CN":
-        "使用 --source store 搜索时需要工作空间 Endpoint 和百炼 API Key。国际站默认搜索公开 OSS Registry。查看或安装 OSS 搜索结果时，将 skill_name 传给 --name。",
+        "使用 --source store 搜索时使用已配置的服务地址和百炼 API Key。国际站默认搜索公开 OSS Registry。查看或安装 OSS 搜索结果时，将 skill_name 传给 --name。",
     },
     {
       "en-US":
