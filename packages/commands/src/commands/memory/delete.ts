@@ -1,11 +1,11 @@
-import { defineCommand, memoryEndpoint, memoryNodePath, type FlagsDef } from "bailian-cli-core";
+import { defineCommand, memoryNodePath, type FlagsDef } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
 import {
   MEMORY_LIBRARY_FLAG,
   MEMORY_WORKSPACE_NOTE,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
+  resolveMemoryEndpoint,
 } from "./shared.ts";
 
 const DELETE_FLAGS = {
@@ -54,7 +54,7 @@ export default defineCommand({
 
     const format = settings.output;
     const url =
-      memoryEndpoint(resolveWorkspaceId(ctx), memoryNodePath(nodeId)) +
+      resolveMemoryEndpoint(ctx, memoryNodePath(nodeId)) +
       buildQuery({ memory_library_id: flags.libraryId });
 
     if (settings.dryRun) {

@@ -1,4 +1,5 @@
 import {
+  inferWorkspaceRegion,
   memoryEndpoint,
   memoryEventPath,
   type Client,
@@ -52,6 +53,7 @@ export interface PollMemoryEventsOptions {
   client: Client;
   workspaceId: string;
   eventId: string;
+  region?: string;
   /** Total polling budget in milliseconds; the loop exits once it is spent. */
   timeoutMs: number;
   /** Delay between two GET /events/{id} calls. */
@@ -85,7 +87,8 @@ export async function pollMemoryEvents(
 ): Promise<PollMemoryEventsResult> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
-  const url = memoryEndpoint(options.workspaceId, memoryEventPath(options.eventId));
+  const region = options.region ?? inferWorkspaceRegion(options.client.baseUrl);
+  const url = memoryEndpoint(options.workspaceId, memoryEventPath(options.eventId), region);
   const startedAt = now();
   let events: MemoryEvent[] = [];
   let round = 0;

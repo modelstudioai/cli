@@ -1,8 +1,49 @@
-import { UsageError, type FlagsDef } from "bailian-cli-core";
+import {
+  UsageError,
+  inferWorkspaceRegion,
+  memoryEndpoint,
+  type CommandContext,
+  type FlagsDef,
+} from "bailian-cli-core";
+import { resolveWorkspaceId } from "../shared/workspace.ts";
 
 // The memory API is served on the per-workspace host, so every memory command
 // carries the workspace scope (shared with the knowledge commands).
 export { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
+
+/**
+ * Derive the workspace MaaS region for memory endpoints from the configured
+ * client baseUrl, falling back to BAILIAN_MODELSTUDIO_REGION / consoleRegion
+ * when baseUrl is the default domestic host or an unknown host.
+ */
+export function resolveMemoryRegion(ctx: {
+  client?: { baseUrl?: string; baseUrlIsDefault?: boolean };
+  settings?: { consoleRegion?: string };
+}): string | undefined {
+  const fromBaseUrl = inferWorkspaceRegion(ctx.client?.baseUrl);
+  if (fromBaseUrl && (ctx.client?.baseUrlIsDefault === false || fromBaseUrl !== "cn-beijing")) {
+    return fromBaseUrl;
+  }
+  const envRegion = process.env.BAILIAN_MODELSTUDIO_REGION?.trim();
+  if (envRegion) return envRegion;
+  const consoleRegion = ctx.settings?.consoleRegion?.trim();
+  if (consoleRegion) return consoleRegion;
+  return fromBaseUrl;
+}
+
+/** Build a region-aware memory API URL for the current command context. */
+export function resolveMemoryEndpoint(
+  ctx: {
+    flags: { workspaceId?: string };
+    settings: { workspaceId?: string; consoleRegion?: string };
+    client?: { baseUrl?: string; baseUrlIsDefault?: boolean };
+    identity: { binName: string };
+    localize?: CommandContext["localize"];
+  },
+  path: string,
+): string {
+  return memoryEndpoint(resolveWorkspaceId(ctx), path, resolveMemoryRegion(ctx));
+}
 
 /** Shared help note: the workspace scope is required because it selects the API host. */
 export const MEMORY_WORKSPACE_NOTE = {

@@ -18,8 +18,8 @@ import { UsageError } from "../errors/base.ts";
  * (RAG admin plane, knowledge search/chat, memory) shares this host shape, so
  * it is spelled out exactly once here.
  */
-function workspaceEndpoint(workspaceId: string, path: string): string {
-  return `${workspaceMaaSBaseUrl(workspaceId)}${path}`;
+function workspaceEndpoint(workspaceId: string, path: string, region?: string): string {
+  return `${workspaceMaaSBaseUrl(workspaceId, region)}${path}`;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -171,8 +171,8 @@ export function appCompletionPath(appId: string): string {
 // The path builders below return the path portion only; wrap them in
 // `memoryEndpoint` to get the URL the memory API is actually served on.
 
-export function memoryEndpoint(workspaceId: string, path: string): string {
-  return workspaceEndpoint(workspaceId, path);
+export function memoryEndpoint(workspaceId: string, path: string, region?: string): string {
+  return workspaceEndpoint(workspaceId, path, region);
 }
 
 export function memoryLibraryPath(id?: string): string {

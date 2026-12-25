@@ -48,8 +48,10 @@ export const SERVICE_PLANES: readonly ServicePlane[] = [
   },
   {
     key: "memory",
-    // Long-term memory v2 shares the mainland workspace gateway.
-    site: "domestic",
+    // Long-term memory v2 is served on the per-workspace host in both
+    // mainland (cn-beijing) and international (ap-southeast-1) regions, so the
+    // site follows the resolved workspace host.
+    site: "follow",
     prefixes: ["/api/v2/apps/memory/"],
   },
   {

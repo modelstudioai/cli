@@ -14,6 +14,7 @@ import {
   PROJECT_ID_FLAG,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
+  resolveMemoryRegion,
   resolveWorkspaceId,
 } from "./shared.ts";
 import { pollMemoryEvents } from "./poll-event.ts";
@@ -161,7 +162,7 @@ export function memorySyncForPlatform(_platform: NodeJS.Platform) {
           let submission;
           try {
             submission = await ctx.client.requestJson<MemoryAddAsyncResponse>({
-              path: memoryEndpoint(workspaceId, memoryAddAsyncPath()),
+              path: memoryEndpoint(workspaceId, memoryAddAsyncPath(), resolveMemoryRegion(ctx)),
               method: "POST",
               body: item.request,
               signal: controller.signal,
@@ -193,6 +194,7 @@ export function memorySyncForPlatform(_platform: NodeJS.Platform) {
             client: ctx.client,
             workspaceId,
             eventId: submission.event_id,
+            region: resolveMemoryRegion(ctx),
             timeoutMs: 120000,
             intervalMs: 1500,
             signal: controller.signal,
