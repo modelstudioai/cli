@@ -1,11 +1,100 @@
 import { homedir } from "os";
-import { join } from "path";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "path";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { backup, writeTextAtomic, type AgentDef } from "./utils.ts";
 
 const PROVIDER_KEY = "bailian-cli";
+type CodexVersion = { major: number; minor: number; patch: number; prerelease: boolean };
+
+function parseCodexVersion(value: string): CodexVersion | undefined {
+  const match = /\b(?:v)?(\d+)\.(\d+)\.(\d+)(-[\da-z.-]+)?(?:\+[\da-z.-]+)?\b/i.exec(value);
+  if (!match) return undefined;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: Boolean(match[4]),
+  };
+}
+
+function installedCodexVersion(): CodexVersion | undefined {
+  const windows = process.platform === "win32";
+  const extensions = windows
+    ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";")
+    : [""];
+  for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+    const directory = windows ? entry.replace(/^"|"$/g, "") : entry;
+    const absolute = isAbsolute(directory);
+    const searchDir = absolute ? directory : resolve(directory || ".");
+    for (const extension of extensions) {
+      const candidate = join(searchDir, `codex${extension}`);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (!windows) accessSync(candidate, constants.X_OK);
+      } catch {
+        continue;
+      }
+
+      // Relative PATH entries may point at the current project. Treat the first
+      // match as unknown rather than executing it or skipping ahead to another.
+      if (!absolute) return undefined;
+      try {
+        if (windows && /\.cmd$/i.test(extension)) {
+          const shim = readFileSync(candidate, "utf8");
+          if (!/(?:%dp0%|%~dp0)[\\/]?node_modules[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js/i.test(shim)) {
+            return undefined;
+          }
+          const packagePath = join(searchDir, "node_modules", "@openai", "codex", "package.json");
+          const pkg = JSON.parse(readFileSync(packagePath, "utf8")) as {
+            name?: unknown;
+            version?: unknown;
+          };
+          return pkg.name === "@openai/codex" && typeof pkg.version === "string"
+            ? parseCodexVersion(pkg.version)
+            : undefined;
+        }
+        if (windows && !/\.exe$/i.test(extension)) return undefined;
+        const executable = realpathSync(candidate);
+        const cwd = realpathSync(process.cwd());
+        if (windows ? dirname(executable).toLowerCase() === cwd.toLowerCase() : dirname(executable) === cwd) {
+          return undefined;
+        }
+        const output = execFileSync(executable, ["--version"], {
+          encoding: "utf8",
+          timeout: 3000,
+          maxBuffer: 4096,
+          windowsHide: true,
+        });
+        return parseCodexVersion(output);
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function supportsProviderAuth(version: CodexVersion): boolean {
+  if (version.major > 0) return true;
+  if (version.minor !== 118) return version.minor > 118;
+  return version.patch > 0 || !version.prerelease;
+}
+
 const AUTH_COMMAND_SOURCE = `import { readFileSync } from "node:fs";
 
 const credentialPath = process.argv[2];
@@ -34,6 +123,18 @@ process.stdout.write(credential.api_key);
 export default {
   label: "Codex",
   write({ baseUrl, apiKey, model, wireApi: wireApiParam, localize }) {
+    const wireApi = wireApiParam === "chat" ? "chat" : "responses";
+    if (wireApi === "responses") {
+      const version = installedCodexVersion();
+      if (version && !supportsProviderAuth(version)) {
+        throw new Error(
+          localize?.({
+            "en-US": "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
+            "zh-CN": "provider 鉴权需要 Codex >= 0.118.0。请先升级 Codex 再配置此 provider。",
+          }) ?? "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
+        );
+      }
+    }
     const providerDir = join(homedir(), ".codex");
     const configPath = join(providerDir, "config.toml");
     const authCommandPath = join(providerDir, "bailian-cli-provider-auth.mjs");
@@ -62,7 +163,6 @@ export default {
     // ("chat" is rejected at config load, see openai/codex discussion #7782).
     // "chat" remains an explicit opt-in for users pinned to legacy Codex
     // <= 0.80.0 (the Model Studio path for models without Responses support).
-    const wireApi = wireApiParam === "chat" ? "chat" : "responses";
     if (wireApi === "chat") {
       warnings.push(
         localize?.({

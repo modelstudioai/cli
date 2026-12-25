@@ -581,7 +581,10 @@ describe("config agent writers", () => {
     };
     const authCommand = codexConfig.model_providers["bailian-cli"].auth;
     expect(authCommand.command).toBe("node");
-    expect(authCommand.args).toEqual([summary.paths.find((path) => path.endsWith("bailian-cli-provider-auth.mjs"))]);
+    expect(authCommand.args).toEqual([
+      summary.paths.find((path) => path.endsWith("bailian-cli-provider-auth.mjs")),
+      credentialPath,
+    ]);
     expect(execFileSync(authCommand.command, authCommand.args, { encoding: "utf8" })).toBe("sk-x");
 
     // --wire-api chat：仅旧版 Codex <= 0.80.0 可用，附带警告
