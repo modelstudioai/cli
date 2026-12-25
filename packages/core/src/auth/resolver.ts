@@ -117,8 +117,15 @@ export function resolveModelBaseUrl(s: ResolutionSources, fallback?: string): st
  * `DASHSCOPE_API_KEY` env > config.json `api_key`. baseUrl: configured origin, registered workspace, or regional default.
  */
 export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKeyCredential {
-  const { baseUrl, baseUrlIsDefault } = resolveModelBaseUrlState(s);
-  if (!fixedTarget && baseUrlIsDefault && (s.flags.apiKey || s.env.DASHSCOPE_API_KEY?.trim())) {
+  const envKey = s.env.DASHSCOPE_API_KEY?.trim();
+  const injectedKey = s.flags.apiKey || envKey;
+  const pairedUrl = s.flags.apiKey ? s.flags.baseUrl?.trim() : s.env.DASHSCOPE_BASE_URL?.trim();
+  if (
+    !fixedTarget &&
+    injectedKey &&
+    !pairedUrl &&
+    getApiKeyLoginKind(injectedKey) !== "token-plan"
+  ) {
     throw new CredentialError(
       "missing-model-url",
       s.flags.apiKey
@@ -126,8 +133,8 @@ export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKey
         : "Missing DASHSCOPE_BASE_URL for DASHSCOPE_API_KEY. / 请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
     );
   }
+  const { baseUrl } = resolveModelBaseUrlState(s);
   if (s.flags.apiKey) return { token: s.flags.apiKey, baseUrl, source: "flag" };
-  const envKey = s.env.DASHSCOPE_API_KEY?.trim();
   if (envKey) return { token: envKey, baseUrl, source: "env" };
   if (s.file.api_key) return { token: s.file.api_key, baseUrl, source: "config" };
   throw new CredentialError(

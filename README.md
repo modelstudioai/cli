@@ -364,7 +364,7 @@ bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.
 bl auth login --api-key "sk-sp-..."
 ```
 
-For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. A legacy Profile with only a key and no workspace uses the regional trial endpoint where available. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
+Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. A legacy Profile with only a key and no workspace uses the regional trial endpoint where available. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
 
 Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 

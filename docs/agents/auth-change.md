@@ -71,7 +71,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 解析分工:
 
-- `resolveApiKey()` — `auth: "apiKey"` 命令;优先级 `--api-key` > `DASHSCOPE_API_KEY` > config `api_key`
+- `resolveApiKey()` — `auth: "apiKey"` 命令;优先级 `--api-key` > `DASHSCOPE_API_KEY` > config `api_key`。注入普通 Key 时，同一来源必须提供对应地址，不能借用 Profile 地址或空间 ID。已保存的 Key 可单独覆盖地址。订阅 Key 和固定地址请求保留专用规则。
 - `resolveModelBaseUrl()` 统一解析 `--base-url` > `DASHSCOPE_BASE_URL` > Profile `base_url`。显式值按 origin 归一化。缺省时优先使用订阅入口或已绑定的工作空间地址，再用空间 ID 和地域生成地址。业务代码只使用生效 Client 拼接路径。
 - `--config` 只选择 config 文件 block，不提升该 block 的字段优先级。对 `auth: "apiKey"` 命令，runtime 会先按叶子命令路径检查所选 Profile 的 `api_key_capabilities`:
   - `--api-key` / `--base-url` 或 `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` 任一显式连接覆盖存在时，完全跳过自动降级，继续走统一的 flag > env > selected config file > 默认值

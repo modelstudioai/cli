@@ -156,7 +156,10 @@ describe("e2e: Command Pack", () => {
     expect(fallbackCredential.stderr).toContain('command "agent credential"');
     expect(fallbackCredential.stdout).toContain("credential-base-url:https://default.example.com");
 
-    const credential = await runCli(["agent", "credential", "--api-key", "fixture-key"], env());
+    const credential = await runCli(
+      ["agent", "credential", "--api-key", "fixture-key", "--base-url", "https://flag.example.com"],
+      env(),
+    );
     expect(credential.exitCode, credential.stderr).toBe(0);
     expect(credential.stdout).toContain("credential-source:flag");
 

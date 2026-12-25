@@ -422,6 +422,29 @@ test("a model key and URL remain independent of the Console workspace", () => {
   expect(buildSettings(sources).workspaceId).toBe("ws-console");
 });
 
+test("ordinary injected keys cannot borrow an address or workspace from another source", () => {
+  const file = {
+    api_key: "sk-old",
+    base_url: "https://proxy.example.com",
+    workspace_id: "ws-file",
+  };
+  const env = { DASHSCOPE_API_KEY: "sk-new" };
+  const flags = { apiKey: "sk-new" };
+  expect(() => resolveApiKey(src({ flags, file }))).toThrow(/--base-url/);
+  expect(() => resolveApiKey(src({ flags, env: { DASHSCOPE_BASE_URL: file.base_url } }))).toThrow(
+    /--base-url/,
+  );
+  expect(() => resolveApiKey(src({ env, file }))).toThrow(/DASHSCOPE_BASE_URL/);
+  expect(() => resolveApiKey(src({ env, flags: { baseUrl: file.base_url } }))).toThrow(
+    /DASHSCOPE_BASE_URL/,
+  );
+  expect(() => resolveApiKey(src({ flags: { ...flags, workspaceId: "ws-test" } }))).toThrow(
+    /--base-url/,
+  );
+  expect(resolveApiKey(src({ flags }), true).token).toBe("sk-new");
+  expect(resolveApiKey(src({ flags: { apiKey: "sk-sp-test" } })).baseUrl).toContain("token-plan");
+});
+
 test("an injected key alone never sends a request to trial", () => {
   expect(() => resolveApiKey(src({ flags: { apiKey: "sk-xxx" } }))).toThrow(/--base-url/);
   expect(() => resolveApiKey(src({ env: { DASHSCOPE_API_KEY: "sk-xxx" } }))).toThrow(

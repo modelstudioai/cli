@@ -402,13 +402,6 @@ export const authStage: Middleware = async (ctx, next) => {
       ctx.setRecoveryConfigName?.("default");
     }
     const provenance = resolveModelConnectionProvenance(apiSources);
-    if (
-      isModelConnectionSourceMismatch(provenance) &&
-      provenance.apiKeySource &&
-      provenance.baseUrlSource
-    ) {
-      writeModelConnectionMismatchNotice(ctx, provenance.apiKeySource, provenance.baseUrlSource);
-    }
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
@@ -438,6 +431,14 @@ export const authStage: Middleware = async (ctx, next) => {
       } else if (requireCredential && !(missing && apiKeyRequirement === "optional")) {
         throw err;
       }
+    }
+    if (
+      cred &&
+      isModelConnectionSourceMismatch(provenance) &&
+      provenance.apiKeySource &&
+      provenance.baseUrlSource
+    ) {
+      writeModelConnectionMismatchNotice(ctx, provenance.apiKeySource, provenance.baseUrlSource);
     }
     if (missingKey) {
       const provisioned = await ensureModelApiKey(apiSources, {

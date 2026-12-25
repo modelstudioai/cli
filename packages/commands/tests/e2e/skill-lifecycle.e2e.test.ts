@@ -61,7 +61,7 @@ function fixture(workspaceId?: string, region = "cn-beijing") {
     BAILIAN_CONFIG_DIR: join(home, "config"),
     DASHSCOPE_OUTPUT: "",
     DASHSCOPE_API_KEY: "fixture-key",
-    DASHSCOPE_BASE_URL: workspaceId ? "" : origin,
+    DASHSCOPE_BASE_URL: apiOrigin,
     BAILIAN_WORKSPACE_ID: workspaceId ?? "",
     BAILIAN_SKILL_REGISTRY_URL: registry,
     NODE_OPTIONS: "",
@@ -775,7 +775,6 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
   expect(existsSync(lock)).toBe(false);
   state.expire = true;
   const installed = await run([...add, ...cursor, "--workspace-id", "ws-install"], {
-    DASHSCOPE_BASE_URL: "",
     BAILIAN_WORKSPACE_ID: "ws-other",
   });
   expect(installed.exitCode, installed.stderr).toBe(0);
@@ -1048,11 +1047,10 @@ test("OSS install checks MCP on the international origin only when enabled", asy
   expect(requests.every((path) => !path.includes("/mcp/"))).toBe(true);
 });
 
-test("OSS dependency activation honors the command workspace over the environment workspace", async () => {
+test("OSS dependency activation uses the paired gateway over the environment workspace", async () => {
   const { run, requests, state } = fixture("ws-install");
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
-  const result = await run(["add", "--name", "reader", "--workspace-id", "ws-install"], {
-    DASHSCOPE_BASE_URL: "",
+  const result = await run(["add", "--name", "reader"], {
     BAILIAN_WORKSPACE_ID: "ws-other",
   });
   expect(result.exitCode, result.stderr).toBe(0);

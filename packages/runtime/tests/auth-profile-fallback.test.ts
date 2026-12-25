@@ -305,19 +305,19 @@ test("authStage 在 --api-key 覆盖 Profile API Key 时跳过 capability fallba
   const context = makeContext(["text", "chat"], {
     config: "company-plan",
     apiKey: "sk-flag",
+    baseUrl: "https://flag.example.com",
   });
   context.settings.quiet = false;
 
   const captured = await captureStderr(() => runAuth(context));
 
   expect(captured.error).toBeUndefined();
-  // Cross-source warning expected; capability fallback must still be skipped.
-  expect(captured.output).toContain("api_key and base_url are resolved from different sources");
+  expect(captured.output).not.toContain("different sources");
   expect(captured.output).not.toContain("PROFILE_API_KEY_FALLBACK");
   expect(captured.output).not.toContain("does not support command");
   expect(context.client.exportApiCredential()).toMatchObject({
     token: "sk-flag",
-    baseUrl: "https://plan.example.com",
+    baseUrl: "https://flag.example.com",
     source: "flag",
   });
 });
@@ -382,7 +382,7 @@ test("authStage 在 JSON 模式输出单行结构化 fallback warning", async ()
   });
 });
 
-test("authStage 在 DASHSCOPE_API_KEY 覆盖 Profile API Key 时不降级，但跨源会告警", async () => {
+test("authStage 拒绝单独用 DASHSCOPE_API_KEY 搭配 Profile 地址，不回退也不提示继续使用", async () => {
   useTempConfigDir();
   await writeConfigFile({ api_key: "sk-default", base_url: "https://default.example.com" });
   await writeConfigFile(
@@ -402,15 +402,8 @@ test("authStage 在 DASHSCOPE_API_KEY 覆盖 Profile API Key 时不降级，但�
 
   const captured = await captureStderr(() => runAuth(context));
 
-  expect(captured.error).toBeUndefined();
-  expect(captured.output).toContain("api_key and base_url are resolved from different sources");
-  expect(captured.output).not.toContain("PROFILE_API_KEY_FALLBACK");
-  expect(captured.output).not.toContain("does not support command");
-  expect(context.client.exportApiCredential()).toMatchObject({
-    token: "sk-env",
-    source: "env",
-    baseUrl: "https://plan.example.com",
-  });
+  expect(captured.error).toMatchObject({ reason: "missing-model-url" });
+  expect(captured.output).toBe("");
 });
 
 test.each([
@@ -460,17 +453,21 @@ test("authStage 在 api_key 与 base_url 跨源时输出告警，quiet 保留警
     api_key: "sk-file",
     base_url: "https://file.example.com",
   });
-  const visibleContext = makeContext([], {}, { DASHSCOPE_API_KEY: "sk-env-key" });
+  const visibleContext = makeContext(
+    [],
+    {},
+    { DASHSCOPE_BASE_URL: "https://override.example.com" },
+  );
   visibleContext.settings.quiet = false;
   const visible = await captureStderr(() => runAuth(visibleContext));
   expect(visible.error).toBeUndefined();
   expect(visible.output).toContain("警告:");
   expect(visible.output).toContain("api_key 和 base_url 来自不同配置源。");
-  expect(visible.output).toContain("api_key ← 环境变量 (DASHSCOPE_API_KEY)");
-  expect(visible.output).toContain("base_url ← 配置文件 (");
+  expect(visible.output).toContain("api_key ← 配置文件 (");
+  expect(visible.output).toContain("base_url ← 环境变量 (DASHSCOPE_BASE_URL)");
   expect(visible.output).toContain("bl config show");
 
-  const quietContext = makeContext([], {}, { DASHSCOPE_API_KEY: "sk-env-key" });
+  const quietContext = makeContext([], {}, { DASHSCOPE_BASE_URL: "https://override.example.com" });
   const quiet = await captureStderr(() => runAuth(quietContext));
   expect(quiet.error).toBeUndefined();
   expect(quiet.output).toContain("api_key 和 base_url 来自不同配置源。");
@@ -483,7 +480,7 @@ test.each([false, true])("authStage 在 JSON 模式输出跨源结构化 warning
     api_key: "sk-file",
     base_url: "https://file.example.com",
   });
-  const context = makeContext([], {}, { DASHSCOPE_API_KEY: "sk-env-key" });
+  const context = makeContext([], {}, { DASHSCOPE_BASE_URL: "https://override.example.com" });
   context.settings.output = "json";
   context.settings.quiet = quiet;
 
@@ -499,8 +496,8 @@ test.each([false, true])("authStage 在 JSON 模式输出跨源结构化 warning
     };
   };
   expect(parsed.warning.code).toBe("API_KEY_BASE_URL_SOURCE_MISMATCH");
-  expect(parsed.warning.details.api_key_source).toBe("env");
-  expect(parsed.warning.details.base_url_source).toBe("config");
+  expect(parsed.warning.details.api_key_source).toBe("config");
+  expect(parsed.warning.details.base_url_source).toBe("env");
   expect(parsed.warning.message).toContain("different sources");
   expect(parsed.warning.message).toContain("bl config show");
 });
@@ -986,9 +983,9 @@ test("the saved workspace endpoint does not override another Key, workspace or c
     return ctx.client.exportApiCredential();
   };
   expect((await invoke({}))?.baseUrl).toBe("https://" + workspaceHost);
-  expect((await invoke({ apiKey: "sk-replacement" }))?.baseUrl).toBe(
-    "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
-  );
+  await expect(invoke({ apiKey: "sk-replacement" })).rejects.toMatchObject({
+    reason: "missing-model-url",
+  });
   await expect(invoke({ workspaceId: "ws-other" })).rejects.toThrow(/conflicts/);
   expect((await invoke({ baseUrl: "https://proxy.example.test" }))?.baseUrl).toBe(
     "https://proxy.example.test",

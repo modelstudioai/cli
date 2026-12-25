@@ -28,8 +28,9 @@ async function setup(baseUrl = "") {
       [
         "knowledge",
         "init",
-        "--workspace-id",
-        "ws-test",
+        ...(baseUrl ? ["--workspace-id", "ws-test"] : []),
+        "--base-url",
+        baseUrl || "https://ws-test.cn-beijing.maas.aliyuncs.com",
         "--state-file",
         stateFile,
         "--api-key",
@@ -45,7 +46,7 @@ async function setup(baseUrl = "") {
           INIT_TEST_DIRECTORY: directory,
           INIT_TEST_FAILURE: failure,
           BAILIAN_CONFIG_DIR: join(directory, "config"),
-          DASHSCOPE_BASE_URL: baseUrl,
+          DASHSCOPE_BASE_URL: "",
           DO_NOT_TRACK: "1",
           HTTP_PROXY: "",
           HTTPS_PROXY: "",
@@ -77,7 +78,7 @@ test.each([
       .map((line) => JSON.parse(line));
     expect(
       diagnostics.some((record) => record.warning?.code === "API_KEY_BASE_URL_SOURCE_MISMATCH"),
-    ).toBe(Boolean(baseUrl));
+    ).toBe(false);
     const payload = args.length
       ? JSON.parse(result.stdout)
       : diagnostics.find((record) => record.error);
