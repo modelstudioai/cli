@@ -77,7 +77,7 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl memory add --user-id user1 --content "The user likes Python programming" --workspace-id ws_xxx
+bl memory add --user-id user1 --content "The user likes Python programming" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -129,7 +129,7 @@ bl memory add --user-id user1 --content "Attended WAIC" --wait 0
 #### Examples
 
 ```bash
-bl memory delete --node-id node_xxx --workspace-id ws_xxx
+bl memory delete --node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -346,7 +346,7 @@ bl memory library update --library-id lib_xxx --name travel_v2
 #### Examples
 
 ```bash
-bl memory list --user-id user1 --workspace-id ws_xxx
+bl memory list --user-id user1 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -383,7 +383,7 @@ bl memory list --user-id user1 --library-id lib_xxx --output json
 #### Examples
 
 ```bash
-bl memory node show --node-id node_xxx --workspace-id ws_xxx
+bl memory node show --node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -421,7 +421,7 @@ bl memory node show --node-id node_xxx --output json
 #### Examples
 
 ```bash
-bl memory profile create --name "user_basic" --attributes '[{"name":"age","description":"age"},{"name":"hobby","description":"hobby"}]' --workspace-id ws_xxx
+bl memory profile create --name "user_basic" --attributes '[{"name":"age","description":"age"},{"name":"hobby","description":"hobby"}]' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -460,7 +460,7 @@ bl memory profile create --name "user_basic" --attributes '[{"name":"age"}]' --p
 #### Examples
 
 ```bash
-bl memory profile delete --schema-id schema_xxx --workspace-id ws_xxx
+bl memory profile delete --schema-id schema_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -496,7 +496,7 @@ bl memory profile delete --schema-id schema_xxx --yes
 #### Examples
 
 ```bash
-bl memory profile get --schema-id schema_xxx --user-id user1 --workspace-id ws_xxx
+bl memory profile get --schema-id schema_xxx --user-id user1 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ### `bl memory profile list`
@@ -526,7 +526,7 @@ bl memory profile get --schema-id schema_xxx --user-id user1 --workspace-id ws_x
 #### Examples
 
 ```bash
-bl memory profile list --workspace-id ws_xxx
+bl memory profile list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -564,7 +564,7 @@ bl memory profile list --library-id lib_xxx --output json
 #### Examples
 
 ```bash
-bl memory profile show --schema-id schema_xxx --workspace-id ws_xxx
+bl memory profile show --schema-id schema_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -604,7 +604,7 @@ bl memory profile show --schema-id schema_xxx --output json
 #### Examples
 
 ```bash
-bl memory profile update --schema-id schema_xxx --name "user_basic_v2" --workspace-id ws_xxx
+bl memory profile update --schema-id schema_xxx --name "user_basic_v2" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -821,7 +821,7 @@ bl memory rule update --library-id lib_xxx --project-id project_xxx --auto-refre
 #### Examples
 
 ```bash
-bl memory search --user-id user1 --query "programming preferences" --workspace-id ws_xxx
+bl memory search --user-id user1 --query "programming preferences" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -862,7 +862,7 @@ bl memory search --user-id user1 --query "meeting summary" --memory-types skill 
 #### Examples
 
 ```bash
-bl memory skill export --node-id node_xxx --workspace-id ws_xxx
+bl memory skill export --node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -943,7 +943,7 @@ bl memory sync --file "topics/project notes.md" --user-id demo --extract false -
 #### Examples
 
 ```bash
-bl memory update --node-id node_xxx --content "updated memory content" --workspace-id ws_xxx
+bl memory update --node-id node_xxx --content "updated memory content" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash

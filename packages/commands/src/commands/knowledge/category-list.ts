@@ -60,7 +60,11 @@ export default defineCommand({
       "zh-CN": "分页使用游标：复用输出中的 next token 继续查询。",
     },
   ],
-  exampleArgs: ["--workspace-id ws-xxx", "--name my-category", "--next-token <token>"],
+  exampleArgs: [
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--name my-category",
+    "--next-token <token>",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

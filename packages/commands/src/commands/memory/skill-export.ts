@@ -37,7 +37,10 @@ export default defineCommand({
         "返回不含 frontmatter 的技能正文；JSON 另含 skill_name、skill_description、skill_tags。节点 ID 可用 `memory search --memory-types skill` 查询。",
     },
   ],
-  exampleArgs: ["--node-id node_xxx --workspace-id ws_xxx", "--node-id node_xxx --output json"],
+  exampleArgs: [
+    "--node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--node-id node_xxx --output json",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

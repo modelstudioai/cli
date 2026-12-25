@@ -34,10 +34,6 @@ export default defineCommand({
       "zh-CN": "鉴权：使用 DashScope API Key（Bearer Token）。",
     },
     {
-      "en-US": "`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.",
-      "zh-CN": "`--workspace-id` 可通过 BAILIAN_WORKSPACE_ID 环境变量或配置项 workspace_id 设置。",
-    },
-    {
       "en-US":
         "Fixed to the last 24 hours; the AgentStudio region is always cn-beijing and is not configurable.",
       "zh-CN": "固定统计最近 24 小时；AgentStudio 地域固定为 cn-beijing，不可配置。",
@@ -48,10 +44,13 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    { "en-US": "--workspace-id ws-xxx", "zh-CN": "--workspace-id ws-xxx" },
     {
-      "en-US": "--workspace-id ws-xxx --output json",
-      "zh-CN": "--workspace-id ws-xxx --output json",
+      "en-US": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    },
+    {
+      "en-US": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json",
+      "zh-CN": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json",
     },
   ],
   async run(ctx) {

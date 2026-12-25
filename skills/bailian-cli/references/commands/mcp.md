@@ -372,7 +372,7 @@ bl mcp tool call --server mcp-example --tool getOrder --arg orderId=A123 --dry-r
 ```
 
 ```bash
-bl mcp tool call --workspace-id ws-example --server mcp-example --tool getOrder --arg orderId=A123
+bl mcp tool call --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --server mcp-example --tool getOrder --arg orderId=A123
 ```
 
 ### `bl mcp tool list`

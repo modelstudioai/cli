@@ -39,7 +39,7 @@ export default defineCommand({
       "zh-CN": "需要 Workspace 中的知识库创建权限。",
     },
   ],
-  exampleArgs: ["--agent-id aid-xxx --workspace-id ws-xxx"],
+  exampleArgs: ["--agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com"],
   async run(ctx) {
     const { settings, flags } = ctx;
 

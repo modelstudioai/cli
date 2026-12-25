@@ -337,7 +337,7 @@ export default defineCommand({
   // agent_version cleanup removes — the two share a name but live in different
   // API surfaces and have different semantics.
   exampleArgs: [
-    "--agent-id aid-xxx --temperature 0.7 --workspace-id ws-xxx",
+    "--agent-id aid-xxx --temperature 0.7 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--agent-id aid-xxx --config-file ./agent-config.json",
     {
       "en-US": "--agent-id aid-xxx --agent-version 1 --version-desc 'first stable release'",

@@ -186,7 +186,7 @@ Managed Agents 的子线程通过 Event 中的 `session_thread_id` 暴露；公�
 | Test delivery or rotate its secret     | `webhook test`, `webhook reset-secret`                                                                  |
 
 - 分页游标均为不透明字符串。资源列表的 `next_page` 原样传给 `--page`，用量趋势的 `next_page_token` 原样传给 `--page-token`。
-- 用量查询使用工作空间 API Key，无需项目文件。通过 `--workspace-id`、`BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 选择工作空间，也可通过 `--base-url` 指定 AgentStudio 端点。已配置的工作空间域名须与所选工作空间 ID 一致。`usage summary --dimension session --session-id <id>` 查询 Session 生命周期累计用量。工作空间和 Agent 的汇总、趋势均需指定带时区的起止时间，Agent 可按版本筛选。
+- 用量查询使用工作空间 API Key，无需项目文件。默认使用与 Key 配对的地址，切换 AgentStudio 端点请用 `--base-url`。`usage summary --dimension session --session-id <id>` 查询 Session 生命周期累计用量。工作空间和 Agent 的汇总、趋势均需指定带时区的起止时间，Agent 可按版本筛选。
 - 客户端搜索默认最多扫描 10 页；需要扩大范围时显式传 `--page-limit`。Deployment 搜索直接映射服务端 `keyword`。
 - 下载必须给出 `--output-file`；默认不覆盖已有文件，只有用户确认后才可加 `--force`。
 - `session export` 只导出诊断元数据，不含 File 正文，并会脱敏凭证类字段。
@@ -208,7 +208,7 @@ Managed Agents 的子线程通过 Event 中的 `session_thread_id` 暴露；公�
 
 ```bash
 bl managed-agent memory-store create --name Notes --dry-run
-bl managed-agent memory-store memories list --workspace-id ws-example --store-id memstore-example --view full
+bl managed-agent memory-store memories list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --store-id memstore-example --view full
 bl managed-agent session create --agent assistant \
   --resource '{"type":"memory_store","memory_store":"notes","access":"read_only"}' \
   --dry-run
@@ -222,14 +222,14 @@ Command fields and pagination are authoritative in `references/commands/managed-
 ### Workspace Webhooks
 
 - Webhook commands use the CLI API Key, Base URL, and workspace settings directly through the SDK. They do not need `agents.yaml`, a project Build, or local State. / Webhook 命令直接使用 CLI 鉴权与工作空间配置，无需创建项目文件。
-- Select the workspace with `--workspace-id` or the configured environment/Profile. Explicit flags take precedence over environment variables, then the selected Profile. Check `webhook <command> --help` for the available request fields.
+- Use the endpoint saved with the API key or pass `--base-url` for a different AgentStudio endpoint. Check `webhook <command> --help` for the available request fields.
 - `webhook events` uses `--limit` (1–100) and the opaque `--page` cursor; pass `next_page` back unchanged. / 事件分页游标保持原样传回，不转换成数字页码。
 - Successful `create` and `reset-secret` responses can contain `signing_secret`. Store that response securely for signature verification; do not paste it into logs, issue reports, or source files. Verbose diagnostics and errors must not expose secrets. / 创建或重置密钥的成功响应可能包含签名密钥；请安全保存，不写入日志或代码。
 
 ```bash
-bl managed-agent webhook list --workspace-id ws-example --output json
+bl managed-agent webhook list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json
 bl managed-agent webhook create \
-  --workspace-id ws-example \
+  --base-url https://ws-example.cn-beijing.maas.aliyuncs.com \
   --url https://example.com/agent-events \
   --event session.updated \
   --dry-run

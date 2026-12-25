@@ -49,7 +49,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--index-id idx-xxx --workspace-id ws-xxx",
+    "--index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--index-id idx-xxx --doc-id file-xxx --page-size 50",
   ],
   validate(flags) {

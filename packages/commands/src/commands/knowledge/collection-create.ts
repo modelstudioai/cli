@@ -75,8 +75,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": "--name my-collection --description 'team docs' --workspace-id ws-xxx",
-      "zh-CN": "--name my-collection --description '团队文档' --workspace-id ws-xxx",
+      "en-US":
+        "--name my-collection --description 'team docs' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN":
+        "--name my-collection --description '团队文档' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     },
     {
       "en-US":

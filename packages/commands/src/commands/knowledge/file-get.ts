@@ -25,7 +25,7 @@ export default defineCommand({
   auth: "apiKey",
   usageArgs: "--file-id <id> [flags]",
   flags: FILE_GET_FLAGS,
-  exampleArgs: ["--file-id file-xxx --workspace-id ws-xxx"],
+  exampleArgs: ["--file-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com"],
   async run(ctx) {
     const { settings, flags } = ctx;
 

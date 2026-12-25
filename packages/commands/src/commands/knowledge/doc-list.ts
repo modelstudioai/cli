@@ -46,7 +46,10 @@ export default defineCommand({
       "zh-CN": "分页大小默认 10；通常最大 100，--details 模式最大 10。",
     },
   ],
-  exampleArgs: ["--index-id idx-xxx --workspace-id ws-xxx", "--index-id idx-xxx --page-size 100"],
+  exampleArgs: [
+    "--index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--index-id idx-xxx --page-size 100",
+  ],
   validate(flags) {
     const maximum = flags.details ? 10 : 100;
     if (

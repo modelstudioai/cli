@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../../shared/workspace.ts";
 import { readFile } from "node:fs/promises";
 import {
   createMemory,
@@ -25,18 +26,8 @@ import {
   type ManagedApiHost,
 } from "../_engine/managed-api-context.ts";
 
-const WORKSPACE_FLAGS = {
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID; optional with a configured Base URL",
-      "zh-CN": "Workspace ID；已配置 Base URL 时可省略",
-    },
-  },
-} as const satisfies FlagsDef;
 const STORE_FLAGS = {
-  ...WORKSPACE_FLAGS,
+  ...WORKSPACE_FLAG,
   storeId: {
     type: "string",
     valueHint: "<id>",
@@ -221,15 +212,15 @@ export const managedAgentMemoryStoreList = defineCommand({
   description: { "en-US": "List Memory Stores", "zh-CN": "列出记忆库" },
   auth: "apiKey",
   flags: {
-    ...WORKSPACE_FLAGS,
+    ...WORKSPACE_FLAG,
     ...PAGE_FLAGS,
     includeArchived: {
       type: "switch",
       description: { "en-US": "Include archived stores", "zh-CN": "包含已归档记忆库" },
     },
   },
-  usageArgs: "[--workspace-id <id>] [--limit <n>] [--page <cursor>] [--include-archived]",
-  exampleArgs: ["--workspace-id ws-example --output json"],
+  usageArgs: "[--base-url <url>] [--limit <n>] [--page <cursor>] [--include-archived]",
+  exampleArgs: ["--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json"],
   notes: API_NOTES,
   validate: validateFlags,
   async run(ctx) {
@@ -247,8 +238,10 @@ export const managedAgentMemoryStoreGet = defineCommand({
   description: { "en-US": "Get a Memory Store", "zh-CN": "获取记忆库" },
   auth: "apiKey",
   flags: STORE_FLAGS,
-  usageArgs: "--store-id <id> [--workspace-id <id>]",
-  exampleArgs: ["--workspace-id ws-example --store-id memstore_example"],
+  usageArgs: "--store-id <id> [--base-url <url>]",
+  exampleArgs: [
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --store-id memstore_example",
+  ],
   notes: API_NOTES,
   validate: validateFlags,
   async run(ctx) {

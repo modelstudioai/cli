@@ -134,9 +134,9 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--file ./a.md --workspace-id ws-xxx",
+    "--file ./a.md --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--file ./a.md --file ./b.pdf --index-id idx-xxx --wait",
-    "--file ./docs/ --workspace-id ws-xxx",
+    "--file ./docs/ --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--file ./docs/ --dry-run --verbose",
   ],
   validate(flags) {

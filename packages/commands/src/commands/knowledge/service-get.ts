@@ -114,7 +114,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--agent-id aid-xxx --workspace-id ws-xxx",
+    "--agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--agent-id aid-xxx --agent-version beta",
   ],
   validate(flags) {

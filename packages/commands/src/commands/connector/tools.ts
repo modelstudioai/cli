@@ -8,7 +8,7 @@ export default defineCommand({
     "zh-CN": "按意图查找连接器工具与已授权账号",
   },
   auth: "apiKey",
-  usageArgs: "--query <text> [--workspace-id <id>]",
+  usageArgs: "--query <text> [--base-url <url>]",
   flags: {
     ...WORKSPACE_FLAG,
     query: {

@@ -34,7 +34,10 @@ export default defineCommand({
         "适合在 `memory list` / `memory search` 之后查看单节点详情，也可在 `memory update` 前确认节点是否为 skill 类型。",
     },
   ],
-  exampleArgs: ["--node-id node_xxx --workspace-id ws_xxx", "--node-id node_xxx --output json"],
+  exampleArgs: [
+    "--node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--node-id node_xxx --output json",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

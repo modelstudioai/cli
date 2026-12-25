@@ -178,8 +178,10 @@ export default defineCommand({
   exampleArgs: [
     "--name media-demo --description media --doc-id file-xxx --knowledge-type multimedia",
     {
-      "en-US": "--name demo --description 'product docs' --doc-id file-xxx --workspace-id ws-xxx",
-      "zh-CN": "--name demo --description '产品文档' --doc-id file-xxx --workspace-id ws-xxx",
+      "en-US":
+        "--name demo --description 'product docs' --doc-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN":
+        "--name demo --description '产品文档' --doc-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     },
     {
       "en-US": "--name demo --description 'product docs' --category-id cate-xxx --wait",

@@ -97,7 +97,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--index-id idx-xxx --job-id job-xxx --workspace-id ws-xxx",
+    "--index-id idx-xxx --job-id job-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--index-id idx-xxx --job-id job-xxx --wait --poll-interval 10",
   ],
   async run(ctx) {

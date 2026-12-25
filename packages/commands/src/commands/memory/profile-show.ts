@@ -45,7 +45,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--schema-id schema_xxx --workspace-id ws_xxx",
+    "--schema-id schema_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--schema-id schema_xxx --output json",
   ],
   validate: (flags) => checkMemoryScopeLengths(flags),

@@ -69,7 +69,10 @@ export default defineCommand({
       "zh-CN": "将返回的 agent_id 用于 search/chat 命令或服务管理命令。",
     },
   ],
-  exampleArgs: ["--scene chat --workspace-id ws-xxx", "--scene search --status deployed"],
+  exampleArgs: [
+    "--scene chat --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--scene search --status deployed",
+  ],
   validate(flags) {
     if (!SCENES.includes(flags.scene)) return "--scene must be chat or search";
     if (flags.pageSize !== undefined && (flags.pageSize < 1 || flags.pageSize > 100)) {

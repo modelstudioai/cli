@@ -69,7 +69,7 @@ export default defineCommand({
       "zh-CN": "索引设置不可修改；如需更改，必须重新创建知识库。",
     },
   ],
-  exampleArgs: ["--index-id idx-xxx --workspace-id ws-xxx"],
+  exampleArgs: ["--index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com"],
   async run(ctx) {
     const { settings, flags } = ctx;
 

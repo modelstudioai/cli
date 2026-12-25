@@ -54,7 +54,9 @@ export default defineCommand({
         "只有 `memory add --profile-schema` 传入同一个 Schema ID 时才会提取属性值，否则所有属性都为空。查看模板定义本身请用 `memory profile show`。",
     },
   ],
-  exampleArgs: ["--schema-id schema_xxx --user-id user1 --workspace-id ws_xxx"],
+  exampleArgs: [
+    "--schema-id schema_xxx --user-id user1 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+  ],
   validate: (flags) => checkMemoryScopeLengths(flags),
   async run(ctx) {
     const { settings, flags } = ctx;

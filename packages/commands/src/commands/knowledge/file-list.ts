@@ -74,7 +74,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--category-id cate-xxx --workspace-id ws-xxx",
+    "--category-id cate-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     {
       "en-US": "--category-id cate-xxx --name report",
       "zh-CN": "--category-id cate-xxx --name 报告",

@@ -46,7 +46,7 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl parsex extract result --biz-id biz-example --workspace-id ws-example
+bl parsex extract result --biz-id biz-example --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -90,7 +90,7 @@ bl parsex extract result --biz-id biz-example --follow --poll-timeout 600 --outp
 #### Examples
 
 ```bash
-bl parsex extract submit --file-url "https://example.com/contract.pdf" --schema-file schema.json --workspace-id ws-example
+bl parsex extract submit --file-url "https://example.com/contract.pdf" --schema-file schema.json --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -134,7 +134,7 @@ bl parsex extract submit --file-url "https://example.com/contract.pdf" --config-
 #### Examples
 
 ```bash
-bl parsex parse result --biz-id biz-example --workspace-id ws-example
+bl parsex parse result --biz-id biz-example --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -143,12 +143,12 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 
 ### `bl parsex parse submit`
 
-| Field              | Value                                                                   |
-| ------------------ | ----------------------------------------------------------------------- |
-| **Name**           | `parsex parse submit`                                                   |
-| **Description**    | Submit a ParseX document or media parsing task                          |
-| **Authentication** | API Key                                                                 |
-| **Usage**          | `bl parsex parse submit --file-url <url> [--workspace-id <id>] [flags]` |
+| Field              | Value                                                                |
+| ------------------ | -------------------------------------------------------------------- |
+| **Name**           | `parsex parse submit`                                                |
+| **Description**    | Submit a ParseX document or media parsing task                       |
+| **Authentication** | API Key                                                              |
+| **Usage**          | `bl parsex parse submit --file-url <url> [--base-url <url>] [flags]` |
 
 #### Flags
 
@@ -175,7 +175,7 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 #### Examples
 
 ```bash
-bl parsex parse submit --file-url "https://example.com/document.pdf" --file-name document.pdf --workspace-id ws-example
+bl parsex parse submit --file-url "https://example.com/document.pdf" --file-name document.pdf --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash

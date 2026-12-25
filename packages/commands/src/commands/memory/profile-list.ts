@@ -35,7 +35,7 @@ export default defineCommand({
   flags: PROFILE_LIST_FLAGS,
   notes: [MEMORY_WORKSPACE_NOTE],
   exampleArgs: [
-    "--workspace-id ws_xxx",
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--page-size 20 --page 2",
     "--library-id lib_xxx --output json",
   ],

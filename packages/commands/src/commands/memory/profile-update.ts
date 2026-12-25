@@ -103,8 +103,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": '--schema-id schema_xxx --name "user_basic_v2" --workspace-id ws_xxx',
-      "zh-CN": '--schema-id schema_xxx --name "user_basic_v2" --workspace-id ws_xxx',
+      "en-US":
+        '--schema-id schema_xxx --name "user_basic_v2" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--schema-id schema_xxx --name "user_basic_v2" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US":

@@ -92,7 +92,7 @@ export default defineCommand({
   },
   auth: "apiKey",
   flags: FLAGS,
-  usageArgs: "--file-url <url> [--workspace-id <id>] [flags]",
+  usageArgs: "--file-url <url> [--base-url <url>] [flags]",
   notes: [
     PARSEX_NOTE,
     SUBMIT_NOTE,
@@ -104,7 +104,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    '--file-url "https://example.com/document.pdf" --file-name document.pdf --workspace-id ws-example',
+    '--file-url "https://example.com/document.pdf" --file-name document.pdf --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     '--file-url "https://example.com/document.pdf" --processing-file processing.json --output-file-format markdown --output json',
     '--file-url "https://example.com/video.mp4" --config-id config-example --dry-run',
   ],

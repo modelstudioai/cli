@@ -48,9 +48,8 @@ export const sandboxFileUpload = defineCommand({
     },
     {
       "en-US":
-        "Base URL follows Sandbox: --base-url > DASHSCOPE_BASE_URL > login/profile base_url. Without one, --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id selects the cn-beijing origin. The upload path has no /sandbox prefix.",
-      "zh-CN":
-        "Base URL 沿用 Sandbox：--base-url > DASHSCOPE_BASE_URL > 登录/Profile 的 base_url。未配置时，按 --workspace-id > BAILIAN_WORKSPACE_ID > 配置项 workspace_id 选择 cn-beijing 地址。上传路径不带 /sandbox 前缀。",
+        "Uploads use the current model endpoint without the /sandbox prefix. Use --base-url to change the endpoint.",
+      "zh-CN": "上传使用当前模型服务地址，路径不带 /sandbox 前缀。可通过 --base-url 指定其他地址。",
     },
     {
       "en-US":

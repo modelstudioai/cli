@@ -133,7 +133,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    '--file-url "https://example.com/contract.pdf" --schema-file schema.json --workspace-id ws-example',
+    '--file-url "https://example.com/contract.pdf" --schema-file schema.json --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     "--parsed-file-biz-id parse-example --schema-file schema.json --citation-required true --allow-inference false",
     '--file-url "https://example.com/contract.pdf" --config-id config-example --output json',
   ],

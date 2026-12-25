@@ -54,7 +54,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--user-id user1 --workspace-id ws_xxx",
+    "--user-id user1 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--user-id user1 --page-size 20 --page 2",
     "--user-id user1 --library-id lib_xxx --output json",
   ],

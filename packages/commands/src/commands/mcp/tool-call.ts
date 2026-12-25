@@ -65,7 +65,7 @@ export default defineCommand<typeof flags, CallPlan>({
     "--server <code> --tool <name> [--json '{...}'] [--arg k=v ...] [--query <text>] [--dry-run]",
   exampleArgs: [
     "--server mcp-example --tool getOrder --arg orderId=A123 --dry-run",
-    "--workspace-id ws-example --server mcp-example --tool getOrder --arg orderId=A123",
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --server mcp-example --tool getOrder --arg orderId=A123",
   ],
   notes: [
     {

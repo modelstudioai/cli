@@ -112,10 +112,6 @@ export default defineCommand({
       "zh-CN": "鉴权：使用 DashScope API Key（Bearer Token）。",
     },
     {
-      "en-US": "`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.",
-      "zh-CN": "`--workspace-id` 可通过 BAILIAN_WORKSPACE_ID 环境变量或配置项 workspace_id 设置。",
-    },
-    {
       "en-US":
         "Filters, pagination and sorting go in the query string; enum flags are validated before any request is sent.",
       "zh-CN": "筛选、分页与排序参数走 query string；枚举类 flag 在发起请求前校验。",
@@ -126,7 +122,10 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    { "en-US": "--workspace-id ws-xxx", "zh-CN": "--workspace-id ws-xxx" },
+    {
+      "en-US": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN": "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    },
     {
       "en-US": "--risk-level high --page-size 50",
       "zh-CN": "--risk-level high --page-size 50",

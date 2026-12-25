@@ -80,7 +80,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--index-id idx-xxx --workspace-id ws-xxx",
+    "--index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--index-id idx-xxx --start 2026-07-30 --end 2026-07-31",
   ],
   async run(ctx) {

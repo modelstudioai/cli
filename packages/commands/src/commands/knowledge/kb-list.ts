@@ -34,16 +34,15 @@ export default defineCommand({
       "zh-CN": "鉴权：使用 DashScope API Key（Bearer Token）。",
     },
     {
-      "en-US": "`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.",
-      "zh-CN": "`--workspace-id` 可通过 BAILIAN_WORKSPACE_ID 环境变量或配置项 workspace_id 设置。",
-    },
-    {
       "en-US":
         "Use the returned id as --index-id in knowledge base / document management commands.",
       "zh-CN": "在知识库/文档管理命令中，将返回的 ID 作为 --index-id 使用。",
     },
   ],
-  exampleArgs: ["--workspace-id ws-xxx", "--name demo --page-number 2 --page-size 50"],
+  exampleArgs: [
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--name demo --page-number 2 --page-size 50",
+  ],
   validate(flags) {
     if (flags.name !== undefined && (flags.name.length < 1 || flags.name.length > 20)) {
       return "--name must be 1-20 characters";

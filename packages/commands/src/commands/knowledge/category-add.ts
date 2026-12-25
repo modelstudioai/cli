@@ -44,7 +44,10 @@ export default defineCommand({
       "zh-CN": "使用类目按业务领域组织数据中心文件。",
     },
   ],
-  exampleArgs: ["--name product-docs --workspace-id ws-xxx", "--name sub --parent-id cate-xxx"],
+  exampleArgs: [
+    "--name product-docs --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--name sub --parent-id cate-xxx",
+  ],
   validate(flags) {
     if (flags.name.length < 1 || flags.name.length > 20) return "--name must be 1-20 characters";
     return undefined;

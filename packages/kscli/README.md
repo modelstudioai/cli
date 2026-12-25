@@ -38,31 +38,31 @@ npm install -g knowledge-studio-cli
 
 ## Quick Start
 
-Configure a valid DashScope API key (for example through `DASHSCOPE_API_KEY`) and choose a workspace with knowledge-base permissions. Replace the placeholder IDs below with your actual values.
+Set `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL` for the same workspace with knowledge-base permissions. Replace the placeholder IDs below with your actual values.
 
 Knowledge bases accrue running-time charges from creation, even without queries. The one-time **720-hour Standard Edition allowance is shared across knowledge bases and expires 30 days after service activation for new users**. Model calls are billed separately; the CLI does not assume your remaining allowance. See [billing rules](https://help.aliyun.com/zh/model-studio/billing-for-knowledge-base).
 
 ```bash
 # Preview first; this may authenticate and read existing resources, but writes nothing.
-kscli init --workspace-id <workspace-id> --dry-run
+kscli init --dry-run
 ```
 
 Review the plan and billing notice. Only after confirming this operation and its scope, run:
 
 ```bash
-kscli init --workspace-id <workspace-id> --yes
+kscli init --yes
 ```
 
 Initialization uploads a sample, creates or reuses an owned knowledge base and beta retrieval service, and verifies sample retrieval. It does not create a chat service or deploy a service. Keep the returned IDs and `.bailian/knowledge/init.json` recovery record. Use the returned **agent ID**, not the knowledge-base index ID:
 
 ```bash
-kscli search --agent-id <agent-id> --agent-version beta --query "RAG" --workspace-id <workspace-id>
+kscli search --agent-id <agent-id> --agent-version beta --query "RAG"
 ```
 
 Closing the terminal or a failed later step does not stop billing. Inspect the resources and cleanup actions reported by init, including partial failures. Delete only the resources you no longer need; reused resources are not temporary resources. After reviewing the specific knowledge base and deletion consequences:
 
 ```bash
-kscli kb delete --index-id <index-id> --workspace-id <workspace-id>
+kscli kb delete --index-id <index-id>
 ```
 
 Deletion requires confirmation; add `--yes` only after confirming that scope. Successful knowledge-base deletion stops its running-time charges. Deleting documents or a retrieval service alone does not. Source files and other resources may require separate cleanup.
@@ -160,12 +160,14 @@ A DashScope API Key is recommended. Get yours from the [DashScope Console](https
 ```bash
 # Option 1: Environment variable
 export DASHSCOPE_API_KEY=sk-xxxxx
+export DASHSCOPE_BASE_URL=https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # Option 2: Persist to config (~/.bailian/config.json)
 kscli config set --key api_key --value sk-xxxxx
+kscli config set --key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # Option 3: Per-command flag
-kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --workspace-id <id>
+kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## Configuration
@@ -175,7 +177,6 @@ kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --workspace-id <id
 kscli config show
 
 # Set defaults
-kscli config set --key base_url --value https://dashscope-us.aliyuncs.com
 kscli config set --key timeout --value 600
 
 # Self-update
@@ -183,6 +184,8 @@ kscli update
 ```
 
 Config file location: `~/.bailian/config.json`
+
+> Use `--base-url` to select the endpoint. Initialization and document sync derive the workspace ID from it to track local progress. When a proxy hides that ID, supply `--workspace-id` for the resource.
 
 ### Global Flags
 

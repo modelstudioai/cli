@@ -131,10 +131,10 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 ### 体验知识库
 
-准备有效的 API Key 和工作空间后，先预览初始化计划：
+用同一工作空间的 API Key 和专属地址登录后，先预览初始化计划。
 
 ```bash
-bl knowledge init --workspace-id <workspace-id> --dry-run
+bl knowledge init --base-url <workspace-endpoint> --dry-run
 ```
 
 知识库创建成功即持续按时计费，即使没有检索也一样。标准版一次性 720 小时额度由多个知识库共享，新用户开通后 30 天内有效；模型调用另计，当前账户剩余额度未知。查看计划与[计费规则](https://help.aliyun.com/zh/model-studio/billing-for-knowledge-base)，**确认本次操作后**，在同一命令中去掉 `--dry-run` 并添加 `--yes` 执行。
@@ -223,10 +223,10 @@ bl monitor summary --days 30 --out ./stability-report.json
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：
 
 ```bash
-bl parsex parse submit --workspace-id <workspace-id> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
-bl parsex parse result --workspace-id <workspace-id> --biz-id <parse-biz-id> --follow --output json
-bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
-bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
+bl parsex parse submit --base-url <workspace-endpoint> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
+bl parsex parse result --base-url <workspace-endpoint> --biz-id <parse-biz-id> --follow --output json
+bl parsex extract submit --base-url <workspace-endpoint> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
+bl parsex extract result --base-url <workspace-endpoint> --biz-id <extract-biz-id> --follow --output json
 ```
 
 需要普通 API Key 和已获 ParseX 访问权限的业务空间。提交立即返回 `data.biz_id`，`result --follow` 等待完成。`schema.json` 为 JSON Schema 对象，例如 `{"type":"object","properties":{"title":{"type":"string"}}}`。输入使用可访问的 HTTP(S) URL；抽取还可复用保留期内的文档解析任务。处理配置、结果分片、OSS 凭证、dry-run 和轮询约定见 [ParseX 命令指南](docs/parsex.md)。
@@ -365,7 +365,7 @@ bl auth login --api-key "sk-sp-..."
 
 命令行传入普通 Key 时需同时提供 `--api-key` 和 `--base-url`。脚本中同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。旧配置保留原地址。只有 Key、没有地址和空间信息的旧 Profile 使用所在地域的 trial 入口。请求失败后直接报错。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间，手动导入的模型地址独立保存。
 
-托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` 查询单个 Session 的累计用量。也可以通过 `BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 指定工作空间。其他地域的 AgentStudio 端点或自定义网关可通过 `--base-url` 指定，工作空间域名须与所选工作空间 ID 一致。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
+托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` 查询单个 Session 的累计用量。省略 `--base-url` 时沿用与 Key 一起保存的地址。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 
 普通 Key 前往 [DashScope 控制台](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key) 获取，Token Plan Key 前往 [订阅详情](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview) 获取。
 

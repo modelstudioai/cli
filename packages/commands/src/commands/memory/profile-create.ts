@@ -68,9 +68,9 @@ export default defineCommand({
   exampleArgs: [
     {
       "en-US":
-        '--name "user_basic" --attributes \'[{"name":"age","description":"age"},{"name":"hobby","description":"hobby"}]\' --workspace-id ws_xxx',
+        '--name "user_basic" --attributes \'[{"name":"age","description":"age"},{"name":"hobby","description":"hobby"}]\' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
       "zh-CN":
-        '--name "user_basic" --attributes \'[{"name":"age","description":"年龄"},{"name":"hobby","description":"爱好"}]\' --workspace-id ws_xxx',
+        '--name "user_basic" --attributes \'[{"name":"age","description":"年龄"},{"name":"hobby","description":"爱好"}]\' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US":

@@ -1184,21 +1184,21 @@ bl managed-agent memory-store create --name Notes --entry '{"key":"notes.md","co
 
 ### `bl managed-agent memory-store get`
 
-| Field              | Value                                                                     |
-| ------------------ | ------------------------------------------------------------------------- |
-| **Name**           | `managed-agent memory-store get`                                          |
-| **Description**    | Get a Memory Store                                                        |
-| **Authentication** | API Key                                                                   |
-| **Usage**          | `bl managed-agent memory-store get --store-id <id> [--workspace-id <id>]` |
+| Field              | Value                                                                  |
+| ------------------ | ---------------------------------------------------------------------- |
+| **Name**           | `managed-agent memory-store get`                                       |
+| **Description**    | Get a Memory Store                                                     |
+| **Authentication** | API Key                                                                |
+| **Usage**          | `bl managed-agent memory-store get --store-id <id> [--base-url <url>]` |
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                       |
-| --------------------- | ------ | -------- | ------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL |
-| `--store-id <id>`     | string | yes      | Remote Memory Store ID                            |
-| `--api-key <key>`     | string | no       | API key                                           |
-| `--base-url <url>`    | string | no       | API base URL                                      |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`     | string | yes      | Remote Memory Store ID                                                                   |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1208,28 +1208,28 @@ bl managed-agent memory-store create --name Notes --entry '{"key":"notes.md","co
 #### Examples
 
 ```bash
-bl managed-agent memory-store get --workspace-id ws-example --store-id memstore_example
+bl managed-agent memory-store get --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --store-id memstore_example
 ```
 
 ### `bl managed-agent memory-store list`
 
-| Field              | Value                                                                                                           |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `managed-agent memory-store list`                                                                               |
-| **Description**    | List Memory Stores                                                                                              |
-| **Authentication** | API Key                                                                                                         |
-| **Usage**          | `bl managed-agent memory-store list [--workspace-id <id>] [--limit <n>] [--page <cursor>] [--include-archived]` |
+| Field              | Value                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| **Name**           | `managed-agent memory-store list`                                                                            |
+| **Description**    | List Memory Stores                                                                                           |
+| **Authentication** | API Key                                                                                                      |
+| **Usage**          | `bl managed-agent memory-store list [--base-url <url>] [--limit <n>] [--page <cursor>] [--include-archived]` |
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                        |
-| --------------------- | ------ | -------- | -------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL  |
-| `--limit <n>`         | number | no       | Page size (1–100)                                  |
-| `--page <cursor>`     | string | no       | Opaque next_page cursor from the previous response |
-| `--include-archived`  | switch | no       | Include archived stores                            |
-| `--api-key <key>`     | string | no       | API key                                            |
-| `--base-url <url>`    | string | no       | API base URL                                       |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--limit <n>`         | number | no       | Page size (1–100)                                                                        |
+| `--page <cursor>`     | string | no       | Opaque next_page cursor from the previous response                                       |
+| `--include-archived`  | switch | no       | Include archived stores                                                                  |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1239,7 +1239,7 @@ bl managed-agent memory-store get --workspace-id ws-example --store-id memstore_
 #### Examples
 
 ```bash
-bl managed-agent memory-store list --workspace-id ws-example --output json
+bl managed-agent memory-store list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json
 ```
 
 ### `bl managed-agent memory-store memories create`
@@ -1257,16 +1257,16 @@ bl managed-agent memory-store list --workspace-id ws-example --output json
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                                    |
-| ----------------------- | ------ | -------- | -------------------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional with a configured Base URL              |
-| `--store-id <id>`       | string | yes      | Remote Memory Store ID                                         |
-| `--content <text>`      | string | no       | Memory content; an empty string is allowed                     |
-| `--content-file <path>` | string | no       | Read UTF-8 content from a local file; exclusive with --content |
-| `--path <path>`         | string | yes      | Memory file path                                               |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                               |
-| `--api-key <key>`       | string | no       | API key                                                        |
-| `--base-url <url>`      | string | no       | API base URL                                                   |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`       | string | yes      | Remote Memory Store ID                                                                   |
+| `--content <text>`      | string | no       | Memory content; an empty string is allowed                                               |
+| `--content-file <path>` | string | no       | Read UTF-8 content from a local file; exclusive with --content                           |
+| `--path <path>`         | string | yes      | Memory file path                                                                         |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1294,14 +1294,14 @@ bl managed-agent memory-store memories create --store-id memstore_example --path
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                       |
-| --------------------- | ------ | -------- | ------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL |
-| `--store-id <id>`     | string | yes      | Remote Memory Store ID                            |
-| `--memory-id <id>`    | string | yes      | Remote Memory ID                                  |
-| `--yes`               | switch | no       | Confirm this high-risk operation                  |
-| `--api-key <key>`     | string | no       | API key                                           |
-| `--base-url <url>`    | string | no       | API base URL                                      |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`     | string | yes      | Remote Memory Store ID                                                                   |
+| `--memory-id <id>`    | string | yes      | Remote Memory ID                                                                         |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1325,13 +1325,13 @@ bl managed-agent memory-store memories delete --store-id memstore_example --memo
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                       |
-| --------------------- | ------ | -------- | ------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL |
-| `--store-id <id>`     | string | yes      | Remote Memory Store ID                            |
-| `--memory-id <id>`    | string | yes      | Remote Memory ID                                  |
-| `--api-key <key>`     | string | no       | API key                                           |
-| `--base-url <url>`    | string | no       | API base URL                                      |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`     | string | yes      | Remote Memory Store ID                                                                   |
+| `--memory-id <id>`    | string | yes      | Remote Memory ID                                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1355,17 +1355,17 @@ bl managed-agent memory-store memories get --store-id memstore_example --memory-
 
 #### Flags
 
-| Flag                     | Type   | Required | Description                                        |
-| ------------------------ | ------ | -------- | -------------------------------------------------- |
-| `--workspace-id <id>`    | string | no       | Workspace ID; optional with a configured Base URL  |
-| `--store-id <id>`        | string | yes      | Remote Memory Store ID                             |
-| `--limit <n>`            | number | no       | Page size (1–20)                                   |
-| `--page <cursor>`        | string | no       | Opaque next_page cursor from the previous response |
-| `--view <basic\|full>`   | string | no       | Response view (basic or full)                      |
-| `--path-prefix <prefix>` | string | no       | Filter by memory path prefix                       |
-| `--depth <n>`            | number | no       | Directory listing depth                            |
-| `--api-key <key>`        | string | no       | API key                                            |
-| `--base-url <url>`       | string | no       | API base URL                                       |
+| Flag                     | Type   | Required | Description                                                                              |
+| ------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`    | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`        | string | yes      | Remote Memory Store ID                                                                   |
+| `--limit <n>`            | number | no       | Page size (1–20)                                                                         |
+| `--page <cursor>`        | string | no       | Opaque next_page cursor from the previous response                                       |
+| `--view <basic\|full>`   | string | no       | Response view (basic or full)                                                            |
+| `--path-prefix <prefix>` | string | no       | Filter by memory path prefix                                                             |
+| `--depth <n>`            | number | no       | Directory listing depth                                                                  |
+| `--api-key <key>`        | string | no       | API key                                                                                  |
+| `--base-url <url>`       | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1393,17 +1393,17 @@ bl managed-agent memory-store memories list --store-id memstore_example --path-p
 
 #### Flags
 
-| Flag                                 | Type   | Required | Description                                                    |
-| ------------------------------------ | ------ | -------- | -------------------------------------------------------------- |
-| `--workspace-id <id>`                | string | no       | Workspace ID; optional with a configured Base URL              |
-| `--store-id <id>`                    | string | yes      | Remote Memory Store ID                                         |
-| `--memory-id <id>`                   | string | yes      | Remote Memory ID                                               |
-| `--content <text>`                   | string | no       | Memory content; an empty string is allowed                     |
-| `--content-file <path>`              | string | no       | Read UTF-8 content from a local file; exclusive with --content |
-| `--expected-content-sha256 <sha256>` | string | no       | Expected current SHA-256; reject a concurrent content change   |
-| `--yes`                              | switch | no       | Confirm this high-risk operation                               |
-| `--api-key <key>`                    | string | no       | API key                                                        |
-| `--base-url <url>`                   | string | no       | API base URL                                                   |
+| Flag                                 | Type   | Required | Description                                                                              |
+| ------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`                    | string | yes      | Remote Memory Store ID                                                                   |
+| `--memory-id <id>`                   | string | yes      | Remote Memory ID                                                                         |
+| `--content <text>`                   | string | no       | Memory content; an empty string is allowed                                               |
+| `--content-file <path>`              | string | no       | Read UTF-8 content from a local file; exclusive with --content                           |
+| `--expected-content-sha256 <sha256>` | string | no       | Expected current SHA-256; reject a concurrent content change                             |
+| `--yes`                              | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`                    | string | no       | API key                                                                                  |
+| `--base-url <url>`                   | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1427,13 +1427,13 @@ bl managed-agent memory-store memories update --store-id memstore_example --memo
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                       |
-| --------------------- | ------ | -------- | ------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL |
-| `--store-id <id>`     | string | yes      | Remote Memory Store ID                            |
-| `--version-id <id>`   | string | yes      | Remote Memory Version ID                          |
-| `--api-key <key>`     | string | no       | API key                                           |
-| `--base-url <url>`    | string | no       | API base URL                                      |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`     | string | yes      | Remote Memory Store ID                                                                   |
+| `--version-id <id>`   | string | yes      | Remote Memory Version ID                                                                 |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1457,19 +1457,19 @@ bl managed-agent memory-store versions get --store-id memstore_example --version
 
 #### Flags
 
-| Flag                                       | Type   | Required | Description                                        |
-| ------------------------------------------ | ------ | -------- | -------------------------------------------------- |
-| `--workspace-id <id>`                      | string | no       | Workspace ID; optional with a configured Base URL  |
-| `--store-id <id>`                          | string | yes      | Remote Memory Store ID                             |
-| `--limit <n>`                              | number | no       | Page size (1–100)                                  |
-| `--page <cursor>`                          | string | no       | Opaque next_page cursor from the previous response |
-| `--view <basic\|full>`                     | string | no       | Response view (basic or full)                      |
-| `--memory-id <id>`                         | string | no       | Remote Memory ID                                   |
-| `--operation <created\|modified\|deleted>` | string | no       | Filter by version operation                        |
-| `--created-at-gte <timestamp>`             | string | no       | Inclusive creation timestamp lower bound           |
-| `--created-at-lte <timestamp>`             | string | no       | Inclusive creation timestamp upper bound           |
-| `--api-key <key>`                          | string | no       | API key                                            |
-| `--base-url <url>`                         | string | no       | API base URL                                       |
+| Flag                                       | Type   | Required | Description                                                                              |
+| ------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`                          | string | yes      | Remote Memory Store ID                                                                   |
+| `--limit <n>`                              | number | no       | Page size (1–100)                                                                        |
+| `--page <cursor>`                          | string | no       | Opaque next_page cursor from the previous response                                       |
+| `--view <basic\|full>`                     | string | no       | Response view (basic or full)                                                            |
+| `--memory-id <id>`                         | string | no       | Remote Memory ID                                                                         |
+| `--operation <created\|modified\|deleted>` | string | no       | Filter by version operation                                                              |
+| `--created-at-gte <timestamp>`             | string | no       | Inclusive creation timestamp lower bound                                                 |
+| `--created-at-lte <timestamp>`             | string | no       | Inclusive creation timestamp upper bound                                                 |
+| `--api-key <key>`                          | string | no       | API key                                                                                  |
+| `--base-url <url>`                         | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -1497,14 +1497,14 @@ bl managed-agent memory-store versions list --store-id memstore_example --operat
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                       |
-| --------------------- | ------ | -------- | ------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional with a configured Base URL |
-| `--store-id <id>`     | string | yes      | Remote Memory Store ID                            |
-| `--version-id <id>`   | string | yes      | Remote Memory Version ID                          |
-| `--yes`               | switch | no       | Confirm this high-risk operation                  |
-| `--api-key <key>`     | string | no       | API key                                           |
-| `--base-url <url>`    | string | no       | API base URL                                      |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--store-id <id>`     | string | yes      | Remote Memory Store ID                                                                   |
+| `--version-id <id>`   | string | yes      | Remote Memory Version ID                                                                 |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
@@ -2901,23 +2901,23 @@ bl managed-agent state show --address bailian.agent.assistant
 
 #### Flags
 
-| Flag                                      | Type   | Required | Description                                          |
-| ----------------------------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                                |
-| `--workspace-id <id>`                     | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
-| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension              |
-| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions)   |
-| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone       |
-| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone         |
-| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)    |
-| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension          |
-| `--api-key <key>`                         | string | no       | API key                                              |
-| `--base-url <url>`                        | string | no       | API base URL                                         |
+| Flag                                      | Type   | Required | Description                                                                              |
+| ----------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                                                                    |
+| `--workspace-id <id>`                     | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension                                                  |
+| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions)                                       |
+| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone                                           |
+| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone                                             |
+| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)                                        |
+| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension                                              |
+| `--api-key <key>`                         | string | no       | API key                                                                                  |
+| `--base-url <url>`                        | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Workspace and Agent queries require a time range. Session queries cover the Session's lifetime.
-- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
@@ -2930,7 +2930,7 @@ bl managed-agent usage summary --dimension agent --agent-id agent_example --agen
 ```
 
 ```bash
-bl managed-agent usage summary --workspace-id ws-example --dimension session --session-id sesn_example --output json
+bl managed-agent usage summary --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --dimension session --session-id sesn_example --output json
 ```
 
 ### `bl managed-agent usage trend`
@@ -2944,23 +2944,23 @@ bl managed-agent usage summary --workspace-id ws-example --dimension session --s
 
 #### Flags
 
-| Flag                               | Type   | Required | Description                                          |
-| ---------------------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                                |
-| `--workspace-id <id>`              | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
-| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension              |
-| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions)   |
-| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone       |
-| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone         |
-| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)    |
-| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)           |
-| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response     |
-| `--api-key <key>`                  | string | no       | API key                                              |
-| `--base-url <url>`                 | string | no       | API base URL                                         |
+| Flag                               | Type   | Required | Description                                                                              |
+| ---------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                                                                    |
+| `--workspace-id <id>`              | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension                                                  |
+| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions)                                       |
+| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone                                           |
+| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone                                             |
+| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)                                        |
+| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)                                               |
+| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response                                         |
+| `--api-key <key>`                  | string | no       | API key                                                                                  |
+| `--base-url <url>`                 | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - To continue, pass next_page_token to --page-token with the original query and page size.
 
 #### Examples
@@ -3189,113 +3189,113 @@ bl managed-agent vault search --query production --page-limit 20 --output json
 
 ### `bl managed-agent webhook create`
 
-| Field              | Value                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `managed-agent webhook create`                                                                                             |
-| **Description**    | Create a Webhook endpoint                                                                                                  |
-| **Authentication** | API Key                                                                                                                    |
-| **Usage**          | `bl managed-agent webhook create --url <url> --event <type> [--event <type>] [--description <text>] [--workspace-id <id>]` |
-| **Risk**           | `high`                                                                                                                     |
-| **Risk message**   | This creates a Webhook and starts delivering subscribed events to its callback URL.                                        |
+| Field              | Value                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook create`                                                                                          |
+| **Description**    | Create a Webhook endpoint                                                                                               |
+| **Authentication** | API Key                                                                                                                 |
+| **Usage**          | `bl managed-agent webhook create --url <url> --event <type> [--event <type>] [--description <text>] [--base-url <url>]` |
+| **Risk**           | `high`                                                                                                                  |
+| **Risk message**   | This creates a Webhook and starts delivering subscribed events to its callback URL.                                     |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                                     |
-| ---------------------- | ------ | -------- | ------------------------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID; optional when a base URL is configured                            |
-| `--url <url>`          | string | yes      | Public HTTP or HTTPS callback URL                                               |
-| `--event <type>`       | array  | yes      | Named event subscription; repeat for multiple events, wildcards are unsupported |
-| `--description <text>` | string | no       | Description, up to 256 characters; an empty string clears it on update          |
-| `--yes`                | switch | no       | Confirm this high-risk operation                                                |
-| `--api-key <key>`      | string | no       | API key                                                                         |
-| `--base-url <url>`     | string | no       | API base URL                                                                    |
+| Flag                   | Type   | Required | Description                                                                              |
+| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--url <url>`          | string | yes      | Public HTTP or HTTPS callback URL                                                        |
+| `--event <type>`       | array  | yes      | Named event subscription; repeat for multiple events, wildcards are unsupported          |
+| `--description <text>` | string | no       | Description, up to 256 characters; an empty string clears it on update                   |
+| `--yes`                | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`      | string | no       | API key                                                                                  |
+| `--base-url <url>`     | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Signing Secret is returned only on create/reset. Save it from this successful response; the CLI does not persist it.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook create --workspace-id workspace-example --url https://example.com/webhooks --event session.updated --yes
+bl managed-agent webhook create --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --url https://example.com/webhooks --event session.updated --yes
 ```
 
 ### `bl managed-agent webhook delete`
 
-| Field              | Value                                                                         |
-| ------------------ | ----------------------------------------------------------------------------- |
-| **Name**           | `managed-agent webhook delete`                                                |
-| **Description**    | Delete a Webhook endpoint                                                     |
-| **Authentication** | API Key                                                                       |
-| **Usage**          | `bl managed-agent webhook delete --webhook-id <wep_id> [--workspace-id <id>]` |
-| **Risk**           | `high`                                                                        |
-| **Risk message**   | This deletes the Webhook and cancels its pending deliveries.                  |
+| Field              | Value                                                                      |
+| ------------------ | -------------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook delete`                                             |
+| **Description**    | Delete a Webhook endpoint                                                  |
+| **Authentication** | API Key                                                                    |
+| **Usage**          | `bl managed-agent webhook delete --webhook-id <wep_id> [--base-url <url>]` |
+| **Risk**           | `high`                                                                     |
+| **Risk message**   | This deletes the Webhook and cancels its pending deliveries.               |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                     |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook delete --workspace-id workspace-example --webhook-id wep_example --yes
+bl managed-agent webhook delete --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --yes
 ```
 
 ### `bl managed-agent webhook disable`
 
-| Field              | Value                                                                          |
-| ------------------ | ------------------------------------------------------------------------------ |
-| **Name**           | `managed-agent webhook disable`                                                |
-| **Description**    | Disable a Webhook endpoint                                                     |
-| **Authentication** | API Key                                                                        |
-| **Usage**          | `bl managed-agent webhook disable --webhook-id <wep_id> [--workspace-id <id>]` |
-| **Risk**           | `high`                                                                         |
-| **Risk message**   | This stops new event deliveries and cancels pending deliveries.                |
+| Field              | Value                                                                       |
+| ------------------ | --------------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook disable`                                             |
+| **Description**    | Disable a Webhook endpoint                                                  |
+| **Authentication** | API Key                                                                     |
+| **Usage**          | `bl managed-agent webhook disable --webhook-id <wep_id> [--base-url <url>]` |
+| **Risk**           | `high`                                                                      |
+| **Risk message**   | This stops new event deliveries and cancels pending deliveries.             |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                     |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook disable --workspace-id workspace-example --webhook-id wep_example --yes
+bl managed-agent webhook disable --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --yes
 ```
 
 ### `bl managed-agent webhook enable`
@@ -3305,7 +3305,7 @@ bl managed-agent webhook disable --workspace-id workspace-example --webhook-id w
 | **Name**           | `managed-agent webhook enable`                                                       |
 | **Description**    | Enable a Webhook endpoint                                                            |
 | **Authentication** | API Key                                                                              |
-| **Usage**          | `bl managed-agent webhook enable --webhook-id <wep_id> [--workspace-id <id>]`        |
+| **Usage**          | `bl managed-agent webhook enable --webhook-id <wep_id> [--base-url <url>]`           |
 | **Risk**           | `high`                                                                               |
 | **Risk message**   | This resumes new event deliveries. Events from the disabled period are not replayed. |
 
@@ -3313,118 +3313,118 @@ bl managed-agent webhook disable --workspace-id workspace-example --webhook-id w
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                     |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook enable --workspace-id workspace-example --webhook-id wep_example --yes
+bl managed-agent webhook enable --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --yes
 ```
 
 ### `bl managed-agent webhook events`
 
-| Field              | Value                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `managed-agent webhook events`                                                                                    |
-| **Description**    | List recent Webhook delivery events                                                                               |
-| **Authentication** | API Key                                                                                                           |
-| **Usage**          | `bl managed-agent webhook events --webhook-id <wep_id> [--limit <count>] [--page <cursor>] [--workspace-id <id>]` |
+| Field              | Value                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook events`                                                                                 |
+| **Description**    | List recent Webhook delivery events                                                                            |
+| **Authentication** | API Key                                                                                                        |
+| **Usage**          | `bl managed-agent webhook events --webhook-id <wep_id> [--limit <count>] [--page <cursor>] [--base-url <url>]` |
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--limit <count>`       | number | no       | Page size, 1–100 (default: 20)                       |
-| `--page <cursor>`       | string | no       | Opaque next_page cursor from the previous response   |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--limit <count>`       | number | no       | Page size, 1–100 (default: 20)                                                           |
+| `--page <cursor>`       | string | no       | Opaque next_page cursor from the previous response                                       |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Returns one page of delivery events retained for 7 days. Continue with next_page; deleted Webhooks' retained events remain queryable.
 
 #### Examples
 
 ```bash
-bl managed-agent webhook events --workspace-id workspace-example --webhook-id wep_example --limit 20 --output json
+bl managed-agent webhook events --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --limit 20 --output json
 ```
 
 ### `bl managed-agent webhook get`
 
-| Field              | Value                                                                      |
-| ------------------ | -------------------------------------------------------------------------- |
-| **Name**           | `managed-agent webhook get`                                                |
-| **Description**    | Get a Webhook endpoint                                                     |
-| **Authentication** | API Key                                                                    |
-| **Usage**          | `bl managed-agent webhook get --webhook-id <wep_id> [--workspace-id <id>]` |
+| Field              | Value                                                                   |
+| ------------------ | ----------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook get`                                             |
+| **Description**    | Get a Webhook endpoint                                                  |
+| **Authentication** | API Key                                                                 |
+| **Usage**          | `bl managed-agent webhook get --webhook-id <wep_id> [--base-url <url>]` |
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
 ```bash
-bl managed-agent webhook get --workspace-id workspace-example --webhook-id wep_example
+bl managed-agent webhook get --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example
 ```
 
 ### `bl managed-agent webhook list`
 
-| Field              | Value                                                 |
-| ------------------ | ----------------------------------------------------- |
-| **Name**           | `managed-agent webhook list`                          |
-| **Description**    | List all Webhook endpoints                            |
-| **Authentication** | API Key                                               |
-| **Usage**          | `bl managed-agent webhook list [--workspace-id <id>]` |
+| Field              | Value                                              |
+| ------------------ | -------------------------------------------------- |
+| **Name**           | `managed-agent webhook list`                       |
+| **Description**    | List all Webhook endpoints                         |
+| **Authentication** | API Key                                            |
+| **Usage**          | `bl managed-agent webhook list [--base-url <url>]` |
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                          |
-| --------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID; optional when a base URL is configured |
-| `--api-key <key>`     | string | no       | API key                                              |
-| `--base-url <url>`    | string | no       | API base URL                                         |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Returns every undeleted Webhook without pagination.
 
 #### Examples
 
 ```bash
-bl managed-agent webhook list --workspace-id workspace-example --output json
+bl managed-agent webhook list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json
 ```
 
 ### `bl managed-agent webhook reset-secret`
@@ -3434,7 +3434,7 @@ bl managed-agent webhook list --workspace-id workspace-example --output json
 | **Name**           | `managed-agent webhook reset-secret`                                                                    |
 | **Description**    | Reset a Webhook signing secret                                                                          |
 | **Authentication** | API Key                                                                                                 |
-| **Usage**          | `bl managed-agent webhook reset-secret --webhook-id <wep_id> [--workspace-id <id>]`                     |
+| **Usage**          | `bl managed-agent webhook reset-secret --webhook-id <wep_id> [--base-url <url>]`                        |
 | **Risk**           | `high`                                                                                                  |
 | **Risk message**   | This immediately invalidates the previous signing secret. Save the new secret and update your receiver. |
 
@@ -3442,26 +3442,26 @@ bl managed-agent webhook list --workspace-id workspace-example --output json
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                     |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Signing Secret is returned only on create/reset. Save it from this successful response; the CLI does not persist it.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook reset-secret --workspace-id workspace-example --webhook-id wep_example --yes
+bl managed-agent webhook reset-secret --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --yes
 ```
 
 ### `bl managed-agent webhook test`
@@ -3471,7 +3471,7 @@ bl managed-agent webhook reset-secret --workspace-id workspace-example --webhook
 | **Name**           | `managed-agent webhook test`                                                                           |
 | **Description**    | Send a real Webhook test event                                                                         |
 | **Authentication** | API Key                                                                                                |
-| **Usage**          | `bl managed-agent webhook test --webhook-id <wep_id> [--workspace-id <id>]`                            |
+| **Usage**          | `bl managed-agent webhook test --webhook-id <wep_id> [--base-url <url>]`                               |
 | **Risk**           | `high`                                                                                                 |
 | **Risk message**   | This sends a real callback request; redirects or security validation failures may disable the Webhook. |
 
@@ -3479,64 +3479,64 @@ bl managed-agent webhook reset-secret --workspace-id workspace-example --webhook
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                          |
-| ----------------------- | ------ | -------- | ---------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                  |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                     |
-| `--api-key <key>`       | string | no       | API key                                              |
-| `--base-url <url>`      | string | no       | API base URL                                         |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Tests are synchronous, are not retried or recorded, and do not affect consecutive failure counts.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook test --workspace-id workspace-example --webhook-id wep_example --yes
+bl managed-agent webhook test --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --yes
 ```
 
 ### `bl managed-agent webhook update`
 
-| Field              | Value                                                                                                                               |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `managed-agent webhook update`                                                                                                      |
-| **Description**    | Update a Webhook endpoint                                                                                                           |
-| **Authentication** | API Key                                                                                                                             |
-| **Usage**          | `bl managed-agent webhook update --webhook-id <wep_id> [--url <url>] [--event <type>] [--description <text>] [--workspace-id <id>]` |
-| **Risk**           | `high`                                                                                                                              |
-| **Risk message**   | This updates the callback URL, description, or event subscriptions of the Webhook.                                                  |
+| Field              | Value                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent webhook update`                                                                                                   |
+| **Description**    | Update a Webhook endpoint                                                                                                        |
+| **Authentication** | API Key                                                                                                                          |
+| **Usage**          | `bl managed-agent webhook update --webhook-id <wep_id> [--url <url>] [--event <type>] [--description <text>] [--base-url <url>]` |
+| **Risk**           | `high`                                                                                                                           |
+| **Risk message**   | This updates the callback URL, description, or event subscriptions of the Webhook.                                               |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                                                     |
-| ----------------------- | ------ | -------- | ------------------------------------------------------------------------------- |
-| `--workspace-id <id>`   | string | no       | Workspace ID; optional when a base URL is configured                            |
-| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                             |
-| `--url <url>`           | string | no       | Public HTTP or HTTPS callback URL                                               |
-| `--event <type>`        | array  | no       | Named event subscription; repeat for multiple events, wildcards are unsupported |
-| `--description <text>`  | string | no       | Description, up to 256 characters; an empty string clears it on update          |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                                                |
-| `--api-key <key>`       | string | no       | API key                                                                         |
-| `--base-url <url>`      | string | no       | API base URL                                                                    |
+| Flag                    | Type   | Required | Description                                                                              |
+| ----------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--webhook-id <wep_id>` | string | yes      | Webhook endpoint ID                                                                      |
+| `--url <url>`           | string | no       | Public HTTP or HTTPS callback URL                                                        |
+| `--event <type>`        | array  | no       | Named event subscription; repeat for multiple events, wildcards are unsupported          |
+| `--description <text>`  | string | no       | Description, up to 256 characters; an empty string clears it on update                   |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`       | string | no       | API key                                                                                  |
+| `--base-url <url>`      | string | no       | API base URL                                                                             |
 
 #### Notes
 
 - Manages workspace-level Webhooks directly; no agents.yaml or local state is required.
 - Auth: --api-key > DASHSCOPE_API_KEY > active profile API key. Credentials are injected into the SDK in memory only.
-- Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.
+- AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.
 - Omitted fields stay unchanged; --event replaces the complete subscription list.
 
 #### Examples
 
 ```bash
 # Only after explicit user confirmation:
-bl managed-agent webhook update --workspace-id workspace-example --webhook-id wep_example --description "" --yes
+bl managed-agent webhook update --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --description "" --yes
 ```

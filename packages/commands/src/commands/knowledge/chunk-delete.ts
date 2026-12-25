@@ -61,7 +61,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--index-id idx-xxx --chunk-id chunk-a --chunk-id chunk-b --workspace-id ws-xxx",
+    "--index-id idx-xxx --chunk-id chunk-a --chunk-id chunk-b --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--index-id idx-xxx --chunk-id chunk-a --yes",
   ],
   validate(flags) {

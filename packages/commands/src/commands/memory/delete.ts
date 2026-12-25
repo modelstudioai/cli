@@ -45,7 +45,10 @@ export default defineCommand({
         "删除后的节点仍可能通过详情接口读取，状态为 delete。建议先用 `memory list` 确认节点 ID。",
     },
   ],
-  exampleArgs: ["--node-id node_xxx --workspace-id ws_xxx", "--node-id node_xxx --yes"],
+  exampleArgs: [
+    "--node-id node_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--node-id node_xxx --yes",
+  ],
   validate: (flags) => checkMemoryScopeLengths(flags),
   async run(ctx) {
     const { settings, flags } = ctx;

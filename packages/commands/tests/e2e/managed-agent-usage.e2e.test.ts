@@ -261,6 +261,9 @@ describe("e2e: managed-agent usage", () => {
       BAILIAN_CONFIG_DIR: directory,
     });
     expect(english.stderr).toContain("Authentication: API Key");
+    expect(english.stderr).toContain("Deprecated for endpoint selection");
+    expect(english.stderr).toContain("--base-url");
+    expect(english.stderr).not.toContain("--workspace-id ws-example");
     expect(chinese.stderr).toContain("鉴权方式：");
     expect(chinese.stderr).toContain("用量");
     for (const help of [english, chinese]) {

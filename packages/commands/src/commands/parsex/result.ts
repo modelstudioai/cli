@@ -87,7 +87,7 @@ export function createResultCommand(operation: ParsexOperation) {
     flags: { ...RESULT_FLAGS, ...(operation === "parse" ? SLICE_FLAGS : {}) },
     usageArgs: "--biz-id <id> [--follow] [flags]",
     exampleArgs: [
-      "--biz-id biz-example --workspace-id ws-example",
+      "--biz-id biz-example --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
       "--biz-id biz-example --follow --poll-timeout 600 --output json",
     ],
     notes: [

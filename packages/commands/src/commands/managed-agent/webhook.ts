@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
   createRemoteWebhookEndpoint,
   deleteRemoteWebhookEndpoint,
@@ -26,17 +27,6 @@ import {
   type ManagedApiHost,
   resolveManagedApiBaseUrl,
 } from "./_engine/managed-api-context.ts";
-
-const WORKSPACE_FLAG = {
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID; optional when a base URL is configured",
-      "zh-CN": "Workspace ID；已配置 Base URL 时可省略",
-    },
-  },
-} satisfies FlagsDef;
 
 const WEBHOOK_ID_FLAGS = {
   ...WORKSPACE_FLAG,
@@ -89,9 +79,8 @@ const WEBHOOK_NOTES: LocalizedText[] = [
   },
   {
     "en-US":
-      "Base URL: --base-url > DASHSCOPE_BASE_URL > profile base_url. Without a configured URL, use --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id for the cn-beijing endpoint.",
-    "zh-CN":
-      "Base URL：--base-url > DASHSCOPE_BASE_URL > Profile 的 base_url。未配置地址时，按 --workspace-id > BAILIAN_WORKSPACE_ID > 配置项 workspace_id 选择 cn-beijing 端点。",
+      "AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.",
+    "zh-CN": "AgentStudio 使用当前模型服务地址，可通过 --base-url 指定其他地址。",
   },
 ];
 
@@ -251,9 +240,9 @@ export const managedAgentWebhookCreate = defineCommand({
     event: { ...WEBHOOK_INPUT_FLAGS.event, required: true },
   },
   usageArgs:
-    "--url <url> --event <type> [--event <type>] [--description <text>] [--workspace-id <id>]",
+    "--url <url> --event <type> [--event <type>] [--description <text>] [--base-url <url>]",
   exampleArgs: [
-    "--workspace-id workspace-example --url https://example.com/webhooks --event session.updated --yes",
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --url https://example.com/webhooks --event session.updated --yes",
   ],
   notes: [...WEBHOOK_NOTES, SECRET_NOTE],
   validate: validateWebhookFlags,
@@ -276,8 +265,8 @@ export const managedAgentWebhookList = defineCommand({
   description: { "en-US": "List all Webhook endpoints", "zh-CN": "列出全部 Webhook 端点" },
   auth: "apiKey",
   flags: WORKSPACE_FLAG,
-  usageArgs: "[--workspace-id <id>]",
-  exampleArgs: ["--workspace-id workspace-example --output json"],
+  usageArgs: "[--base-url <url>]",
+  exampleArgs: ["--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json"],
   notes: [
     ...WEBHOOK_NOTES,
     {
@@ -313,9 +302,9 @@ function defineWebhookIdCommand(command: WebhookIdCommand) {
     auth: "apiKey",
     risk: command.risk,
     flags: WEBHOOK_ID_FLAGS,
-    usageArgs: "--webhook-id <wep_id> [--workspace-id <id>]",
+    usageArgs: "--webhook-id <wep_id> [--base-url <url>]",
     exampleArgs: [
-      `--workspace-id workspace-example --webhook-id wep_example${command.risk ? " --yes" : ""}`,
+      `--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example${command.risk ? " --yes" : ""}`,
     ],
     notes: [...WEBHOOK_NOTES, ...(command.notes ?? [])],
     validate: validateWebhookFlags,
@@ -348,8 +337,10 @@ export const managedAgentWebhookUpdate = defineCommand({
   },
   flags: { ...WEBHOOK_ID_FLAGS, ...WEBHOOK_INPUT_FLAGS },
   usageArgs:
-    "--webhook-id <wep_id> [--url <url>] [--event <type>] [--description <text>] [--workspace-id <id>]",
-  exampleArgs: ['--workspace-id workspace-example --webhook-id wep_example --description "" --yes'],
+    "--webhook-id <wep_id> [--url <url>] [--event <type>] [--description <text>] [--base-url <url>]",
+  exampleArgs: [
+    '--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --description "" --yes',
+  ],
   notes: [
     ...WEBHOOK_NOTES,
     {
@@ -485,9 +476,9 @@ export const managedAgentWebhookEvents = defineCommand({
       },
     },
   },
-  usageArgs: "--webhook-id <wep_id> [--limit <count>] [--page <cursor>] [--workspace-id <id>]",
+  usageArgs: "--webhook-id <wep_id> [--limit <count>] [--page <cursor>] [--base-url <url>]",
   exampleArgs: [
-    "--workspace-id workspace-example --webhook-id wep_example --limit 20 --output json",
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --webhook-id wep_example --limit 20 --output json",
   ],
   notes: [
     ...WEBHOOK_NOTES,

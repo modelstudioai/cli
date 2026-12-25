@@ -67,8 +67,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": '--node-id node_xxx --content "updated memory content" --workspace-id ws_xxx',
-      "zh-CN": '--node-id node_xxx --content "更新后的记忆内容" --workspace-id ws_xxx',
+      "en-US":
+        '--node-id node_xxx --content "updated memory content" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--node-id node_xxx --content "更新后的记忆内容" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US": '--node-id node_xxx --content "met at WAIC" --meta-data \'{"city":"Shanghai"}\'',

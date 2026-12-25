@@ -65,7 +65,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--index-id idx-xxx --doc-id file-xxx --workspace-id ws-xxx --dry-run",
+    "--index-id idx-xxx --doc-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --dry-run",
     "--index-id idx-xxx --doc-id file-a --doc-id file-b --yes",
   ],
   validate(flags) {

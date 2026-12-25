@@ -44,7 +44,10 @@ export default defineCommand({
       "zh-CN": "数据中心中的文件不受影响；仅删除知识库索引。",
     },
   ],
-  exampleArgs: ["--index-id idx-xxx --workspace-id ws-xxx", "--index-id idx-xxx --yes"],
+  exampleArgs: [
+    "--index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--index-id idx-xxx --yes",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

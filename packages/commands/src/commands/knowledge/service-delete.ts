@@ -48,7 +48,10 @@ export default defineCommand({
       "zh-CN": "需要 Workspace 中的知识库删除权限。",
     },
   ],
-  exampleArgs: ["--agent-id aid-xxx --workspace-id ws-xxx", "--agent-id aid-xxx --yes"],
+  exampleArgs: [
+    "--agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--agent-id aid-xxx --yes",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

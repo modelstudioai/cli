@@ -132,10 +132,10 @@ Once installed, just describe your task to your AI Agent — no need to assemble
 
 ### Try a knowledge base
 
-With a valid API key and workspace, preview initialization first:
+After signing in with a workspace API key and its endpoint, preview initialization.
 
 ```bash
-bl knowledge init --workspace-id <workspace-id> --dry-run
+bl knowledge init --base-url <workspace-endpoint> --dry-run
 ```
 
 Knowledge bases accrue running-time charges from creation, even without queries. The one-time Standard Edition 720-hour allowance is shared across knowledge bases and expires 30 days after activation for new users. Model calls cost extra; your remaining allowance is unknown. Review the plan and [billing rules](https://help.aliyun.com/zh/model-studio/billing-for-knowledge-base), then add `--yes` to the same command **after confirming the operation**, removing `--dry-run` to execute.
@@ -224,10 +224,10 @@ The command never writes: quota increases, alert rules and log/delivery switches
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:
 
 ```bash
-bl parsex parse submit --workspace-id <workspace-id> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
-bl parsex parse result --workspace-id <workspace-id> --biz-id <parse-biz-id> --follow --output json
-bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
-bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
+bl parsex parse submit --base-url <workspace-endpoint> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
+bl parsex parse result --base-url <workspace-endpoint> --biz-id <parse-biz-id> --follow --output json
+bl parsex extract submit --base-url <workspace-endpoint> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
+bl parsex extract result --base-url <workspace-endpoint> --biz-id <extract-biz-id> --follow --output json
 ```
 
 Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. Inputs are accessible HTTP(S) URLs; extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
@@ -366,7 +366,7 @@ bl auth login --api-key "sk-sp-..."
 
 Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. A legacy Profile with only a key and no workspace uses the regional trial endpoint where available. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
 
-Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
+Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` to see a Session's lifetime totals. Omit `--base-url` to use the endpoint saved with your key. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 
 Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key), or a Token Plan key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview).
 

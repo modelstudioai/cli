@@ -62,8 +62,6 @@ const CHAT_FLAGS = {
     },
     required: true,
   },
-  // Knowledge APIs use a workspace-specific host, so --workspace-id is a per-command
-  // flag here (the console credential scope does not apply).
   ...WORKSPACE_FLAG,
   // Named to avoid the runtime-reserved global --version flag
   agentVersion: {
@@ -199,12 +197,6 @@ export default defineCommand({
     },
     {
       "en-US":
-        "`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.",
-      "zh-CN":
-        "`--workspace-id` 可通过 BAILIAN_WORKSPACE_ID 环境变量或 `kscli config set workspace_id <id>` 设置。",
-    },
-    {
-      "en-US":
         'Multi-turn: use --message "user:..." and --message "assistant:..." to pass conversation history.',
       "zh-CN": '多轮对话：使用 --message "user:..." 和 --message "assistant:..." 传入对话历史。',
     },
@@ -215,20 +207,22 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": '--message "What is RAG?" --agent-id aid-xxx --workspace-id ws-xxx',
-      "zh-CN": '--message "什么是 RAG？" --agent-id aid-xxx --workspace-id ws-xxx',
+      "en-US":
+        '--message "What is RAG?" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--message "什么是 RAG？" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US":
-        '--message "user:What is RAG?" --message "assistant:RAG is..." --message "How does it work?" --agent-id aid-xxx --workspace-id ws-xxx',
+        '--message "user:What is RAG?" --message "assistant:RAG is..." --message "How does it work?" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
       "zh-CN":
-        '--message "user:什么是 RAG？" --message "assistant:RAG 是……" --message "它是如何工作的？" --agent-id aid-xxx --workspace-id ws-xxx',
+        '--message "user:什么是 RAG？" --message "assistant:RAG 是……" --message "它是如何工作的？" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US":
-        '--message "Describe these images" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --workspace-id ws-xxx',
+        '--message "Describe these images" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
       "zh-CN":
-        '--message "描述这些图片" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --workspace-id ws-xxx',
+        '--message "描述这些图片" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
   ],
   validate(flags) {

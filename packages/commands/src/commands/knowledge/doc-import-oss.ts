@@ -90,7 +90,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--bucket my-bucket --region cn-beijing --oss-key docs/a.pdf --workspace-id ws-xxx",
+    "--bucket my-bucket --region cn-beijing --oss-key docs/a.pdf --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--bucket my-bucket --region cn-beijing --oss-key docs/a.pdf --oss-key docs/b.docx --overwrite",
   ],
   validate(flags) {

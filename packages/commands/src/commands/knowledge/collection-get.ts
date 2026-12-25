@@ -32,7 +32,10 @@ export default defineCommand({
   auth: "apiKey",
   usageArgs: "(--collection-id <id> | --name <text>) [flags]",
   flags: COLLECTION_GET_FLAGS,
-  exampleArgs: ["--collection-id conn-xxx --workspace-id ws-xxx", "--name my-collection"],
+  exampleArgs: [
+    "--collection-id conn-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--name my-collection",
+  ],
   validate(flags) {
     if (!flags.collectionId && !flags.name) return "Pass --collection-id or --name";
     if (flags.collectionId && flags.name) return "Use either --collection-id or --name, not both";

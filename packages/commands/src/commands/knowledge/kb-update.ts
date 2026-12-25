@@ -55,8 +55,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": "--index-id idx-xxx --description 'product docs v2' --workspace-id ws-xxx",
-      "zh-CN": "--index-id idx-xxx --description '产品文档 v2' --workspace-id ws-xxx",
+      "en-US":
+        "--index-id idx-xxx --description 'product docs v2' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN":
+        "--index-id idx-xxx --description '产品文档 v2' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     },
     "--index-id idx-xxx --rerank-min-score 0.3",
   ],

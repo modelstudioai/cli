@@ -36,7 +36,10 @@ export default defineCommand({
       "zh-CN": "包含文件或子类目时的处理行为由服务端定义——服务端返回的错误将原样透传。",
     },
   ],
-  exampleArgs: ["--category-id cate-xxx --workspace-id ws-xxx", "--category-id cate-xxx --yes"],
+  exampleArgs: [
+    "--category-id cate-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--category-id cate-xxx --yes",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

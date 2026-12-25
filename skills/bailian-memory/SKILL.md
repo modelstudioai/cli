@@ -82,7 +82,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 | 查看记住了什么         | `profile get` 加默认规则下的 `memory list` 分页                                     |
 | 查看或删除某个事实节点 | `memory node show` / `memory delete`，先验证目标属于当前个人范围                    |
 
-所有业务调用显式传绑定的 `--workspace-id` 并使用 `--output json`。其余参数、返回值、风险以 [生成参考](references/commands/memory.md) 或 `bl memory <command> --help` 为准，勿猜 flag。用安全参数数组或正确的 shell 引用传 JSON，用户文本不能作为命令代码执行。
+所有业务调用显式传绑定的 `--workspace-id` 核对资源归属，并使用 `--output json`。需要切换网关时用与绑定空间匹配的 `--base-url`。其余参数、返回值、风险以 [生成参考](references/commands/memory.md) 或 `bl memory <command> --help` 为准，勿猜 flag。用安全参数数组或正确的 shell 引用传 JSON，用户文本不能作为命令代码执行。
 
 ## 本地记忆同步
 

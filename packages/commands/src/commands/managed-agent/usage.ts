@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
   getUsageSummary,
   getUsageTrend,
@@ -23,14 +24,7 @@ import {
 import { renderUsageSummary, renderUsageTrend } from "./usage-output.ts";
 
 const WINDOW_FLAGS = {
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID (optional with an AgentStudio Base URL)",
-      "zh-CN": "工作空间 ID（已配置 AgentStudio Base URL 时可省略）",
-    },
-  },
+  ...WORKSPACE_FLAG,
   agentId: {
     type: "string",
     valueHint: "<id>",
@@ -270,9 +264,8 @@ const WINDOW_EXAMPLE =
   "--start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00";
 const WORKSPACE_ENDPOINT_NOTE = {
   "en-US":
-    "Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.",
-  "zh-CN":
-    "通过 --workspace-id、BAILIAN_WORKSPACE_ID 或 workspace_id 选择工作空间。默认使用北京地域的 AgentStudio 端点。已配置的 AgentStudio 工作空间域名须与所选工作空间 ID 一致。",
+    "AgentStudio uses the current model endpoint. Use --base-url to select a different endpoint.",
+  "zh-CN": "AgentStudio 使用当前模型服务地址，可通过 --base-url 指定其他地址。",
 };
 export const managedAgentUsageSummary = defineCommand({
   description: {
@@ -285,7 +278,7 @@ export const managedAgentUsageSummary = defineCommand({
   exampleArgs: [
     `--dimension workspace ${WINDOW_EXAMPLE}`,
     `--dimension agent --agent-id agent_example --agent-version 1 ${WINDOW_EXAMPLE} --granularity hour`,
-    "--workspace-id ws-example --dimension session --session-id sesn_example --output json",
+    "--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --dimension session --session-id sesn_example --output json",
   ],
   notes: [
     {

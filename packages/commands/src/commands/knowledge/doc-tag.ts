@@ -60,7 +60,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--doc-id file-xxx --tag project-a --tag draft --workspace-id ws-xxx",
+    "--doc-id file-xxx --tag project-a --tag draft --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--doc-id file-a --doc-id file-b --tag final --mode overwrite",
   ],
   validate(flags) {

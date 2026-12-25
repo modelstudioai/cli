@@ -102,9 +102,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1/systemone, with workspace from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.",
+        "The CLI appends /compatible-mode/v1/systemone to the current endpoint. Use --base-url to override the endpoint.",
       "zh-CN":
-        "请求地址：已配置的 --base-url、DASHSCOPE_BASE_URL 或 Profile base_url 优先；否则为 https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1/systemone，工作空间按 --workspace-id、BAILIAN_WORKSPACE_ID、配置项 workspace_id 解析。",
+        "CLI 在当前服务地址后追加 /compatible-mode/v1/systemone。可通过 --base-url 指定其他地址。",
     },
     {
       "en-US":

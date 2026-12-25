@@ -46,14 +46,13 @@ Index: [index.md](index.md)
 #### Notes
 
 - Auth: uses DashScope API Key (Bearer token).
-- `--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.
 - Filters, pagination and sorting go in the query string; enum flags are validated before any request is sent.
 - AgentStudio uses the current endpoint. Set --base-url to override it.
 
 #### Examples
 
 ```bash
-bl agents security alerts --workspace-id ws-xxx
+bl agents security alerts --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
@@ -88,16 +87,15 @@ bl agents security alerts --status-list unhandled --status-list handling
 #### Notes
 
 - Auth: uses DashScope API Key (Bearer token).
-- `--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.
 - Fixed to the last 24 hours; the AgentStudio region is always cn-beijing and is not configurable.
 - AgentStudio uses the current endpoint. Set --base-url to override it.
 
 #### Examples
 
 ```bash
-bl agents security overview --workspace-id ws-xxx
+bl agents security overview --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash
-bl agents security overview --workspace-id ws-xxx --output json
+bl agents security overview --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --output json
 ```

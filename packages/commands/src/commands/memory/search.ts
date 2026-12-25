@@ -139,8 +139,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": '--user-id user1 --query "programming preferences" --workspace-id ws_xxx',
-      "zh-CN": '--user-id user1 --query "编程偏好" --workspace-id ws_xxx',
+      "en-US":
+        '--user-id user1 --query "programming preferences" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--user-id user1 --query "编程偏好" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US":

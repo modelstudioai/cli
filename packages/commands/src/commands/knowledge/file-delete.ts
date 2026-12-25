@@ -48,7 +48,10 @@ export default defineCommand({
       "zh-CN": "如果只需从单个知识库中移除文档，请改用文档删除命令。",
     },
   ],
-  exampleArgs: ["--file-id file-xxx --workspace-id ws-xxx", "--file-id file-xxx --yes"],
+  exampleArgs: [
+    "--file-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--file-id file-xxx --yes",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
 

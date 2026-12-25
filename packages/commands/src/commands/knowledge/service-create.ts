@@ -84,8 +84,9 @@ export default defineCommand({
   exampleArgs: [
     {
       "en-US":
-        "--name my-qa --scene chat --description 'answers product FAQs' --workspace-id ws-xxx",
-      "zh-CN": "--name my-qa --scene chat --description '回答产品常见问题' --workspace-id ws-xxx",
+        "--name my-qa --scene chat --description 'answers product FAQs' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+      "zh-CN":
+        "--name my-qa --scene chat --description '回答产品常见问题' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     },
     "--name my-search --scene search --index-id idx-xxx",
   ],

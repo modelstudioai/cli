@@ -153,7 +153,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 `managed-agent webhook` 是工作空间 API，使用 `auth: "apiKey"`，不加载 `agents.yaml`、项目 `.env` 或 State，也不走上述项目凭证 bootstrap。命令通过 `managed-agent/_engine/**` 的轻量 context，将 `ctx.client.exportApiCredential()`、解析后的 Base URL 与工作空间作用域仅在内存中交给 SDK，固定 `provider: "bailian"`，并按 runtime 的 `settings.timeout` 构造请求 `AbortSignal`。不得用 YAML 临时文件拼接 Provider，也不得另建一条 HTTP 或凭证解析链。
 
-- `--workspace-id` 由命令自声明，读取 `ctx.flags.workspaceId` 后回退 `ctx.settings.workspaceId`；Base URL 和 API Key 复用 CLI 的 flags → env → Profile 优先级。
+- Webhook 沿用 `ctx.client.baseUrl` 和 `ctx.client.modelWorkspaceId`，不再从控制台配置重新选址。使用 `--base-url` 指定地址。
 - 所有 Webhook 写操作声明 `risk: "high"`；`--dry-run` 在创建 SDK context、读取项目文件或请求远端前返回，不要求 API Key。
 - `create` / `reset-secret` 成功响应中的 `signing_secret` 保留在用户请求的结果中；verbose 诊断和错误输出必须脱敏，不得把成功响应的密钥复制到日志。服务端错误的普通 message 仍原样透传。
 
@@ -167,7 +167,8 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
   - 必要时新增 `*_AUTH_FLAGS`
   - `workspace_id` 是作用域字段而非 credential,不要把它放进 `ConsoleCredential`;读取方式按命令 `auth` 域区分:
     - `auth: "console"` 命令通过 `CONSOLE_AUTH_FLAGS` 自动获得 `--workspace-id`,由 `buildSettings()` 解析到 `settings.workspaceId`,命令统一从 `settings.workspaceId` 读取
-    - `auth: "apiKey"`/`"openapi"`/`"none"` 命令如需 `--workspace-id`,必须自声明 flag;因它不会进入 credential/global flags,命令从 `ctx.flags.workspaceId` 读取(可回退到 `settings.workspaceId`)
+    - `auth: "apiKey"` 命令沿用 `client.baseUrl` 和 `client.modelWorkspaceId`。为兼容旧脚本，选址用的 `--workspace-id` 仍可解析，新示例统一用 `--base-url`。需要保存本地进度的命令使用已解析的空间 ID。普通调用不能仅因缺少展示用的空间 ID 而拦截请求。
+    - `auth: "openapi"` 和 `"none"` 命令如需 `--workspace-id`，自声明业务参数并从 `ctx.flags.workspaceId` 读取。
 - [ ] `packages/core/src/auth/types.ts`:
   - 新增 credential 类型 / source / scope 字段
 - [ ] `packages/core/src/auth/resolver.ts`:
@@ -231,12 +232,12 @@ unset DASHSCOPE_API_KEY ALIBABA_CLOUD_ACCESS_KEY_ID ALIBABA_CLOUD_ACCESS_KEY_SEC
 HOME=/tmp/empty pnpm -F bailian-cli exec tsx src/main.ts auth status
 
 # flag 注入(凭证域 flag 只在对应业务命令可见,auth status 不接收)
-pnpm -F bailian-cli exec tsx src/main.ts text chat --message hi --api-key sk-xxx --dry-run
+pnpm -F bailian-cli exec tsx src/main.ts text chat --message hi --api-key sk-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --dry-run
 pnpm -F bailian-cli exec tsx src/main.ts token-plan list-seats --access-key-id ak-xxx --access-key-secret sec-xxx --dry-run
 pnpm -F bailian-cli exec tsx src/main.ts auth login --open-api --access-key-id ak-xxx --access-key-secret sec-xxx --dry-run
 
 # env 注入
-DASHSCOPE_API_KEY=sk-xxx pnpm -F bailian-cli exec tsx src/main.ts auth status
+DASHSCOPE_API_KEY=sk-xxx DASHSCOPE_BASE_URL=https://ws-example.cn-beijing.maas.aliyuncs.com pnpm -F bailian-cli exec tsx src/main.ts auth status
 ALIBABA_CLOUD_ACCESS_KEY_ID=ak-xxx ALIBABA_CLOUD_ACCESS_KEY_SECRET=sec-xxx pnpm -F bailian-cli exec tsx src/main.ts auth status
 ```
 

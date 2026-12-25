@@ -47,7 +47,7 @@ Use categories to organize data-center files by business domain.
 ### Examples
 
 ```sh
-kscli category add --name product-docs --workspace-id ws-xxx
+kscli category add --name product-docs --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -98,7 +98,7 @@ Behavior for categories containing files or sub-categories is server-defined —
 ### Examples
 
 ```sh
-kscli category delete --category-id cate-xxx --workspace-id ws-xxx
+kscli category delete --category-id cate-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -148,7 +148,7 @@ Pagination is cursor-based: reuse the printed next token to continue.
 ### Examples
 
 ```sh
-kscli category list --workspace-id ws-xxx
+kscli category list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -202,8 +202,6 @@ Response is returned as SSE stream events. Event lifecycle: tool_calling → too
 
 Auth: uses DashScope API Key (Bearer token). Get yours from the console API Key page.
 
-`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.
-
 Multi-turn: use --message "user:..." and --message "assistant:..." to pass conversation history.
 
 `--agent-version beta` calls the draft config for debugging before it is deployed.
@@ -211,15 +209,15 @@ Multi-turn: use --message "user:..." and --message "assistant:..." to pass conve
 ### Examples
 
 ```sh
-kscli chat --message "What is RAG?" --agent-id aid-xxx --workspace-id ws-xxx
+kscli chat --message "What is RAG?" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
-kscli chat --message "user:What is RAG?" --message "assistant:RAG is..." --message "How does it work?" --agent-id aid-xxx --workspace-id ws-xxx
+kscli chat --message "user:What is RAG?" --message "assistant:RAG is..." --message "How does it work?" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
-kscli chat --message "Describe these images" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --workspace-id ws-xxx
+kscli chat --message "Describe these images" --image https://example.com/a.png --image https://example.com/b.png --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## kscli chunk add
@@ -277,7 +275,7 @@ For table/image knowledge bases use --field with Excel column headers as keys; v
 ### Examples
 
 ```sh
-kscli chunk add --index-id idx-xxx --content "chunk text" --title intro --workspace-id ws-xxx
+kscli chunk add --index-id idx-xxx --content "chunk text" --title intro --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -329,7 +327,7 @@ Accepts at most 10 chunk ids per call; larger sets are batched automatically.
 ### Examples
 
 ```sh
-kscli chunk delete --index-id idx-xxx --chunk-id chunk-a --chunk-id chunk-b --workspace-id ws-xxx
+kscli chunk delete --index-id idx-xxx --chunk-id chunk-a --chunk-id chunk-b --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -378,7 +376,7 @@ Page size defaults to 20 (server default), max 100.
 ### Examples
 
 ```sh
-kscli chunk list --index-id idx-xxx --workspace-id ws-xxx
+kscli chunk list --index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -485,7 +483,7 @@ There is no collection delete API — create collections deliberately.
 ### Examples
 
 ```sh
-kscli collection create --name my-collection --description 'team docs' --workspace-id ws-xxx
+kscli collection create --name my-collection --description 'team docs' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -526,7 +524,7 @@ kscli collection get (--collection-id <id> | --name <text>) [flags]
 ### Examples
 
 ```sh
-kscli collection get --collection-id conn-xxx --workspace-id ws-xxx
+kscli collection get --collection-id conn-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -674,7 +672,7 @@ The output lists the ids actually deleted.
 ### Examples
 
 ```sh
-kscli doc delete --index-id idx-xxx --doc-id file-xxx --workspace-id ws-xxx --dry-run
+kscli doc delete --index-id idx-xxx --doc-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --dry-run
 ```
 
 ```sh
@@ -782,7 +780,7 @@ File names are derived from the OSS key basename.
 ### Examples
 
 ```sh
-kscli doc import-oss --bucket my-bucket --region cn-beijing --oss-key docs/a.pdf --workspace-id ws-xxx
+kscli doc import-oss --bucket my-bucket --region cn-beijing --oss-key docs/a.pdf --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -831,7 +829,7 @@ Page size defaults to 10; max 100 normally, or 10 with --details.
 ### Examples
 
 ```sh
-kscli doc list --index-id idx-xxx --workspace-id ws-xxx
+kscli doc list --index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -884,7 +882,7 @@ Overall job states are PENDING / RUNNING / COMPLETED; per-document failures (for
 ### Examples
 
 ```sh
-kscli doc status --index-id idx-xxx --job-id job-xxx --workspace-id ws-xxx
+kscli doc status --index-id idx-xxx --job-id job-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -997,7 +995,7 @@ Server limits: up to 100 tags per file, total tag length up to 700 chars, tag up
 ### Examples
 
 ```sh
-kscli doc tag --doc-id file-xxx --tag project-a --tag draft --workspace-id ws-xxx
+kscli doc tag --doc-id file-xxx --tag project-a --tag draft --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1057,7 +1055,7 @@ Multiple files are processed sequentially; on failure, already-registered file i
 ### Examples
 
 ```sh
-kscli doc upload --file ./a.md --workspace-id ws-xxx
+kscli doc upload --file ./a.md --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1065,7 +1063,7 @@ kscli doc upload --file ./a.md --file ./b.pdf --index-id idx-xxx --wait
 ```
 
 ```sh
-kscli doc upload --file ./docs/ --workspace-id ws-xxx
+kscli doc upload --file ./docs/ --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1118,7 +1116,7 @@ To remove a document from a single knowledge base only, use the document delete 
 ### Examples
 
 ```sh
-kscli file delete --file-id file-xxx --workspace-id ws-xxx
+kscli file delete --file-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1158,7 +1156,7 @@ kscli file get --file-id <id> [flags]
 ### Examples
 
 ```sh
-kscli file get --file-id file-xxx --workspace-id ws-xxx
+kscli file get --file-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## kscli file list
@@ -1206,7 +1204,7 @@ Pagination is cursor-based: reuse the printed next token to continue.
 ### Examples
 
 ```sh
-kscli file list --category-id cate-xxx --workspace-id ws-xxx
+kscli file list --category-id cate-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1335,7 +1333,7 @@ kscli kb create --name media-demo --description media --doc-id file-xxx --knowle
 ```
 
 ```sh
-kscli kb create --name demo --description 'product docs' --doc-id file-xxx --workspace-id ws-xxx
+kscli kb create --name demo --description 'product docs' --doc-id file-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1388,7 +1386,7 @@ Files in the data center are not affected; only the knowledge base index is dele
 ### Examples
 
 ```sh
-kscli kb delete --index-id idx-xxx --workspace-id ws-xxx
+kscli kb delete --index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1432,7 +1430,7 @@ Indexing settings are immutable; changing them requires recreating the knowledge
 ### Examples
 
 ```sh
-kscli kb info --index-id idx-xxx --workspace-id ws-xxx
+kscli kb info --index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## kscli kb list
@@ -1471,14 +1469,12 @@ kscli kb list [flags]
 
 Auth: uses DashScope API Key (Bearer token).
 
-`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or config workspace_id.
-
 Use the returned id as --index-id in knowledge base / document management commands.
 
 ### Examples
 
 ```sh
-kscli kb list --workspace-id ws-xxx
+kscli kb list --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1528,7 +1524,7 @@ Future timestamps are rejected for --start and clamped to now for --end, since t
 ### Examples
 
 ```sh
-kscli kb stats --index-id idx-xxx --workspace-id ws-xxx
+kscli kb stats --index-id idx-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1575,7 +1571,7 @@ Indexing settings (embedding model, chunk size, etc.) are immutable — recreate
 ### Examples
 
 ```sh
-kscli kb update --index-id idx-xxx --description 'product docs v2' --workspace-id ws-xxx
+kscli kb update --index-id idx-xxx --description 'product docs v2' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1622,18 +1618,16 @@ Retrieval scope and strategy (multi-index weighting, routing, reranking, etc.) a
 
 Auth: uses DashScope API Key (Bearer token). Get yours from the console API Key page.
 
-`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.
-
 `--agent-version beta` calls the draft config for debugging before it is deployed.
 
 ### Examples
 
 ```sh
-kscli search --query "What is RAG?" --agent-id aid-xxx --workspace-id ws-xxx
+kscli search --query "What is RAG?" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
-kscli search --api-key $DASHSCOPE_API_KEY --query "test search" --agent-id aid-xxx --workspace-id ws-xxx --image https://example.com/img.jpg
+kscli search --api-key $DASHSCOPE_API_KEY --query "test search" --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --image https://example.com/img.jpg
 ```
 
 ## kscli service copy
@@ -1675,7 +1669,7 @@ Requires the knowledge-base create permission in the workspace.
 ### Examples
 
 ```sh
-kscli service copy --agent-id aid-xxx --workspace-id ws-xxx
+kscli service copy --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## kscli service create
@@ -1725,7 +1719,7 @@ Requires the knowledge-base create permission in the workspace.
 ### Examples
 
 ```sh
-kscli service create --name my-qa --scene chat --description 'answers product FAQs' --workspace-id ws-xxx
+kscli service create --name my-qa --scene chat --description 'answers product FAQs' --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1780,7 +1774,7 @@ Requires the knowledge-base delete permission in the workspace.
 ### Examples
 
 ```sh
-kscli service delete --agent-id aid-xxx --workspace-id ws-xxx
+kscli service delete --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1836,7 +1830,7 @@ Requires the knowledge-base modify permission in the workspace.
 ### Examples
 
 ```sh
-kscli service deploy --agent-id aid-xxx --workspace-id ws-xxx
+kscli service deploy --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1883,7 +1877,7 @@ The version value is passed through as-is; the valid set is server-side state.
 ### Examples
 
 ```sh
-kscli service get --agent-id aid-xxx --workspace-id ws-xxx
+kscli service get --agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -1935,7 +1929,7 @@ Use the returned agent_id with the search or chat commands, or with service mana
 ### Examples
 
 ```sh
-kscli service list --scene chat --workspace-id ws-xxx
+kscli service list --scene chat --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh
@@ -2003,7 +1997,7 @@ Requires the knowledge-base modify permission in the workspace.
 ### Examples
 
 ```sh
-kscli service update --agent-id aid-xxx --temperature 0.7 --workspace-id ws-xxx
+kscli service update --agent-id aid-xxx --temperature 0.7 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh

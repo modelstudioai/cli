@@ -218,8 +218,9 @@ export default defineCommand({
   exampleArgs: [
     {
       "en-US":
-        '--user-id user1 --content "The user likes Python programming" --workspace-id ws_xxx',
-      "zh-CN": '--user-id user1 --content "用户喜欢使用 Python 编程" --workspace-id ws_xxx',
+        '--user-id user1 --content "The user likes Python programming" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--user-id user1 --content "用户喜欢使用 Python 编程" --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US": '--user-id user1 --messages \'[{"role":"user","content":"I like traveling"}]\'',

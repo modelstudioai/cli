@@ -130,8 +130,10 @@ export default defineCommand({
   ],
   exampleArgs: [
     {
-      "en-US": '--index-id idx-xxx --content "chunk text" --title intro --workspace-id ws-xxx',
-      "zh-CN": '--index-id idx-xxx --content "Chunk 文本" --title 简介 --workspace-id ws-xxx',
+      "en-US":
+        '--index-id idx-xxx --content "chunk text" --title intro --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
+      "zh-CN":
+        '--index-id idx-xxx --content "Chunk 文本" --title 简介 --base-url https://ws-example.cn-beijing.maas.aliyuncs.com',
     },
     {
       "en-US": "--index-id idx-xxx --field columnA=v1 --field columnB=v2",

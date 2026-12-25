@@ -51,7 +51,10 @@ export default defineCommand({
         "该操作不可撤销——模板及其属性定义将被永久删除，已基于该模板提取的用户画像也将无法访问。",
     },
   ],
-  exampleArgs: ["--schema-id schema_xxx --workspace-id ws_xxx", "--schema-id schema_xxx --yes"],
+  exampleArgs: [
+    "--schema-id schema_xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--schema-id schema_xxx --yes",
+  ],
   validate: (flags) => checkMemoryScopeLengths(flags),
   async run(ctx) {
     const { settings, flags } = ctx;

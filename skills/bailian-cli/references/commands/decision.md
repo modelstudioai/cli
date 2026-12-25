@@ -39,7 +39,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- Endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1/systemone, with workspace from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
+- The CLI appends /compatible-mode/v1/systemone to the current endpoint. Use --base-url to override the endpoint.
 - Question types: choice (criteria: option → description, 1-255), noul (optional criteria with true/false descriptions), score (criteria: levels from low to high, 2-255; 3-7 recommended). Keep questions per request at 16 or fewer; latency grows roughly linearly.
 - Output defaults to the full JSON response. Use --output text for one human-readable line per question; the request ID and usage summary are written to stderr.
 - Training samples can be reused directly: label/target are stripped before sending. Sampling parameters (temperature, max_tokens, ...) are not supported by this API.

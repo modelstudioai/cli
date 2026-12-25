@@ -75,7 +75,7 @@ bl connector schema --tool <toolRef> --instance <instanceId> --output json
 | **Name**           | `connector tools`                                          |
 | **Description**    | Discover connector tools and authorized accounts by intent |
 | **Authentication** | API Key                                                    |
-| **Usage**          | `bl connector tools --query <text> [--workspace-id <id>]`  |
+| **Usage**          | `bl connector tools --query <text> [--base-url <url>]`     |
 
 #### Flags
 

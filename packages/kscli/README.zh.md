@@ -38,31 +38,31 @@ npm install -g knowledge-studio-cli
 
 ## 快速开始
 
-先配置有效的 DashScope API Key（例如通过 `DASHSCOPE_API_KEY`），并准备有知识库权限的工作空间。下方占位 ID 请替换为实际值。
+选择有知识库权限的工作空间，用该空间的 API Key 和专属地址设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。下方占位 ID 请替换为实际值。
 
 知识库创建成功后，即使不检索也持续按时计费。**标准版一次性 720 小时额度由多个知识库共享，新用户开通服务后 30 天内有效**；模型调用另计，CLI 不假定当前账户还剩多少额度。详见[计费规则](https://help.aliyun.com/zh/model-studio/billing-for-knowledge-base)。
 
 ```bash
 # 先预览：可能鉴权并读取已有资源，但不会写入。
-kscli init --workspace-id <workspace-id> --dry-run
+kscli init --dry-run
 ```
 
 查看计划和计费说明，确认本次操作及范围后再执行：
 
 ```bash
-kscli init --workspace-id <workspace-id> --yes
+kscli init --yes
 ```
 
 初始化会上传样例、创建或复用可确认归属的知识库与 beta 检索服务，并验证样例检索。不会自动创建问答服务或发布服务。保留返回的 ID 和 `.bailian/knowledge/init.json` 恢复记录。继续检索时使用返回的 **agent ID**，不要填知识库 index ID：
 
 ```bash
-kscli search --agent-id <agent-id> --agent-version beta --query "RAG" --workspace-id <workspace-id>
+kscli search --agent-id <agent-id> --agent-version beta --query "RAG"
 ```
 
 关闭终端或后续步骤失败不会停止计费。请查看 init 输出的资源及清理动作，部分失败时也要核对已创建资源。仅清理不再需要的资源，复用资源不属于默认临时资源。查看具体知识库并确认删除后果后：
 
 ```bash
-kscli kb delete --index-id <index-id> --workspace-id <workspace-id>
+kscli kb delete --index-id <index-id>
 ```
 
 删除需要确认；只有确认范围后才添加 `--yes`。成功删除知识库才能停止其规格计费，仅删除文档或检索服务不行。源文件等其他资源可能需要另行清理。
@@ -160,12 +160,14 @@ kscli kb delete --index-id <index-id> --workspace-id <workspace-id>
 ```bash
 # 方式一：环境变量
 export DASHSCOPE_API_KEY=sk-xxxxx
+export DASHSCOPE_BASE_URL=https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # 方式二：持久化到配置文件（~/.bailian/config.json）
 kscli config set --key api_key --value sk-xxxxx
+kscli config set --key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # 方式三：命令行参数
-kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --workspace-id <id>
+kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ## 配置
@@ -175,11 +177,7 @@ kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --workspace-id <id
 kscli config show
 
 # 设置默认值
-kscli config set --key base_url --value https://dashscope-us.aliyuncs.com
 kscli config set --key timeout --value 600
-
-# 设置默认工作区（可免去每次命令传 --workspace-id）
-kscli config set --key workspace_id --value <your-workspace-id>
 
 # 自更新
 kscli update
@@ -187,7 +185,7 @@ kscli update
 
 配置文件位置：`~/.bailian/config.json`
 
-> `--workspace-id` 的解析优先级：命令行参数 > 环境变量 `BAILIAN_WORKSPACE_ID` > 配置文件中的 `workspace_id`。
+> 选址请使用 `--base-url`。初始化与文档同步会从专属地址解析工作空间 ID，用于区分本地进度。使用代理且地址无法识别空间时，可用 `--workspace-id` 指定资源所属的空间。
 
 ### 全局参数
 

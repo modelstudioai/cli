@@ -57,7 +57,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
-    "--agent-id aid-xxx --workspace-id ws-xxx",
+    "--agent-id aid-xxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     {
       "en-US": "--agent-id aid-xxx --version-desc 'tuned rerank params' --yes",
       "zh-CN": "--agent-id aid-xxx --version-desc '已调优 Rerank 参数' --yes",
