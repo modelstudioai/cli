@@ -21,7 +21,7 @@ import {
   priorOutcomeFromError,
   reportDeliveryResult,
   reportUrlOnlyResult,
-  safeArtifactFileName,
+  safePrefixedArtifactFileName,
   safeOutPrefix,
   urlArtifactSpec,
   type DeliveryBudget,
@@ -144,18 +144,21 @@ export function defaultImagePrefix(label: string, prompt: string): () => string 
   return () => generateFilename(label, prompt);
 }
 
+function imageFileName(prefix: string, index: number, count: number): string {
+  return count > 1
+    ? safePrefixedArtifactFileName(prefix, `_${String(index + 1).padStart(3, "0")}.png`)
+    : safePrefixedArtifactFileName(prefix, ".png");
+}
+
 function imageDestPaths(count: number, plan: ImageDeliveryPlan, settings: Settings): string[] {
-  const nameForIndex = (index: number) =>
-    count > 1 ? `${plan.prefix}_${String(index + 1).padStart(3, "0")}.png` : `${plan.prefix}.png`;
+  const nameForIndex = (index: number) => imageFileName(plan.prefix, index, count);
   // --force with an explicit prefix keeps deterministic names so existing files are replaced.
   if (plan.force && plan.explicitPrefix) {
     const directory = resolveOutputDir(
       settings,
       plan.outDir ? { flagDir: plan.outDir } : { subDir: IMAGE_SUB_DIR },
     );
-    return Array.from({ length: count }, (_entry, index) =>
-      join(directory, safeArtifactFileName(nameForIndex(index))),
-    );
+    return Array.from({ length: count }, (_entry, index) => join(directory, nameForIndex(index)));
   }
   return allocateDestPaths({
     count,
@@ -176,8 +179,11 @@ function extraImageDestPath(
   const preferred =
     plan.force && plan.explicitPrefix
       ? nextIndex === 0
-        ? safeArtifactFileName(`${plan.prefix}.png`)
-        : safeArtifactFileName(`${plan.prefix}_${String(nextIndex + 1).padStart(3, "0")}.png`)
+        ? safePrefixedArtifactFileName(plan.prefix, ".png")
+        : safePrefixedArtifactFileName(
+            plan.prefix,
+            `_${String(nextIndex + 1).padStart(3, "0")}.png`,
+          )
       : `${plan.prefix}.png`;
   return allocateDestPaths({
     count: 1,

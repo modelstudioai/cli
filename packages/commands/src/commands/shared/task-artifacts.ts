@@ -51,11 +51,38 @@ export function orderedVideoFields(
   return [output.output_video_url, output.video_url];
 }
 
-/** True when a results[] URL is a known video suffix, or has no suffix to contradict video. */
-export function isVideoResultUrl(url: string): boolean {
+function knownNonVideoUrls(output: DashScopeTaskResponse["output"]): Set<string> {
+  const urls = new Set<string>();
+  if (output.image_url) urls.add(output.image_url);
+  if (output.Data?.TranslatedFileUrl) urls.add(output.Data.TranslatedFileUrl);
+  for (const choice of output.choices ?? []) {
+    for (const item of choice.message?.content ?? []) {
+      if (item.image) urls.add(item.image);
+    }
+  }
+  return urls;
+}
+
+function dedicatedVideoUrls(output: DashScopeTaskResponse["output"]): Set<string> {
+  return new Set(
+    orderedVideoFields(output).filter(
+      (url): url is string => typeof url === "string" && url.length > 0,
+    ),
+  );
+}
+
+/**
+ * Classify a results[] URL as video.
+ * Dedicated video fields stay suffix-less; known covers/translations are excluded.
+ * Unknown suffix-less URLs are kept only when the snapshot has no explicit non-video source.
+ */
+export function isVideoResultUrl(url: string, output?: DashScopeTaskResponse["output"]): boolean {
+  if (output && knownNonVideoUrls(output).has(url)) return false;
   const format = formatFromUrl(url);
-  if (!format) return true;
-  return VIDEO_RESULT_FORMATS.has(format);
+  if (format) return VIDEO_RESULT_FORMATS.has(format);
+  if (!output) return true;
+  if (dedicatedVideoUrls(output).has(url)) return true;
+  return knownNonVideoUrls(output).size === 0;
 }
 
 /** All distinct video URLs on a task snapshot, with output_video_url first (O7). */
@@ -64,7 +91,7 @@ export function taskVideoUrls(output: DashScopeTaskResponse["output"]): string[]
     ...orderedVideoFields(output),
     ...(output.results ?? [])
       .map((result) => result.url)
-      .filter((url): url is string => typeof url === "string" && isVideoResultUrl(url)),
+      .filter((url): url is string => typeof url === "string" && isVideoResultUrl(url, output)),
   ].filter((url): url is string => typeof url === "string" && url.length > 0);
   return [...new Set(urls)];
 }

@@ -24,6 +24,33 @@ import {
   VOICE_ID_FLAG,
 } from "./shared.ts";
 
+/** Next-step text when recovery has a kind but no hint and must not print a signed URL. */
+function previewRecoveryAction(
+  kind: "task_get" | "url" | "none" | undefined,
+  localize: (text: LocalizedText) => string,
+): string | undefined {
+  switch (kind) {
+    case "url":
+      return localize({
+        "en-US":
+          "Copy the URL from the JSON result, then run task download --url while the link is still valid.",
+        "zh-CN": "请从 JSON 结果中取出地址，并在链接仍有效时执行 task download --url。",
+      });
+    case "task_get":
+      return localize({
+        "en-US": "Retry with the same Profile, region, and endpoint.",
+        "zh-CN": "请使用相同的 Profile、地域和接入点重试。",
+      });
+    case "none":
+    case undefined:
+      return undefined;
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
 /** Timeout hint for preview --out, which has no task_id to fetch later. */
 const PREVIEW_TIMEOUT_HINT: LocalizedText = {
   "en-US":
@@ -180,17 +207,21 @@ export default defineCommand({
                   status?: string;
                   stage?: string;
                   error?: { message?: string; hint?: string };
-                  recovery?: { hint?: string };
+                  recovery?: { kind?: "task_get" | "url" | "none"; hint?: string };
                 }>;
               }
             ).artifacts;
             const savedOk = artifacts?.every((artifact) => artifact.status === "saved") === true;
             const failed = artifacts?.find((artifact) => artifact.status !== "saved");
+            const recoveryHint =
+              failed?.error?.hint ??
+              failed?.recovery?.hint ??
+              previewRecoveryAction(failed?.recovery?.kind, ctx.localize);
             const failureText = [
               `voice_id: ${resolvedVoiceId}`,
               failed?.stage ? `stage: ${failed.stage}` : undefined,
               failed?.error?.message,
-              failed?.error?.hint ?? failed?.recovery?.hint,
+              recoveryHint,
             ]
               .filter((line): line is string => Boolean(line))
               .join("\n");

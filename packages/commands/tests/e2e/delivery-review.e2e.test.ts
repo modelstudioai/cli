@@ -657,6 +657,8 @@ describe("delivery review contracts", () => {
     writeFileSync(second, "two");
     let uploads = 0;
     let siblingClosed = false;
+    let firstResponse: ServerResponse | undefined;
+    let secondResponse: ServerResponse | undefined;
     let releaseFirst: (() => void) | undefined;
     const secondReady = new Promise<void>((resolve) => {
       releaseFirst = resolve;
@@ -665,11 +667,13 @@ describe("delivery review contracts", () => {
       if (request.url?.startsWith("/api/v1/uploads")) {
         uploads += 1;
         if (uploads === 1) {
+          firstResponse = response;
           void secondReady.then(() => {
             json(response, { code: "UploadDenied", message: "upload denied" }, 400);
           });
           return;
         }
+        secondResponse = response;
         releaseFirst?.();
         response.on("close", () => {
           if (!response.writableFinished) siblingClosed = true;
@@ -678,7 +682,7 @@ describe("delivery review contracts", () => {
       }
       json(response, { output: {} });
     };
-    const result = await run([
+    const runPromise = run([
       "image",
       "edit",
       "--model",
@@ -692,14 +696,31 @@ describe("delivery review contracts", () => {
       "--out-dir",
       join(directory, "images"),
     ]);
-    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
-    expect(uploads).toBe(2);
-    const deadline = Date.now() + 2000;
-    while (!siblingClosed && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    try {
+      await Promise.race([
+        secondReady,
+        new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new Error("second upload did not start")), 2000);
+        }),
+      ]);
+      const result = await Promise.race([
+        runPromise,
+        new Promise<never>((_resolve, reject) => {
+          setTimeout(() => reject(new Error("upload cancel did not finish")), 2000);
+        }),
+      ]);
+      expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+      expect(uploads).toBe(2);
+      const deadline = Date.now() + 2000;
+      while (!siblingClosed && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(siblingClosed).toBe(true);
+      expect(`${result.stdout}\n${result.stderr}`).toMatch(/upload denied/);
+    } finally {
+      firstResponse?.destroy();
+      secondResponse?.destroy();
     }
-    expect(siblingClosed).toBe(true);
-    expect(`${result.stdout}\n${result.stderr}`).toMatch(/upload denied/);
   });
 
   test("the second URL of one image task is requested while the first hangs", async () => {
@@ -1568,6 +1589,96 @@ describe("task recovery contracts", () => {
     },
   );
 
+  test("image generate accepts --out-dir .", async () => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response);
+        return;
+      }
+      json(response, {
+        output: { choices: [{ message: { content: [{ image: `${origin}/files/a.png` }] } }] },
+      });
+    };
+    const result = await run([
+      "image",
+      "generate",
+      "--model",
+      "qwen-image-3.0",
+      "--prompt",
+      "lake",
+      "--out-dir",
+      ".",
+    ]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const artifact = artifactsOf(result.stdout)[0] as { path?: string; status?: string };
+    expect(artifact?.status).toBe("saved");
+    expect(artifact?.path).toBeDefined();
+    expect(readFileSync(artifact!.path!, "utf8")).toBe("payload");
+  });
+
+  test("image generate --force --out-prefix keeps unique names for a long prefix", async () => {
+    const prefix = "x".repeat(180);
+    const outDir = join(directory, "long-prefix");
+    mkdirSync(outDir);
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response);
+        return;
+      }
+      json(response, {
+        output: {
+          choices: [
+            {
+              message: {
+                content: [{ image: `${origin}/files/a.png` }, { image: `${origin}/files/b.png` }],
+              },
+            },
+          ],
+        },
+      });
+    };
+    const result = await run([
+      "image",
+      "generate",
+      "--model",
+      "qwen-image-3.0",
+      "--prompt",
+      "lake",
+      "--n",
+      "2",
+      "--out-dir",
+      outDir,
+      "--out-prefix",
+      prefix,
+      "--force",
+    ]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const paths = artifactsOf(result.stdout).map((artifact) => String(artifact.path));
+    expect(new Set(paths).size).toBe(2);
+    expect(paths[0]).toMatch(/_001\.png$/);
+    expect(paths[1]).toMatch(/_002\.png$/);
+    writeFileSync(paths[0]!, "old-a");
+    writeFileSync(paths[1]!, "old-b");
+    const replaced = await run([
+      "image",
+      "generate",
+      "--model",
+      "qwen-image-3.0",
+      "--prompt",
+      "lake",
+      "--n",
+      "2",
+      "--out-dir",
+      outDir,
+      "--out-prefix",
+      prefix,
+      "--force",
+    ]);
+    expect(replaced.exitCode, `${replaced.stdout}\n${replaced.stderr}`).toBe(0);
+    expect(readFileSync(paths[0]!, "utf8")).toBe("payload");
+    expect(readFileSync(paths[1]!, "utf8")).toBe("payload");
+  });
+
   test("video download reports the mixed-task original index and does not save images", async () => {
     handler = (request, response) => {
       if (request.url?.startsWith("/files/")) {
@@ -1602,6 +1713,29 @@ describe("task recovery contracts", () => {
     expect(requests.some((entry) => entry.includes("poster.jpg"))).toBe(false);
     expect(requests.some((entry) => entry.includes("poster-result.jpg"))).toBe(false);
     expect(requests.some((entry) => entry.includes("notes.pdf"))).toBe(false);
+  });
+
+  test("video download ignores a suffix-less cover that matches image_url", async () => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response, "clip");
+        return;
+      }
+      json(response, {
+        output: {
+          task_id: "task-1",
+          task_status: "SUCCEEDED",
+          image_url: `${origin}/files/cover`,
+          results: [{ url: `${origin}/files/cover` }, { url: `${origin}/files/a.mp4` }],
+        },
+        request_id: "req-1",
+      });
+    };
+    const destination = join(directory, "clip.mp4");
+    const result = await run(["video", "download", "--task-id", "task-1", "--out", destination]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(destination, "utf8")).toBe("clip");
+    expect(requests.some((entry) => entry.includes("/files/cover"))).toBe(false);
   });
 
   test("speech voice preview text reports the failure stage without claiming saved", async () => {
@@ -1643,7 +1777,10 @@ describe("task recovery contracts", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain("voice_id: voice-1");
     expect(result.stdout).toMatch(/stage: download|stage: publish/);
+    expect(result.stdout).toMatch(/HTTP 503|unavailable|Download failed/);
+    expect(result.stdout).toMatch(/task download --url|JSON/);
     expect(result.stdout).not.toContain("saved:");
+    expect(result.stdout).not.toContain(`${origin}/files/ref.wav`);
     expect(existsSync(destination)).toBe(false);
   });
 

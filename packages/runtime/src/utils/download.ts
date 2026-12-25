@@ -46,7 +46,7 @@ export interface PublishAncestorIdentity {
   ino: number;
   /** Directory segments below the ancestor that did not exist at capture time. */
   missing: string[];
-  /** Identities of directories created for this destination after preflight. */
+  /** Identities of directories created for this destination after preflight, indexed by depth. */
   created?: Array<{ segment: string; dev: number; ino: number }>;
 }
 
@@ -377,7 +377,8 @@ function assertAncestorIdentity(ancestor: PublishAncestorIdentity, destPath: str
     throwDestChanged(destPath);
   }
   let cursor = ancestor.real;
-  for (const segment of ancestor.missing) {
+  for (let depth = 0; depth < ancestor.missing.length; depth += 1) {
+    const segment = ancestor.missing[depth]!;
     const next = join(cursor, segment);
     let entry: Stats;
     try {
@@ -387,8 +388,11 @@ function assertAncestorIdentity(ancestor: PublishAncestorIdentity, destPath: str
       throw error;
     }
     if (entry.isSymbolicLink() || !entry.isDirectory()) throwDestChanged(destPath);
-    const pinned = ancestor.created?.find((item) => item.segment === segment);
-    if (pinned && (entry.dev !== pinned.dev || entry.ino !== pinned.ino)) {
+    const pinned = ancestor.created?.[depth];
+    if (
+      pinned &&
+      (pinned.segment !== segment || entry.dev !== pinned.dev || entry.ino !== pinned.ino)
+    ) {
       throwDestChanged(destPath);
     }
     cursor = next;
@@ -401,7 +405,8 @@ function materializeAncestor(ancestor: PublishAncestorIdentity, destPath: string
   let cursor = ancestor.real;
   const previous = ancestor.created ?? [];
   const created: Array<{ segment: string; dev: number; ino: number }> = [];
-  for (const segment of ancestor.missing) {
+  for (let depth = 0; depth < ancestor.missing.length; depth += 1) {
+    const segment = ancestor.missing[depth]!;
     const next = join(cursor, segment);
     try {
       mkdirSync(next);
@@ -410,14 +415,22 @@ function materializeAncestor(ancestor: PublishAncestorIdentity, destPath: string
     }
     const entry = lstatSync(next);
     if (entry.isSymbolicLink() || !entry.isDirectory()) throwDestChanged(destPath);
-    const pinned = previous.find((item) => item.segment === segment);
-    if (pinned && (entry.dev !== pinned.dev || entry.ino !== pinned.ino)) {
+    const pinned = previous[depth];
+    if (
+      pinned &&
+      (pinned.segment !== segment || entry.dev !== pinned.dev || entry.ino !== pinned.ino)
+    ) {
       throwDestChanged(destPath);
     }
     created.push(pinned ?? { segment, dev: entry.dev, ino: entry.ino });
     cursor = next;
   }
-  ancestor.created = created;
+  // Keep deeper ledger pins when a later dest only materializes a prefix of the chain.
+  const merged = previous.slice();
+  for (let depth = 0; depth < created.length; depth += 1) {
+    merged[depth] = created[depth]!;
+  }
+  ancestor.created = merged;
   assertAncestorIdentity(ancestor, destPath);
   return cursor;
 }
@@ -637,13 +650,6 @@ function assertSafeDirectoryPath(directory: string): string {
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index]!;
     if (part === ".") {
-      if (index === parts.length - 1) {
-        throw new PublishFileError(
-          `Download destination must not end with a "." segment / 目标路径不能以 "." 段结尾: ${directory}`,
-          ExitCode.USAGE,
-          "publish",
-        );
-      }
       continue;
     }
     if (part === "..") {
@@ -1422,8 +1428,13 @@ async function publishFileOnce(
         independentFailure = error;
       }
     };
-    const stopSource = (error: unknown) => {
+    const markWriteFailure = (error: unknown) => {
       writeFailed = true;
+      rememberIndependent(error);
+      resolved.cancel(error);
+    };
+    // Output errors stop upstream; do not treat a forwarded read error as a write failure.
+    const stopUpstream = (error: unknown) => {
       rememberIndependent(error);
       resolved.cancel(error);
     };
@@ -1431,7 +1442,7 @@ async function publishFileOnce(
     const write = output._write.bind(output);
     output._write = (chunk, encoding, callback) => {
       write(chunk, encoding, (error) => {
-        if (error) stopSource(error);
+        if (error) markWriteFailure(error);
         callback(error);
       });
     };
@@ -1439,12 +1450,12 @@ async function publishFileOnce(
     if (writev) {
       output._writev = (chunks, callback) => {
         writev(chunks, (error) => {
-          if (error) stopSource(error);
+          if (error) markWriteFailure(error);
           callback(error);
         });
       };
     }
-    output.on("error", stopSource);
+    output.on("error", stopUpstream);
 
     try {
       await pipeline(
@@ -1476,7 +1487,7 @@ async function publishFileOnce(
         writeFailed,
       );
     } finally {
-      output.off("error", stopSource);
+      output.off("error", stopUpstream);
       progress?.finish();
     }
     if (!output.closed) {

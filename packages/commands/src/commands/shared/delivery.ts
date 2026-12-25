@@ -222,6 +222,30 @@ export function safeArtifactFileName(name: string, fallback = "artifact"): strin
   return clipArtifactFileName(raw || fallback, SAFE_ARTIFACT_NAME_MAX);
 }
 
+/** Clip only the prefix so a reserved index / extension suffix stays intact. */
+export function safePrefixedArtifactFileName(
+  prefix: string,
+  suffix: string,
+  fallback = "artifact",
+): string {
+  const normalized = prefix.split("\\").join("/");
+  const base = basename(normalized).split("\u0000").join("");
+  const dangerous =
+    !base ||
+    base === "." ||
+    base === ".." ||
+    base.includes("..") ||
+    base.includes("/") ||
+    base.includes("\\");
+  const safePrefix = dangerous ? fallback : base;
+  const suffixBytes = utf8ByteLength(suffix);
+  if (suffixBytes >= SAFE_ARTIFACT_NAME_MAX) {
+    return clipArtifactFileName(suffix, SAFE_ARTIFACT_NAME_MAX);
+  }
+  const clippedPrefix = clipUtf8Bytes(safePrefix, SAFE_ARTIFACT_NAME_MAX - suffixBytes) || fallback;
+  return `${clippedPrefix}${suffix}`;
+}
+
 /**
  * Validate `--out-prefix` as a bare file name fragment (USAGE on separators / `..`).
  * Blank or missing input falls back to `fallback()`.
@@ -251,7 +275,10 @@ function uniquePath(directory: string, name: string, taken: Set<string>): string
   const stem = safeName.slice(0, safeName.length - extension.length) || "artifact";
   let candidate = join(directory, safeName);
   for (let attempt = 1; taken.has(candidate) || pathExists(candidate); attempt += 1) {
-    candidate = join(directory, `${stem}_${attempt}${extension}`);
+    const conflict = `_${attempt}`;
+    const budget = SAFE_ARTIFACT_NAME_MAX - utf8ByteLength(conflict) - utf8ByteLength(extension);
+    const clippedStem = clipUtf8Bytes(stem, Math.max(1, budget)) || "artifact";
+    candidate = join(directory, `${clippedStem}${conflict}${extension}`);
   }
   return candidate;
 }
@@ -333,6 +360,15 @@ export function preflightDestPaths(
   options: { force?: boolean; localize: Localize; ledger?: DestinationLedger },
 ): DestinationLedger {
   const ledger = options.ledger ?? createDestinationLedger();
+  if (new Set(paths).size !== paths.length) {
+    throw new BailianError(
+      options.localize({
+        "en-US": "Output paths in this batch must be unique.",
+        "zh-CN": "同一批输出路径必须互不相同。",
+      }),
+      ExitCode.USAGE,
+    );
+  }
   for (const path of paths) {
     try {
       const identity = preflightPublishDest(path, { clobber: options.force === true });

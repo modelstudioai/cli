@@ -34,6 +34,7 @@ const {
   reportUrlOnlyResult,
   resolveExplicitFilePath,
   safeArtifactFileName,
+  safePrefixedArtifactFileName,
   startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
@@ -143,6 +144,31 @@ test("safeArtifactFileName blocks path escape via task_id-like names", () => {
     nameForIndex: () => "../escaped.mp4",
   });
   expect(path).toBe(join(directory, "videos", "escaped.mp4"));
+});
+
+test("safePrefixedArtifactFileName keeps index suffixes on long ASCII and CJK prefixes", () => {
+  const ascii = "x".repeat(180);
+  const first = safePrefixedArtifactFileName(ascii, "_001.png");
+  const second = safePrefixedArtifactFileName(ascii, "_002.png");
+  expect(first).not.toBe(second);
+  expect(first.endsWith("_001.png")).toBe(true);
+  expect(second.endsWith("_002.png")).toBe(true);
+  expect(Buffer.byteLength(first, "utf8")).toBeLessThanOrEqual(180);
+  expect(Buffer.byteLength(second, "utf8")).toBeLessThanOrEqual(180);
+  const cjk = "图".repeat(80);
+  const cjkFirst = safePrefixedArtifactFileName(cjk, "_001.png");
+  const cjkSecond = safePrefixedArtifactFileName(cjk, "_002.png");
+  expect(cjkFirst).not.toBe(cjkSecond);
+  expect(cjkFirst.endsWith("_001.png")).toBe(true);
+  expect(Buffer.byteLength(cjkFirst, "utf8")).toBeLessThanOrEqual(180);
+  expect(safePrefixedArtifactFileName("task", "_1.mp4")).toBe("task_1.mp4");
+});
+
+test("preflightDestPaths rejects duplicate batch destinations", () => {
+  const dest = join(directory, "same.png");
+  expect(() => preflightDestPaths([dest, dest], { force: true, localize })).toThrow(
+    /unique|互不相同/,
+  );
 });
 
 test("remapInterruptedArtifacts rewrites only timeout rows; keeps real failures", () => {

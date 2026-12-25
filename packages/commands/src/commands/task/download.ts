@@ -10,6 +10,7 @@ import {
   FORCE_FLAG,
   OUT_DIR_FLAG,
   allocateDestPaths,
+  safePrefixedArtifactFileName,
   deliverArtifacts,
   planFailureSpecs,
   multipleArtifactsForSingleOut,
@@ -249,8 +250,8 @@ export default defineCommand({
         const format = artifact.format ?? "bin";
         const prefix = taskId ? `${taskId}` : "artifact";
         return artifact.originalCount > 1
-          ? `${prefix}_${artifact.index}.${format}`
-          : `${prefix}.${format}`;
+          ? safePrefixedArtifactFileName(prefix, `_${artifact.index}.${format}`)
+          : safePrefixedArtifactFileName(prefix, `.${format}`);
       };
       try {
         if (!flags.out && !flags.outDir) {

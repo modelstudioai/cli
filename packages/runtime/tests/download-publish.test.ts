@@ -21,8 +21,10 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
 import {
+  deriveDestIdentity,
   downloadFile,
   preflightPublishDest,
+  preflightPublishDirectory,
   publishFile,
   PublishFileError,
 } from "../src/utils/download.ts";
@@ -579,6 +581,73 @@ test("rejects destinations that end with a path separator", async () => {
 
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("directory preflight accepts trailing dot segments", () => {
+  const nested = join(directory, "dot-dir");
+  mkdirSync(nested);
+  expect(() => preflightPublishDirectory(".")).not.toThrow();
+  expect(() => preflightPublishDirectory("./")).not.toThrow();
+  expect(() => preflightPublishDirectory(`${nested}/.`)).not.toThrow();
+  expect(() => preflightPublishDirectory(`${nested}/`)).not.toThrow();
+});
+
+test("creates repeated missing ancestor segments", async () => {
+  const destPath = join(directory, "same", "same", "out.bin");
+  const expectedDest = preflightPublishDest(destPath);
+  await publishFile({
+    destPath,
+    expectedDest,
+    source: { kind: "bytes", data: Buffer.from("repeat-ok") },
+    quiet: true,
+  });
+  expect(readFileSync(destPath, "utf8")).toBe("repeat-ok");
+  const againPath = join(directory, "same", "same", "again.bin");
+  await publishFile({
+    destPath: againPath,
+    expectedDest: deriveDestIdentity(expectedDest.ancestor!, againPath),
+    source: { kind: "bytes", data: Buffer.from("repeat-again") },
+    quiet: true,
+  });
+  expect(readFileSync(againPath, "utf8")).toBe("repeat-again");
+});
+
+test("creates a dest when only the last repeated ancestor is missing", async () => {
+  mkdirSync(join(directory, "keep"));
+  const destPath = join(directory, "keep", "keep", "out.bin");
+  await publishFile({
+    destPath,
+    expectedDest: preflightPublishDest(destPath),
+    source: { kind: "bytes", data: Buffer.from("last-missing") },
+    quiet: true,
+  });
+  expect(readFileSync(destPath, "utf8")).toBe("last-missing");
+});
+
+test("replaced repeated ancestor still reports dest-changed", async () => {
+  const destPath = join(directory, "pin", "pin", "out.bin");
+  const expectedDest = preflightPublishDest(destPath);
+  await publishFile({
+    destPath,
+    expectedDest,
+    source: { kind: "bytes", data: Buffer.from("first") },
+    quiet: true,
+  });
+  const inner = join(directory, "pin", "pin");
+  renameSync(inner, `${inner}-old`);
+  mkdirSync(inner);
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest,
+      source: { kind: "bytes", data: Buffer.from("second") },
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
 });
 
 test("rejects destinations that end with a trailing dot segment", async () => {
@@ -2000,6 +2069,69 @@ test("publishFile releases abort listeners after bytes, open failure, retry, and
     }),
   ).rejects.toBeInstanceOf(PublishFileError);
   expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline);
+});
+
+test("mid-body network errors retry and keep the second response", async () => {
+  let calls = 0;
+  const fetchSpy = vi.spyOn(httpTransport, "fetch").mockImplementation(async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("partial"));
+            controller.error(Object.assign(new Error("body reset"), { code: "ECONNRESET" }));
+          },
+        }),
+        { headers: { "content-length": "7" } },
+      );
+    }
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("retry-ok"));
+          controller.close();
+        },
+      }),
+      { headers: { "content-length": "8" } },
+    );
+  });
+  const destPath = join(directory, "mid-body-retry.bin");
+  await publishFile({
+    destPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    quiet: true,
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  expect(readFileSync(destPath, "utf8")).toBe("retry-ok");
+});
+
+test("mid-body AbortError stays a download timeout", async () => {
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("partial"));
+          controller.error(
+            Object.assign(new Error("The operation was aborted."), { name: "AbortError" }),
+          );
+        },
+      }),
+      { headers: { "content-length": "7" } },
+    ),
+  );
+  await expect(
+    publishFile({
+      destPath: join(directory, "mid-body-abort.bin"),
+      source: { kind: "url", url: "https://example.invalid/file" },
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe("AbortError");
+    expect(error).not.toBeInstanceOf(PublishFileError);
+    return true;
+  });
 });
 
 test("read ETIMEDOUT retries while write ETIMEDOUT stays a publish failure", async () => {

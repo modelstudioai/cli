@@ -1121,9 +1121,10 @@ function streamEventFailure(
 }
 
 /** Write raw audio bytes and wait for the write callback / drain / write errors. */
-function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
+export function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let failed = false;
     let callbackDone = false;
     let drained = false;
     const cleanup = () => {
@@ -1141,7 +1142,7 @@ function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
-      cleanup();
+      failed = true;
       reject(error);
     };
     const maybeSucceed = () => {
@@ -1151,20 +1152,34 @@ function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
       drained = true;
       maybeSucceed();
     };
-    const onError = (error: Error) => fail(error);
-    const onClose = () => fail(new Error("stdout closed during audio write"));
-    const onAbort = () => fail(signal?.reason ?? new Error("The operation was aborted."));
+    const onError = (error: Error) => {
+      fail(error);
+      cleanup();
+    };
+    const onClose = () => {
+      fail(new Error("stdout closed during audio write"));
+      cleanup();
+    };
+    const onAbort = () => {
+      fail(signal?.reason ?? new Error("The operation was aborted."));
+      process.stdout.off("drain", onDrain);
+    };
     if (signal?.aborted) {
       fail(signal.reason ?? new Error("The operation was aborted."));
       return;
     }
-    process.stdout.once("error", onError);
-    process.stdout.once("close", onClose);
+    process.stdout.on("error", onError);
+    process.stdout.on("close", onClose);
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const flushed = process.stdout.write(buffer, (error) => {
         if (error) {
+          // Keep error/close listeners: Writable may invoke the callback before emitting error.
           fail(error);
+          return;
+        }
+        if (failed) {
+          cleanup();
           return;
         }
         callbackDone = true;
@@ -1175,6 +1190,7 @@ function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
       maybeSucceed();
     } catch (error) {
       fail(error);
+      cleanup();
     }
   });
 }

@@ -614,6 +614,34 @@ test("stdout backpressure waits for drain before succeeding", async () => {
   expect(result.bytes).toEqual(audio);
 });
 
+test("stdout write callback EPIPE does not raise an unhandled Writable error", async () => {
+  const child = spawn(
+    process.execPath,
+    [
+      "--import",
+      import.meta.resolve("tsx"),
+      fileURLToPath(new URL("../harness/stdout-write-epipe.ts", import.meta.url)),
+    ],
+    {
+      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+  child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  const stderr = Buffer.concat(stderrChunks).toString();
+  expect(exitCode, stderr).toBe(0);
+  expect(stderr).toMatch(/EPIPE/);
+  expect(stderr).not.toMatch(/Unhandled|uncaughtException/i);
+  expect(Buffer.concat(stdoutChunks).toString()).toBe("");
+});
+
 test("async stdout EPIPE fails the raw stream and closes the response", async () => {
   failure = "stream-hold";
   const started = Date.now();
