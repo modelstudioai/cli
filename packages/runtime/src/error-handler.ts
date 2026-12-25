@@ -158,11 +158,12 @@ export function errorHint(
             });
       case "missing-model-url":
         return localize({
-          "en-US": "Provide the workspace endpoint via --base-url or DASHSCOPE_BASE_URL.",
-          "zh-CN": "请通过 --base-url 或 DASHSCOPE_BASE_URL 指定工作空间专属地址。",
+          "en-US":
+            "Pair --api-key with --base-url, or set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
+          "zh-CN":
+            "命令行请同时传入 --api-key 和 --base-url，环境变量请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
         });
       case "missing-api-key":
-        // OAuth does not provision inference keys; prefer explicit API key setup.
         return [
           `Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL, pass --api-key and --base-url, or run \`${recoveryCommand(commandPrefix, "auth login --api-key <your-key> --base-url <url>", configName)}\`.`,
           recoveryCommand(commandPrefix, "auth status", configName),

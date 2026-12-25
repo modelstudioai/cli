@@ -106,9 +106,14 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
 }) => {
   const config = mkdtempSync(join(tmpdir(), "bl-skill-workspace-"));
   onTestFinished(() => rmSync(config, { recursive: true, force: true }));
-  const env = { BAILIAN_CONFIG_DIR: config, BAILIAN_WORKSPACE_ID: "", DASHSCOPE_BASE_URL: "" };
+  const env = {
+    BAILIAN_CONFIG_DIR: config,
+    DASHSCOPE_API_KEY: "",
+    BAILIAN_WORKSPACE_ID: "",
+    DASHSCOPE_BASE_URL: "",
+  };
   const path = join(config, "config.json");
-  writeFileSync(path, JSON.stringify({ workspace_id: "ws-config" }));
+  writeFileSync(path, JSON.stringify({ api_key: "fixture-key", workspace_id: "ws-config" }));
   const requests: string[] = [];
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
@@ -131,7 +136,11 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   });
   writeFileSync(
     path,
-    JSON.stringify({ workspace_id: "ws-config", base_url: "https://dashscope.aliyuncs.com" }),
+    JSON.stringify({
+      api_key: "fixture-key",
+      workspace_id: "ws-config",
+      base_url: "https://dashscope.aliyuncs.com",
+    }),
   );
   const savedHost = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
   const mismatch = await run(
@@ -144,7 +153,7 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   for (const base of [trial, REGIONS.intl]) await search(["--base-url", base, "--source", "store"]);
   await search([], { DASHSCOPE_BASE_URL: origin });
   await search(["--base-url", "https://override.example.test"], { DASHSCOPE_BASE_URL: origin });
-  writeFileSync(path, JSON.stringify({ base_url: savedHost }));
+  writeFileSync(path, JSON.stringify({ api_key: "fixture-key", base_url: savedHost }));
   await search([]);
   // Login stores a verified workspace origin bound to the Profile key without base_url.
   const boundHost = "https://ws-bound.cn-beijing.maas.aliyuncs.com";
@@ -181,12 +190,12 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   ]);
 
   writeFileSync(path, "{}");
-  const missing = await run(["search"], env);
+  const missing = await run(["search"], { ...env, DASHSCOPE_API_KEY: "fixture-key" });
   expect(missing.exitCode, missing.stderr).toBe(3);
   expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
   const invalid = await run(["search", "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
-  await search(["--base-url", REGIONS.cn]);
+  await search(["--api-key", "fixture-key", "--base-url", REGIONS.cn]);
   expect(requests.at(-1)).toBe(REGIONS.cn);
 });
 

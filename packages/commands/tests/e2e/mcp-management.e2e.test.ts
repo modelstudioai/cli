@@ -186,7 +186,7 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   });
   onTestFinished(() => fetch.mockRestore());
   const path = join(directory, "config.json");
-  const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: "" };
+  const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
   const args = ["tool", "list", ...target];
   async function list(base: string, extra: string[] = [], overrides: NodeJS.ProcessEnv = {}) {
     const result = await run([...args, ...extra], { ...env, ...overrides });
@@ -200,7 +200,7 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   const saved = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
   const workspaceEnv = { BAILIAN_WORKSPACE_ID: "ws-env" };
   const workspaceFlag = ["--workspace-id", "ws-flag"];
-  writeFileSync(path, JSON.stringify({ workspace_id: "ws-config" }));
+  writeFileSync(path, JSON.stringify({ api_key: "offline-key", workspace_id: "ws-config" }));
   await list(configured);
   await list(fromEnv, [], workspaceEnv);
   await list(fromFlag, workspaceFlag, workspaceEnv);
@@ -216,18 +216,19 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
       plan: { api_key_capabilities: ["text.chat"], workspace_id: "ws-plan" },
     }),
   );
-  await list(configured, [], { DASHSCOPE_API_KEY: "" });
-  await list(fromEnv, [], { DASHSCOPE_API_KEY: "", ...workspaceEnv });
-  await list(fromFlag, workspaceFlag, { DASHSCOPE_API_KEY: "", ...workspaceEnv });
+  await list(configured);
+  await list(fromEnv, [], workspaceEnv);
+  await list(fromFlag, workspaceFlag, workspaceEnv);
+  writeFileSync(path, JSON.stringify({ api_key: "offline-key" }));
   const conflict = await run([...args, "--base-url", saved, ...workspaceFlag], env);
   expect(conflict.exitCode, conflict.stderr).toBe(2);
   expect(urls).toEqual([]);
   await list(REGIONS.cn, [], { DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
-  writeFileSync(path, JSON.stringify({ base_url: saved }));
+  writeFileSync(path, JSON.stringify({ api_key: "offline-key", base_url: saved }));
   await list(saved);
 
   writeFileSync(path, "{}");
-  const missing = await run(args, env);
+  const missing = await run(args, { ...env, DASHSCOPE_API_KEY: "offline-key" });
   expect(missing.exitCode, missing.stderr).toBe(3);
   expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
   for (const base of [
@@ -236,10 +237,11 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
     "https://trial.cn-beijing.maas.aliyuncs.com",
     "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
   ]) {
-    await list(base, ["--base-url", base]);
+    await list(base, ["--base-url", base, "--api-key", "offline-key"]);
   }
   const invalid = await run([...args, "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
+  writeFileSync(path, JSON.stringify({ api_key: "offline-key" }));
   const preview = await run([...args, "--dry-run"], { ...env, ...workspaceEnv });
   expect(preview.exitCode, preview.stderr).toBe(0);
   expect(urls).toEqual([]);

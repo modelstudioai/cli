@@ -298,17 +298,8 @@ describe("e2e: managed-agent usage", () => {
       const runCommand = query.runInSubprocess ? runCommandE2e : runCommandInProcess;
       const result = await runCommand(
         ROUTES,
-        [
-          "managed-agent",
-          "usage",
-          query.action,
-          ...query.args,
-          "--base-url",
-          baseUrl,
-          "--output",
-          "json",
-        ],
-        { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY },
+        ["managed-agent", "usage", query.action, ...query.args, "--output", "json"],
+        { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY, DASHSCOPE_BASE_URL: baseUrl },
         { cwd },
       );
       expect(result.exitCode, result.stderr).toBe(0);
@@ -383,8 +374,14 @@ describe("e2e: managed-agent usage", () => {
     writeFileSync(join(configDir, "config.json"), JSON.stringify({ language }));
     const result = await runCommandInProcess(
       ROUTES,
-      ["managed-agent", "usage", action, ...args, "--base-url", baseUrl, "--output", "text"],
-      { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY, BAILIAN_CONFIG_DIR: configDir, NO_COLOR: "1" },
+      ["managed-agent", "usage", action, ...args, "--output", "text"],
+      {
+        ...OFFLINE_ENV,
+        DASHSCOPE_API_KEY: API_KEY,
+        DASHSCOPE_BASE_URL: baseUrl,
+        BAILIAN_CONFIG_DIR: configDir,
+        NO_COLOR: "1",
+      },
     );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(received).toHaveLength(1);
@@ -647,17 +644,8 @@ describe("e2e: managed-agent usage", () => {
     );
     const result = await runCommandInProcess(
       ROUTES,
-      [
-        "managed-agent",
-        "usage",
-        "summary",
-        ...WORKSPACE_ARGS,
-        "--base-url",
-        baseUrl,
-        "--output",
-        "json",
-      ],
-      { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY },
+      ["managed-agent", "usage", "summary", ...WORKSPACE_ARGS, "--output", "json"],
+      { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY, DASHSCOPE_BASE_URL: baseUrl },
     );
     expect(result.exitCode, result.stderr).toBe(1);
     const errors = result.stderr

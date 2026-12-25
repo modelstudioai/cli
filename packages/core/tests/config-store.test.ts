@@ -754,7 +754,7 @@ test("API Key capability policy 缺失时保持原 Profile，空白名单对任�
   });
 });
 
-test("显式 API Key 跳过 capability fallback，其他字段仍按既有优先级解析", async () => {
+test("显式 API Key 跳过 capability fallback，缺失地址时不会使用环境变量的地址", async () => {
   await inTempConfigDir(async () => {
     await writeConfigFile({ api_key: "sk-default", base_url: "https://default.example.com" });
     await writeConfigFile(
@@ -775,11 +775,7 @@ test("显式 API Key 跳过 capability fallback，其他字段仍按既有优先
 
     expect(selected.fallbackFrom).toBeUndefined();
     expect(selected.sources.file.api_key).toBe("sk-plan");
-    expect(resolveApiKey(selected.sources)).toMatchObject({
-      token: "sk-flag",
-      baseUrl: "https://env.example.com",
-      source: "flag",
-    });
+    expect(() => resolveApiKey(selected.sources)).toThrow(/--base-url/);
   });
 });
 

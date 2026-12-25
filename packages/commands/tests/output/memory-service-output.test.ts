@@ -588,8 +588,8 @@ test.each([5, 10, 11])("high-risk command %s still gates HTTP until --yes", asyn
   const args = [
     ...route.split(" "),
     ...(index === 5 ? ["--schema-id", "schema-one"] : ["--agent-id", "aid-one"]),
-    "--workspace-id",
-    "ws-test",
+    "--base-url",
+    "https://ws-test.cn-beijing.maas.aliyuncs.com",
     "--api-key",
     "fixture-api-key",
     "--output",

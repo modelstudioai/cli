@@ -36,6 +36,7 @@ const folder = mkdtempSync(join(tmpdir(), "bl-management-test-"));
 const env = {
   BAILIAN_CONFIG_DIR: folder,
   DASHSCOPE_API_KEY: "fixture-key",
+  DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
   BAILIAN_WORKSPACE_ID: "ws-test",
   HTTP_PROXY: "",
   HTTPS_PROXY: "",
@@ -392,7 +393,7 @@ test("memory commands keep the trial origin in both languages", async () => {
       const result = await runCommandInProcess(
         routes,
         ["memory", ...entry.path.split(" "), ...entry.args, "--dry-run", "--output", "json"],
-        { ...env, BAILIAN_WORKSPACE_ID: "" },
+        { ...env, BAILIAN_WORKSPACE_ID: "", DASHSCOPE_BASE_URL: "", DASHSCOPE_API_KEY: "" },
       );
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");

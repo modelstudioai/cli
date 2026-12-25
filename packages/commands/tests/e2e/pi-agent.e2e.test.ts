@@ -19,6 +19,7 @@ beforeEach(() => {
     PI_CODING_AGENT_DIR: agentDir,
     BAILIAN_CONFIG_DIR: join(probeRoot, "bailian"),
     DASHSCOPE_BASE_URL: activeServer.baseUrl,
+    DASHSCOPE_API_KEY: PLACEHOLDER_KEY,
   };
 });
 
@@ -45,8 +46,7 @@ const mcpArgs = [
   "TextGenerateImage",
   "--transport",
   "streamable-http",
-  "--api-key",
-  PLACEHOLDER_KEY,
+
   "--output",
   "json",
 ];

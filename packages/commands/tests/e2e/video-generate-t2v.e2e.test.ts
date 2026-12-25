@@ -748,7 +748,7 @@ test.each([
   async ({ command, baseUrl, flags, env, language }) => {
     writeFileSync(
       join(isolatedDirectory, "config.json"),
-      JSON.stringify({ language, base_url: baseUrl }),
+      JSON.stringify({ language, api_key: "test-key", base_url: baseUrl }),
     );
     const image = join(isolatedDirectory, "test.png");
     writeFileSync(image, "synthetic image");
@@ -763,7 +763,7 @@ test.each([
       {
         ...EMPTY_MODEL_ENV,
         BAILIAN_CONFIG_DIR: isolatedDirectory,
-        DASHSCOPE_API_KEY: "test-key",
+        DASHSCOPE_API_KEY: "",
         ...env,
       },
     );

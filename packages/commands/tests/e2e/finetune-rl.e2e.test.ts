@@ -863,7 +863,6 @@ describe("e2e: finetune rl/opd offline contracts", () => {
           "--hp",
           "save_steps=50",
           "--yes",
-          ...DUMMY_KEY,
           "--output",
           "json",
         ],
