@@ -10,6 +10,7 @@ export interface DwsMessage {
   sent: number;
   senderId?: string;
   isSelf?: boolean;
+  identityUnknown?: boolean;
   subjectId?: string;
   replyTo?: string;
   quoted?: boolean;
@@ -176,16 +177,24 @@ export class DwsIngress {
         digest(message.text),
         String(message.version),
         undefined,
-        keyOf(speaker, subject, message.quoted, message.replyTo),
+        keyOf(
+          speaker,
+          subject,
+          message.quoted,
+          message.replyTo,
+          message.identityUnknown,
+          message.isSelf,
+        ),
       );
       const evidence = this.registry.evidence(rev, message.text, key, undefined, {
         speaker,
         subject,
-        self: !speaker
-          ? "unknown"
-          : (message.isSelf ?? message.senderId === account)
-            ? "self"
-            : "other",
+        self:
+          !speaker || message.identityUnknown || message.quoted
+            ? "unknown"
+            : (message.isSelf ?? message.senderId === account)
+              ? "self"
+              : "other",
       });
       this.store.put("message", key, {
         source,

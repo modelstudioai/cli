@@ -288,7 +288,7 @@ export class UsageLedger {
       );
     const reasons = this.store.db
       .prepare(
-        "SELECT json_extract(value,'$.reason') AS reason,count(*) AS total FROM records WHERE kind IN ('decision','hostFiltered') GROUP BY 1 ORDER BY 2 DESC",
+        "SELECT json_extract(value,'$.reason') AS reason,count(*) AS total FROM records WHERE (kind IN ('decision','hostFiltered','documentSkip') OR (kind='review' AND json_extract(value,'$.reason') IN ('document_requires_new_declaration','document_changed_or_restricted'))) GROUP BY 1 ORDER BY 2 DESC",
       )
       .all()
       .map((row) => ({
@@ -302,6 +302,33 @@ export class UsageLedger {
       }));
     return {
       collected: count("hostMessage") + count("message"),
+      speakers: ["self", "other", "unknown"].map((kind) =>
+        Number(
+          this.store.db
+            .prepare(
+              `SELECT count(*) AS total FROM records entry JOIN records proof ON proof.kind='evidence' AND proof.id=json_extract(entry.value,'$.evidence') WHERE entry.kind IN ('hostMessage','message') AND coalesce(json_extract(proof.value,'$.self'),'unknown')=?`,
+            )
+            .get(kind)?.total ?? 0,
+        ),
+      ),
+      personal: count(
+        "decision",
+        "json_extract(value,'$.choice')='B' AND json_extract(value,'$.gate')='candidate'",
+      ),
+      memories: count("job", "json_extract(value,'$.action')='messages'"),
+      remembered: count(
+        "job",
+        "json_extract(value,'$.action')='messages' AND json_extract(value,'$.state')='done'",
+      ),
+      groups: count("deliveryGroup"),
+      declared: count("agentLatest"),
+      waiting: count("agentPending"),
+      documents: count("originalExt"),
+      indexed: count(
+        "job",
+        "json_extract(value,'$.state')='done' AND id IN (SELECT id FROM records WHERE kind='originalExt')",
+      ),
+      projected: count("projection"),
       filtered: count("hostFiltered"),
       runs: count("run"),
       facts: count("candidate"),

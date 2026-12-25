@@ -265,7 +265,7 @@ export class ManualArchive {
     const cfg = this.engine.getConfig();
     if (automation(cfg) !== "auto" || archiveRestriction(text) || !valid()) return;
     const available = resources(cfg);
-    if (!available.knowledge && !(self && available.memory)) return;
+    if (!available.knowledge && !available.memory) return;
     const hash = digest(text);
     if (this.store.get("generatedKnowledge", hash)) return;
     const host = material.source.startsWith("agents.")
@@ -275,9 +275,13 @@ export class ManualArchive {
     if (material.source.startsWith("agents.")) {
       if (origin && origin.hash !== hash) return;
       if (origin) this.archive.registry.verify(origin, ["read", "retain", "publish"]);
-      self = origin?.self === "self" && !!origin.speaker && origin.speaker === origin.subject;
+      self =
+        origin?.self === "self" &&
+        !!origin.speaker &&
+        (!origin.subject || origin.speaker === origin.subject);
+      if (!available.knowledge && !self) return;
     }
-    const file = keyOf("daily", hash);
+    const file = origin && self ? keyOf("daily", hash, origin.key) : keyOf("daily", hash);
     const proposal = await dwsGuard.run(valid, () =>
       this.prepare(file, text, hash, { model: true, self, origin }),
     );
@@ -490,8 +494,9 @@ export class ManualArchive {
       original.self === "self" &&
       !!original.speaker &&
       (!original.subject || original.subject === original.speaker) &&
-      /(?:^|[，。；\s,;])(?:我(?!们)|本人|I\s|My\s)/iu.test(text) &&
-      !/(转述|代拟|他说|她说|同事说|[“”「」"])/u.test(text);
+      !/(转述|转发|代拟|代写|他说|她说|同事说|[“”「」"]|引用|原话|^>|forwarded|quoted|said:)/imu.test(
+        text,
+      );
     const r = resources(cfg);
     if (!r.knowledge && !(r.memory && self)) return;
     return dwsGuard.run(valid, async () => {
@@ -569,7 +574,7 @@ export class ManualArchive {
     if (opts.origin)
       this.store.put("hostOrigin", source, {
         evidence: opts.origin.key,
-        role: opts.origin.speaker,
+        role: opts.origin.speaker === "assistant" ? "assistant" : "user",
       });
     const evidence = registry.evidence(
       rev,
@@ -577,10 +582,11 @@ export class ManualArchive {
       keyOf("manual", rule, !!opts.self, ...(opts.recovery ? [opts.recovery] : [])),
       undefined,
       opts.self
-        ? { speaker: actor, subject: actor, self: "self" }
+        ? { speaker: actor, subject: origin ? undefined : actor, self: "self" }
         : { speaker: origin?.speaker, self: origin?.self === "other" ? "other" : "unknown" },
     );
-    if (opts.self && rule !== "formal") this.archive.native?.noteInterest(evidence, text);
+    if (!origin && opts.self && rule !== "formal")
+      this.archive.native?.noteInterest(evidence, text);
     const verify = dwsGuard.getStore();
     const decisions = verify
       ? await classified.run({ original: text, valid: verify }, () =>

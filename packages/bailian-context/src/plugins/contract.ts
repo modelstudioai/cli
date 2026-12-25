@@ -35,6 +35,7 @@ export interface StandardMessage {
   senderId?: string;
   profile?: string;
   isSelf?: boolean;
+  identityUnknown?: boolean;
   timestamp: string;
   text: string;
   mentionsMe?: boolean;

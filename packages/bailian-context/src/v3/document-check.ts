@@ -3,7 +3,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, extname } from "node:path";
 import { credentialRisk, excludedFromArchive } from "./privacy.ts";
-export const documentTypes = [".md", ".markdown", ".txt", ".pdf", ".docx", ".pptx", ".xlsx"];
+import { formal, structured, inspectMarkup } from "./document-text.ts";
+export const documentTypes = [
+  ...structured,
+  ".md",
+  ".markdown",
+  ".txt",
+  ".pdf",
+  ".docx",
+  ".pptx",
+  ".xlsx",
+];
 export const byteLimit = 10 * 1024 * 1024;
 export function eligibleName(name: string) {
   return (
@@ -75,7 +85,25 @@ export async function inspectOriginal(
     throw Error("unsupported");
   const extension = extname(name).toLowerCase();
   let body: string;
-  if (extension === ".pdf") {
+  if (structured.includes(extension)) {
+    if (
+      bytes.length > 2000000 ||
+      /(?:config|settings|profile|manifest|lock|package|credentials|secret|环境|配置)/iu.test(name)
+    )
+      throw Error("restricted");
+    if ([".yaml", ".json", ".yml"].includes(extension)) {
+      if (!/(?:report|document|proposal|报告|方案|文档)/iu.test(name)) throw Error("restricted");
+      body = formal(new TextDecoder("utf8", { fatal: true }).decode(bytes), extension);
+    } else {
+      body = await extract("/usr/bin/python3", ["-I", "-c", inspectMarkup, extension], bytes);
+    }
+    if (
+      /<\s*\/?(?:script|iframe|object|embed|img|link|form|style)\b|javascript:|data:|https?:\/\//iu.test(
+        body,
+      )
+    )
+      throw Error("restricted");
+  } else if (extension === ".pdf") {
     if (
       process.platform !== "darwin" ||
       bytes.toString("ascii", 0, 5) !== "%PDF-" ||

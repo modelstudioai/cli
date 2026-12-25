@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { realpathSync } from "node:fs";
 import { Catalog } from "../v3/store.ts";
-import { recordDocument } from "../v3/originals.ts";
+import { recordDocument, deliveryWatch } from "../v3/originals.ts";
 import { documentAuto } from "../v3/permissions.ts";
 import type { PctxConfig } from "../shared/index.ts";
 import { canonical, policy } from "./agents.ts";
@@ -119,11 +119,18 @@ export function enqueueDocuments(
   final: boolean,
   legacyHost?: string,
   explicitHost?: string,
+  watch?: "watch" | "unwatch",
 ) {
-  if (!cfg.v3 || !documentAuto(cfg, "agent")) return 0;
+  if (!cfg.v3 || (watch !== "unwatch" && !documentAuto(cfg, "agent"))) return 0;
   const catalog = new Catalog(home, cfg.v3.tenant, cfg.v3.principal);
   let queued = 0;
   try {
+    if (watch) {
+      if (!explicitHost || files.length !== 1 || legacyHost || final) return 0;
+      return Number(
+        deliveryWatch(catalog, cfg, cwd, files[0], canonical(explicitHost), watch === "unwatch"),
+      );
+    }
     if (
       explicitHost !== undefined &&
       explicitHost !== "external" &&

@@ -610,6 +610,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
           sent,
           senderId: row.senderId,
           isSelf: rt.inheritDws ? row.isSelf : undefined,
+          identityUnknown:
+            !rt.inheritDws || row.identityUnknown || row.profile !== ingress.policy.account,
           subjectId: row.subjectId,
           quoted: row.quoted,
           blocked:

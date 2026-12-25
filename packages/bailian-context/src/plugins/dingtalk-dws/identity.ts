@@ -62,7 +62,15 @@ export function identify(row: Row, profile: string | undefined, ownOpen?: string
   const owner = profile?.split(":")[1];
   const user = identifier(row.senderId),
     open = identifier(row.senderOpenDingTalkId);
+  const ambiguous =
+    !profile ||
+    !/^[^:]+:[^:]+$/u.test(profile) ||
+    (row.senderId != null && !user) ||
+    (row.senderOpenDingTalkId != null && (!open || !ownOpen)) ||
+    (!!user && !!open && (user === owner) !== (open === ownOpen)) ||
+    (row.isSelf != null && row.isSelf !== (user ? user === owner : !!open && open === ownOpen));
   const fromSelf =
+    !ambiguous &&
     !!owner &&
     (row.senderId == null || user === owner) &&
     (row.senderOpenDingTalkId == null ? user === owner : !!open && open === ownOpen) &&
@@ -70,8 +78,13 @@ export function identify(row: Row, profile: string | undefined, ownOpen?: string
   return {
     senderId: fromSelf ? owner : open ? "open:" + open : user,
     isSelf: fromSelf,
+    identityUnknown: ambiguous || (!user && !open),
     quoted:
       !!row.replyTo ||
+      !!row.botId ||
+      !!row.robotCode ||
+      row.isBot === true ||
+      row.isRobot === true ||
       !!row.quotedMessage ||
       row.quoted === true ||
       row.isQuoted === true ||

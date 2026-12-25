@@ -537,9 +537,14 @@ async function usageRefresh(cursor,back=false){
      stages.textContent=["会话采集 "+flow.collected,"自动通知过滤 "+flow.filtered,"拆分任务 "+flow.runs,"事实 "+flow.facts,"有选项的决策 "+flow.routed,"候选 "+flow.candidates,"尝试投递的任务 "+flow.attempted,"已完成 "+flow.done,"待复核决策 "+flow.review].join(" · ");
      const why=document.createElement("details"),label=document.createElement("summary");
      label.textContent="处理原因与统计口径";
-     const names={split_truncated:"输出截断",split_parse:"JSON 解析失败",split_structure:"结构不符",service_failure:"服务失败",lost_context:"覆盖或上下文不完整",mixed_subject:"主体混合",unverified_span:"引文不匹配",no_facts:"无事实",identity_unknown:"身份不足",unknown:"历史未细分",subject_unconfirmed:"主体未确认",automation:"宿主通知",model:"依据模型",rule:"本地规则",evidence_or_permission:"证据或权限异常",context_overflow:"单句过长"};
+     const names={outside_scope:"文档不在授权范围",invalid_document:"文件不可用",document_requires_new_declaration:"文件变化需重新登记",document_changed_or_restricted:"文档已变化或受限",split_truncated:"输出截断",split_parse:"JSON 解析失败",split_structure:"结构不符",service_failure:"服务失败",lost_context:"覆盖或上下文不完整",mixed_subject:"主体混合",unverified_span:"引文不匹配",no_facts:"无事实",identity_unknown:"身份不足",unknown:"历史未细分",subject_unconfirmed:"主体未确认",automation:"宿主通知",model:"依据模型",rule:"本地规则",evidence_or_permission:"证据或权限异常",context_overflow:"单句过长"};
      why.append(label,"按消息、事实、任务分别计数，非转化率。旧记录未区分的原因保留未知。"+flow.reasons.map(row=>(names[row.reason]||row.reason)+" "+row.count).join(" · "));
      pipeline.append(title,stages,why);
+     if(flow.speakers){
+       const stats=document.createElement("p");
+       stats.textContent="发言人（本人 / 他人 / 未知） "+flow.speakers.join(" / ")+" · 本人事实候选 "+flow.personal+" · 记忆任务 "+flow.memories+" · 已完成 "+flow.remembered+"。Orca 交付批次 "+flow.groups+" · 助手文档登记 "+flow.declared+" · 待处理 "+flow.waiting+" · 文档任务（含钉钉） "+flow.documents+" · 文本提取 "+flow.projected+" · 已索引 "+flow.indexed;
+       pipeline.insertBefore(stats,why);
+     }
    }
    if(!overview.detail){
      status.textContent="pctx · 汇总权限 · "+overview.matched+" 项 · "+overview.summary.attempts+" 次发送";

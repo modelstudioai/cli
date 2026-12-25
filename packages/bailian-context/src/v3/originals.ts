@@ -1,11 +1,13 @@
+import { claims, currentClaim, claimParents, type Claim } from "./orca-delivery.ts";
 import { referenceIndex } from "./dream-ledger.ts";
 import { access, classify, pathScopes, readPolicy, rememberObject } from "./source-policy.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpathSync } from "node:fs";
+import { realpathSync, lstatSync, readdirSync } from "node:fs";
 import { isAbsolute, relative, resolve, parse, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { inspect, type Manifest } from "./delivery.ts";
 import { documentAuto, targetOf } from "./permissions.ts";
+import { structured } from "./document-text.ts";
 import { documentTypes, byteLimit, eligibleName, inspectOriginal } from "./document-check.ts";
 import { digest, keyOf, type Catalog } from "./store.ts";
 import { validDws, dwsPolicyKey, dwsGuard } from "./dws-cloud.ts";
@@ -16,6 +18,8 @@ import type { PctxConfig } from "../shared/index.ts";
 import { policy as hostPolicy } from "./host-policy.ts";
 
 type Pending = {
+  claim?: Claim;
+  watch?: string;
   version?: number;
   host?: string;
   binding?: string;
@@ -30,6 +34,7 @@ type Pending = {
 function hostAllowed(store: Catalog, cfg: PctxConfig, row: Pending) {
   if ((row.version ?? 0) !== readPolicy(store).version || !access(store, "agents.documents").sync)
     return false;
+  if (row.watch && !store.get("deliveryWatch", row.watch)) return false;
   if (!row.host) return true;
   return (
     hostPolicy(store, row.host, cfg).documents &&
@@ -37,6 +42,7 @@ function hostAllowed(store: Catalog, cfg: PctxConfig, row: Pending) {
   );
 }
 type Binding = {
+  claim?: Claim;
   version?: number;
   parents?: string[];
   kind: "agent" | "attachments";
@@ -178,6 +184,67 @@ export function recordDocument(
   });
 }
 
+type Watch = {
+  root: string;
+  host: string;
+  binding: string;
+  policy: string;
+  version: number;
+  since: number;
+  identity: string;
+  baseline: string[];
+  key: string;
+};
+export function deliveryWatch(
+  store: Catalog,
+  cfg: PctxConfig,
+  cwd: string,
+  file: string,
+  host: string,
+  remove: boolean,
+) {
+  const root = resolve(cwd, file);
+  const key = keyOf(root, host);
+  if (remove) {
+    store.atomic(() => {
+      store.drop("deliveryWatch", key);
+      for (const row of store.all<Pending>("agentPending"))
+        if (row.watch === key) store.drop("agentPending", row.key);
+    });
+    return true;
+  }
+  const info = lstatSync(root);
+  const binding = store.get<{ token: string }>("hostInstall", host)?.token;
+  if (
+    !binding ||
+    !hostPolicy(store, host, cfg).documents ||
+    !root.startsWith(realpathSync(cwd) + "/") ||
+    !root.startsWith(realpathSync(homedir()) + "/") ||
+    realpathSync(root) !== root ||
+    !info.isDirectory() ||
+    info.uid !== process.getuid?.() ||
+    info.mode & 0o022 ||
+    !eligibleName(relative(realpathSync(homedir()), root) + ".md") ||
+    /(?:^|\/)(?:Library|tmp|Temp|Downloads|private-data|chat-scratch)(?:\/|$)/iu.test(
+      relative(realpathSync(homedir()), root),
+    )
+  )
+    return false;
+  const grant = access(store, "agents.documents", pathScopes(store, "agents.documents", root));
+  if (!grant.sync || grant.private) return false;
+  store.put<Watch>("deliveryWatch", key, {
+    root,
+    key,
+    binding,
+    host,
+    policy: documentPolicy(cfg, "agent"),
+    version: grant.version,
+    since: store.now(),
+    identity: keyOf(info.dev, info.ino, info.birthtimeMs),
+    baseline: readdirSync(root).map((name) => keyOf(name)),
+  });
+  return true;
+}
 export class Originals {
   private liveCheck = new AsyncLocalStorage<() => unknown>();
   private features = new Map<string, { text: string; until: number }>();
@@ -196,6 +263,7 @@ export class Originals {
     const cfg = this.config();
     return (
       !!link &&
+      (!link.claim || this.claimValid(link.claim, link.object)) &&
       (link.version ?? 0) === readPolicy(this.store).version &&
       access(this.store, link.kind === "agent" ? "agents.documents" : "dingtalk.attachments")
         .sync &&
@@ -205,6 +273,15 @@ export class Originals {
       (link.kind === "agent" || validDws(this.archive, cfg, row))
     );
   }
+  private claimValid(claim: Claim, object: string) {
+    try {
+      currentClaim(this.store, this.config(), claim);
+      const live = inspect(manifest(claim.root, this.home, this.store), claim.alias, true);
+      return this.store.get<{ hash: string }>("agentLatest", object)?.hash === digest(live.bytes!);
+    } catch {
+      return false;
+    }
+  }
   check(job: Job) {
     if (!this.store.get("originalBinding", job.source)) return;
     this.liveCheck.getStore()?.();
@@ -212,7 +289,8 @@ export class Originals {
     const binding = this.store.require<Binding>("originalBinding", job.source);
     if (
       binding.kind === "agent" &&
-      this.store.get<{ hash: string }>("agentLatest", binding.object)?.hash !== job.payload
+      this.store.get<{ hash: string }>("agentLatest", binding.object)?.hash !==
+        (this.store.get<{ original: string }>("projection", job.key)?.original ?? job.payload)
     )
       throw Error("superseded");
   }
@@ -263,10 +341,122 @@ export class Originals {
       ),
     );
   }
+  private folders(config: PctxConfig) {
+    const store = this.store;
+    for (const watch of store.all<Watch>("deliveryWatch"))
+      try {
+        if (
+          !hostAllowed(store, config, { ...watch, alias: "", hash: "", stamp: "", due: 0 }) ||
+          watch.policy !== documentPolicy(config, "agent")
+        )
+          continue;
+        const { root, host, binding } = watch;
+        const info = lstatSync(root);
+        if (
+          realpathSync(root) !== root ||
+          info.mode & 0o022 ||
+          watch.identity !== keyOf(info.dev, info.ino, info.birthtimeMs)
+        )
+          continue;
+        let captured = 0;
+        for (const alias of readdirSync(root)) {
+          if (!eligibleName(alias) || watch.baseline.includes(keyOf(alias))) continue;
+          const path = resolve(root, alias);
+          const stats = lstatSync(path);
+          if (
+            !stats.isFile() ||
+            stats.nlink !== 1 ||
+            stats.uid !== process.getuid?.() ||
+            stats.birthtimeMs <= watch.since ||
+            stats.mtimeMs <= watch.since
+          )
+            continue;
+          const key = keyOf(root, alias);
+          const stamp = inspect(manifest(root, this.home, store), alias, false).stamp;
+          if (store.get<string>("watchStamp", key) === stamp || store.get("agentPending", key))
+            continue;
+          store.atomic(() => {
+            if (!store.get("deliveryWatch", watch.key)) return;
+            if (recordDocument(store, config, this.home, root, alias, false, host, binding)) {
+              store.put("watchStamp", key, stamp);
+              store.put("agentPending", key, {
+                ...store.require<Pending>("agentPending", key),
+                watch: watch.key,
+              });
+            }
+          });
+          if (++captured >= 10) break;
+        }
+      } catch {
+        continue;
+      }
+  }
+  private discover(config: PctxConfig) {
+    const store = this.store;
+    const now = store.now();
+    const policy = documentPolicy(config, "agent");
+    const generation = keyOf(
+      policy,
+      readPolicy(store).version,
+      store.all("hostInstall"),
+      store.all("hostPolicy"),
+    );
+    const since = store.get<number>("orcaSince", generation);
+    if (since === undefined) {
+      store.put("orcaSince", generation, now);
+      return;
+    }
+    try {
+      for (const claim of claims(
+        store,
+        config,
+        Math.max(
+          since,
+          now - 600000,
+          config.documents?.agentSince ?? config.documents?.since ?? now,
+        ),
+      )) {
+        const { root, alias, host, binding, version } = claim;
+        const key = keyOf("orca", claim.upload);
+        if (store.get("agentLatest", key)) continue;
+        let snapshot;
+        try {
+          snapshot = inspect(manifest(root, this.home, store), alias, true);
+        } catch {
+          store.put("documentSkip", key, { reason: "invalid_document" });
+          continue;
+        }
+        const hash = digest(snapshot.bytes!);
+        store.atomic(() => {
+          if (store.get("agentLatest", key)) return;
+          const members = store.get<Record<string, string>>("deliveryGroup", claim.group) ?? {};
+          store.put("deliveryGroup", claim.group, { ...members, [key]: hash });
+          store.put("agentLatest", key, { hash, policy, group: claim.group });
+          store.put<Pending>("agentPending", key, {
+            root,
+            alias,
+            host,
+            binding,
+            version,
+            claim,
+            key,
+            stamp: snapshot.stamp,
+            hash,
+            policy,
+            due: now,
+          });
+        });
+      }
+    } catch {
+      /* Missing local Orca or incompatible schema. */
+    }
+  }
   async drain() {
     // Missed hooks cannot prove authorship. Check metadata only until the next declaration.
     const config = this.config();
     if (documentAuto(config, "agent") && this.ready()) {
+      this.folders(config);
+      this.discover(config);
       const policy = documentPolicy(config, "agent");
       const managed = this.store.all<Pending>("agentManaged");
       const offset = this.store.get<number>("agentScan", "offset") ?? 0;
@@ -314,6 +504,7 @@ export class Originals {
             !this.ready()
           )
             throw Error("disabled");
+          if (row.claim) currentClaim(this.store, cfg, row.claim);
           if (realpathSync(row.root) !== row.root) throw Error("changed_root");
           const snapshot = inspect(manifest(row.root, this.home, this.store), row.alias, true);
           if (snapshot.stamp !== row.stamp || digest(snapshot.bytes!) !== row.hash)
@@ -326,7 +517,10 @@ export class Originals {
             policy: row.policy,
             object: row.key,
             version: row.version,
-            parents: pathScopes(this.store, "agents.documents", resolve(row.root, row.alias)),
+            claim: row.claim,
+            parents: row.claim
+              ? claimParents(this.store, row.claim)
+              : pathScopes(this.store, "agents.documents", resolve(row.root, row.alias)),
           },
           row.alias,
           check(),
@@ -371,10 +565,12 @@ export class Originals {
       },
     );
     if (!decision.allow) throw Error("document_restricted");
-    const hash = digest(bytes);
+    const projected = structured.includes(extension);
+    const payload = projected ? Buffer.from(body) : bytes;
+    const hash = digest(payload);
     if (
-      [".md", ".txt"].includes(extension) &&
-      this.store.get("generatedKnowledge", digest(bytes.toString().trim()))
+      (projected || [".md", ".txt"].includes(extension)) &&
+      this.store.get("generatedKnowledge", digest(payload.toString().trim()))
     )
       throw Error("derived");
     check();
@@ -397,7 +593,13 @@ export class Originals {
           policy: dwsPolicyKey(this.config()),
         });
       this.store.put("originalBinding", source, link);
-      const revision = registry.revise(source, hash);
+      const revision = registry.revise(
+        source,
+        hash,
+        undefined,
+        undefined,
+        projected ? digest(bytes) : undefined,
+      );
       const key = keyOf(source, revision.version, "original", hash);
       const evidence = this.store.put<Evidence>("evidence", key, {
         key,
@@ -405,7 +607,7 @@ export class Originals {
         version: revision.version,
         epoch: revision.epoch,
         hash,
-        span: [0, bytes.length],
+        span: [0, payload.length],
         segment: "original-bytes",
         until: Number.MAX_SAFE_INTEGER,
       });
@@ -416,7 +618,9 @@ export class Originals {
         "auto-" + link.kind,
         this.store.now() + 86400000,
       );
-      this.store.put("originalExt", row.key, extension);
+      if (projected)
+        this.store.put("projection", row.key, { source, original: digest(bytes), extension });
+      this.store.put("originalExt", row.key, projected ? ".txt" : extension);
       return row;
     });
     if (job.state === "done") return;
@@ -424,7 +628,7 @@ export class Originals {
     await this.liveCheck.run(check, () =>
       gateway.send(job.key, () => {
         check();
-        return bytes;
+        return payload;
       }),
     );
     if (this.store.require<Job>("job", job.key).state === "pending") await gateway.poll(job.key);

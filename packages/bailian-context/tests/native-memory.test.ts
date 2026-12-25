@@ -51,7 +51,9 @@ function fixture() {
         return { choices: [{ message: { content: JSON.stringify([[original, original]]) } }] } as T;
       }
       if (path.endsWith("/systemone"))
-        return { answers: { route: { choice: "B", confidence: 0.99 } } } as T;
+        return {
+          answers: { subject: { choice: "S" }, route: { choice: "B", confidence: 0.99 } },
+        } as T;
       if (path.endsWith("/libraries")) {
         if (write) {
           libs.push({ ...body, memory_library_id: "lib" });

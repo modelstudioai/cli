@@ -137,7 +137,7 @@ export function hostGrant(
         cfg.dream.autoKnowledge?.target !== targetOf(cfg)
       : cfg.controls?.daily === "local") ||
     !cfg.bailian.workspaceId ||
-    !resources(cfg).knowledge ||
+    (!resources(cfg).knowledge && (night || !resources(cfg).memory)) ||
     (!night && (externalChatReference(text) || store.hasDwsRevision(digest(text.trim())))) ||
     archiveRestriction(text) ||
     Buffer.byteLength(text) > 8192
@@ -170,7 +170,13 @@ export async function drainHost(archive: Archive, manual: ManualArchive, live: (
       if (hostGrant(store, live(), row.host, row.text) !== grant) return false;
       const proof = store.require<Evidence>("evidence", row.evidence);
       archive.registry.verify(proof, ["read", "retain", "publish"]);
-      return proof.hash === digest(row.text);
+      const permissions = access(store, agentSource(row.host), row.parents);
+      return (
+        permissions.sync &&
+        proof.hash === digest(row.text) &&
+        (resources(live()).knowledge ||
+          (resources(live()).memory && proof.self === "self" && !permissions.private))
+      );
     };
     // Claim before invoking a model. Interrupted or ambiguous sends remain review-only.
     const claimed = store.atomic(() => {

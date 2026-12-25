@@ -28,7 +28,10 @@ const response = z.object({
     )
     .optional(),
   answers: z
-    .object({ route: z.object({ choice: z.string(), confidence: z.number().optional() }) })
+    .object({
+      route: z.object({ choice: z.string(), confidence: z.number().optional() }),
+      subject: z.object({ choice: z.string(), confidence: z.number().optional() }).optional(),
+    })
     .optional(),
 });
 /** Explicitly constructed only. Never resolve a profile or infer permission from an API key. */
@@ -58,7 +61,7 @@ export function createModelSender(transport: BailianTransport, workspace: string
       finish: route ? undefined : finish,
       resolved: answer.model,
       result: route
-        ? answer.answers?.route
+        ? answer.answers && { ...answer.answers.route, subject: answer.answers.subject }
         : finish !== "missing" && finish !== "stop"
           ? undefined
           : candidate?.message.content,

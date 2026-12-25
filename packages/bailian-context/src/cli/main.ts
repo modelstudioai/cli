@@ -308,6 +308,8 @@ Usage:
   pctx sources list [--effective]
   pctx sources set <source> [--collect on|off] [--sync on|off] [--dream active|reference|off] [--preview]
   Semantic detection sends fragments to a model and may consume tokens. 待判断片段会先发送给模型，可能消耗 Token，即使结果为私密，本次发送也已发生。
+  pctx deliver --host <host> --watch|--unwatch -- <folder>  Auto-submit new files only / 授权或取消仅新建文件自动归档
+  Eligible HTML, Mermaid, SVG, formal report JSON/YAML and ZIP are indexed as text / 网页、图源、正式报告及安全压缩包仅索引提取文本
   pctx deliver [--host <host>] [--final] -- <document...>  Register project documents / 登记文档，定稿立即排队，否则等待五分钟
     登记当前项目文档，定稿立即排队，其他等待 5 分钟稳定。
   pctx permissions [--mode local|search|manual|auto] [--dingtalk auto|local] [--groups auto|local] [--direct auto|local] [--dws-documents auto|local] [--minutes auto|local] [--agent auto|local] [--attachments auto|local] [--default-scope default|private] [--json]
@@ -908,8 +910,9 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         !hook &&
         (!restPos.length ||
           Object.keys(parsed.flags).some(
-            (key) => !["home", "json", "final", "host"].includes(key),
+            (key) => !["home", "json", "final", "host", "watch", "unwatch"].includes(key),
           ) ||
+          ("watch" in parsed.flags && "unwatch" in parsed.flags) ||
           ("host" in parsed.flags && !strFlag(parsed.flags, "host")))
       )
         throw new ContextError("INVALID_INPUT", "pctx deliver [--final] -- <document...>", 400);
@@ -929,6 +932,13 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           !hook && boolFlag(parsed.flags, "final"),
           hook ? (strFlag(parsed.flags, "host") ?? "") : undefined,
           hook ? undefined : strFlag(parsed.flags, "host"),
+          hook
+            ? undefined
+            : boolFlag(parsed.flags, "unwatch")
+              ? "unwatch"
+              : boolFlag(parsed.flags, "watch")
+                ? "watch"
+                : undefined,
         );
     } catch (error) {
       if (!hook) throw error;

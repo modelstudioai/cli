@@ -18,7 +18,7 @@ import { runCli } from "../src/cli/main.ts";
 import { receive } from "../src/cli/session.ts";
 import { handleMcpJsonRpc } from "../src/daemon/mcp.ts";
 import { createDingtalkDwsPlugin, type DwsCommandRunner } from "../src/plugins/index.ts";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { inspectOriginal } from "../src/v3/document-check.ts";
@@ -84,6 +84,8 @@ function setup() {
     synthesis: undefined as undefined | ((text: string) => Response | undefined),
     low: false,
     legacy: false,
+    oneFact: "",
+    subject: "S",
     conflict: false,
     change: undefined as undefined | (() => void),
   };
@@ -143,23 +145,32 @@ function setup() {
         choices: [
           {
             message: {
-              content: JSON.stringify([
-                [team, team],
-                [self, self],
-              ]),
+              content: JSON.stringify(
+                flags.oneFact
+                  ? [[flags.oneFact, flags.oneFact]]
+                  : [
+                      [team, team],
+                      [self, self],
+                    ],
+              ),
             },
           },
         ],
         usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
       });
     }
-    if (path.endsWith("/systemone"))
+    if (path.endsWith("/systemone")) {
+      const target = String(body.state).startsWith('{"context":')
+        ? JSON.parse(String(body.state)).target
+        : body.state;
       return ok({
         answers: {
-          route: { choice: body.state === team ? "A" : "B", confidence: flags.low ? 0.42 : 0.98 },
+          subject: { choice: target === team ? "T" : flags.subject },
+          route: { choice: target === team ? "A" : "B", confidence: flags.low ? 0.42 : 0.98 },
         },
         usage: { input_tokens: 11 },
       });
+    }
     if (path.endsWith("/add-async")) {
       if (flags.timeout) throw Error("unknown delivery");
       return ok({ event_id: "e1", events: [{ event_id: "e1" }, { event_id: "e2" }] });
@@ -1139,6 +1150,28 @@ async function setupDws(readAttachment?: () => Promise<Buffer>) {
   };
   return { ...f, b, host, row };
 }
+it.each([
+  ["S", "以后默认附上示例", 1],
+  ["T", "以后默认附上示例", 0],
+  ["O", "经理习惯使用表格", 0],
+  ["U", "希望每次附上示例", 0],
+  ["S", "团队要求统一使用表格", 0],
+  ["S", "代拟：以后默认附上示例", 0],
+] as const)("cross-checks %s with local evidence for %s", async (subject, text, expected) => {
+  const { host, row, sent, flags, b } = await setupDws();
+  flags.oneFact = text;
+  flags.subject = subject;
+  await host.ingestMessages([{ ...row, text }]);
+  expect(sent.filter((entry) => entry.path.endsWith("/add-async"))).toHaveLength(expected);
+  if (expected)
+    expect(
+      b
+        .archive!.store.all<{ action: string; receipt?: unknown }>("job")
+        .some((job) => job.action === "messages" && !!job.receipt),
+    ).toBe(true);
+  await b.pluginHost.stopAll();
+});
+
 it("automatically routes only new eligible DWS evidence, verifies speaker, separates destinations and respects opt-out", async () => {
   const { b, host, row, sent, state, upload } = await setupDws();
   const send = (id: string, patch: Partial<typeof row>) =>
@@ -1420,6 +1453,179 @@ it("persists CLI deliveries across restart, observes five minutes and invalidate
   expect(
     enqueueDocuments(home, cfg, cwd, ["link.md", "../outside.md", "data/example.md"], true),
   ).toBe(0);
+});
+
+it("discovers only new files in a granted direct folder and honors withdrawal", async () => {
+  const { state, home, start, sent } = setup();
+  applySetupPatch(state, { mode: "auto", agent: "auto" });
+  const archive = start().archive!;
+  const project = realpathSync(dirname(home));
+  vi.stubEnv("HOME", project);
+  cleanup.push(() => vi.unstubAllEnvs());
+  archive.store.put("hostInstall", "codex", { home, dir: home, token: "fixture" });
+  const folder = join(project, "reports");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "old.md"), "Historical");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now());
+  const update = (watch: "watch" | "unwatch") =>
+    enqueueDocuments(
+      home,
+      state.loadConfig(),
+      project,
+      ["reports"],
+      false,
+      undefined,
+      "codex",
+      watch,
+    );
+  expect(update("watch")).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  vi.setSystemTime(Date.now() + 3000);
+  writeFileSync(join(folder, "new.md"), "New");
+  await archive.maintain();
+  expect(archive.store.all("agentPending")).toHaveLength(1);
+  expect(update("unwatch")).toBe(1);
+  vi.setSystemTime(Date.now() + 301000);
+  await archive.maintain();
+  expect(sent).toHaveLength(0);
+});
+
+it("extracts passive report formats and rejects active or ambiguous inputs", async () => {
+  for (const [name, body] of [
+    ["diagram.mmd", "graph TD\n A-->B"],
+    ["chart.svg", "<svg><text>report</text></svg>"],
+    ["report.yaml", "title: Report\nbody: approved"],
+    ["report.json", '{"title":"Report","body":"approved"}'],
+  ]) {
+    expect((await inspectOriginal(name, Buffer.from(body))).body).toMatch(
+      /report|graph|approved/iu,
+    );
+  }
+  for (const [name, body] of [
+    ["file.html", "<script>alert(1)</script>"],
+    ["chart.svg", '<svg onload="alert()"/>'],
+    ["file.html", '<img src="https://invalid"/>'],
+    ["diagram.mmd", "graph TD\n click A callback"],
+    ["config.yaml", "title: report\nbody: text"],
+    ["report.json", '{"title":"Report","body":"secret"}'],
+  ]) {
+    await expect(inspectOriginal(name, Buffer.from(body))).rejects.toThrow();
+  }
+  const zip = spawnSync("/usr/bin/python3", [
+    "-I",
+    "-c",
+    `import io,zipfile,sys,json,base64
+rows=[]
+for path,text,mode in [('ok.md','allowed',0),('../bad.md','bad',0),('link.md','target',0o120777),('bomb.txt','x'*20000,0)]:
+    data=io.BytesIO()
+    with zipfile.ZipFile(data,'w') as archive:
+        entry=zipfile.ZipInfo(path)
+        entry.external_attr=mode<<16
+        archive.writestr(entry,text,compress_type=8)
+    rows.append(base64.b64encode(data.getvalue()).decode())
+print(json.dumps(rows))`,
+  ]);
+  const [valid, ...bad] = JSON.parse(zip.stdout.toString()) as string[];
+  expect((await inspectOriginal("report.zip", Buffer.from(valid, "base64"))).body).toContain(
+    "allowed",
+  );
+  for (const row of bad)
+    await expect(inspectOriginal("report.zip", Buffer.from(row, "base64"))).rejects.toThrow();
+});
+
+it("binds owner submissions and new Orca claims, never trusts comment paths alone", async () => {
+  const { home, state, start, text, upload, sent } = setup();
+  applySetupPatch(state, { mode: "auto", agent: "auto" });
+  const archive = start().archive!;
+  const store = archive.store;
+  const userHome = realpathSync(dirname(home));
+  const root = join(userHome, "Library/Application Support/Orca");
+  const project = join(userHome, ".orca/bots/fixture");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(root, { recursive: true });
+  vi.stubEnv("HOME", userHome);
+  cleanup.push(() => vi.unstubAllEnvs());
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const journal = new DatabaseSync(join(root, "agent-session-domain.db"));
+  const items = new DatabaseSync(join(root, "bot-items.sqlite"));
+  cleanup.push(() => {
+    journal.close();
+    items.close();
+  });
+  const chat = "12345678-1234-1234-1234-123456789abc",
+    uploadId = "12345678-1234-1234-1234-123456789def";
+  journal.exec(`CREATE TABLE agent_session_records(session_id,record_json);
+    CREATE TABLE agent_session_attachment_claims(upload_id,session_id,claimed_at);
+    CREATE TABLE journal_submission_attempts(session_id,epoch,item_id,message_id,current,dispatch_state,admitted_personal,recovered,queued,signed_out,submitted_at,payload_json,codex_thread_id,codex_turn_id);
+    CREATE TABLE journal_items(session_id,epoch,item_id,root,hidden,message_role,payload_json);`);
+  items.exec(`CREATE TABLE items(uid,owner_bot_id,chat_id,status);
+    CREATE TABLE item_events(id,item_uid,created_at,kind,actor,data);`);
+  store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+  journal.prepare("INSERT INTO agent_session_records VALUES (?,?)").run(
+    chat,
+    JSON.stringify({
+      provider: "qoder",
+      launchDirectory: project,
+      location: { executionHostId: "local", workspaceKind: "folder" },
+      providerHandleChain: [{ handle: { agent: "qoder", nativeId: "sample-session" } }],
+    }),
+  );
+  journal
+    .prepare(
+      "INSERT INTO journal_submission_attempts VALUES (?,1,1,'unique',1,'accepted',1,0,0,0,?,?,NULL,NULL)",
+    )
+    .run(chat, Date.now(), JSON.stringify({ origin: "client", source: { kind: "user" } }));
+  journal.prepare("INSERT INTO journal_items VALUES (?,1,1,1,0,'user',?)").run(
+    chat,
+    JSON.stringify({
+      body: { typedBy: { by: "device", own: true }, blocks: [{ type: "text", text }] },
+    }),
+  );
+  receive(
+    store,
+    state.loadConfig(),
+    "qoder",
+    "fixture",
+    "UserPromptSubmit",
+    {
+      cwd: project,
+      session_id: "sample-session",
+      hook_event_name: "UserPromptSubmit",
+      prompt: text,
+    },
+    project,
+  );
+  await archive.maintain();
+  expect(store.all("ownerProof")).toHaveLength(1);
+  expect(
+    sent.filter((request) => request.path.endsWith("/add-async")),
+    JSON.stringify(store.all("decision")),
+  ).toHaveLength(1);
+  const folder = join(root, "agent-session-attachments", uploadId);
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "result.html");
+  writeFileSync(file, "<h1>Approved report</h1><table><tr><td>Item</td><td>42</td></tr></table>");
+  items.prepare("INSERT INTO items VALUES (1,'bot',?,'done')").run(chat);
+  const at = Date.now();
+  items
+    .prepare("INSERT INTO item_events VALUES (1,1,?,'commented',?,?)")
+    .run(
+      at,
+      JSON.stringify({ kind: "bot", botId: "bot", chatId: chat }),
+      JSON.stringify({ text: file }),
+    );
+  await archive.maintain();
+  expect(upload()).not.toContain("Approved report");
+  journal
+    .prepare("INSERT INTO agent_session_attachment_claims VALUES (?,?,?)")
+    .run(uploadId, chat, at);
+  await start().archive!.maintain();
+  expect(upload()).toContain("Item | 42");
+  expect(upload()).not.toContain("<table>");
+  expect(store.all("projection")).toHaveLength(1);
+  await start().archive!.maintain();
+  expect(store.all("projection")).toHaveLength(1);
 });
 
 it("shares host and wiki evidence across restart without inferring self", async () => {

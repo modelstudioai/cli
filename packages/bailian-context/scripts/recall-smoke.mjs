@@ -158,6 +158,11 @@ try {
       );
       page.setDefaultTimeout(5000);
       await page.goto(url);
+      await page.getByText("用量", { exact: true }).first().click();
+      await page
+        .locator("#pipeline")
+        .getByText(/Orca 交付批次/)
+        .waitFor();
       await page.getByText("处理记录", { exact: true }).first().click();
       await page.getByText("检索痕迹", { exact: true }).first().click();
       const cloud = page.locator("#query-cloud");

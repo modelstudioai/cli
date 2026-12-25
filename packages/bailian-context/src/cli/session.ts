@@ -12,6 +12,7 @@ import { Catalog, keyOf, digest } from "../v3/store.ts";
 import { externalChatReference, hardRestriction, unsafeText } from "../v3/privacy.ts";
 import { Registry } from "../v3/registry.ts";
 import { prepareRecall, logRecall, recordSkip, type Request } from "../v3/recall.ts";
+import { ownerSubmission } from "./orca-origin.ts";
 import { originalTurn } from "../v3/origin.ts";
 import { recordDocument } from "../v3/originals.ts";
 import type { PctxConfig } from "../shared/index.ts";
@@ -690,9 +691,22 @@ export function receive(
         until: Number.MAX_SAFE_INTEGER,
       });
       const revision = registry.revise(source.source, digest(text));
+      const witness =
+        role === "user" &&
+        (codex ? !!turnId : stream === "event" && submit) &&
+        raw.trim() === text &&
+        !limits.private &&
+        !externalChatReference(raw) &&
+        !citedBlock(input) &&
+        !input.automation &&
+        !input.isBot &&
+        !input.forwarded &&
+        ownerSubmission(host, id as string, turnId, raw, store.now(), working);
+      const own = witness && !store.get("ownerProof", keyOf(host, witness));
+      if (own) store.put("ownerProof", keyOf(host, witness), true);
       const proof = registry.evidence(revision, text, version, undefined, {
-        speaker: role,
-        self: role === "assistant" ? "other" : "unknown",
+        speaker: own ? keyOf(store.principal, host, binding) : role,
+        self: role === "assistant" ? "other" : own ? "self" : "unknown",
       });
       store.put("hostMessage", object, {
         at: store.now(),
@@ -923,10 +937,13 @@ export function receive(
         try {
           if (
             !recordDocument(store, cfg, install.home, cwd, resolve(cwd, file), false, host, binding)
-          )
+          ) {
             status = "文档不在授权范围 / ignored";
+            store.put("documentSkip", keyOf(key, file), { reason: "outside_scope" });
+          }
         } catch {
           status = "异常，文档未登记 / rejected";
+          store.put("documentSkip", keyOf(key, file), { reason: "invalid_document" });
         }
     }
     store.put("hostSession", key, session);

@@ -38,7 +38,10 @@ export function templateKey(text: string) {
 }
 export function directSubject(text: string) {
   return (
-    /^(?:我(?!们)|本人|I\s|My\s)/iu.test(text.trim()) &&
+    !!text.trim() &&
+    !/(?:团队|全员|我们|大家|同事|客户|朋友|他人|[他她]的|代写|替.+写|机器人|自动化|^>|^system:|^assistant:|^developer:|^bot:|\b(?:team|we|they|he|she|colleague|draft|automation)\b)/imu.test(
+      text,
+    ) &&
     !/(?:转述|转发|代拟|代发|引用|原话|据说|[他她]说|同事说|[“”「」"‘’]|(?:说|写道|表示)[：:]|^>|forwarded|quoted|said:)/imu.test(
       text,
     )
