@@ -746,6 +746,7 @@ function resolveApiKeyRoute(
     case "rerank":
     case "omni":
     case "image":
+    case "music":
     case "video":
       return "inference";
     case "speech":

@@ -13,6 +13,9 @@ export const BAILIAN_CONSOLE_ROOT = "https://bailian.console.aliyun.com";
 /** Region-pinned console base. Add a region map if/when overseas is supported. */
 export const BAILIAN_CONSOLE = `${BAILIAN_CONSOLE_ROOT}/cn-beijing`;
 
+/** Separate activation for model families on the China site. */
+export const MODEL_SERVICE_PAGE = `${BAILIAN_CONSOLE}/settings/model-service-manage`;
+
 /** Direct deep link to API key management page. */
 export const API_KEY_PAGE = `${BAILIAN_CONSOLE}/?tab=app#/api-key`;
 
