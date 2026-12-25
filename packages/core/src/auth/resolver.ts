@@ -25,17 +25,23 @@ export function resolveApiKeySource(sources: ResolutionSources): CredentialSourc
   return undefined;
 }
 
-/**
- * Winning explicit base_url source (flag > env > file).
- * Undefined means the gateway comes from a workspace or regional default.
- */
+// A Token Plan key without its own URL has a dedicated preset. Do not
+// substitute a lower-priority ordinary key's workspace or proxy.
+function configuredModelEndpoint({ flags, env, file }: ResolutionSources) {
+  const flagUrl = flags.baseUrl?.trim();
+  if (flagUrl) return { url: flagUrl, source: "flag" } as const;
+  if (flags.apiKey && getApiKeyLoginKind(flags.apiKey) === "token-plan") return;
+  const envUrl = env.DASHSCOPE_BASE_URL?.trim();
+  if (envUrl) return { url: envUrl, source: "env" } as const;
+  if (env.DASHSCOPE_API_KEY && getApiKeyLoginKind(env.DASHSCOPE_API_KEY) === "token-plan") return;
+  if (file.base_url) return { url: file.base_url, source: "config" } as const;
+}
+
+/** Winning explicit base_url source. Presets and derived URLs have no explicit source. */
 export function resolveModelBaseUrlSource(
   sources: ResolutionSources,
 ): CredentialSource | undefined {
-  if (sources.flags.baseUrl) return "flag";
-  if (sources.env.DASHSCOPE_BASE_URL?.trim()) return "env";
-  if (sources.file.base_url) return "config";
-  return undefined;
+  return configuredModelEndpoint(sources)?.source;
 }
 
 /** Provenance for the model connection pair (no secrets). */
@@ -67,8 +73,7 @@ export function resolveModelBaseUrlState(
   fallback?: string,
 ): { baseUrl: string; baseUrlIsDefault: boolean; modelWorkspaceId?: string } {
   const { flags, env, file } = sources;
-  const configuredBaseUrl =
-    flags.baseUrl?.trim() || env.DASHSCOPE_BASE_URL?.trim() || file.base_url;
+  const configuredBaseUrl = configuredModelEndpoint(sources)?.url;
   const bound = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() ? undefined : file._model_key_origin;
   const key = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() || file.api_key;
   const plan =

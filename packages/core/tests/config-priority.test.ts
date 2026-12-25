@@ -445,6 +445,25 @@ test("ordinary injected keys cannot borrow an address or workspace from another 
   expect(resolveApiKey(src({ flags: { apiKey: "sk-sp-test" } })).baseUrl).toContain("token-plan");
 });
 
+test("an injected Token Plan key keeps its own endpoint when an ordinary Key was saved", () => {
+  const file = { api_key: "sk-auto", base_url: "https://ws-auto.cn-beijing.maas.aliyuncs.com" };
+  const token = "sk-sp-example";
+  const env = { DASHSCOPE_API_KEY: token };
+  const profile = src({ env, file });
+  const flag = src({ flags: { apiKey: token }, env: { DASHSCOPE_BASE_URL: file.base_url }, file });
+  for (const sources of [profile, flag]) {
+    expect(resolveApiKey(sources).baseUrl).toBe(getModelProfilePreset("token-plan")?.baseUrl);
+    expect(resolveModelBaseUrlSource(sources)).toBeUndefined();
+  }
+  const proxy = "https://proxy.example.com";
+  expect(resolveApiKey(src({ env: { ...env, DASHSCOPE_BASE_URL: proxy }, file })).baseUrl).toBe(
+    proxy,
+  );
+  expect(resolveApiKey(src({ flags: { apiKey: token, baseUrl: proxy }, file })).baseUrl).toBe(
+    proxy,
+  );
+});
+
 test("an injected key alone never sends a request to trial", () => {
   expect(() => resolveApiKey(src({ flags: { apiKey: "sk-xxx" } }))).toThrow(/--base-url/);
   expect(() => resolveApiKey(src({ env: { DASHSCOPE_API_KEY: "sk-xxx" } }))).toThrow(
