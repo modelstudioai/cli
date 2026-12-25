@@ -56,11 +56,14 @@ Index: [index.md](index.md)
 | `--quality <0-9>`       | number  | no       | MP3 VBR quality 0-9 (when CBR is off)                                                                                                     |
 | `--out-dir <path>`      | string  | no       | Output directory for the generated audio                                                                                                  |
 | `--out-prefix <text>`   | string  | no       | Filename prefix (basename only; cannot escape the output directory)                                                                       |
+| `--force`               | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                                            |
+| `--no-download`         | switch  | no       | Wait for completion and return remote URLs without saving files                                                                           |
 | `--api-key <key>`       | string  | no       | API key                                                                                                                                   |
 | `--base-url <url>`      | string  | no       | API base URL                                                                                                                              |
 
 #### Notes
 
+- --timeout is the total budget for the request and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. Results add artifacts[] next to the existing fields; if the response has no audio URL or saving fails, artifacts[] still reports the failure and request_id is kept.
 - Unlike `speech synthesize`, this command uses text_prompt/references and does not accept system or cloned voice IDs.
 - Default endpoint is Beijing MaaS and needs a workspace ID. For Singapore or other hosts, set --base-url / DASHSCOPE_BASE_URL / Profile base_url explicitly (for example https://<ws>.ap-southeast-1.maas.aliyuncs.com); that override does not require workspace.
 
@@ -97,6 +100,7 @@ bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather 
 | `--context <text>`          | string | no       | Context enhancement word list to improve accuracy on proper nouns; must contain the target words themselves (a topic description alone has little effect); max 400 chars. Takes effect only on Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash models     |
 | `--channel-id <n>`          | number | no       | Audio channel ID (default: 0)                                                                                                                                                                                                                        |
 | `--out <path>`              | string | no       | Save full transcription result to JSON file                                                                                                                                                                                                          |
+| `--force`                   | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                                                                                       |
 | `--async`                   | switch | no       | Return async task id without waiting                                                                                                                                                                                                                 |
 | `--poll-interval <seconds>` | number | no       | Polling interval in seconds (default: 2)                                                                                                                                                                                                             |
 | `--api-key <key>`           | string | no       | API key                                                                                                                                                                                                                                              |
@@ -105,6 +109,7 @@ bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather 
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set and simplified text output; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- An existing --out file is not overwritten unless --force is passed. Transcription text is still printed to stdout; --out only saves the JSON payload.
 
 #### Examples
 
@@ -175,8 +180,11 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 | `--language <lang>`              | string | no       | Language hint (e.g. zh, en, ja, ko, fr, de)                                                                                                                                                |
 | `--instruction <text>`           | string | no       | Natural language instruction to control speech style (e.g. "Use a gentle tone"）                                                                                                           |
 | `--enable-ssml`                  | switch | no       | Enable SSML markup parsing in input text                                                                                                                                                   |
-| `--out <path>`                   | string | no       | Save audio to file (default: auto-generate in temp dir)                                                                                                                                    |
-| `--stream`                       | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out                                                                                                                |
+| `--out <path>`                   | string | no       | Save audio to this file (single output only; default: auto-named under the output directory)                                                                                               |
+| `--out-dir <dir>`                | string | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                                                                                                  |
+| `--force`                        | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                             |
+| `--no-download`                  | switch | no       | Wait for completion and return remote URLs without saving files                                                                                                                            |
+| `--stream`                       | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out or --out-dir                                                                                                   |
 | `--concurrent <n>`               | number | no       | Run N parallel requests (default: 1)                                                                                                                                                       |
 | `--api-key <key>`                | string | no       | API key                                                                                                                                                                                    |
 | `--base-url <url>`               | string | no       | API base URL                                                                                                                                                                               |
@@ -185,6 +193,8 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 
 - Built-in default (when --model and Profile default_speech_model are both unset) is qwen-audio-3.1-tts-flash. Voice IDs are model-specific: keep CosyVoice voices such as longanyang only with --model cosyvoice-v3-flash; for the new default use matching IDs (e.g. longanlingxin_v3.1) via --list-voices.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- An existing --out file is no longer overwritten silently: the command exits with a usage error before synthesizing (including repeated runs with the same --out). Scripts that relied on overwriting must add --force. --out and --out-dir are mutually exclusive, and --out cannot be combined with --concurrent > 1.
+- --timeout is the total budget for synthesis and saving. Saved results add artifacts[] (index, status, path/url, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero. Raw --stream to stdout is best-effort and has no artifacts report.
 
 #### Examples
 
@@ -549,6 +559,7 @@ bl speech voice delete --id qwen-omni-vc-guanyu-voice-… --dry-run --output jso
 | `--sample-rate <hz>`     | number | no       | Preview sample rate: 16000 / 24000 / 48000 (server default: 24000)                       |
 | `--format <fmt>`         | string | no       | Preview format: pcm / wav / mp3 (server default: wav)                                    |
 | `--out <path>`           | string | no       | Local path for the preview audio (optional; defaults under the audio output dir)         |
+| `--force`                | switch | no       | Replace an existing output file (default: refuse to overwrite)                           |
 | `--api-key <key>`        | string | no       | API key                                                                                  |
 | `--base-url <url>`       | string | no       | API base URL                                                                             |
 
@@ -556,6 +567,7 @@ bl speech voice delete --id qwen-omni-vc-guanyu-voice-… --dry-run --output jso
 
 - You must have the right to use the reference audio or described voice. Do not clone or imitate a real person without authorization.
 - A voice ID is bound to its target model. Later `speech synthesize --model` or `omni --model` must match the clone --target-model.
+- The preview path is checked before the voice is created. An existing --out file is never overwritten silently unless --force is passed; auto-named previews get a unique name. If saving fails after the voice was created, the voice_id is reported so you can use get/delete instead of recreating.
 - The response includes a one-shot preview_audio (Base64). Querying the voice later may not return preview_audio again. Formal listen tests use `speech synthesize`.
 
 #### Examples
@@ -639,25 +651,27 @@ bl speech voice list --target-model qwen3.5-omni-flash --dry-run --output json
 
 ### `bl speech voice preview`
 
-| Field              | Value                                                    |
-| ------------------ | -------------------------------------------------------- |
-| **Name**           | `speech voice preview`                                   |
-| **Description**    | Fetch the reference audio URL for a cloned voice         |
-| **Authentication** | API Key                                                  |
-| **Usage**          | `bl speech voice preview --id <voice-id> [--out <path>]` |
+| Field              | Value                                                              |
+| ------------------ | ------------------------------------------------------------------ |
+| **Name**           | `speech voice preview`                                             |
+| **Description**    | Fetch the reference audio URL for a cloned voice                   |
+| **Authentication** | API Key                                                            |
+| **Usage**          | `bl speech voice preview --id <voice-id> [--out <path>] [--force]` |
 
 #### Flags
 
-| Flag               | Type   | Required | Description                               |
-| ------------------ | ------ | -------- | ----------------------------------------- |
-| `--id <voice-id>`  | string | yes      | Voice ID (required)                       |
-| `--out <path>`     | string | no       | Download the reference audio to this path |
-| `--api-key <key>`  | string | no       | API key                                   |
-| `--base-url <url>` | string | no       | API base URL                              |
+| Flag               | Type   | Required | Description                                                    |
+| ------------------ | ------ | -------- | -------------------------------------------------------------- |
+| `--id <voice-id>`  | string | yes      | Voice ID (required)                                            |
+| `--out <path>`     | string | no       | Download the reference audio to this path                      |
+| `--force`          | switch | no       | Replace an existing output file (default: refuse to overwrite) |
+| `--api-key <key>`  | string | no       | API key                                                        |
+| `--base-url <url>` | string | no       | API base URL                                                   |
 
 #### Notes
 
 - Returns resource_link from query_voice. This is the enrollment reference audio, not a synthesized preview. Use `speech synthesize` to hear the voice. Design voices may not include resource_link.
+- Without --out this is a pure URL query: nothing is written to disk and no artifacts[] is returned. With --out, query and download share the --timeout budget; the audio is saved without overwriting an existing file unless --force is passed, and artifacts[] is added next to the existing fields. If the query succeeds but resource_link is missing, the command still throws and returns no artifacts[].
 
 #### Examples
 

@@ -1,14 +1,23 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "node:url";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
 import { buildSettings, Client, ExitCode, type LocalizedText } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
 import synthesize from "../../src/commands/speech/synthesize.ts";
+import * as delivery from "../../src/commands/shared/delivery.ts";
 
 let directory: string;
 let server: Server;
@@ -24,15 +33,26 @@ let failure:
   | "stalled-headers"
   | "stalled-body"
   | "combined-budget"
-  | "concurrent-peer";
+  | "concurrent-peer"
+  | "hung-submit-peer"
+  | "malformed-frame"
+  | "corrupt-final-frame"
+  | "stream-hold"
+  | "nested-error-stop"
+  | "nested-error-eof"
+  | "plaintext-error"
+  | "success-code"
+  | "done-without-eof";
 let failPeer: ServerResponse | undefined;
 let stalledPeer: ServerResponse | undefined;
-let stalledPeerClosed: boolean;
 let stalledPeerWatchdogFired: boolean;
 let downloadResponseClosed: boolean;
 let downloadWatchdogFired: boolean;
 let submitResponseClosed: boolean;
 let submitWatchdogFired: boolean;
+let streamHoldDest: string | undefined;
+let streamResponseClosed: boolean;
+let streamWatchdogFired: boolean;
 const audio = Buffer.from([0, 255, 13, 10, 1, 2, 3]);
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), "bl-synthesize-output-"));
@@ -40,21 +60,20 @@ beforeEach(async () => {
   downloads = 0;
   failure = "none";
   failPeer = stalledPeer = undefined;
-  stalledPeerClosed = false;
   stalledPeerWatchdogFired = false;
   downloadResponseClosed = false;
   downloadWatchdogFired = false;
   submitResponseClosed = false;
   submitWatchdogFired = false;
+  streamHoldDest = undefined;
+  streamResponseClosed = false;
+  streamWatchdogFired = false;
   server = createServer(async (request, response) => {
     if (request.url?.startsWith("/audio/")) {
       downloads++;
       if (failure === "concurrent-peer") {
         if (request.url === "/audio/1.mp3") {
           stalledPeer = response;
-          response.on("close", () => {
-            stalledPeerClosed = true;
-          });
           const watchdog = setTimeout(() => {
             stalledPeerWatchdogFired = true;
             response.destroy();
@@ -65,7 +84,11 @@ beforeEach(async () => {
         } else {
           failPeer = response;
         }
-        if (stalledPeer && failPeer) failPeer.writeHead(503).end();
+        if (stalledPeer && failPeer) {
+          failPeer.writeHead(503).end();
+          // The healthy peer completes after its sibling fails (W2b: no peer cancel).
+          setTimeout(() => stalledPeer?.end(audio.subarray(3)), 50);
+        }
         return;
       }
       if (failure === "download") {
@@ -111,6 +134,12 @@ beforeEach(async () => {
       );
       return;
     }
+    if (failure === "hung-submit-peer" && requests.length === 2) {
+      response.on("close", () => {
+        submitResponseClosed = true;
+      });
+      return;
+    }
     if (failure === "submit-stall") {
       response.on("close", () => {
         submitResponseClosed = true;
@@ -123,8 +152,94 @@ beforeEach(async () => {
       return;
     }
     if (stream) {
+      if (failure === "stream-hold") {
+        if (streamHoldDest) writeFileSync(streamHoldDest, "racer");
+        response.on("close", () => {
+          streamResponseClosed = true;
+        });
+        const watchdog = setTimeout(() => {
+          streamWatchdogFired = true;
+          response.destroy();
+        }, 1_500);
+        response.on("close", () => clearTimeout(watchdog));
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(
+          `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
+        );
+        return;
+      }
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: malformed\n\n");
+      if (failure === "malformed-frame") {
+        response.write("data: malformed\n\n");
+      }
+      if (failure === "corrupt-final-frame") {
+        response.write(
+          `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
+        );
+        response.end(
+          `data: ${JSON.stringify({ output: { audio: { data: "AQ!D", url: `${origin}/audio/full.mp3` }, finish_reason: "stop" } })}\n\n`,
+        );
+        return;
+      }
+      if (
+        failure === "nested-error-stop" ||
+        failure === "nested-error-eof" ||
+        failure === "plaintext-error" ||
+        failure === "done-without-eof"
+      ) {
+        response.on("close", () => {
+          streamResponseClosed = true;
+        });
+        const watchdog = setTimeout(() => {
+          streamWatchdogFired = true;
+          response.destroy();
+        }, 1_500);
+        response.on("close", () => clearTimeout(watchdog));
+        response.write(
+          `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
+        );
+        if (failure === "plaintext-error") {
+          response.write("event: error\ndata: plain stream failure\n\n");
+          return;
+        }
+        if (failure === "done-without-eof") {
+          response.write("data: [DONE]\n\n");
+          return;
+        }
+        response.write(
+          `event: error\ndata: ${JSON.stringify({
+            error: { code: "Throttling.RateQuota", message: "Original stream failure" },
+            request_id: "stream-error-request",
+          })}\n\n`,
+        );
+        if (failure === "nested-error-stop") {
+          response.write(
+            `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(3).toString("base64") }, finish_reason: "stop" } })}\n\n`,
+          );
+        }
+        return;
+      }
+      if (failure === "success-code") {
+        response.write(
+          `data: ${JSON.stringify({
+            code: "Success",
+            output: { audio: { data: audio.subarray(0, 3).toString("base64") } },
+          })}\n\n`,
+        );
+        response.end(
+          `data: ${JSON.stringify({
+            code: 200,
+            output: {
+              audio: {
+                data: audio.subarray(3).toString("base64"),
+                url: `${origin}/audio/full.mp3`,
+              },
+              finish_reason: "stop",
+            },
+          })}\n\n`,
+        );
+        return;
+      }
       response.write(
         `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
       );
@@ -169,14 +284,46 @@ async function invoke(
     dryRun?: boolean;
     chinese?: boolean;
     timeout?: number;
+    stdoutFailAfterWrite?: number;
+    stdoutBackpressure?: boolean;
+    stdoutAsyncError?: string;
+    stdoutHoldDrain?: boolean;
   },
 ) {
   const chunks: Buffer[] = [];
   let stderr = "";
-  const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-    return true;
-  });
+  let stdoutWrites = 0;
+  const stdoutSpy = vi
+    .spyOn(process.stdout, "write")
+    .mockImplementation((chunk, encoding, callback) => {
+      stdoutWrites += 1;
+      if (
+        display.stdoutFailAfterWrite !== undefined &&
+        stdoutWrites > display.stdoutFailAfterWrite
+      ) {
+        throw new Error("stdout write failed");
+      }
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      const done = typeof encoding === "function" ? encoding : callback;
+      if (display.stdoutAsyncError) {
+        queueMicrotask(() => {
+          const error = Object.assign(new Error(display.stdoutAsyncError), { code: "EPIPE" });
+          process.stdout.emit("error", error);
+          done?.(error);
+        });
+        return true;
+      }
+      if (display.stdoutHoldDrain) return false;
+      if (display.stdoutBackpressure) {
+        queueMicrotask(() => {
+          done?.();
+          process.stdout.emit("drain");
+        });
+        return false;
+      }
+      done?.();
+      return true;
+    });
   const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
     stderr += String(chunk);
     return true;
@@ -272,6 +419,16 @@ test.each(displays)(
       model: flags.model,
       voice: flags.voice,
       url_expires_at: 123456,
+      artifacts: [
+        {
+          index: 0,
+          status: "saved",
+          path: realpathSync.native(destination),
+          url: `${origin}/audio/1.mp3`,
+          format: "mp3",
+          size: audio.length,
+        },
+      ],
     });
     expect(readFileSync(destination)).toEqual(audio);
     verifyDiagnostics(result, display.format, display.verbose);
@@ -319,19 +476,195 @@ test.each(displays)(
       audio_url: `${origin}/audio/full.mp3`,
       model: flags.model,
       voice: flags.voice,
+      artifacts: [
+        {
+          index: 0,
+          status: "saved",
+          path: realpathSync.native(destination),
+          url: `${origin}/audio/full.mp3`,
+          format: "pcm",
+          size: audio.length,
+        },
+      ],
     });
     expect(readFileSync(destination)).toEqual(audio);
     expect(requests[0]).toMatchObject({ stream: true, body: { input: { format: "pcm" } } });
     verifyDiagnostics(result, display.format, display.verbose);
   },
 );
+test("stream publish failure before reading cancels the unread response", async () => {
+  failure = "stream-hold";
+  const destination = join(directory, "stream-hold.pcm");
+  streamHoldDest = destination;
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode, result.stderr).toBe(ExitCode.GENERAL);
+  expect(readFileSync(destination, "utf8")).toBe("racer");
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/already exists|已存在/);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+test("stdout stream write failure cancels the unread response", async () => {
+  failure = "stream-hold";
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true },
+    { format: "text", quiet: true, stdoutFailAfterWrite: 0 },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/stdout write failed/);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+test("a corrupt final frame keeps the full audio URL and does not save", async () => {
+  failure = "corrupt-final-frame";
+  const destination = join(directory, "corrupt-final.pcm");
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(existsSync(destination)).toBe(false);
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts[0]).toMatchObject({
+    status: "failed",
+    url: `${origin}/audio/full.mp3`,
+  });
+  expect(`${result.stdout}\n${result.stderr}`).toContain(`${origin}/audio/full.mp3`);
+});
+
+test.each(["nested-error-stop", "nested-error-eof"] as const)(
+  "a nested stream error before %s fails and does not publish",
+  async (mode) => {
+    failure = mode;
+    const destination = join(directory, `${mode}.pcm`);
+    const result = await invoke(
+      { ...flags, stream: true, out: destination },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(existsSync(destination)).toBe(false);
+    const data = JSON.parse(result.stdout);
+    expect(data.artifacts[0]).toMatchObject({
+      status: "failed",
+      stage: "download",
+      error: expect.objectContaining({
+        message: expect.stringContaining("Original stream failure"),
+      }),
+    });
+    expect(JSON.stringify(data.artifacts[0].error)).toMatch(
+      /Throttling.RateQuota|stream-error-request/,
+    );
+  },
+);
+
+test("a plaintext SSE error event fails the stream without publishing", async () => {
+  failure = "plaintext-error";
+  const destination = join(directory, "plaintext-error.pcm");
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(existsSync(destination)).toBe(false);
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/plain stream failure/);
+});
+
+test("success stream codes still publish the final audio frame", async () => {
+  failure = "success-code";
+  const destination = join(directory, "success-code.pcm");
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(readFileSync(destination)).toEqual(audio);
+});
+
+test.each([
+  { file: true, label: "file" },
+  { file: false, label: "raw" },
+] as const)("DONE without EOF fails incomplete $label stream promptly", async ({ file }) => {
+  failure = "done-without-eof";
+  const destination = join(directory, "done-open.pcm");
+  const started = Date.now();
+  const result = await invoke(
+    file ? { ...flags, stream: true, out: destination } : { ...flags, stream: true },
+    { format: file ? "json" : "text", quiet: true },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/ended before completion|完成前结束/);
+  if (file) expect(existsSync(destination)).toBe(false);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+
+test("stdout backpressure waits for drain before succeeding", async () => {
+  const result = await invoke(
+    { ...flags, stream: true },
+    { format: "text", quiet: true, stdoutBackpressure: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.bytes).toEqual(audio);
+});
+
+test("async stdout EPIPE fails the raw stream and closes the response", async () => {
+  failure = "stream-hold";
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true },
+    { format: "text", quiet: true, stdoutAsyncError: "write EPIPE" },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/EPIPE|stdout/);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+
+test("cancelling while stdout waits for drain exits promptly", async () => {
+  failure = "stream-hold";
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true },
+    { format: "text", quiet: true, timeout: 0.2, stdoutHoldDrain: true },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+
+test("a malformed stream frame fails download and leaves no published file", async () => {
+  failure = "malformed-frame";
+  const destination = join(directory, "malformed.pcm");
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(existsSync(destination)).toBe(false);
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts[0]).toMatchObject({
+    status: "failed",
+    stage: "download",
+  });
+  expect(JSON.stringify(data.artifacts[0].error)).toMatch(/malformed|损坏/);
+});
+
 test.each([false, true])(
   "raw text streaming preserves exact stdout bytes with quiet=%s",
   async (quiet) => {
     const result = await invoke({ ...flags, stream: true }, { format: "text", quiet });
     expect(result.exitCode).toBe(0);
     expect(result.bytes).toEqual(audio);
-    expect(result.stderr.includes("Full audio URL:")).toBe(!quiet);
+    expect(result.stderr.includes("Full audio URL:")).toBe(false);
   },
 );
 test.each([false, true])(
@@ -347,6 +680,7 @@ test.each([false, true])(
     expect(downloads).toBe(0);
     const error = JSON.parse(result.stderr).error;
     expect(error.message).toContain("--out");
+    expect(error.message).toContain("--out-dir");
     expect(error.message).not.toContain("missing.txt");
   },
 );
@@ -411,19 +745,32 @@ test.each(["submit", "empty", "download"] as const)(
     failure = mode;
     const result = await invoke(flags, { format: "json", quiet: true, verbose: true });
     expect(result.exitCode).toBe(1);
-    expect(result.stdout).toBe("");
     const errors = result.stderr
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line))
       .filter((record) => record.error);
     expect(errors).toHaveLength(1);
-    if (mode === "submit")
+    if (mode === "submit") {
+      // Nothing was created, so the original error is thrown without a report (O3a).
+      expect(result.stdout).toBe("");
       expect(errors[0].error).toMatchObject({
         message: "Original service failure",
         api_code: "ServiceLimit",
         request_id: "request-test",
       });
+    } else {
+      expect(JSON.parse(result.stdout)).toEqual({
+        artifacts: [
+          expect.objectContaining({
+            index: 0,
+            status: "failed",
+            stage: mode === "empty" ? "generate" : "download",
+            error: expect.objectContaining({ code: 1 }),
+          }),
+        ],
+      });
+    }
   },
 );
 test.each(["stalled-headers", "stalled-body", "combined-budget"] as const)(
@@ -437,7 +784,15 @@ test.each(["stalled-headers", "stalled-body", "combined-budget"] as const)(
     );
     expect(downloads).toBe(1);
     expect(result.exitCode, result.stderr).toBe(ExitCode.TIMEOUT);
-    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stdout).artifacts).toEqual([
+      expect.objectContaining({
+        index: 0,
+        status: "failed",
+        url: `${origin}/audio/1.mp3`,
+        error: expect.objectContaining({ code: ExitCode.TIMEOUT }),
+        recovery: { kind: "url" },
+      }),
+    ]);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: ExitCode.TIMEOUT } });
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(directory).some((name) => name.includes(".download-"))).toBe(false);
@@ -447,6 +802,20 @@ test.each(["stalled-headers", "stalled-body", "combined-budget"] as const)(
     }
   },
 );
+test("a finished synthesis is saved while a peer submit is still hanging", async () => {
+  failure = "hung-submit-peer";
+  const result = await invoke(
+    { ...flags, concurrent: 2 },
+    { format: "json", quiet: true, timeout: 0.4 },
+  );
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(downloads).toBeGreaterThan(0);
+  const data = JSON.parse(result.stdout);
+  const saved = data.artifacts.find((item: { status: string }) => item.status === "saved");
+  expect(saved?.path).toBeTruthy();
+  expect(readFileSync(saved.path)).toEqual(audio);
+});
+
 test("a stalled synthesis request is cancelled before any download starts", async () => {
   failure = "submit-stall";
   const destination = join(directory, "submit-timeout.wav");
@@ -458,37 +827,111 @@ test("a stalled synthesis request is cancelled before any download starts", asyn
   expect(result.stdout).toBe("");
   expect(downloads).toBe(0);
   expect(existsSync(destination)).toBe(false);
+  expect(JSON.parse(result.stderr).error.hint).toMatch(/cannot be fetched later|无法稍后获取/);
+  expect(JSON.parse(result.stderr).error.hint).not.toMatch(/task_id/);
   await vi.waitFor(() => expect(submitResponseClosed).toBe(true), { timeout: 600 });
   expect(submitWatchdogFired).toBe(false);
 });
-test("a timed-out retry preserves the existing WAV", async () => {
+test("a timed-out forced retry preserves the existing WAV", async () => {
   failure = "stalled-body";
   const destination = join(directory, "existing.wav");
   writeFileSync(destination, audio);
   const result = await invoke(
-    { ...flags, format: "wav", out: destination },
+    { ...flags, format: "wav", out: destination, force: true },
     { format: "json", quiet: true, timeout: 0.3 },
   );
   expect(result.exitCode).toBe(ExitCode.TIMEOUT);
   expect(readFileSync(destination)).toEqual(audio);
   expect(readdirSync(directory).some((name) => name.includes(".download-"))).toBe(false);
 });
-test("a failed download cancels its peer and keeps the original error", async () => {
+test("an existing --out is refused before synthesis unless --force is passed", async () => {
+  const destination = join(directory, "existing.mp3");
+  writeFileSync(destination, "original");
+  const refused = await invoke({ ...flags, out: destination }, { format: "json", quiet: true });
+  expect(refused.exitCode).toBe(ExitCode.USAGE);
+  expect(refused.stdout).toBe("");
+  expect(requests).toEqual([]);
+  expect(JSON.parse(refused.stderr).error.message).toContain("--force");
+  expect(readFileSync(destination, "utf8")).toBe("original");
+
+  const forced = await invoke(
+    { ...flags, out: destination, force: true },
+    { format: "json", quiet: true },
+  );
+  expect(forced.exitCode, forced.stderr).toBe(0);
+  expect(readFileSync(destination)).toEqual(audio);
+});
+test.each([
+  { name: "--out with --concurrent", extra: { out: "a.mp3", concurrent: 2 } },
+  { name: "--out with --out-dir", extra: { out: "a.mp3", outDir: "dir" } },
+])("$name is rejected before synthesis", async ({ extra }) => {
+  const result = await invoke({ ...flags, ...extra }, { format: "json", quiet: true });
+  expect(result.exitCode).toBe(ExitCode.USAGE);
+  expect(result.stdout).toBe("");
+  expect(requests).toEqual([]);
+  expect(synthesize.validate?.({ ...flags, ...extra } as never)).toBeDefined();
+});
+test("path allocation errors become per-item publish failures", async () => {
+  vi.spyOn(delivery, "allocateDestPaths").mockImplementation(() => {
+    throw new Error("ENOTDIR: not a directory");
+  });
+  const result = await invoke({ ...flags, concurrent: 2 }, { format: "json", quiet: true });
+  expect(result.exitCode).toBe(1);
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts).toHaveLength(2);
+  expect(
+    data.artifacts.every((artifact: { status?: string }) => artifact.status === "failed"),
+  ).toBe(true);
+  expect(data.artifacts.map((artifact: { stage?: string }) => artifact.stage)).toEqual([
+    "publish",
+    "publish",
+  ]);
+  expect(data.artifacts.map((artifact: { url?: string }) => artifact.url)).toEqual([
+    `${origin}/audio/1.mp3`,
+    `${origin}/audio/2.mp3`,
+  ]);
+  expect(
+    data.artifacts.map((artifact: { recovery?: { kind?: string } }) => artifact.recovery?.kind),
+  ).toEqual(["url", "url"]);
+  expect(
+    data.artifacts.every((artifact: { error?: { message?: string } }) =>
+      /ENOTDIR/.test(artifact.error?.message ?? ""),
+    ),
+  ).toBe(true);
+  expect(requests).toHaveLength(2);
+});
+test("--out-dir saves auto-named audio in that directory", async () => {
+  const outDir = join(directory, "custom");
+  const result = await invoke({ ...flags, outDir }, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect(dirname(data.saved)).toBe(outDir);
+  expect(basename(data.saved)).toMatch(/^tts_[0-9]+\.mp3$/);
+  expect(readFileSync(data.saved)).toEqual(audio);
+  expect(data.artifacts[0]).toMatchObject({ status: "saved", size: audio.length });
+});
+test("a failed download does not cancel its peer and both outcomes are reported", async () => {
   failure = "concurrent-peer";
   const result = await invoke(
     { ...flags, concurrent: 2 },
     { format: "json", quiet: true, timeout: 3 },
   );
   expect(downloads).toBe(2);
-  expect(result.stdout).toBe("");
   expect(result.exitCode).toBe(ExitCode.GENERAL);
-  expect(JSON.parse(result.stderr)).toMatchObject({
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts.map((item: { status: string }) => item.status).sort()).toEqual([
+    "failed",
+    "saved",
+  ]);
+  const failed = data.artifacts.find((item: { status: string }) => item.status === "failed");
+  expect(failed).toMatchObject({
+    stage: "download",
     error: { message: "Download failed: HTTP 503" },
   });
-  await vi.waitFor(() => expect(stalledPeerClosed).toBe(true), { timeout: 600 });
+  const saved = data.artifacts.find((item: { status: string }) => item.status === "saved");
+  expect(readFileSync(saved.path)).toEqual(audio);
+  expect(JSON.parse(result.stderr).error.code).toBe(ExitCode.GENERAL);
   expect(stalledPeerWatchdogFired).toBe(false);
-  const audioDirectory = join(directory, "speech");
-  if (existsSync(audioDirectory)) expect(readdirSync(audioDirectory)).toEqual([]);
 });
 test("text-file parsing and explicit audio parameters remain unchanged", async () => {
   const textFile = join(directory, "text.txt");
@@ -545,6 +988,18 @@ test("JSON raw streaming with valid input is rejected before submission", async 
   expect(result.stdout).toBe("");
   expect(requests).toEqual([]);
   expect(JSON.parse(result.stderr).error.message).toContain("--out");
+  expect(JSON.parse(result.stderr).error.message).toContain("--out-dir");
+});
+test("JSON stream with --out-dir saves auto-named PCM and returns metadata", async () => {
+  const outDir = join(directory, "stream-dir");
+  const result = await invoke({ ...flags, stream: true, outDir }, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect(dirname(data.saved)).toBe(outDir);
+  expect(basename(data.saved)).toMatch(/^tts_[0-9]+\.pcm$/);
+  expect(readFileSync(data.saved)).toEqual(audio);
+  expect(data.artifacts[0]).toMatchObject({ status: "saved", format: "pcm", size: audio.length });
+  expect(requests[0]).toMatchObject({ stream: true });
 });
 test("model and voice-list process prose supports Chinese", async () => {
   const result = await invoke(
@@ -645,7 +1100,9 @@ test.each(cliModes)("real CLI preserves binary/JSON boundaries for %s", async (m
       : [];
     if (mode === "timeout") {
       expect(exitCode, stderr).toBe(ExitCode.TIMEOUT);
-      expect(bytes.length).toBe(0);
+      expect(JSON.parse(bytes.toString()).artifacts).toEqual([
+        expect.objectContaining({ status: "failed", error: expect.objectContaining({ code: 5 }) }),
+      ]);
       expect(records.filter((record) => record.error)).toMatchObject([
         { error: { code: ExitCode.TIMEOUT } },
       ]);

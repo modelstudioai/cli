@@ -849,6 +849,224 @@ describe("e2e: speech voice mock HTTP", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  test("preview: no --out is a pure URL query; --out saves with artifacts[] and honors --force", async () => {
+    let refDownloads = 0;
+    const server = createServer((incoming, outgoing) => {
+      if ((incoming.url ?? "").startsWith("/ref.wav")) {
+        refDownloads += 1;
+        outgoing.writeHead(200, { "Content-Type": "audio/wav" });
+        outgoing.end(Buffer.from("RIFFWAVEdata"));
+        return;
+      }
+      const address = server.address() as AddressInfo;
+      outgoing.writeHead(200, { "Content-Type": "application/json" });
+      outgoing.end(
+        JSON.stringify({
+          output: {
+            voice_id: "voice-preview-1",
+            status: "OK",
+            resource_link: `http://127.0.0.1:${address.port}/ref.wav`,
+          },
+          request_id: "req-preview",
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const outDir = makeE2eOutputDir("speech-voice-preview-delivery");
+    const previewPath = join(outDir, "reference.wav");
+    const previewArgs = (extra: string[]) => [
+      "speech",
+      "voice",
+      "preview",
+      "--id",
+      "voice-preview-1",
+      ...extra,
+      "--api-key",
+      "sk-e2e",
+      "--base-url",
+      baseUrl,
+      "--output",
+      "json",
+      "--quiet",
+    ];
+
+    try {
+      const query = await runCommandInProcess(SPEECH_VOICE_ROUTES, previewArgs([]));
+      expect(query.exitCode, query.stderr).toBe(0);
+      const queryBody = parseStdoutJson<Record<string, unknown>>(query.stdout);
+      expect(queryBody.resource_link).toMatch(/\/ref\.wav$/);
+      expect(queryBody).not.toHaveProperty("artifacts");
+      expect(queryBody).not.toHaveProperty("saved");
+      expect(refDownloads).toBe(0);
+
+      const saved = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        previewArgs(["--out", previewPath]),
+      );
+      expect(saved.exitCode, saved.stderr).toBe(0);
+      const savedBody = parseStdoutJson<{
+        saved?: string;
+        artifacts?: Array<{ status?: string; path?: string }>;
+      }>(saved.stdout);
+      expect(savedBody.saved).toBe(previewPath);
+      expect(savedBody.artifacts?.[0]).toMatchObject({ status: "saved" });
+      expect(readFileSync(previewPath, "utf8")).toBe("RIFFWAVEdata");
+
+      writeFileSync(previewPath, "existing");
+      const refused = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        previewArgs(["--out", previewPath]),
+      );
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stderr).toMatch(/--force/);
+      expect(readFileSync(previewPath, "utf8")).toBe("existing");
+
+      const forced = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        previewArgs(["--out", previewPath, "--force"]),
+      );
+      expect(forced.exitCode, forced.stderr).toBe(0);
+      expect(readFileSync(previewPath, "utf8")).toBe("RIFFWAVEdata");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("preview text output omits saved when the download fails", async () => {
+    const server = createServer((incoming, outgoing) => {
+      if ((incoming.url ?? "").startsWith("/ref.wav")) {
+        outgoing.writeHead(503, { "Content-Type": "text/plain" });
+        outgoing.end("unavailable");
+        return;
+      }
+      const address = server.address() as AddressInfo;
+      outgoing.writeHead(200, { "Content-Type": "application/json" });
+      outgoing.end(
+        JSON.stringify({
+          output: {
+            voice_id: "voice-preview-1",
+            status: "OK",
+            resource_link: `http://127.0.0.1:${address.port}/ref.wav`,
+          },
+          request_id: "req-preview-fail",
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    const outDir = makeE2eOutputDir("speech-voice-preview-text-fail");
+    const previewPath = join(outDir, "reference.wav");
+
+    try {
+      const failed = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-preview-1",
+        "--out",
+        previewPath,
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        `http://127.0.0.1:${address.port}`,
+        "--output",
+        "text",
+        "--quiet",
+      ]);
+      expect(failed.exitCode).not.toBe(0);
+      expect(failed.stdout).toMatch(/voice_id: voice-preview-1/);
+      expect(failed.stdout).not.toMatch(/saved:/);
+      expect(existsSync(previewPath)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("preview --out query failure reports artifacts; missing resource_link still throws", async () => {
+    const queryFailServer = createServer((_incoming, outgoing) => {
+      outgoing.writeHead(403, { "Content-Type": "application/json" });
+      outgoing.end(JSON.stringify({ code: "Forbidden", message: "voice query denied" }));
+    });
+    await new Promise<void>((resolve) => queryFailServer.listen(0, "127.0.0.1", resolve));
+    const queryFailAddress = queryFailServer.address() as AddressInfo;
+    const outDir = makeE2eOutputDir("speech-voice-preview-query-fail");
+    const previewPath = join(outDir, "reference.wav");
+    try {
+      const failed = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-preview-1",
+        "--out",
+        previewPath,
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        `http://127.0.0.1:${queryFailAddress.port}`,
+        "--output",
+        "json",
+        "--quiet",
+      ]);
+      expect(failed.exitCode).not.toBe(0);
+      expect(existsSync(previewPath)).toBe(false);
+      expect(
+        parseStdoutJson<{
+          artifacts?: Array<{ status?: string; stage?: string; error?: { message?: string } }>;
+        }>(failed.stdout).artifacts,
+      ).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          stage: "poll",
+          error: expect.objectContaining({
+            message: expect.stringContaining("voice query denied"),
+          }),
+        }),
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => queryFailServer.close(() => resolve()));
+    }
+
+    const missingLinkServer = createServer((_incoming, outgoing) => {
+      outgoing.writeHead(200, { "Content-Type": "application/json" });
+      outgoing.end(
+        JSON.stringify({
+          output: { voice_id: "voice-design-1", status: "OK" },
+          request_id: "req-query",
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => missingLinkServer.listen(0, "127.0.0.1", resolve));
+    const missingLinkAddress = missingLinkServer.address() as AddressInfo;
+    try {
+      const missing = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-design-1",
+        "--out",
+        previewPath,
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        `http://127.0.0.1:${missingLinkAddress.port}`,
+        "--output",
+        "json",
+        "--quiet",
+      ]);
+      expect(missing.exitCode).toBe(1);
+      expect(missing.stdout).toBe("");
+      expect(missing.stderr).toMatch(/resource_link|参考音频|synthesize/i);
+      expect(existsSync(previewPath)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => missingLinkServer.close(() => resolve()));
+    }
+  });
 });
 
 describe.skipIf(!isBailianE2EMediaEnabled() || !isDashScopeE2EReady())(

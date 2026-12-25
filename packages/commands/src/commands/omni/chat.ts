@@ -1,5 +1,4 @@
 import { parseModelStreamEvent } from "../shared/model-stream.ts";
-import { writeFileSync } from "fs";
 import { extname } from "path";
 import {
   defineCommand,
@@ -15,7 +14,26 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 
-import { resolveOutputDir } from "bailian-cli-core";
+import { publishFile, throwAsPublishDownloadError } from "bailian-cli-runtime";
+import {
+  allocateDestPaths,
+  FORCE_FLAG,
+  createDestinationLedger,
+  ledgerDestIdentity,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
+import { decodeStrictBase64 } from "../shared/strict-base64.ts";
+
+const OMNI_AUDIO_SUB_DIR = "omni";
+
+/** Timeout hint for streamed omni chat, which has no task_id to fetch later. */
+const OMNI_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout. The request may still complete on the server and be billed; the result cannot be fetched later.",
+  "zh-CN": "请加大 --timeout。服务端可能仍会完成请求并计费，且结果无法稍后获取。",
+};
 
 interface VoiceEntry {
   voice: string;
@@ -122,6 +140,98 @@ function buildWavHeader(dataLength: number): Buffer {
   return header;
 }
 
+/** True when publish refused a destination that already exists. */
+function isExistingDestinationError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /already exists|目标文件已存在/.test(message);
+}
+
+/** Wrap a local audio save failure; the audio bytes are not recoverable after the stream ends. */
+function toAudioSaveError(
+  error: unknown,
+  localize: (message: LocalizedText) => string,
+  canOverwrite: boolean,
+): BailianError {
+  const message = error instanceof Error ? error.message : String(error);
+  const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
+  const existingHint = error instanceof BailianError ? error.hint : undefined;
+  const hint =
+    existingHint ??
+    (isExistingDestinationError(error) && !canOverwrite
+      ? localize({
+          "en-US":
+            "The text content was still returned. Fix the output path (or pass --force to replace an existing file) and run again; the generated audio was not kept.",
+          "zh-CN":
+            "文本内容已返回。请修正输出路径（或加 --force 覆盖已存在的文件）后重新运行；已生成的音频未保留。",
+        })
+      : localize({
+          "en-US":
+            "The text content was still returned. Fix the output path and run again; the generated audio was not kept.",
+          "zh-CN": "文本内容已返回。请修正输出路径后重新运行；已生成的音频未保留。",
+        }));
+  return new BailianError(
+    localize({
+      "en-US": `Failed to save audio: ${message}`,
+      "zh-CN": `保存音频失败：${message}`,
+    }),
+    exitCode,
+    hint,
+    { cause: error },
+  );
+}
+
+/** Keep the original failure class and state that text was returned without audio. */
+function omniAudioFailure(
+  error: unknown,
+  localize: (message: LocalizedText) => string,
+): BailianError {
+  let classified: unknown = error;
+  try {
+    throwAsPublishDownloadError(error);
+  } catch (mapped) {
+    classified = mapped;
+  }
+  const message = classified instanceof Error ? classified.message : String(classified);
+  const exitCode =
+    classified instanceof BailianError
+      ? classified.exitCode
+      : classified instanceof Error &&
+          (classified.name === "AbortError" || classified.name === "TimeoutError")
+        ? ExitCode.TIMEOUT
+        : ExitCode.GENERAL;
+  return new BailianError(
+    localize({
+      "en-US": `${message} The text content was returned; the audio was not saved.`,
+      "zh-CN": `${message} 文本内容已返回；音频未保存。`,
+    }),
+    exitCode,
+    localize({
+      "en-US": "The inline audio cannot be recovered later. Run the command again to generate it.",
+      "zh-CN": "内联音频无法稍后补取。请重新运行该命令以生成音频。",
+    }),
+    classified instanceof BailianError
+      ? {
+          cause: classified,
+          api: classified.api ?? (error instanceof BailianError ? error.api : undefined),
+          rawResponse:
+            classified.rawResponse ??
+            (error instanceof BailianError ? error.rawResponse : undefined),
+        }
+      : { cause: classified },
+  );
+}
+
+/** Timeout / Ctrl-C after the stream must keep the budget error, not a --force save hint. */
+function isDeliveryAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (error instanceof BailianError) {
+    return error.exitCode === ExitCode.TIMEOUT || error.exitCode === ExitCode.INTERRUPTED;
+  }
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return signal.aborted || error.name === "TimeoutError";
+  }
+  return false;
+}
+
 export default defineCommand({
   description: {
     "en-US": "Multimodal chat with text + audio output (Qwen-Omni)",
@@ -210,6 +320,7 @@ export default defineCommand({
         "zh-CN": "将音频保存到文件（默认：自动生成路径）",
       },
     },
+    ...FORCE_FLAG,
     textOnly: {
       type: "switch",
       description: {
@@ -232,6 +343,12 @@ export default defineCommand({
     },
   },
   notes: [
+    {
+      "en-US":
+        "Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[]. --dry-run does not upload local image, audio, or video files and keeps the original local paths in the preview. Remote URL dry-run still constructs input_audio.",
+      "zh-CN":
+        "保存音频时不会覆盖已存在的文件，除非加 --force，且 --force 只会替换预检时已经存在的文件（默认文件名唯一）。未使用 --text-only 时，音频缺失、未完成或无法解码仍会返回文本，随后失败且不保存音频。本命令不返回 artifacts[]。--dry-run 不上传本地图片、音频或视频，预览保留原始本地路径。远程 URL 的 dry-run 仍构造 input_audio。",
+    },
     {
       "en-US":
         "For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.",
@@ -373,168 +490,306 @@ export default defineCommand({
 
     const needsResolve =
       rawImageUrls.length > 0 || rawAudioUrls.length > 0 || rawVideoUrls.length > 0;
-    if (needsResolve) {
-      for (const u of rawImageUrls) {
-        const resolved = await ctx.client.uploadFile(u, model);
-        imageUrls.push(resolved);
-      }
-      for (const u of rawAudioUrls) {
-        const resolved = await ctx.client.uploadFile(u, model);
-        audioInputs.push({ source: u, data: resolved });
-      }
-      for (const u of rawVideoUrls) {
-        // Detect: comma-separated = frame list, otherwise single video URL/file
-        if (u.includes(",")) {
-          // Legacy frame list mode
-          const frames = u
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-          // Resolve each frame URL
-          for (const f of frames) {
-            const resolved = await ctx.client.uploadFile(f, model);
-            videoUrls.push(`frame:${resolved}`);
-          }
+    const budget = settings.dryRun
+      ? undefined
+      : withDeliveryBudget({
+          timeoutSec: settings.timeout,
+          localize: ctx.localize,
+          timeoutHint: OMNI_TIMEOUT_HINT,
+        });
+    try {
+      // Check the audio destination before local uploads. The default name is only known
+      // after the stream, so only its directory is checked up front.
+      const ledger = createDestinationLedger();
+      if (!textOnly && !settings.dryRun) {
+        if (flags.audioOut) {
+          preflightDestPaths([flags.audioOut], {
+            force: flags.force === true,
+            localize: ctx.localize,
+            ledger,
+          });
         } else {
-          const resolved = await ctx.client.uploadFile(u, model);
-          videoUrls.push(resolved);
+          preflightDeliveryDirectory(settings, {
+            subDir: OMNI_AUDIO_SUB_DIR,
+            localize: ctx.localize,
+            ledger,
+          });
         }
       }
-    }
 
-    if (imageUrls.length > 0 || audioInputs.length > 0 || videoUrls.length > 0) {
-      // Find last user message and convert to multimodal content array
-      for (let i = allMessages.length - 1; i >= 0; i--) {
-        if (allMessages[i].role === "user") {
-          const existingContent = allMessages[i].content;
-          const contentArray: ChatMessageContent[] = [];
-
-          // Keep existing text
-          if (typeof existingContent === "string") {
-            contentArray.push({ type: "text", text: existingContent });
-          } else if (Array.isArray(existingContent)) {
-            contentArray.push(...existingContent);
+      if (needsResolve) {
+        for (const imageUrl of rawImageUrls) {
+          const resolved = settings.dryRun
+            ? imageUrl
+            : await ctx.client.uploadFile(imageUrl, model, { signal: budget?.signal });
+          imageUrls.push(resolved);
+        }
+        for (const audioUrl of rawAudioUrls) {
+          const resolved = settings.dryRun
+            ? audioUrl
+            : await ctx.client.uploadFile(audioUrl, model, { signal: budget?.signal });
+          audioInputs.push({ source: audioUrl, data: resolved });
+        }
+        for (const videoUrl of rawVideoUrls) {
+          // Detect: comma-separated = frame list, otherwise single video URL/file
+          if (videoUrl.includes(",")) {
+            // Legacy frame list mode
+            const frames = videoUrl
+              .split(",")
+              .map((frame) => frame.trim())
+              .filter(Boolean);
+            // Resolve each frame URL
+            for (const frame of frames) {
+              const resolved = settings.dryRun
+                ? frame
+                : await ctx.client.uploadFile(frame, model, {
+                    signal: budget?.signal,
+                  });
+              videoUrls.push(`frame:${resolved}`);
+            }
+          } else {
+            const resolved = settings.dryRun
+              ? videoUrl
+              : await ctx.client.uploadFile(videoUrl, model, {
+                  signal: budget?.signal,
+                });
+            videoUrls.push(resolved);
           }
-
-          // Add image URLs
-          for (const url of imageUrls) {
-            contentArray.push({ type: "image_url", image_url: { url } });
-          }
-
-          for (const { source, data } of audioInputs) {
-            contentArray.push({
-              type: "input_audio",
-              input_audio: { data, format: inferInputAudioFormat(source) },
-            });
-          }
-
-          // Add video URLs: frame:xxx are frame list items, others are direct video URLs
-          const frameItems = videoUrls.filter((v) => v.startsWith("frame:")).map((v) => v.slice(6));
-          const directVideoUrls = videoUrls.filter((v) => !v.startsWith("frame:"));
-
-          if (frameItems.length > 0) {
-            contentArray.push({ type: "video", video: frameItems });
-          }
-          for (const url of directVideoUrls) {
-            contentArray.push({ type: "video_url", video_url: { url } });
-          }
-
-          allMessages[i] = { role: "user", content: contentArray };
-          break;
         }
       }
-    }
 
-    // --- Build request body ---
-    const body: ChatRequest = {
-      model,
-      messages: allMessages,
-      stream: true,
-      stream_options: { include_usage: true },
-    };
+      if (imageUrls.length > 0 || audioInputs.length > 0 || videoUrls.length > 0) {
+        // Find last user message and convert to multimodal content array
+        for (let i = allMessages.length - 1; i >= 0; i--) {
+          if (allMessages[i].role === "user") {
+            const existingContent = allMessages[i].content;
+            const contentArray: ChatMessageContent[] = [];
 
-    if (!textOnly) {
-      body.modalities = ["text", "audio"];
-      body.audio = { voice, format: audioFormat };
-    }
+            // Keep existing text
+            if (typeof existingContent === "string") {
+              contentArray.push({ type: "text", text: existingContent });
+            } else if (Array.isArray(existingContent)) {
+              contentArray.push(...existingContent);
+            }
 
-    if (flags.maxTokens !== undefined) body.max_tokens = flags.maxTokens;
-    if (flags.temperature !== undefined) body.temperature = flags.temperature;
+            // Add image URLs
+            for (const url of imageUrls) {
+              contentArray.push({ type: "image_url", image_url: { url } });
+            }
 
-    if (settings.dryRun) {
-      ctx.output.result({ request: body });
-      return;
-    }
+            for (const { source, data } of audioInputs) {
+              contentArray.push({
+                type: "input_audio",
+                input_audio: { data, format: inferInputAudioFormat(source) },
+              });
+            }
 
-    const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
-    ctx.output.info({
-      "en-US": `[Model: ${model}] [${modeLabel}]`,
-      "zh-CN": `[模型: ${model}] [${textOnly ? "仅文本" : `文本及音频，音色: ${voice}`}]`,
-    });
+            // Add video URLs: frame:xxx are frame list items, others are direct video URLs
+            const frameItems = videoUrls
+              .filter((v) => v.startsWith("frame:"))
+              .map((v) => v.slice(6));
+            const directVideoUrls = videoUrls.filter((v) => !v.startsWith("frame:"));
 
-    // --- Stream request ---
-    const res = await ctx.client.request({
-      path: chatPath(),
-      method: "POST",
-      body,
-      stream: true,
-    });
+            if (frameItems.length > 0) {
+              contentArray.push({ type: "video", video: frameItems });
+            }
+            for (const url of directVideoUrls) {
+              contentArray.push({ type: "video_url", video_url: { url } });
+            }
 
-    let textContent = "";
-    let audioBase64 = "";
-    const streamText = format === "text" && !!process.stdout.isTTY;
-    const resultOut = process.stdout;
-
-    for await (const event of parseSSE(res)) {
-      if (event.data === "[DONE]") break;
-      const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
-      if (!parsed) continue;
-
-      for (const choice of parsed.choices ?? []) {
-        const delta = choice.delta;
-
-        // Collect text content
-        if (delta.content) {
-          textContent += delta.content;
-          if (streamText) {
-            resultOut.write(delta.content);
+            allMessages[i] = { role: "user", content: contentArray };
+            break;
           }
         }
+      }
 
-        // Collect audio data
-        if (delta.audio?.data) {
-          audioBase64 += delta.audio.data;
+      // --- Build request body ---
+      const body: ChatRequest = {
+        model,
+        messages: allMessages,
+        stream: true,
+        stream_options: { include_usage: true },
+      };
+
+      if (!textOnly) {
+        body.modalities = ["text", "audio"];
+        body.audio = { voice, format: audioFormat };
+      }
+
+      if (flags.maxTokens !== undefined) body.max_tokens = flags.maxTokens;
+      if (flags.temperature !== undefined) body.temperature = flags.temperature;
+
+      if (settings.dryRun) {
+        ctx.output.result({ request: body });
+        return;
+      }
+
+      const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
+      ctx.output.info({
+        "en-US": `[Model: ${model}] [${modeLabel}]`,
+        "zh-CN": `[模型: ${model}] [${textOnly ? "仅文本" : `文本及音频，音色: ${voice}`}]`,
+      });
+
+      if (!budget) return;
+
+      // --- Stream request ---
+      const res = await ctx.client.request({
+        path: chatPath(),
+        method: "POST",
+        body,
+        stream: true,
+        signal: budget.signal,
+      });
+
+      let textContent = "";
+      const audioChunks: Buffer[] = [];
+      const streamText = format === "text" && !!process.stdout.isTTY;
+      const resultOut = process.stdout;
+
+      let sawDone = false;
+      let sawStop = false;
+      let sawNonStopFinish = false;
+      let streamEndedNormally = false;
+      let audioFailure: BailianError | undefined;
+      const rememberAudioFailure = (error: unknown) => {
+        if (audioFailure) return;
+        audioFailure = omniAudioFailure(error, ctx.localize);
+      };
+      try {
+        for await (const event of parseSSE(res)) {
+          if (event.data === "[DONE]") {
+            sawDone = true;
+            break;
+          }
+          const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
+          if (!parsed) continue;
+
+          for (const choice of parsed.choices ?? []) {
+            const delta = choice.delta;
+            const finishReason = choice.finish_reason;
+            if (typeof finishReason === "string" && finishReason.length > 0) {
+              if (finishReason === "stop") sawStop = true;
+              else sawNonStopFinish = true;
+            }
+
+            // Collect text content
+            if (delta.content) {
+              textContent += delta.content;
+              if (streamText) {
+                resultOut.write(delta.content);
+              }
+            }
+
+            // Decode each independently padded chunk before concatenating bytes
+            if (delta.audio?.data) {
+              if (textOnly) {
+                audioChunks.push(Buffer.from(delta.audio.data, "base64"));
+              } else {
+                try {
+                  audioChunks.push(decodeStrictBase64(delta.audio.data));
+                } catch (error) {
+                  rememberAudioFailure(error);
+                }
+              }
+            }
+          }
+        }
+        streamEndedNormally = true;
+      } catch (error) {
+        if (textOnly) throw error;
+        rememberAudioFailure(error);
+      }
+      if (!textOnly && !audioFailure) {
+        const completed = !sawNonStopFinish && (sawDone || (sawStop && streamEndedNormally));
+        if (!completed) {
+          rememberAudioFailure(
+            new BailianError(
+              ctx.localize({
+                "en-US": "The audio stream ended before the response was complete.",
+                "zh-CN": "音频流在响应完成前结束。",
+              }),
+              ExitCode.GENERAL,
+            ),
+          );
+        } else if (audioChunks.length === 0) {
+          rememberAudioFailure(
+            new BailianError(
+              ctx.localize({
+                "en-US": "The response did not include audio.",
+                "zh-CN": "响应中没有音频。",
+              }),
+              ExitCode.GENERAL,
+            ),
+          );
         }
       }
-    }
 
-    // --- Save audio ---
-    let audioSaved: string | undefined;
-    if (audioBase64 && !textOnly) {
-      const pcmBuffer = Buffer.from(audioBase64, "base64");
-      const wavHeader = buildWavHeader(pcmBuffer.length);
-      const wavBuffer = Buffer.concat([wavHeader, pcmBuffer]);
-
-      let destPath = flags.audioOut;
-      if (!destPath) {
-        // eslint-disable-next-line @typescript-eslint/unbound-method
-        const { join } = await import("path");
-        const destDir = resolveOutputDir(settings, { subDir: "omni" });
-        const timestamp = Date.now();
-        destPath = join(destDir, `omni_${timestamp}.wav`);
+      // --- Save audio ---
+      let audioSaved: string | undefined;
+      let saveError: BailianError | undefined;
+      let deliveryAbort: unknown;
+      if (audioChunks.length > 0 && !textOnly && !audioFailure) {
+        try {
+          const pcmBuffer = Buffer.concat(audioChunks);
+          const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
+          budget.signal.throwIfAborted();
+          const destPath =
+            flags.audioOut ??
+            allocateDestPaths({
+              count: 1,
+              settings,
+              subDir: OMNI_AUDIO_SUB_DIR,
+              nameForIndex: () => `omni_${Date.now()}.wav`,
+            })[0]!;
+          const expectedDest = ledgerDestIdentity(ledger, destPath);
+          await publishFile({
+            destPath,
+            source: { kind: "bytes", data: wavBuffer },
+            clobber: flags.audioOut ? flags.force === true : false,
+            ...(expectedDest ? { expectedDest } : {}),
+            quiet: true,
+            signal: budget.signal,
+          });
+          audioSaved = destPath;
+          ctx.output.info({
+            "en-US": `Audio saved: ${audioSaved}`,
+            "zh-CN": `音频已保存: ${audioSaved}`,
+          });
+        } catch (error) {
+          if (isDeliveryAbortError(error, budget.signal)) deliveryAbort = error;
+          else
+            saveError = toAudioSaveError(
+              error,
+              ctx.localize,
+              Boolean(flags.audioOut) && flags.force === true,
+            );
+        }
       }
 
-      writeFileSync(destPath, wavBuffer);
-      audioSaved = destPath;
+      // Always emit the text content, even when the audio could not be saved.
+      const result: Record<string, unknown> = { content: textContent };
+      if (audioSaved) {
+        result.audio_saved = audioSaved;
+        result.voice = voice;
+      }
+      ctx.output.result(result, streamText ? { text: "" } : undefined);
 
-      ctx.output.info({ "en-US": `Audio saved: ${destPath}`, "zh-CN": `音频已保存: ${destPath}` });
+      if (budget.interrupted) {
+        const interrupt = budget.interruptError();
+        throw saveError
+          ? new BailianError(interrupt.message, interrupt.exitCode, interrupt.hint, {
+              cause: saveError,
+            })
+          : interrupt;
+      }
+      if (deliveryAbort !== undefined) {
+        const reason = budget.signal.aborted ? budget.signal.reason : deliveryAbort;
+        throw reason instanceof Error ? reason : deliveryAbort;
+      }
+      if (audioFailure) throw audioFailure;
+      if (saveError) throw saveError;
+    } finally {
+      budget?.release();
     }
-
-    const result: Record<string, unknown> = { content: textContent };
-    if (audioSaved) {
-      result.audio_saved = audioSaved;
-      result.voice = voice;
-    }
-    ctx.output.result(result, streamText ? { text: "" } : undefined);
   },
 });

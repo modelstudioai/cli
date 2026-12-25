@@ -54,6 +54,7 @@ const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
   speech: "bailian-gen",
   omni: "bailian-gen",
   vision: "bailian-gen",
+  task: "bailian-gen",
   // bailian-finetune — training pipeline
   dataset: "bailian-finetune",
   finetune: "bailian-finetune",

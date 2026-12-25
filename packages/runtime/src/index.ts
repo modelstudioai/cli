@@ -82,9 +82,29 @@ export {
 } from "./output/color.ts";
 
 // Utility facilities consumed by commands
-export { poll } from "./utils/polling.ts";
-export { downloadFile, formatBytes } from "./utils/download.ts";
-export { runConcurrent, getConcurrency, downloadParallel } from "./utils/concurrent.ts";
+export { abortable, abortableSleep, poll } from "./utils/polling.ts";
+export {
+  deriveDestIdentity,
+  downloadFile,
+  formatBytes,
+  preflightPublishDest,
+  preflightPublishDirectory,
+  publishFile,
+  PublishFileError,
+  throwAsPublishDownloadError,
+  type PublishAncestorIdentity,
+  type PublishDestIdentity,
+  type PublishFailureStage,
+  type PublishFileOptions,
+  type PublishSource,
+} from "./utils/download.ts";
+export {
+  runConcurrent,
+  getConcurrency,
+  downloadParallel,
+  createAsyncLimiter,
+  type AsyncLimiter,
+} from "./utils/concurrent.ts";
 export { resolveImageSize } from "./utils/image-size.ts";
 export {
   blockAutoInstall,

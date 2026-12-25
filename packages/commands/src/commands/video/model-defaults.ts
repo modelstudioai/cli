@@ -242,6 +242,8 @@ export function happyWanClient(
   return resolved;
 }
 
+export { orderedVideoFields, taskVideoUrls } from "../shared/task-artifacts.ts";
+
 export function videoAsyncResult(taskIds: string[], client?: Client) {
   return stripUndefined({
     ...(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds }),

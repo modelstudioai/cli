@@ -155,6 +155,13 @@ export const IMAGE_ROUTES: E2eRouteExports = {
 export const IMAGE_TRANSLATE_ROUTES: E2eRouteExports = {
   "image translate": "imageTranslate",
   "video task get": "videoTaskGet",
+  "task get": "taskGet",
+};
+
+export const TASK_ROUTES: E2eRouteExports = {
+  "task get": "taskGet",
+  "task download": "taskDownload",
+  "video task get": "videoTaskGet",
 };
 
 export const VIDEO_ROUTES: E2eRouteExports = {
@@ -259,6 +266,7 @@ export const OMNI_TRANSLATE_ROUTES: E2eRouteExports = {
   omni: "textOmni",
   "omni translate": "omniTranslate",
   "video task get": "videoTaskGet",
+  "task get": "taskGet",
 };
 
 export const FILE_UPLOAD_ROUTES: E2eRouteExports = {

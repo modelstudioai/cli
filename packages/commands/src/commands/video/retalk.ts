@@ -94,6 +94,12 @@ export default defineCommand({
       "zh-CN":
         "固定模型 videoretalk（仅北京）。等待模式轮询至少 600 秒（更小的 --timeout 会被抬高）。",
     },
+    {
+      "en-US":
+        "An existing --out/--download file is no longer overwritten silently; pass --force to replace. A single wait-mode task uses each video URL's mixed original index; later retry uses task get / task download --index. --async cannot be combined with --out/--download/--out-dir. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
+      "zh-CN":
+        "--out/--download 指向的已存在文件不再静默覆盖，需加 --force。单任务等待模式使用每个视频 URL 的混合原始序号；稍后补取以 task get / task download --index 为准。--async 不能与 --out/--download/--out-dir 同时使用。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
+    },
   ],
   validate: (flags) => {
     const sharedError = specializedLifecycleFlagError(flags);
@@ -162,19 +168,23 @@ export default defineCommand({
     await runSpecializedVideoLifecycle(ctx, {
       endpointPath: image2videoPath(),
       previewRequest,
-      resolveLiveRequest: async () => {
-        const videoUrl = await resolveMediaUrl(ctx.client, flags.video, MODEL);
-        const audioUrl = await resolveMediaUrl(ctx.client, flags.audio, MODEL);
+      resolveLiveRequest: async (signal) => {
+        const videoUrl = await resolveMediaUrl(ctx.client, flags.video, MODEL, { signal });
+        const audioUrl = await resolveMediaUrl(ctx.client, flags.audio, MODEL, { signal });
         const refImageUrl =
           flags.refImage !== undefined
-            ? await resolveMediaUrl(ctx.client, flags.refImage, MODEL)
+            ? await resolveMediaUrl(ctx.client, flags.refImage, MODEL, { signal })
             : undefined;
         return buildRequest({ videoUrl, audioUrl, refImageUrl });
       },
       extractVideoUrl: extractVideoUrlField,
       pollInterval: flags.pollInterval,
+      out: flags.out,
       download: flags.download,
+      outDir: flags.outDir,
+      force: flags.force,
       async: flags.async,
+      noDownload: flags.noDownload === true,
     });
   },
 });

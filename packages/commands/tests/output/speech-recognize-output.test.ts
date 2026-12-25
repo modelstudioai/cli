@@ -5,9 +5,30 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { buildSettings, Client, type LocalizedText } from "bailian-cli-core";
+import { buildSettings, Client, ExitCode, type LocalizedText } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
 import recognize from "../../src/commands/speech/recognize.ts";
+
+const publishFault = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("bailian-cli-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("bailian-cli-runtime")>();
+  return {
+    ...actual,
+    publishFile: async (options: Parameters<typeof actual.publishFile>[0]) => {
+      if (publishFault.enabled) {
+        const error = new actual.PublishFileError(
+          "injected ENOSPC: no space left on device",
+          ExitCode.GENERAL,
+          "publish",
+        );
+        Object.assign(error, { code: "ENOSPC" });
+        throw error;
+      }
+      return actual.publishFile(options);
+    },
+  };
+});
 
 let directory: string;
 let server: Server;
@@ -20,6 +41,7 @@ let syncResponse: Record<string, unknown>;
 let taskOutput: Record<string, unknown>;
 let documents: Record<string, Record<string, unknown>>;
 let failure: "none" | "submit" | "download";
+let occupyOutAfterPreflight: string | undefined;
 const audioUrl = "https://example.com/audio.wav";
 const flags = { url: [audioUrl], model: "fun-asr" };
 const displays = (["text", "json"] as const).flatMap((format) =>
@@ -33,6 +55,8 @@ beforeEach(async () => {
   polls = 0;
   pendingFirst = false;
   failure = "none";
+  occupyOutAfterPreflight = undefined;
+  publishFault.enabled = false;
   syncResponse = {
     output: { text: "Hello\n" },
     request_id: "sync-request",
@@ -67,6 +91,7 @@ beforeEach(async () => {
       async: request.headers["x-dashscope-async"] === "enable",
       sse: request.headers["x-dashscope-sse"] as string | undefined,
     });
+    if (occupyOutAfterPreflight) writeFileSync(occupyOutAfterPreflight, "occupied\n");
     if (failure === "submit") {
       response.writeHead(429).end(
         JSON.stringify({
@@ -111,6 +136,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  publishFault.enabled = false;
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -530,7 +556,7 @@ test("qwen3 sync keeps request and choices text extraction", async () => {
   });
 });
 
-test.each(["submit", "download", "task", "file"] as const)(
+test.each(["submit", "download", "task"] as const)(
   "failure %s emits one JSON error and no final stdout",
   async (mode) => {
     if (mode === "submit" || mode === "download") failure = mode;
@@ -544,7 +570,6 @@ test.each(["submit", "download", "task", "file"] as const)(
       {
         ...flags,
         pollInterval: 0,
-        ...(mode === "file" ? { out: join(directory, "missing", "result.json") } : {}),
       },
       { format: "json", quiet: true, verbose: true },
     );
@@ -566,14 +591,57 @@ test.each(["submit", "download", "task", "file"] as const)(
   },
 );
 
-test("sync failed file write emits no result", async () => {
+test("existing --out without --force fails before the request", async () => {
+  const existingOut = join(directory, "result.json");
+  writeFileSync(existingOut, "{}\n");
   const result = await invoke(
-    { ...flags, model: "fun-asr-flash", out: join(directory, "missing", "result.json") },
+    { ...flags, pollInterval: 0, out: existingOut },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(JSON.parse(result.stderr).error).toBeDefined();
+  expect(requests).toEqual([]);
+});
+
+test("a destination occupied after preflight is not clobbered", async () => {
+  const destination = join(directory, "raced.json");
+  occupyOutAfterPreflight = destination;
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: destination },
     { format: "json", quiet: true },
   );
   expect(result.exitCode).toBe(1);
+  expect(readFileSync(destination, "utf8")).toBe("occupied\n");
+  expect(requests).toHaveLength(1);
+});
+
+test("a write failure after a successful recognize request does not report saved", async () => {
+  const destination = join(directory, "blocked.json");
+  publishFault.enabled = true;
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: destination },
+    { format: "text", quiet: true },
+  );
+  publishFault.enabled = false;
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).not.toContain("Full result saved to:");
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/ENOSPC|injected/);
+  expect(existsSync(destination)).toBe(false);
+  expect(requests).toHaveLength(1);
+});
+
+test("sync existing --out without --force emits no result", async () => {
+  const existingOut = join(directory, "sync.json");
+  writeFileSync(existingOut, "{}\n");
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: existingOut },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(2);
   expect(result.stdout).toBe("");
   expect(JSON.parse(result.stderr).error).toBeDefined();
+  expect(requests).toEqual([]);
 });
 
 test.each([
@@ -620,7 +688,11 @@ test.each(["sync", "async", "batch", "submit", "file-error", "usage"])(
     if (mode === "sync") args.splice(args.length - 2, 2);
     if (mode === "batch") args.push("--url", "https://example.com/two.wav");
     if (mode === "submit") args.push("--async");
-    if (mode === "file-error") args.push("--out", join(directory, "missing", "result.json"));
+    if (mode === "file-error") {
+      const existingOut = join(directory, "result.json");
+      writeFileSync(existingOut, "{}\n");
+      args.push("--out", existingOut);
+    }
     if (mode === "usage") args.push("--speaker-count", "2");
     const child = spawn(
       process.execPath,
@@ -677,7 +749,7 @@ test.each(["sync", "async", "batch", "submit", "file-error", "usage"])(
           .map((line) => JSON.parse(line))
       : [];
     if (mode === "file-error" || mode === "usage") {
-      expect(exitCode, stderr).toBe(mode === "usage" ? 2 : 1);
+      expect(exitCode, stderr).toBe(2);
       expect(stdout).toBe("");
       expect(records.filter((record) => record.error)).toHaveLength(1);
     } else {

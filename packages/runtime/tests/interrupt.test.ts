@@ -148,6 +148,27 @@ test("临时 Ctrl-C 处理释放后恢复默认退出 130，释放可重复调�
   }
 });
 
+test("exitOnRepeat 时第二次 Ctrl-C 直接退出 130 且不再调用处理器", () => {
+  const listeners = process.rawListeners("SIGINT");
+  const handled: string[] = [];
+  const release = registerInterruptHandler(() => handled.push("interrupted"), {
+    exitOnRepeat: true,
+  });
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  try {
+    process.emit("SIGINT");
+    expect(handled).toEqual(["interrupted"]);
+    expect(exit).not.toHaveBeenCalled();
+    process.emit("SIGINT");
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(handled).toEqual(["interrupted"]);
+  } finally {
+    release();
+    exit.mockRestore();
+  }
+  expect(process.rawListeners("SIGINT")).toEqual(listeners);
+});
+
 test("第二次 Ctrl-C 在中断刷新期间立即退出", async () => {
   const isolated = buildIsolatedCliEnv({
     overrides: {

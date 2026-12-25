@@ -1,4 +1,5 @@
-import { readFileSync, createWriteStream } from "fs";
+import { readFileSync } from "fs";
+import { Readable } from "node:stream";
 import {
   BailianError,
   defineCommand,
@@ -13,7 +14,6 @@ import {
   stripUndefined,
   speechSynthesizePath,
   parseSSE,
-  resolveOutputDir,
   DOCS_HOSTS,
   type FlagsDef,
   type ParsedFlags,
@@ -25,8 +25,13 @@ import {
   parseAigcTtsResult,
 } from "bailian-cli-core";
 
-import { downloadFile } from "bailian-cli-runtime";
-import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
+import {
+  abortable,
+  createAsyncLimiter,
+  getConcurrency,
+  PublishFileError,
+  throwAsPublishDownloadError,
+} from "bailian-cli-runtime";
 import { VOICE_TTS_PAGE } from "bailian-cli-runtime";
 import {
   isAutoModel,
@@ -36,9 +41,47 @@ import {
   withAigcMcpSession,
   type Localize,
 } from "../shared/aigc-mcp.ts";
+import { modelStreamEventFailure } from "../shared/model-stream.ts";
+import {
+  FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
+  OUT_DIR_FLAG,
+  allocateDestPaths,
+  assertDeliveryFlags,
+  deliverArtifacts,
+  createDestinationLedger,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  priorOutcomeFromError,
+  reportDeliveryResult,
+  reportUrlOnlyResult,
+  startPipelinedSubmits,
+  throwIfNoneSubmitted,
+  urlArtifactSpec,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+  type DeliveryBudget,
+  type DestinationLedger,
+  type DeliveryFlagInput,
+  type Settled,
+} from "../shared/delivery.ts";
+import { decodeStrictBase64 } from "../shared/strict-base64.ts";
+import {
+  artifactErrorFromUnknown,
+  saveArtifacts,
+  type ArtifactRecord,
+  type ArtifactSpec,
+} from "../shared/save-artifacts.ts";
 
 const COSYVOICE_CLONE_DESIGN_DOC = `${DOCS_HOSTS.cn}/cosyvoice-clone-design-api`;
 const QWEN_AUDIO_TTS_VOICE_DOC = `${DOCS_HOSTS.cn}/qwen-audio-tts-voice-list`;
+
+/** Timeout hint for sync / MCP TTS, which have no task_id to fetch later. */
+const SYNTHESIZE_NO_TASK_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout. The request may still complete on the server and be billed; the result cannot be fetched later.",
+  "zh-CN": "请加大 --timeout。服务端可能仍会完成请求并计费，且结果无法稍后获取。",
+};
 
 interface VoiceEntry {
   voice: string;
@@ -399,15 +442,21 @@ const SYNTHESIZE_FLAGS = {
     type: "string",
     valueHint: "<path>",
     description: {
-      "en-US": "Save audio to file (default: auto-generate in temp dir)",
-      "zh-CN": "将音频保存到文件（默认：在临时目录中自动生成路径）",
+      "en-US":
+        "Save audio to this file (single output only; default: auto-named under the output directory)",
+      "zh-CN": "将音频保存到该文件（仅限单个产物；默认：在输出目录中自动命名）",
     },
   },
+  ...OUT_DIR_FLAG,
+  ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
   stream: {
     type: "switch",
     description: {
-      "en-US": "Stream raw PCM audio to stdout (pipe to player); JSON output requires --out",
-      "zh-CN": "将原始 PCM 音频流式输出到 stdout（可通过管道传给播放器）；JSON 输出需要 --out",
+      "en-US":
+        "Stream raw PCM audio to stdout (pipe to player); JSON output requires --out or --out-dir",
+      "zh-CN":
+        "将原始 PCM 音频流式输出到 stdout（可通过管道传给播放器）；JSON 输出需要 --out 或 --out-dir",
     },
   },
   ...CONCURRENT_FLAG,
@@ -488,13 +537,37 @@ export default defineCommand({
       "zh-CN":
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
     },
+    {
+      "en-US":
+        "An existing --out file is no longer overwritten silently: the command exits with a usage error before synthesizing (including repeated runs with the same --out). Scripts that relied on overwriting must add --force. --out and --out-dir are mutually exclusive, and --out cannot be combined with --concurrent > 1.",
+      "zh-CN":
+        "--out 指向的文件已存在时不再静默覆盖：命令会在合成前以用法错误退出（包括重复使用同一 --out）。依赖覆盖行为的脚本需加 --force。--out 与 --out-dir 互斥，且不能与 --concurrent > 1 同时使用。",
+    },
+    {
+      "en-US":
+        "--timeout is the total budget for synthesis and saving. Saved results add artifacts[] (index, status, path/url, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero. Raw --stream to stdout is best-effort and has no artifacts report.",
+      "zh-CN":
+        "--timeout 是合成与保存的总预算。保存类结果在原有字段之外新增 artifacts[]（index、status、path/url、stage、error、recovery）；失败项会先报告，再以非零退出。--stream 直接输出到 stdout 为尽力而为，不提供 artifacts 报告。",
+    },
   ],
   validate: (flags) => {
     if (flags.listVoices) return undefined;
     if (!flags.text && !flags.textFile) return "Provide --text or --text-file.";
     if (!flags.voice)
       return `Missing required flag: --voice (use --list-voices; browse more voices: ${VOICE_TTS_PAGE})`;
-    return undefined;
+    if (flags.stream === true && getConcurrency(flags) > 1) {
+      return {
+        "en-US": "--stream cannot be combined with --concurrent > 1.",
+        "zh-CN": "--stream 不能与 --concurrent > 1 同时使用。",
+      };
+    }
+    if (flags.stream === true && flags.noDownload) {
+      return {
+        "en-US": "--no-download cannot be combined with --stream.",
+        "zh-CN": "--no-download 不能与 --stream 同时使用。",
+      };
+    }
+    return validateDeliveryFlags(speechDeliveryInput(flags));
   },
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -514,18 +587,24 @@ export default defineCommand({
     }
 
     const useStream = flags.stream === true;
-    if (useStream && settings.output === "json" && !flags.out && !settings.dryRun) {
+    if (
+      useStream &&
+      settings.output === "json" &&
+      !flags.out &&
+      !flags.outDir &&
+      !settings.dryRun
+    ) {
       throw new BailianError(
         ctx.localize({
-          "en-US": "--stream with --output json requires --out <path>.",
-          "zh-CN": "--stream 与 --output json 同用时需要指定 --out <path>。",
+          "en-US": "--stream with --output json requires --out <path> or --out-dir <dir>.",
+          "zh-CN": "--stream 与 --output json 同用时需要指定 --out <path> 或 --out-dir <dir>。",
         }),
         ExitCode.USAGE,
         ctx.localize({
           "en-US":
-            "Use --out to save audio and return JSON metadata, or --output text to stream audio to stdout.",
+            "Use --out/--out-dir to save audio and return JSON metadata, or --output text to stream audio to stdout.",
           "zh-CN":
-            "使用 --out 保存音频并返回 JSON 元数据，或使用 --output text 将音频流输出到 stdout。",
+            "使用 --out/--out-dir 保存音频并返回 JSON 元数据，或使用 --output text 将音频流输出到 stdout。",
         }),
       );
     }
@@ -577,18 +656,75 @@ export default defineCommand({
       return;
     }
 
+    assertDeliveryFlags(speechDeliveryInput(flags), ctx.localize);
+    const ledger = createDestinationLedger();
+    if (!flags.noDownload) {
+      if (flags.out) {
+        preflightDestPaths([flags.out], {
+          force: flags.force === true,
+          localize: ctx.localize,
+          ledger,
+        });
+      } else if (!useStream || flags.outDir) {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "speech",
+          localize: ctx.localize,
+          ledger,
+        });
+      }
+    }
+
     ctx.output.info({
       "en-US": `[Model: ${model}] [Voice: ${voice}]`,
       "zh-CN": `[模型：${model}] [音色：${voice}]`,
     });
 
+    const delivery: SpeechDeliveryContext = {
+      client: ctx.client,
+      output: ctx.output,
+      settings,
+      flags,
+      localize: ctx.localize,
+      ledger,
+    };
     if (useStream) {
-      await handleStreamMode(ctx.client, ctx.output, body, flags);
+      await handleStreamMode(delivery, body);
     } else {
-      await handleNonStreamMode(ctx.client, ctx.output, settings, body, flags);
+      await handleNonStreamMode(delivery, body);
     }
   },
 });
+
+interface SpeechDeliveryContext {
+  client: Client;
+  output: CommandOutput;
+  settings: Settings;
+  flags: SynthesizeFlags;
+  localize: Localize;
+  ledger: DestinationLedger;
+}
+
+function speechDeliveryInput(flags: {
+  out?: string;
+  outDir?: string;
+  stream?: boolean;
+  concurrent?: number;
+  force?: boolean;
+  noDownload?: boolean;
+}): DeliveryFlagInput {
+  return {
+    out: flags.out,
+    outDir: flags.outDir,
+    force: flags.force,
+    noDownload: flags.noDownload,
+    knownItemCount: flags.stream ? 1 : getConcurrency(flags),
+  };
+}
+
+function quietDownloads(settings: Settings): boolean {
+  return settings.quiet || settings.output === "json";
+}
 
 async function handleAutoMcpMode(
   client: Client,
@@ -627,237 +763,650 @@ async function handleAutoMcpMode(
     return;
   }
 
+  assertDeliveryFlags(speechDeliveryInput(flags), localize);
+  const ledger = createDestinationLedger();
+  if (!flags.noDownload) {
+    if (flags.out) {
+      preflightDestPaths([flags.out], { force: flags.force === true, localize, ledger });
+    } else {
+      preflightDeliveryDirectory(settings, {
+        outDir: flags.outDir,
+        subDir: "speech",
+        localize,
+        ledger,
+      });
+    }
+  }
+
   commandOutput.info({
     "en-US": `[Model: auto] [Mode: mcp] [Voice: ${voice}]`,
     "zh-CN": `[模型：auto] [模式：mcp] [音色：${voice}]`,
   });
 
   const concurrent = getConcurrency(flags);
-  // One shared MCP session; --concurrent fans out parallel tools/call on it.
-  const audios = await withAigcMcpSession(
-    client,
-    AIGC_MCP_SERVER.speech,
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
     localize,
-    async (callTool) =>
-      runConcurrent(concurrent, commandOutput, async () => {
-        const inner = await callTool(AIGC_MCP_TOOL.tts, args);
-        return parseAigcTtsResult(inner);
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
+  });
+  try {
+    // One shared MCP session; --concurrent fans out parallel tools/call on it.
+    await withAigcMcpSession(
+      client,
+      AIGC_MCP_SERVER.speech,
+      localize,
+      async (callTool) => {
+        const pipeline = startPipelinedSubmits(
+          concurrent,
+          commandOutput,
+          async (): Promise<SpeechAudio> => {
+            const inner = await abortable(callTool(AIGC_MCP_TOOL.tts, args), budget.signal);
+            return { url: parseAigcTtsResult(inner).audioUrl };
+          },
+          async (audio): Promise<Settled<SpeechAudio>> => ({ ok: true, value: audio }),
+          (error): Settled<SpeechAudio> => ({ ok: false, error }),
+        );
+        // auto output intentionally omits `model` (there is no specific REST model).
+        await deliverSpeech({
+          delivery: { client, output: commandOutput, settings, flags, localize, ledger },
+          submissions: pipeline.outcomes,
+          format: "wav",
+          budget,
+          beforeReport: async () => {
+            throwIfNoneSubmitted(await pipeline.submissions, budget);
+          },
+          legacy: (rows) =>
+            rows.length === 1
+              ? {
+                  ...(flags.noDownload ? {} : { saved: rows[0]!.destPath }),
+                  audio_url: rows[0]!.url,
+                  voice,
+                }
+              : {
+                  ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
+                  audio_urls: rows.map((row) => row.url),
+                  total: rows.length,
+                  voice,
+                },
+        });
+      },
+      { signal: budget.signal },
+    );
+  } finally {
+    budget.release();
+  }
+}
+
+interface SpeechAudio {
+  url: string | undefined;
+  expiresAt?: string;
+}
+
+interface SpeechRow {
+  index: number;
+  destPath: string;
+  url: string;
+  expiresAt?: string;
+}
+
+function missingSpeechUrl(localize: Localize) {
+  return {
+    stage: "generate" as const,
+    error: {
+      message: localize({
+        "en-US": "API returned no audio URL.",
+        "zh-CN": "接口未返回音频 URL。",
       }),
+      code: ExitCode.GENERAL,
+    },
+    recovery: { kind: "none" as const },
+  };
+}
+
+function speechDestName(
+  timestamp: number,
+  format: string,
+  submissionIndex: number,
+  submissionCount: number,
+): string {
+  const suffix = submissionCount > 1 ? `_${String(submissionIndex + 1).padStart(3, "0")}` : "";
+  return `tts_${timestamp}${suffix}.${format}`;
+}
+
+/** Save every synthesized audio URL through saveArtifacts and report (O3 / O4). */
+async function deliverSpeech(options: {
+  delivery: SpeechDeliveryContext;
+  submissions: Promise<Settled<SpeechAudio>>[];
+  format: string;
+  budget: DeliveryBudget;
+  beforeReport?: () => void | Promise<void>;
+  legacy: (rows: SpeechRow[]) => Record<string, unknown>;
+}): Promise<void> {
+  const { delivery, budget } = options;
+  const { flags, settings, localize } = delivery;
+  const timestamp = Date.now();
+  if (flags.noDownload) {
+    const submissions = await Promise.all(
+      options.submissions.map((pending) =>
+        pending.catch((error: unknown): Settled<SpeechAudio> => ({ ok: false, error })),
+      ),
+    );
+    await options.beforeReport?.();
+    const items = submissions.map((submission, index) => {
+      if (!submission.ok) {
+        const prior = priorOutcomeFromError(submission.error, "generate", budget.signal);
+        return {
+          index,
+          priorFailure: prior.priorFailure,
+          priorInterrupted: prior.priorInterrupted,
+          interruptedStage: prior.interruptedStage,
+        };
+      }
+      const url = submission.value.url;
+      if (!url) {
+        return { index, priorFailure: missingSpeechUrl(localize) };
+      }
+      return { index, url, format: options.format };
+    });
+    const rows: SpeechRow[] = submissions.flatMap((submission, index) =>
+      submission.ok && submission.value.url
+        ? [
+            {
+              index,
+              destPath: "",
+              url: submission.value.url,
+              expiresAt: submission.value.expiresAt,
+            },
+          ]
+        : [],
+    );
+    reportUrlOnlyResult({
+      items,
+      output: delivery.output,
+      budget,
+      legacy: () => options.legacy(rows),
+    });
+    return;
+  }
+
+  const limit = createAsyncLimiter(4);
+  const parts = await Promise.all(
+    options.submissions.map(async (pending, index) => {
+      const submission = await pending.catch((error: unknown): Settled<SpeechAudio> => ({
+        ok: false,
+        error,
+      }));
+      const items: ArtifactSpec[] = [];
+      const rows: SpeechRow[] = [];
+      if (!submission.ok) {
+        items.push({
+          index: 0,
+          destPath: "",
+          ...priorOutcomeFromError(submission.error, "generate", budget.signal),
+        });
+      } else if (!submission.value.url) {
+        items.push({
+          index: 0,
+          destPath: "",
+          priorFailure: missingSpeechUrl(localize),
+        });
+      } else {
+        const url = submission.value.url;
+        let destPath: string;
+        try {
+          destPath = allocateDestPaths({
+            count: 1,
+            explicitOut: flags.out || undefined,
+            outDir: flags.outDir,
+            settings,
+            subDir: "speech",
+            nameForIndex: () =>
+              speechDestName(timestamp, options.format, index, options.submissions.length),
+          })[0]!;
+        } catch (error) {
+          // Keep the sibling submissions' report instead of aborting Promise.all.
+          return {
+            artifacts: [
+              {
+                index: 0,
+                status: "failed" as const,
+                stage: "publish" as const,
+                url,
+                format: options.format,
+                error: artifactErrorFromUnknown(error, ExitCode.GENERAL),
+                recovery: { kind: "url" as const },
+              },
+            ],
+            rows: [] as SpeechRow[],
+          };
+        }
+        items.push(
+          urlArtifactSpec({
+            index: 0,
+            destPath,
+            url,
+            force: Boolean(flags.out) && flags.force === true,
+            format: options.format,
+          }),
+        );
+        rows.push({ index, destPath, url, expiresAt: submission.value.expiresAt });
+      }
+      const saved = await saveArtifacts({
+        items,
+        ledger: delivery.ledger,
+        limiter: limit,
+        quiet: quietDownloads(settings),
+        signal: budget.signal,
+      });
+      return { artifacts: saved.artifacts, rows };
+    }),
   );
 
-  const path = await import("path");
-  const destDir = resolveOutputDir(settings, { subDir: "speech" });
-  const audioUrls = audios.map((audio) => audio.audioUrl);
-  const items = audioUrls.map((audioUrl, index) => {
-    const suffix = audioUrls.length > 1 ? `_${String(index + 1).padStart(3, "0")}` : "";
-    const destPath =
-      flags.out && audioUrls.length === 1
-        ? flags.out
-        : path.join(destDir, `tts_${Date.now()}${suffix}.wav`);
-    return { url: audioUrl, destPath };
-  });
-
-  const saved = await downloadParallel(items, downloadFile, {
-    quiet: settings.quiet || settings.output === "json",
-  });
-
-  // auto output intentionally omits `model` (there is no specific REST model).
-  if (saved.length === 1) {
-    commandOutput.result({ saved: saved[0], audio_url: audioUrls[0], voice });
-  } else {
-    commandOutput.result({ saved, audio_urls: audioUrls, total: saved.length, voice });
+  await options.beforeReport?.();
+  const artifacts: ArtifactRecord[] = [];
+  const rows: SpeechRow[] = [];
+  let nextIndex = 0;
+  for (const part of parts) {
+    for (const artifact of part.artifacts) {
+      artifacts.push({ ...artifact, index: nextIndex });
+      nextIndex += 1;
+    }
+    rows.push(...part.rows);
   }
+  reportDeliveryResult({
+    artifacts,
+    output: delivery.output,
+    budget,
+    legacy: () => options.legacy(rows),
+  });
 }
 
 async function handleNonStreamMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
+  delivery: SpeechDeliveryContext,
   body: DashScopeTTSRequest,
-  flags: SynthesizeFlags,
 ): Promise<void> {
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () =>
-      controller.abort(
-        new BailianError(
-          `Audio synthesis timed out after ${settings.timeout}s. / 音频合成在 ${settings.timeout} 秒后超时。`,
-          ExitCode.TIMEOUT,
-        ),
-      ),
-    settings.timeout * 1000,
-  );
-  const pending: Promise<unknown>[] = [];
-  const track = <Result>(operation: Promise<Result>): Promise<Result> => {
-    pending.push(operation);
-    return operation;
-  };
+  const { client, output, settings, flags, localize } = delivery;
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
+  });
   try {
-    await synthesizeAndDownload(
-      client,
-      commandOutput,
-      settings,
-      body,
-      flags,
-      controller.signal,
-      track,
+    const pipeline = startPipelinedSubmits(
+      getConcurrency(flags),
+      output,
+      async (): Promise<SpeechAudio> => {
+        const response = await client.requestJson<DashScopeTTSResponse>({
+          path: speechSynthesizePath(),
+          method: "POST",
+          body,
+          signal: budget.signal,
+        });
+        return { url: response.output?.audio?.url, expiresAt: response.output?.audio?.expires_at };
+      },
+      async (audio): Promise<Settled<SpeechAudio>> => ({ ok: true, value: audio }),
+      (error): Settled<SpeechAudio> => ({ ok: false, error }),
     );
-  } catch (error) {
-    // Cancel peer requests/downloads without replacing the original failure.
-    const reason = controller.signal.aborted ? controller.signal.reason : error;
-    controller.abort(reason);
-    await Promise.allSettled(pending);
-    throw reason;
+    await deliverSpeech({
+      delivery,
+      submissions: pipeline.outcomes,
+      format: body.input.format ?? "mp3",
+      budget,
+      beforeReport: async () => {
+        throwIfNoneSubmitted(await pipeline.submissions, budget);
+      },
+      legacy: (rows) => {
+        if (rows.length === 1) {
+          const row = rows[0]!;
+          return {
+            ...(flags.noDownload ? {} : { saved: row.destPath }),
+            audio_url: row.url,
+            model: body.model,
+            voice: body.input.voice,
+            ...(row.expiresAt ? { url_expires_at: row.expiresAt } : {}),
+          };
+        }
+        return {
+          ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
+          audio_urls: rows.map((row) => row.url),
+          total: rows.length,
+          model: body.model,
+          voice: body.input.voice,
+        };
+      },
+    });
   } finally {
-    clearTimeout(timeout);
+    budget.release();
   }
 }
 
-async function synthesizeAndDownload(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
-  body: DashScopeTTSRequest,
-  flags: SynthesizeFlags,
-  signal: AbortSignal,
-  track: <Result>(operation: Promise<Result>) => Promise<Result>,
-): Promise<void> {
-  const concurrent = getConcurrency(flags);
-
-  const results = await runConcurrent(concurrent, commandOutput, () =>
-    track(
-      client.requestJson<DashScopeTTSResponse>({
-        path: speechSynthesizePath(),
-        method: "POST",
-        body,
-        signal,
-      }),
-    ),
+function streamPayloadHasAudio(payload: Record<string, unknown>): boolean {
+  const output = payload.output;
+  const audio =
+    output && typeof output === "object" ? (output as { audio?: unknown }).audio : undefined;
+  const audioRecord = audio && typeof audio === "object" ? (audio as Record<string, unknown>) : {};
+  return (
+    (typeof audioRecord.data === "string" && audioRecord.data.length > 0) ||
+    (typeof audioRecord.url === "string" && audioRecord.url.trim().length > 0)
   );
+}
 
-  const audioUrls = results.map((result) => result.output?.audio?.url).filter(Boolean) as string[];
-
-  if (audioUrls.length === 0) {
-    throw new BailianError("API returned no audio URL.", ExitCode.GENERAL);
-  }
-
-  // Determine output paths
-  const path = await import("path");
-  const destDir = resolveOutputDir(settings, { subDir: "speech" });
-
-  const items = audioUrls.map((audioUrl, index) => {
-    let destPath = flags.out;
-    if (destPath && audioUrls.length === 1) {
-      // Single explicit output path
-    } else {
-      const timestamp = Date.now();
-      const suffix = audioUrls.length > 1 ? `_${String(index + 1).padStart(3, "0")}` : "";
-      const ext = body.input.format ?? "mp3";
-      destPath = path.join(destDir, `tts_${timestamp}${suffix}.${ext}`);
+/** Extract TTS stream failures, including nested error objects and non-success codes. */
+function streamEventFailure(
+  event: { event?: string; data: string },
+  payload?: Record<string, unknown>,
+) {
+  const shared = modelStreamEventFailure(event, payload);
+  if (shared) {
+    if (!shared.message || shared.message === "Stream reported an error event.") {
+      return {
+        ...shared,
+        message: event.data || "Audio stream reported an error event.",
+      };
     }
-    return { url: audioUrl, destPath: destPath! };
-  });
-
-  const saved = await downloadParallel(
-    items,
-    (url, destPath, options) => track(downloadFile(url, destPath, { ...options, signal })),
-    { quiet: settings.quiet || settings.output === "json" },
-  );
-
-  if (saved.length === 1) {
-    const expiresAt = results[0]!.output?.audio?.expires_at;
-    commandOutput.result({
-      saved: saved[0],
-      audio_url: audioUrls[0],
-      model: body.model,
-      voice: body.input.voice,
-      ...(expiresAt ? { url_expires_at: expiresAt } : {}),
-    });
-  } else {
-    commandOutput.result({
-      saved,
-      audio_urls: audioUrls,
-      total: saved.length,
-      model: body.model,
-      voice: body.input.voice,
-    });
+    return shared;
   }
+  if (!payload) return undefined;
+  const messageValue = payload.message;
+  const message = typeof messageValue === "string" ? messageValue.trim() : "";
+  if (message.length > 0 && !streamPayloadHasAudio(payload)) {
+    const requestId = typeof payload.request_id === "string" ? payload.request_id : undefined;
+    return {
+      message,
+      ...(requestId ? { requestId } : {}),
+      rawResponse: event.data,
+    };
+  }
+  return undefined;
+}
+
+/** Write raw audio bytes and wait for the write callback / drain / write errors. */
+function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let callbackDone = false;
+    let drained = false;
+    const cleanup = () => {
+      process.stdout.off("drain", onDrain);
+      process.stdout.off("error", onError);
+      process.stdout.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const maybeSucceed = () => {
+      if (callbackDone && drained) succeed();
+    };
+    const onDrain = () => {
+      drained = true;
+      maybeSucceed();
+    };
+    const onError = (error: Error) => fail(error);
+    const onClose = () => fail(new Error("stdout closed during audio write"));
+    const onAbort = () => fail(signal?.reason ?? new Error("The operation was aborted."));
+    if (signal?.aborted) {
+      fail(signal.reason ?? new Error("The operation was aborted."));
+      return;
+    }
+    process.stdout.once("error", onError);
+    process.stdout.once("close", onClose);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const flushed = process.stdout.write(buffer, (error) => {
+        if (error) {
+          fail(error);
+          return;
+        }
+        callbackDone = true;
+        maybeSucceed();
+      });
+      if (flushed) drained = true;
+      else process.stdout.once("drain", onDrain);
+      maybeSucceed();
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+/** Decoded audio chunks from the SSE stream; reports the full URL on `stop`. */
+async function* streamAudioChunks(
+  response: Response,
+  onStop: (audioUrl: string | undefined) => void,
+): AsyncGenerator<Buffer> {
+  let stopped = false;
+  for await (const event of parseSSE(response)) {
+    if (!event.data && event.event !== "error") continue;
+
+    let payload: Record<string, unknown> | undefined;
+    if (event.data && event.data !== "[DONE]") {
+      try {
+        const parsed = JSON.parse(event.data) as unknown;
+        payload =
+          parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : undefined;
+        if (!payload) {
+          throw new PublishFileError(
+            "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
+            ExitCode.GENERAL,
+            "download",
+          );
+        }
+      } catch (error) {
+        if (error instanceof PublishFileError) throw error;
+        if (event.event === "error") {
+          throw new PublishFileError(
+            event.data || "Audio stream reported an error event. / 音频流报告了错误事件。",
+            ExitCode.GENERAL,
+            "download",
+            undefined,
+            { cause: error, rawResponse: event.data },
+          );
+        }
+        throw new PublishFileError(
+          "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
+          ExitCode.GENERAL,
+          "download",
+          undefined,
+          { cause: error },
+        );
+      }
+    }
+
+    const businessError = streamEventFailure(event, payload);
+    if (businessError) {
+      throw new PublishFileError(businessError.message, ExitCode.GENERAL, "download", undefined, {
+        api: {
+          ...(businessError.apiCode ? { apiCode: businessError.apiCode } : {}),
+          ...(businessError.requestId ? { requestId: businessError.requestId } : {}),
+        },
+        rawResponse: businessError.rawResponse,
+      });
+    }
+    if (event.data === "[DONE]") {
+      if (!stopped) {
+        throw new PublishFileError(
+          "Audio stream ended before completion. / 音频流在完成前结束。",
+          ExitCode.GENERAL,
+          "download",
+        );
+      }
+      return;
+    }
+    if (!payload) continue;
+    const chunk = payload as unknown as DashScopeTTSStreamChunk;
+
+    const audioData = chunk.output?.audio?.data;
+    const stoppedNow = chunk.output?.finish_reason === "stop";
+    if (stoppedNow) {
+      stopped = true;
+      onStop(chunk.output?.audio?.url);
+    }
+    if (audioData) yield decodeStrictBase64(audioData);
+    if (stoppedNow) return;
+  }
+}
+
+/** File-bound stream: publish only after `stop` with at least one byte (W4). */
+async function* completeAudioStream(
+  chunks: AsyncGenerator<Buffer>,
+  isStopped: () => boolean,
+): AsyncGenerator<Buffer> {
+  let received = 0;
+  try {
+    for await (const chunk of chunks) {
+      received += chunk.byteLength;
+      yield chunk;
+    }
+  } catch (error) {
+    throwAsPublishDownloadError(error);
+  }
+  if (!isStopped() || received === 0) {
+    throw new PublishFileError(
+      "Audio stream ended before completion. / 音频流在完成前结束。",
+      ExitCode.GENERAL,
+      "download",
+    );
+  }
+}
+
+function streamDestination(delivery: SpeechDeliveryContext, format: string): string | undefined {
+  const { flags, settings } = delivery;
+  if (flags.out) return flags.out;
+  if (!flags.outDir) return undefined;
+  return allocateDestPaths({
+    count: 1,
+    outDir: flags.outDir,
+    settings,
+    subDir: "speech",
+    nameForIndex: () => `tts_${Date.now()}.${format}`,
+  })[0];
 }
 
 async function handleStreamMode(
-  client: Client,
-  commandOutput: CommandOutput,
+  delivery: SpeechDeliveryContext,
   body: DashScopeTTSRequest,
-  flags: SynthesizeFlags,
 ): Promise<void> {
-  const res = await client.request({
-    path: speechSynthesizePath(),
-    method: "POST",
-    body,
-    stream: true,
-    headers: {
-      Accept: "text/event-stream",
-      "X-DashScope-SSE": "enable",
-    },
+  const { client, output: commandOutput, settings, flags, localize } = delivery;
+  const format = body.input.format ?? "pcm";
+  const outPath = streamDestination(delivery, format);
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
   });
-
-  const outPath = flags.out;
-  const writer = outPath ? createWriteStream(outPath) : null;
-  let lastAudioUrl: string | undefined;
-
   try {
-    for await (const event of parseSSE(res)) {
-      if (!event.data || event.data === "[DONE]") continue;
+    const streamAbort = new AbortController();
+    const onBudgetAbort = () => streamAbort.abort(budget.signal.reason);
+    if (budget.signal.aborted) onBudgetAbort();
+    else budget.signal.addEventListener("abort", onBudgetAbort, { once: true });
+    const res = await client.request({
+      path: speechSynthesizePath(),
+      method: "POST",
+      body,
+      stream: true,
+      signal: streamAbort.signal,
+      headers: {
+        Accept: "text/event-stream",
+        "X-DashScope-SSE": "enable",
+      },
+    });
 
-      let chunk: DashScopeTTSStreamChunk;
+    let stopped = false;
+    let lastAudioUrl: string | undefined;
+    let received = 0;
+    let bodyConsumed = false;
+    const artifact: ArtifactSpec = {
+      index: 0,
+      destPath: outPath ?? "",
+      clobber: Boolean(flags.out) && flags.force === true,
+      format,
+    };
+    const chunks = streamAudioChunks(res, (audioUrl) => {
+      stopped = true;
+      lastAudioUrl = audioUrl;
+      if (audioUrl) {
+        artifact.url = audioUrl;
+        artifact.recovery = { kind: "url" };
+      }
+    });
+
+    try {
+      if (!outPath) {
+        // Bytes already written cannot be withdrawn (W5); incomplete / empty still fails.
+        try {
+          for await (const buffer of chunks) {
+            received += buffer.byteLength;
+            await writeStdoutBytes(buffer, streamAbort.signal);
+          }
+        } catch (error) {
+          if (!streamAbort.signal.aborted) streamAbort.abort();
+          if (budget.signal.aborted) throw budget.signal.reason;
+          throwAsPublishDownloadError(error);
+        }
+        if (!stopped || received === 0) {
+          throw new BailianError(
+            localize({
+              "en-US": "Audio stream ended before completion.",
+              "zh-CN": "音频流在完成前结束。",
+            }),
+            ExitCode.GENERAL,
+            lastAudioUrl
+              ? localize({
+                  "en-US": `Full audio URL: ${lastAudioUrl}`,
+                  "zh-CN": `完整音频 URL：${lastAudioUrl}`,
+                })
+              : undefined,
+          );
+        }
+        bodyConsumed = true;
+        return;
+      }
+
+      artifact.source = {
+        kind: "stream",
+        stream: Readable.from(completeAudioStream(chunks, () => stopped)),
+      };
       try {
-        chunk = JSON.parse(event.data) as DashScopeTTSStreamChunk;
-      } catch {
-        continue;
+        await deliverArtifacts({
+          items: [artifact],
+          ledger: delivery.ledger,
+          output: commandOutput,
+          quiet: quietDownloads(settings),
+          budget,
+          legacy: () => ({
+            saved: outPath,
+            ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
+            model: body.model,
+            voice: body.input.voice,
+          }),
+        });
+      } catch (error) {
+        if (!streamAbort.signal.aborted) streamAbort.abort();
+        throw error;
       }
-
-      const audioData = chunk.output?.audio?.data;
-      if (audioData) {
-        const buffer = Buffer.from(audioData, "base64");
-        if (writer) {
-          const ok = writer.write(buffer);
-          if (!ok) await new Promise<void>((resolve) => writer.once("drain", () => resolve()));
-        } else {
-          process.stdout.write(buffer);
-        }
-      }
-
-      if (chunk.output?.finish_reason === "stop") {
-        lastAudioUrl = chunk.output?.audio?.url;
-        if (lastAudioUrl) {
-          commandOutput.info({
-            "en-US": `\nFull audio URL: ${lastAudioUrl}`,
-            "zh-CN": `\n完整音频 URL：${lastAudioUrl}`,
-          });
-        }
-        break;
+      bodyConsumed = true;
+      commandOutput.info({ "en-US": `Saved: ${outPath}`, "zh-CN": `已保存：${outPath}` });
+    } finally {
+      budget.signal.removeEventListener("abort", onBudgetAbort);
+      // Abort the request so a locked SSE reader cannot keep the connection open.
+      if (!bodyConsumed) {
+        if (!streamAbort.signal.aborted) streamAbort.abort();
+        void res.body?.cancel().catch(() => {});
       }
     }
   } finally {
-    if (writer) {
-      await new Promise<void>((resolve, reject) => {
-        writer.on("finish", resolve);
-        writer.on("error", reject);
-        writer.end();
-      });
-      if (outPath) {
-        commandOutput.info({ "en-US": `Saved: ${outPath}`, "zh-CN": `已保存：${outPath}` });
-      }
-    }
-  }
-
-  // Emit structured result for agent consumption
-  if (outPath) {
-    commandOutput.result({
-      saved: outPath,
-      ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
-      model: body.model,
-      voice: body.input.voice,
-    });
+    budget.release();
   }
 }

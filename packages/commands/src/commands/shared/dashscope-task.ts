@@ -4,33 +4,142 @@ import {
   taskPath,
   type Client,
   type CommandOutput,
+  type DashScopeAsyncResponse,
   type DashScopeTaskResponse,
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
-import { downloadFile, poll } from "bailian-cli-runtime";
+import { poll } from "bailian-cli-runtime";
 
-function taskApiCode(output: DashScopeTaskResponse["output"]): string | undefined {
+export function taskApiCode(output: DashScopeTaskResponse["output"]): string | undefined {
   if (output.Code !== undefined) return String(output.Code);
-  return output.code;
+  if (output.code !== undefined) return String(output.code);
+  return undefined;
 }
 
-function taskRequestId(data: DashScopeTaskResponse): string | undefined {
+export function taskRequestId(data: DashScopeTaskResponse): string | undefined {
   return data.output.RequestId || data.request_id;
 }
 
-function taskFailureMessage(output: DashScopeTaskResponse["output"]): string {
-  return String(output.Message || output.message || output.code || "Task failed.");
+/** Mark a business-level task failure as terminal for recovery reporting. */
+export function markUnrecoverableTaskFailure(error: BailianError): BailianError {
+  terminalTaskFailures.add(error);
+  return error;
 }
 
-/** Polling deadline, per-request abort, or idle-body timeout while waiting on a task. */
-function isTimeoutLikeError(error: unknown): boolean {
-  if (error instanceof BailianError && error.exitCode === ExitCode.TIMEOUT) return true;
-  if (error !== null && typeof error === "object" && "name" in error) {
-    const name = (error as { name?: unknown }).name;
-    return name === "AbortError" || name === "TimeoutError";
+/** Require a submitted async response to carry a non-empty task_id. */
+export function requireSubmittedTaskId(
+  response: { output?: { task_id?: unknown } } | undefined,
+  localize: (text: LocalizedText) => string,
+): string {
+  const taskId = response?.output?.task_id;
+  if (typeof taskId !== "string" || taskId.trim().length === 0) {
+    throw new BailianError(
+      localize({
+        "en-US": "Task submission succeeded but output.task_id is missing.",
+        "zh-CN": "任务提交成功但缺少 output.task_id。",
+      }),
+      ExitCode.GENERAL,
+    );
+  }
+  return taskId.trim();
+}
+
+/** Submit one async image task and return only a response with a verified task_id. */
+export async function submitImageTask(
+  client: Client,
+  options: {
+    path: string;
+    body: unknown;
+    signal?: AbortSignal;
+    localize: (text: LocalizedText) => string;
+  },
+): Promise<DashScopeAsyncResponse> {
+  const response = await client.requestJson<DashScopeAsyncResponse>({
+    path: options.path,
+    method: "POST",
+    body: options.body,
+    async: true,
+    signal: options.signal,
+  });
+  requireSubmittedTaskId(response, options.localize);
+  return response;
+}
+
+export function taskOutputMessage(output: DashScopeTaskResponse["output"]): string | undefined {
+  const text = output.Message || output.message;
+  if (text === undefined || text === "") return undefined;
+  return String(text);
+}
+
+const terminalTaskFailures = new WeakSet<BailianError>();
+
+/** True when the error (or its cause chain) is a parsed FAILED/CANCELED/UNKNOWN task. */
+export function isTerminalTaskFailure(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof BailianError && terminalTaskFailures.has(current)) return true;
+    current = current.cause;
   }
   return false;
+}
+
+/** Convert a parsed terminal task snapshot into an unrecoverable task failure. */
+export function terminalTaskFailure(
+  data: DashScopeTaskResponse,
+  localize: (text: LocalizedText) => string,
+): BailianError | undefined {
+  const status = data.output.task_status;
+  if (status !== "FAILED" && status !== "CANCELED" && status !== "UNKNOWN") return undefined;
+  const message =
+    taskOutputMessage(data.output) ??
+    localize(
+      status === "FAILED"
+        ? { "en-US": "Task failed.", "zh-CN": "任务失败。" }
+        : {
+            "en-US": `Task ended with status ${status}.`,
+            "zh-CN": `任务以状态 ${status} 结束。`,
+          },
+    );
+  const error = new BailianError(message, ExitCode.GENERAL, undefined, {
+    api: {
+      apiCode: taskApiCode(data.output),
+      requestId: taskRequestId(data),
+    },
+  });
+  terminalTaskFailures.add(error);
+  return error;
+}
+
+/**
+ * External Ctrl-C / caller abort — not an internal HTTP total-timeout AbortError.
+ * Core request timeouts abort with a bare AbortError while the caller's signal stays unset.
+ */
+function isExternalInterrupt(error: unknown, signal?: AbortSignal): boolean {
+  if (error instanceof BailianError && error.exitCode === ExitCode.INTERRUPTED) return true;
+  if (!signal?.aborted) return false;
+  const reason = signal.reason;
+  if (reason instanceof BailianError && reason.exitCode === ExitCode.TIMEOUT) return false;
+  if (reason instanceof Error && reason.name === "TimeoutError") return false;
+  if (error === reason) return true;
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return true;
+  }
+  if (error instanceof BailianError && error.cause !== undefined) {
+    return isExternalInterrupt(error.cause, signal);
+  }
+  return false;
+}
+
+/**
+ * Poll deadline, idle-body TimeoutError, or internal request AbortError (no caller abort).
+ */
+function isTimeoutLikeError(error: unknown): boolean {
+  if (error instanceof BailianError) return error.exitCode === ExitCode.TIMEOUT;
+  if (!(error instanceof Error)) return false;
+  return error.name === "TimeoutError" || error.name === "AbortError";
 }
 
 function joinHints(...parts: Array<string | undefined>): string | undefined {
@@ -66,6 +175,8 @@ export async function pollDashScopeTask(
     pollInterval: number;
     /** Invoked when status is SUCCEEDED (e.g. qwen-mt-uni Success check). */
     extraCheck?: (data: DashScopeTaskResponse) => void;
+    /** Cancels in-flight poll load/sleep when aborted. */
+    signal?: AbortSignal;
   },
 ): Promise<DashScopeTaskResponse> {
   const pollInterruptHint = ctx.localize({
@@ -83,35 +194,16 @@ export async function pollDashScopeTask(
       url: ctx.client.url(taskPath(taskId)),
       intervalSec: options.pollInterval,
       timeoutSec: ctx.settings.timeout,
-      load: async () => {
+      signal: options.signal,
+      load: async (signal) => {
         const data = await ctx.client.requestJson<DashScopeTaskResponse>({
           path: taskPath(taskId),
+          signal,
         });
+        signal?.throwIfAborted();
         const status = data.output.task_status;
-        if (status === "FAILED") {
-          throw new BailianError(taskFailureMessage(data.output), ExitCode.GENERAL, undefined, {
-            api: {
-              apiCode: taskApiCode(data.output),
-              requestId: taskRequestId(data),
-            },
-          });
-        }
-        if (status === "CANCELED" || status === "UNKNOWN") {
-          throw new BailianError(
-            ctx.localize({
-              "en-US": `Task ended with status ${status}.`,
-              "zh-CN": `任务以状态 ${status} 结束。`,
-            }),
-            ExitCode.GENERAL,
-            undefined,
-            {
-              api: {
-                apiCode: taskApiCode(data.output),
-                requestId: taskRequestId(data),
-              },
-            },
-          );
-        }
+        const terminal = terminalTaskFailure(data, ctx.localize);
+        if (terminal) throw terminal;
         if (status === "SUCCEEDED") {
           options.extraCheck?.(data);
         }
@@ -123,6 +215,17 @@ export async function pollDashScopeTask(
     });
   } catch (error) {
     // Keep messages intact for AEM; put task_id only in hint (timeout / interrupt / terminal).
+    // Interrupt before timeout: bare AbortError is TIMEOUT unless the caller signal aborted.
+    if (isExternalInterrupt(error, options.signal)) {
+      const message =
+        error instanceof BailianError
+          ? error.message
+          : ctx.localize({
+              "en-US": "Polling interrupted.",
+              "zh-CN": "轮询已中断。",
+            });
+      throw new BailianError(message, ExitCode.INTERRUPTED, pollInterruptHint, { cause: error });
+    }
     if (isTimeoutLikeError(error)) {
       throw new BailianError(
         ctx.localize({
@@ -148,7 +251,7 @@ export async function pollDashScopeTask(
           rawResponse: error.rawResponse,
         });
       }
-      // Poll interrupt: preserve message; append do-not-resubmit hint (includes task_id).
+      // Other BailianError (incl. preserved interrupt reason): append do-not-resubmit hint.
       throw new BailianError(
         error.message,
         error.exitCode,
@@ -158,34 +261,5 @@ export async function pollDashScopeTask(
     }
     const originalMessage = error instanceof Error ? error.message : String(error);
     throw new BailianError(originalMessage, ExitCode.GENERAL, pollInterruptHint, { cause: error });
-  }
-}
-
-/** Download a succeeded task artifact; keep task_id on download / disk failures. */
-export async function downloadDashScopeTaskResult(
-  ctx: {
-    localize: (text: LocalizedText) => string;
-    settings: Pick<Settings, "quiet" | "output">;
-  },
-  taskId: string,
-  url: string,
-  destPath: string,
-): Promise<{ size: number }> {
-  try {
-    return await downloadFile(url, destPath, {
-      quiet: ctx.settings.quiet || ctx.settings.output === "json",
-    });
-  } catch (error) {
-    const originalMessage = error instanceof Error ? error.message : String(error);
-    const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
-    throw new BailianError(
-      `${originalMessage} task_id=${taskId}`,
-      exitCode,
-      ctx.localize({
-        "en-US": `Task already succeeded. Query or re-download with task_id ${taskId}; do not resubmit.`,
-        "zh-CN": `任务已成功。请用 task_id ${taskId} 查询或重新下载，勿重新提交。`,
-      }),
-      { cause: error },
-    );
   }
 }

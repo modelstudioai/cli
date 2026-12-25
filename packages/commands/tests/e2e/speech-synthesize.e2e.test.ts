@@ -25,6 +25,9 @@ describe("e2e: speech synthesize", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/synthesize|--text|--voice|model/i);
+    expect(stderr).toMatch(
+      /JSON output requires --out or --out-dir|JSON 输出需要 --out 或 --out-dir/,
+    );
   });
 
   test("Token Plan 未显式传 model/format 时使用 qwen-audio TTS 和 MP3", async () => {

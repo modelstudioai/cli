@@ -1,5 +1,7 @@
-import { describe, expect, test } from "vite-plus/test";
-import { writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   e2eFixturesDir,
@@ -10,8 +12,26 @@ import {
   parseStdoutJson,
   runCommandHelp,
   runCommandE2e,
+  runCommandInProcess,
 } from "./helpers.ts";
 import { IMAGE_ROUTES } from "./topic-routes.ts";
+
+const servers: Server[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        }),
+    ),
+  );
+  for (const tempDir of tempDirs.splice(0)) {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
 
 /**
  * Image edit E2E
@@ -94,7 +114,7 @@ describe("e2e: image edit", () => {
     expect(data.mode).toBe("sync");
     expect(data.request?.model).toBe("wan2.7-image");
     expect(data.request?.input?.messages?.[0]?.content?.[0]?.image).toBe(
-      "data:image/png;base64,<omitted>",
+      join(e2eFixturesDir, ".smoke-32.png"),
     );
   });
 
@@ -168,6 +188,52 @@ describe("e2e: image edit", () => {
     expect(data.request?.input?.base_image_url).toBe("https://example.com/source.png");
     expect(data.request?.input?.images).toBeUndefined();
     expect(data.request?.input?.messages).toBeUndefined();
+  });
+
+  test("hung local upload is cancelled by --timeout before submit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-image-edit-upload-"));
+    tempDirs.push(directory);
+    const imagePath = join(directory, "source.png");
+    writeFileSync(imagePath, "png");
+    const requests: string[] = [];
+    const server = createServer((request) => {
+      requests.push(request.url ?? "");
+      request.resume();
+      // Leave the upload-policy request hanging until the client aborts.
+    });
+    servers.push(server);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    const started = Date.now();
+    const { stderr, exitCode } = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "edit",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--model",
+      "qwen-image-3.0",
+      "--image",
+      imagePath,
+      "--prompt",
+      "Change the background to blue",
+      "--timeout",
+      "0.4",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(5);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(requests.every((path) => path.startsWith("/api/v1/uploads"))).toBe(true);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(stderr).toMatch(/timed out|超时|aborted|AbortError|Delivery timed out/i);
   });
 });
 

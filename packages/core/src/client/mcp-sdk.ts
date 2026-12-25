@@ -85,6 +85,8 @@ export interface SdkMcpAdapterOptions {
    * AIGC "auto"-mode MCP calls pass `bailian-cli-call`.
    */
   serviceSource?: string;
+  /** Cancels handshake and in-flight MCP HTTP requests. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -198,14 +200,25 @@ function mcpHttpError({ status, statusText, body }: SseGetFailure, cause?: unkno
  * intercepting it here would break same-origin redirects the old client's
  * default `redirect: "follow"` used to honor.
  */
+function mergeAbortSignals(
+  left: AbortSignal | undefined,
+  right: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (!left) return right;
+  if (!right || left === right) return left;
+  return AbortSignal.any([left, right]);
+}
+
 function createMcpFetch(
   deps: HttpDeps,
   kind: SdkMcpTransportKind,
   onSseGetFailure?: (failure: SseGetFailure) => void,
+  signal?: AbortSignal,
 ): FetchLike {
   return async (url, init) => {
     const method = init?.method ?? "GET";
     const target = typeof url === "string" ? url : url.href;
+    const mergedSignal = mergeAbortSignals(init?.signal ?? undefined, signal);
 
     let rpcMethod: string | undefined;
     if (typeof init?.body === "string") {
@@ -217,7 +230,10 @@ function createMcpFetch(
       }
     }
     debugRequest(deps, method, target, { rpc_method: rpcMethod });
-    const response = await httpTransport.fetch(url, init);
+    const response = await httpTransport.fetch(url, {
+      ...init,
+      ...(mergedSignal ? { signal: mergedSignal } : {}),
+    });
     debugResponse(deps, response);
 
     if (!response.ok && method === "POST" && !isRedirectStatus(response.status)) {
@@ -266,6 +282,7 @@ export class SdkMcpAdapter implements McpConnectedClient {
   private readonly authToken: string | undefined;
   private readonly kind: SdkMcpTransportKind;
   private readonly serviceSource: string | undefined;
+  private readonly signal: AbortSignal | undefined;
 
   private client: Client | undefined;
   private transport: Transport | undefined;
@@ -285,6 +302,7 @@ export class SdkMcpAdapter implements McpConnectedClient {
     this.authToken = options.authToken;
     this.kind = options.transport;
     this.serviceSource = options.serviceSource;
+    this.signal = options.signal;
   }
 
   /** Open the transport and run the initialize handshake. Idempotent. */
@@ -372,9 +390,15 @@ export class SdkMcpAdapter implements McpConnectedClient {
       Authorization: `Bearer ${this.authToken}`,
     };
 
-    const mcpFetch = createMcpFetch(this.deps, this.kind, (failure) => {
-      this.sseGetFailure = failure;
-    });
+    this.signal?.throwIfAborted();
+    const mcpFetch = createMcpFetch(
+      this.deps,
+      this.kind,
+      (failure) => {
+        this.sseGetFailure = failure;
+      },
+      this.signal,
+    );
     const endpoint = new URL(this.url);
     this.transportClosed = false;
 
@@ -423,8 +447,22 @@ export class SdkMcpAdapter implements McpConnectedClient {
       );
     });
 
+    let onHandshakeAbort: (() => void) | undefined;
+    const handshakeAbort = this.signal
+      ? new Promise<never>((_, reject) => {
+          onHandshakeAbort = () =>
+            reject(this.signal?.reason ?? new Error("The operation was aborted."));
+          if (this.signal?.aborted) onHandshakeAbort();
+          else this.signal?.addEventListener("abort", onHandshakeAbort, { once: true });
+        })
+      : undefined;
+
     try {
-      await Promise.race([handshake, handshakeTimeout]);
+      await Promise.race(
+        handshakeAbort
+          ? [handshake, handshakeTimeout, handshakeAbort]
+          : [handshake, handshakeTimeout],
+      );
     } catch (error) {
       // Cancel the in-flight handshake: abort pending POSTs / SSE streams and
       // clear the partial state so a later initialize() starts fresh.
@@ -433,6 +471,7 @@ export class SdkMcpAdapter implements McpConnectedClient {
       throw error;
     } finally {
       if (handshakeTimer) clearTimeout(handshakeTimer);
+      if (onHandshakeAbort) this.signal?.removeEventListener("abort", onHandshakeAbort);
     }
 
     if (this.transport !== transport) {
