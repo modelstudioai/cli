@@ -1,6 +1,6 @@
 import {
   defineCommand,
-  taskPath,
+  type CommandContext,
   type CommandOutput,
   type Client,
   type Settings,
@@ -12,7 +12,6 @@ import {
   BailianError,
   ExitCode,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   generateFilename,
   resolveBooleanFlag,
   resolveWatermark,
@@ -25,7 +24,8 @@ import {
   buildImageGenArgs,
   parseAigcImageResults,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, activationNote } from "../shared/model-activation.ts";
 import { downloadFile } from "bailian-cli-runtime";
 import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
 import { resolveImageSize } from "bailian-cli-runtime";
@@ -180,6 +180,7 @@ export default defineCommand({
     },
   ],
   notes: [
+    activationNote("Wan"),
     {
       "en-US":
         'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.',
@@ -256,11 +257,8 @@ export default defineCommand({
       "zh-CN": `[模型：${model}] [模式：${route.useSync ? "同步" : "异步"}]`,
     });
 
-    if (route.useSync) {
-      await handleSyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
-    } else {
-      await handleAsyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
-    }
+    const handle = route.useSync ? handleSyncMode : handleAsyncMode;
+    await handle(ctx, route.path, body, flags, concurrent).catch(onModelError(ctx.localize, model));
   },
 });
 
@@ -318,14 +316,13 @@ async function handleAutoMcpMode(
 // ---- Sync mode: qwen-image / wan2.7-image / z-image ----
 
 async function handleSyncMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
+  ctx: Pick<CommandContext, "client" | "output" | "settings" | "localize">,
   path: string,
   body: DashScopeImageRequest,
   flags: GenerateFlags,
   concurrent: number,
 ): Promise<void> {
+  const { client, output: commandOutput, settings } = ctx;
   const results = await runConcurrent(concurrent, commandOutput, () =>
     client.requestJson<DashScopeImageSyncResponse>({ path, method: "POST", body }),
   );
@@ -346,14 +343,13 @@ async function handleSyncMode(
 // ---- Async mode: wan2.6-t2i / wan2.6-image / legacy text2image ----
 
 async function handleAsyncMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
+  ctx: Pick<CommandContext, "client" | "output" | "settings" | "localize">,
   path: string,
   body: DashScopeImageRequest,
   flags: GenerateFlags,
   concurrent: number,
 ): Promise<void> {
+  const { client, output: commandOutput, settings } = ctx;
   const responses = await runConcurrent(
     concurrent,
     commandOutput,
@@ -377,24 +373,13 @@ async function handleAsyncMode(
   // Poll all tasks concurrently
   const pollInterval = flags.pollInterval ?? 3;
 
-  const pollPromises = taskIds.map((taskId) => {
-    const pollUrl = client.url(taskPath(taskId));
-    return poll<DashScopeTaskResponse>(client, {
-      output: commandOutput,
-      url: pollUrl,
-      intervalSec: pollInterval,
-      timeoutSec: settings.timeout,
-      isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-      isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-      getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-      getErrorMessage: (data) => {
-        const output = (data as DashScopeTaskResponse).output;
-        return output.message || output.code || undefined;
-      },
-    });
-  });
-
-  const results = await Promise.all(pollPromises);
+  const results = await Promise.all(
+    taskIds.map((taskId) =>
+      pollDashScopeTask(ctx, taskId, {
+        pollInterval,
+      }),
+    ),
+  );
   const imageUrls = results.flatMap((result) => collectTaskImageUrls(result.output));
 
   if (imageUrls.length === 0) {

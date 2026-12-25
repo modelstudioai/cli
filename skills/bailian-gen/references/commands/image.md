@@ -48,6 +48,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
+- Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.
 
 #### Examples
@@ -115,6 +116,7 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 
 #### Notes
 
+- Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 
 #### Examples

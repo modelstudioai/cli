@@ -2,10 +2,8 @@ import {
   defineCommand,
   videoGeneratePath,
   image2videoPath,
-  taskPath,
   type DashScopeVideoRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   type Settings,
   type CommandOutput,
   resolveOutputDir,
@@ -25,7 +23,8 @@ import {
   parseAigcVideoTaskId,
   parseAigcVideoTaskResult,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, videoActivationNote } from "../shared/model-activation.ts";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
@@ -202,6 +201,7 @@ export default defineCommand({
     },
   ],
   notes: [
+    videoActivationNote,
     {
       "en-US":
         "Explicit --model auto routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags (such as --seed / --file / --negative-prompt / --prompt-extend) fail fast with a usage error and do not fall back to REST.",
@@ -496,7 +496,7 @@ export default defineCommand({
           async: true,
         }),
       "tasks",
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const taskIds = responses.map((response) => response.output.task_id);
 
@@ -511,23 +511,9 @@ export default defineCommand({
     // Poll all tasks concurrently
     const pollInterval = flags.pollInterval ?? 5;
 
-    const pollPromises = taskIds.map((taskId) => {
-      return poll<DashScopeTaskResponse>(client, {
-        output: ctx.output,
-        url: client.url(taskPath(taskId)),
-        intervalSec: pollInterval,
-        timeoutSec: settings.timeout,
-        isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-        isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-        getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-        getErrorMessage: (data) => {
-          const output = (data as DashScopeTaskResponse).output;
-          return output.message || output.code || undefined;
-        },
-      });
-    });
-
-    const results = await Promise.all(pollPromises);
+    const results = await Promise.all(
+      taskIds.map((taskId) => pollDashScopeTask({ ...ctx, client }, taskId, { pollInterval })),
+    ).catch(onModelError(ctx.localize, model));
 
     // Collect video URLs from all results
     const videos: Array<{ taskId: string; videoUrl: string }> = [];
