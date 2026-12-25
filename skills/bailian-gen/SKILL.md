@@ -41,7 +41,7 @@ For `AccessDenied.Unpurchased` on Wan, HappyHorse, HappyWan or HappyShrimp, dire
 
 ## Music generation
 
-Use a Beijing workspace API Key and its dedicated MaaS endpoint. Confirm rights to any supplied reference audio. Pass up to three ordered `--audio` values or use `--ref-audios` for tags and clip boundaries. For custom lyrics use `--lyrics`. By default the CLI waits and saves MP3. Use `--async` to submit once, then `bl music task get --task-id <id> --download song.wav` with the same Profile and endpoint. Recheck the existing task after a timeout to avoid another charge. Links expire in 24 hours.
+Use a Beijing workspace API Key and its dedicated MaaS endpoint (`--base-url` or configured endpoint). Choose `bl music generate` for text only, `bl music ref` to create a new piece from references, or `bl music edit` to change an existing track. For ref and edit, describe the intended changes in the prompt and provide 1–3 authorized inputs via repeated `--audio` paths or URLs, or `--ref-audios` for tags and clip boundaries. For custom lyrics use `--lyrics`. By default the CLI waits and saves MP3. Use `--async` to submit once, then `bl music task get --task-id <id> --download song.wav` with the same Profile and endpoint. Recheck the existing task after a timeout to avoid another charge. Links expire in 24 hours.
 
 ## When to use which command
 
@@ -56,7 +56,10 @@ Use a Beijing workspace API Key and its dedicated MaaS endpoint. Confirm rights 
 | Talking-head / lip sync                     | `bl video retalk`                                      | Fixed `videoretalk` (no `--model`; Beijing only)                                                                                                                                                     |
 | Video style transform                       | `bl video style`                                       | Fixed `video-style-transform` (Beijing; public URL only in v1; 8 preset styles)                                                                                                                      |
 | Reference-to-video + voice                  | `bl video ref`                                         | `happywan`                                                                                                                                                                                           |
-| Music generation or editing                 | `bl music generate` / `bl music task get`              | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
+| Text-to-music                               | `bl music generate`                                    | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
+| Reference-to-music                          | `bl music ref`                                         | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
+| Music editing                               | `bl music edit`                                        | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
+| Music status or download                    | `bl music task get`                                    | Same Beijing workspace as submission                                                                                                                                                                 |
 | Speech synthesis (TTS / voiceover)          | `bl speech synthesize`                                 | API Key: `qwen-audio-3.1-tts-flash`; Token Plan: `qwen-audio-3.0-tts-plus` only (3.1 not supported)                                                                                                  |
 | Voice clone / manage                        | `bl speech voice clone/list/get/update/delete/preview` | CosyVoice/Qwen-Audio: `voice-enrollment` → `speech synthesize --model`. Omni (non-realtime flash/plus only): `qwen-voice-enrollment` create/list/delete → `omni --model <same-target-model> --voice` |
 | Voice design from text                      | `bl speech voice design`                               | `voice-enrollment` → preview saved locally; formal listen via `speech synthesize` (not for Omni targets)                                                                                             |
@@ -106,7 +109,7 @@ Flags, usage, and examples: see [`references/commands/`](references/commands/ind
 
 ## Watermark configuration
 
-Image generation and editing, video generation and editing, and reference-to-video enable watermarks by default. Change the default for the active Profile via `bl config` (owned by `bailian-cli`; wrap with Call attribution).
+Image, video and music generation, editing and reference commands enable watermarks by default. The music watermark is audible. Change the default for the active Profile via `bl config` (owned by `bailian-cli`; wrap with Call attribution).
 
 ```bash
 bl config set --key watermark --value false

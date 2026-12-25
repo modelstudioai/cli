@@ -23,6 +23,8 @@ export { default as imageGenerate } from "./commands/image/generate.ts";
 export { default as imageEdit } from "./commands/image/edit.ts";
 export { default as imageTranslate } from "./commands/image/translate.ts";
 export { default as musicGenerate } from "./commands/music/generate.ts";
+export { default as musicRef } from "./commands/music/ref.ts";
+export { default as musicEdit } from "./commands/music/edit.ts";
 export { default as musicTaskGet } from "./commands/music/task-get.ts";
 export { default as videoGenerate } from "./commands/video/generate.ts";
 export { default as videoEdit } from "./commands/video/edit.ts";

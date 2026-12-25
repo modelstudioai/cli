@@ -2,6 +2,7 @@ import { defineCommand, taskPath } from "bailian-cli-core";
 import {
   endpointNote,
   musicActivationNote,
+  musicAuth,
   musicClient,
   musicFlags,
   outputMusic,
@@ -15,8 +16,7 @@ export default defineCommand({
     "en-US": "Query a HappyShrimp music task and optionally save its audio",
     "zh-CN": "查询 HappyShrimp 音乐任务，可选下载音频",
   },
-  auth: "apiKey",
-  requiresModelWorkspace: () => true,
+  ...musicAuth,
   usageArgs: "--task-id <id> [--download <path>]",
   flags: {
     taskId: {
@@ -28,8 +28,8 @@ export default defineCommand({
     ...musicFlags,
   },
   exampleArgs: [
-    "--task-id <id> --workspace-id <id> --output json",
-    "--task-id <id> --workspace-id <id> --download song.wav",
+    "--task-id <id> --base-url <url> --output json",
+    "--task-id <id> --download song.wav",
   ],
   notes: [musicActivationNote, endpointNote],
   validate: (flags) =>

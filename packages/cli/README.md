@@ -132,11 +132,14 @@ Once installed, just describe your task to your AI Agent — no need to assemble
 
 ### Generate music
 
-Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) in [Model Service Management](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage) and use a Beijing workspace API key and dedicated endpoint. By default the CLI waits and saves an MP3. Use `--lyrics` for custom lyrics and repeat `--audio` for up to three authorized MP3/WAV references in order.
+Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) in [Model Service Management](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage) and use a Beijing workspace API key and dedicated endpoint. You can specify the endpoint with `--base-url`. By default the CLI waits and saves an MP3. Use `--lyrics` for custom lyrics. Reference and editing commands require audio. Repeat `--audio` for up to three authorized MP3/WAV files in order.
 
 ```bash
-bl music generate --workspace-id <id> --prompt "Quiet instrumental music" --async
-bl music task get --workspace-id <id> --task-id <task-id> --download song.wav
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "Quiet instrumental music" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "Create a new piece with the rhythm of audio 1"
+bl music edit --audio ./demo.wav --prompt "Rearrange audio 1 for piano and strings"
 ```
 
 Query the same task in the same workspace until it finishes. Resubmitting creates another billable task. Download links expire after 24 hours.

@@ -14,6 +14,7 @@ import {
   type FlagsDef,
   type LocalizedText,
 } from "bailian-cli-core";
+import { workspaceApiSite, type WorkspaceApiTarget } from "../shared/workspace.ts";
 import { downloadFile, normalizeError } from "bailian-cli-runtime";
 import {
   activationNote,
@@ -25,14 +26,6 @@ export const MUSIC_MODEL = "happyshrimp-2.0";
 export const musicActivationNote = activationNote("HappyShrimp");
 
 export const musicFlags = {
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Beijing workspace ID (or BAILIAN_WORKSPACE_ID)",
-      "zh-CN": "北京业务空间 ID（也可设置 BAILIAN_WORKSPACE_ID）",
-    },
-  },
   download: {
     type: "string",
     valueHint: "<path>",
@@ -54,11 +47,38 @@ type MusicContext = Pick<
   CommandContext,
   "identity" | "client" | "settings" | "localize" | "output"
 > & {
-  flags: { workspaceId?: string; download?: string };
+  flags: { download?: string };
 };
 
+function beijingRequired(localize: CommandContext["localize"]) {
+  return new BailianError(
+    localize({
+      "en-US": "HappyShrimp requires a Beijing workspace endpoint.",
+      "zh-CN": "HappyShrimp 仅支持北京业务空间专属域名。",
+    }),
+    ExitCode.USAGE,
+    localize(endpointNote),
+  );
+}
+
+// Check the effective Profile before automatic key creation. The resolved host
+// is checked separately because a Console lookup can supply it later.
+export const musicAuth = {
+  auth: "apiKey",
+  requiresModelWorkspace: () => true,
+  resolveApiTarget(
+    target: Pick<
+      WorkspaceApiTarget,
+      "localize" | "baseUrl" | "baseUrlIsDefault" | "consoleRegion" | "consoleSite"
+    >,
+  ) {
+    if (workspaceApiSite(target) === "international") throw beijingRequired(target.localize);
+    return undefined;
+  },
+} as const;
+
 export function musicClient(ctx: MusicContext): Client {
-  const workspace = ctx.flags.workspaceId ?? ctx.client.modelWorkspaceId;
+  const workspace = ctx.client.modelWorkspaceId;
   const client = ctx.client.withDefaultBaseUrl(() =>
     workspace ? workspaceMaaSBaseUrl(workspace) : undefined,
   );
@@ -70,14 +90,7 @@ export function musicClient(ctx: MusicContext): Client {
     /(?:^|\.)(?:pre-)?dashscope(?:-[\w-]+)?\.aliyuncs\.com$/.test(host) ||
     (/(?:^|\.)(?:pre-)?maas\.aliyuncs\.com$/.test(host) && !isBeijingWorkspaceEndpoint(host))
   ) {
-    throw new BailianError(
-      ctx.localize({
-        "en-US": "HappyShrimp requires a Beijing workspace endpoint.",
-        "zh-CN": "HappyShrimp 仅支持北京业务空间专属域名。",
-      }),
-      ExitCode.USAGE,
-      ctx.localize(endpointNote),
-    );
+    throw beijingRequired(ctx.localize);
   }
   return client;
 }

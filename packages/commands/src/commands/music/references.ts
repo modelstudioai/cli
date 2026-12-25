@@ -83,11 +83,15 @@ function validSize(bytes: number) {
 }
 
 export function validateReferences(flags: {
+  download?: string;
   audio?: string[];
   refAudios?: string;
 }): LocalizedText | undefined {
   const refs = parseReferences(flags);
-  if (!refs) return invalidReferences;
+  if (!refs?.length) return invalidReferences;
+  const destination = flags.download
+    ? statSync(flags.download, { throwIfNoEntry: false })
+    : undefined;
   for (const { url } of refs) {
     if (/^https?:\/\//i.test(url)) {
       if (!URL.canParse(url)) return invalidAudio;
@@ -100,6 +104,12 @@ export function validateReferences(flags: {
     else {
       const file = statSync(url);
       if (!file.isFile() || !validSize(file.size)) return invalidAudio;
+      if (destination && destination.dev === file.dev && destination.ino === file.ino) {
+        return {
+          "en-US": "Choose a different --download path to avoid overwriting an input audio file.",
+          "zh-CN": "请为 --download 指定其他路径，避免覆盖输入音频。",
+        };
+      }
     }
   }
   return undefined;

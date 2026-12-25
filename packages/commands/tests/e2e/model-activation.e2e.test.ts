@@ -18,6 +18,8 @@ const media = "https://example.com/media.jpg";
 
 test.each([
   "music generate",
+  "music ref",
+  "music edit",
   "music task get",
   "image generate",
   "image edit",
@@ -77,6 +79,14 @@ async function simulate(
 
 test.each([
   { args: music, family: "HappyShrimp" },
+  {
+    args: ["music", "ref", "--prompt", "test", "--audio", "https://example.org/a.wav"],
+    family: "HappyShrimp",
+  },
+  {
+    args: ["music", "edit", "--prompt", "test", "--audio", "https://example.org/a.wav"],
+    family: "HappyShrimp",
+  },
   { args: query, family: "HappyShrimp" },
   { args: video, family: "HappyWan" },
   { args: [...video, "--model", "wan3.0-video"], family: "Wan" },

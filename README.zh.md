@@ -131,11 +131,14 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 ### 音乐生成
 
-在[模型开通管理](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage)单独开通 [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) 后，使用北京业务空间的 API Key 和专属域名。默认等待并保存 MP3。可用 `--lyrics` 自填歌词，用 `--audio` 按顺序传入最多三条已获授权的 MP3/WAV。
+在[模型开通管理](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage)单独开通 [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) 后，使用北京业务空间的 API Key 和专属域名。可用 `--base-url` 指定该域名。默认等待并保存 MP3。使用 `--lyrics` 自填歌词。参考创作和编辑都需要提供音频，可按顺序重复传入 `--audio`，最多三条已获授权的 MP3/WAV。
 
 ```bash
-bl music generate --workspace-id <id> --prompt "安静的纯音乐" --async
-bl music task get --workspace-id <id> --task-id <task-id> --download song.wav
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "安静的纯音乐" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "参考音频1的节奏创作一首新曲"
+bl music edit --audio ./demo.wav --prompt "把音频1改编为钢琴与弦乐合奏"
 ```
 
 提交后使用同一业务空间查询。任务未完成时重复查询即可，重新提交会创建新的计费任务。下载链接有效期为 24 小时。

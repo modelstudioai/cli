@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { expect, test } from "vite-plus/test";
+import { httpTransport } from "bailian-cli-core";
+import { expect, test, vi } from "vite-plus/test";
 import {
   isBailianE2EMediaEnabled,
   isDashScopeE2EReady,
@@ -17,13 +18,17 @@ import { MUSIC_ROUTES } from "./topic-routes.ts";
 const endpoint = "https://ws-demo.cn-beijing.maas.aliyuncs.com";
 const path = "/api/v1/services/aigc/music-generation/music-synthesis";
 const generate = ["music", "generate", "--prompt", "Instrumental"];
+const ref = ["music", "ref", "--prompt", "Instrumental"];
+const edit = ["music", "edit", "--prompt", "Rearrange audio 1"];
+const audioArgs = ["--audio", "https://example.org/source.wav"];
 const query = ["music", "task", "get", "--task-id", "task-123"];
 const preview = ["--dry-run", "--output", "json", "--base-url", endpoint];
 const run = (args: string[]) => runCommandInProcess(MUSIC_ROUTES, args);
 
 test("music help and required prompt", async () => {
   const help = await runCommandHelp(MUSIC_ROUTES, ["music", "generate", "--help"]);
-  expect(help.stderr).toContain("--audio");
+  expect(help.stderr).not.toContain("--audio");
+  expect(help.stderr).not.toContain("--ref-audios");
   expect(help.stderr).toContain("happyshrimp-2.0");
   expect((await run(["music", "generate", ...preview])).exitCode).toBe(2);
   expect((await run(["music", "task", "get", ...preview])).exitCode).toBe(2);
@@ -36,17 +41,105 @@ test("preview uses the workspace host and omits optional input", async () => {
     endpoint: endpoint + path,
     model: "happyshrimp-2.0",
     input: { prompt: "Instrumental" },
+    parameters: { enable_aigc_watermark: true },
   });
-  const pending = await run([
-    ...query,
-    "--workspace-id",
-    "ws_demo",
-    "--dry-run",
-    "--output",
-    "json",
-  ]);
-  expect(pending.exitCode, pending.stderr).toBe(0);
-  expect(JSON.parse(pending.stdout).endpoint).toMatch(/\/api\/v1\/tasks\/task-123$/);
+  const lookup = await run([...query, ...preview]);
+  expect(lookup.exitCode, lookup.stderr).toBe(0);
+  expect(JSON.parse(lookup.stdout).endpoint).toBe(endpoint + "/api/v1/tasks/task-123");
+});
+
+const submissions = [generate, [...ref, ...audioArgs], [...edit, ...audioArgs]];
+const commands = [...submissions, query];
+
+test("music uses model authentication flags only", async () => {
+  for (const command of commands) {
+    const help = await runCommandHelp(MUSIC_ROUTES, [
+      ...command.slice(
+        0,
+        command.findIndex((value) => value.startsWith("--")),
+      ),
+      "--help",
+    ]);
+    expect(help.stderr).not.toContain("--workspace-id");
+    expect(help.stderr).toContain("--base-url");
+    const invalid = await run([...command, ...preview, "--workspace-id", "ws-demo"]);
+    expect(invalid.exitCode, invalid.stderr).toBe(2);
+    expect(invalid.stderr).toContain("--workspace-id");
+  }
+});
+
+test("music distinguishes text generation from reference and editing inputs", async () => {
+  for (const input of [audioArgs, ["--ref-audios", '[{"url":"https://example.org/a.wav"}]']]) {
+    expect((await run([...generate, ...input, ...preview])).exitCode).toBe(2);
+  }
+  for (const command of [ref, edit]) {
+    const missing = await run([...command, ...preview]);
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stderr).toContain("--audio");
+    expect(missing.stderr).toContain("--ref-audios");
+    const help = await runCommandHelp(MUSIC_ROUTES, [...command.slice(0, 2), "--help"]);
+    expect(help.stderr).toContain("--audio");
+    expect(help.stderr).toContain("--ref-audios");
+  }
+});
+
+test("music uses profile watermark and honors explicit overrides on every submission", async ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(join(tmpdir(), "bl-music-profile-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(
+    join(directory, "config.json"),
+    JSON.stringify({ watermark: false, base_url: endpoint, telemetry: false }),
+  );
+  for (const command of submissions) {
+    for (const enabled of [false, true]) {
+      const result = await runCommandInProcess(
+        MUSIC_ROUTES,
+        [...command, "--dry-run", "--output", "json", ...(enabled ? ["--watermark", "true"] : [])],
+        { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: "" },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        endpoint: endpoint + path,
+        parameters: { enable_aigc_watermark: enabled },
+      });
+    }
+  }
+});
+
+test("music rejects international Console profiles before automatic key creation", async ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(join(tmpdir(), "bl-music-region-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("Unexpected request"));
+  onTestFinished(() => fetch.mockRestore());
+  const config = JSON.stringify({
+    console_region: "ap-southeast-1",
+    access_token: "offline-console-token",
+    workspace_id: "ws-demo",
+    telemetry: false,
+  });
+  const file = join(directory, "config.json");
+  writeFileSync(file, config);
+  const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
+  for (const command of commands) {
+    const result = await runCommandInProcess(MUSIC_ROUTES, command, env, {
+      modelKeyProvisioning: true,
+    });
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain("HappyShrimp");
+  }
+  const explicit = await runCommandInProcess(
+    MUSIC_ROUTES,
+    [...generate, ...preview, "--api-key", "sk-test"],
+    env,
+    { modelKeyProvisioning: true },
+  );
+  expect(explicit.exitCode, explicit.stderr).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(readFileSync(file, "utf8")).toBe(config);
 });
 
 test.each([
@@ -56,7 +149,7 @@ test.each([
   "https://ws-demo.ap-southeast-1.maas.aliyuncs.com",
   "https://token-plan.cn-beijing.maas.aliyuncs.com",
 ])("rejects unsupported official host %s", async (host) => {
-  for (const command of [generate, query]) {
+  for (const command of commands) {
     const result = await run([...command, "--base-url", host, "--dry-run"]);
     expect(result.exitCode, result.stderr).toBe(2);
   }
@@ -69,20 +162,61 @@ test.each([
   ["--model", "unknown"],
   ["--poll-interval", "0"],
   ["--async", "--download", "song.wav"],
-  ["--audio", "https://example.com/test.mp3", "--ref-audios", "[]"],
+  ["--async", "--poll-interval", "2"],
+])("invalid submission option %s", async (...args: string[]) => {
+  for (const command of submissions) {
+    const result = await run([...command, ...args, ...preview]);
+    expect(result.exitCode, result.stderr).toBe(2);
+  }
+});
+
+test.each([
+  [
+    "--audio",
+    "https://example.com/test.mp3",
+    "--ref-audios",
+    '[{"url":"https://example.org/a.wav"}]',
+  ],
   ["--ref-audios", '[{"url":"https://example.com/test.wav","start_ms":42}]'],
   ["--audio", "data:audio/mpeg;base64,QQ=="],
   Array(4).fill(["--audio", "https://example.org/ref.wav"]).flat(),
-])("invalid option %s", async (...args: string[]) => {
-  const result = await run([...generate, ...args, ...preview]);
-  expect(result.exitCode, result.stderr).toBe(2);
+])("invalid audio option %s", async (...args: string[]) => {
+  for (const command of [ref, edit]) {
+    const result = await run([...command, ...args, ...preview]);
+    expect(result.exitCode, result.stderr).toBe(2);
+  }
+});
+
+test("music inputs cannot double as the output file", async ({ onTestFinished }) => {
+  const directory = mkdtempSync(join(tmpdir(), "bl-music-source-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const source = join(directory, "track.wav");
+  writeFileSync(source, Buffer.alloc(330000));
+  for (const command of [ref, edit]) {
+    for (const input of [
+      ["--audio", source],
+      ["--ref-audios", JSON.stringify([{ url: source }])],
+    ]) {
+      const result = await run([...command, ...input, "--download", source, ...preview]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toContain("--download");
+      const valid = await run([
+        ...command,
+        ...input,
+        "--download",
+        join(directory, "new.wav"),
+        ...preview,
+      ]);
+      expect(valid.exitCode, valid.stderr).toBe(0);
+    }
+  }
 });
 
 test("typed references carry tags and paired clip boundaries", async () => {
   const refs = [
     { url: "https://example.org/ref.wav", start_ms: 0, end_ms: 20000, tags: ["vocals"] },
   ];
-  const result = await run([...generate, ...preview, "--ref-audios", JSON.stringify(refs)]);
+  const result = await run([...edit, ...preview, "--ref-audios", JSON.stringify(refs)]);
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout).input.ref_audios).toEqual(refs);
 });
@@ -148,7 +282,7 @@ test("async submission, status, and download use the same origin without sending
     base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
     const common = ["--api-key", "sk-e2e", "--base-url", base, "--output", "json", "--quiet"];
     const args = [
-      ...generate,
+      ...ref,
       ...common,
       "--title",
       "Test",
@@ -237,7 +371,7 @@ test("async submission, status, and download use the same origin without sending
 });
 
 test("validates local files before a missing API key can be provisioned", async () => {
-  const missing = await run([...generate, "--audio", "does-not-exist.wav"]);
+  const missing = await run([...edit, "--audio", "does-not-exist.wav"]);
   expect(missing.stderr + missing.stdout).toMatch(/ENOENT/);
 });
 
@@ -263,7 +397,7 @@ test("lookup errors in quiet JSON mode keep the submitted ID", async () => {
       server.listen(0, "127.0.0.1", resolve);
     });
     const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
-    for (const command of [generate, query]) {
+    for (const command of commands) {
       const result = await run([
         ...command,
         "--base-url",
@@ -285,15 +419,13 @@ test("lookup errors in quiet JSON mode keep the submitted ID", async () => {
 
 // Explicit live integration only. Submit once and re-read the same task independently.
 test.skipIf(
-  !isBailianE2EMediaEnabled() ||
-    !isDashScopeE2EReady() ||
-    !process.env.BAILIAN_WORKSPACE_ID?.trim(),
+  !isBailianE2EMediaEnabled() || !isDashScopeE2EReady() || !process.env.DASHSCOPE_BASE_URL?.trim(),
 )(
   "live HappyShrimp task and MP3",
   async () => {
     const common = [
-      "--workspace-id",
-      process.env.BAILIAN_WORKSPACE_ID!.trim(),
+      "--base-url",
+      process.env.DASHSCOPE_BASE_URL!.trim(),
       "--output",
       "json",
       "--quiet",

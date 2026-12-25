@@ -909,5 +909,7 @@ export const MANAGED_AGENT_MEMORY_ROUTES: E2eRouteExports = {
 
 export const MUSIC_ROUTES: E2eRouteExports = {
   "music generate": "musicGenerate",
+  "music ref": "musicRef",
+  "music edit": "musicEdit",
   "music task get": "musicTaskGet",
 };
