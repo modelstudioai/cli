@@ -23,7 +23,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 
 ## Features
 
-- **Model generation** — Full-modality generation across text, image, video, and speech, with editing and reference-based generation
+- **Model generation** — Full-modality generation across text, image, video, music, and speech, with editing and reference-based generation
 - **Embeddings & rerank** — Create text / multimodal vectors (`bl embedding create`) and score candidate documents (`bl rerank`)
 - **Asset understanding** — Parse and ask questions about images, documents, audio, and long videos
 - **App orchestration** — Call Managed Agents, agents, and workflows published on Aliyun Model Studio, wired to knowledge bases, memory, web search, and MCP tools; create, update, publish, copy, and delete agents/workflows, and edit workflow canvases from the CLI
@@ -129,6 +129,20 @@ Once installed, just describe your task to your AI Agent — no need to assemble
 | About Bailian CLI        | "Tell me what Bailian CLI can do for me, and suggest how to use it for my needs."                                                           |
 
 > More examples and scenarios: [Aliyun Model Studio CLI Site](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
+
+### Generate music
+
+Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) in [Model Service Management](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage) and use a Beijing workspace API key and dedicated endpoint. You can specify the endpoint with `--base-url`. By default the CLI waits and saves an MP3. Use `--lyrics` for custom lyrics. Reference and editing commands require audio. Repeat `--audio` for up to three authorized MP3/WAV files in order.
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "Quiet instrumental music" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "Create a new piece with the rhythm of audio 1"
+bl music edit --audio ./demo.wav --prompt "Rearrange audio 1 for piano and strings"
+```
+
+Query the same task in the same workspace until it finishes. Resubmitting creates another billable task. Download links expire after 24 hours.
 
 ### Try a knowledge base
 

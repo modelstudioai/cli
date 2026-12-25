@@ -133,7 +133,11 @@ export function image2ImagePath(): string {
   return "/api/v1/services/aigc/image2image/image-synthesis";
 }
 
-// ---- Video Generation (DashScope) ----
+// ---- Music and Video Generation (DashScope) ----
+export function musicGeneratePath(): string {
+  return "/api/v1/services/aigc/music-generation/music-synthesis";
+}
+
 export function videoGeneratePath(): string {
   return "/api/v1/services/aigc/video-generation/video-synthesis";
 }

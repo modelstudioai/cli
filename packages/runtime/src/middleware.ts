@@ -451,7 +451,27 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     // Validate the service endpoint before any automatic account write.
     let workspaceOrigin = apiTarget.resolveBaseUrl?.();
+    const workspaceEndpointError = () =>
+      new UsageError(
+        ctx.localize({
+          "en-US":
+            "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
+          "zh-CN":
+            "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
+        }),
+      );
     if (missingKey) {
+      // A pinned public origin cannot switch to a workspace after provisioning.
+      // Reject it before creating a key, while allowing automatic discovery.
+      if (
+        !workspaceOrigin &&
+        !settings.dryRun &&
+        provenance.baseUrlSource === "config" &&
+        hasPinnedModelOrigin(apiSources.file, resolveWorkspaceId(apiSources)) &&
+        KNOWN_MODEL_BASE_URLS.ordinary.includes(resolveModelBaseUrlState(apiSources).baseUrl) &&
+        command.requiresModelWorkspace?.(ctx)
+      )
+        throw workspaceEndpointError();
       const provisioned = await ensureModelApiKey(apiSources, {
         ...modelOptions,
         useWorkspaceEndpoint: route === "inference",
@@ -482,14 +502,7 @@ export const authStage: Middleware = async (ctx, next) => {
       if (settings.dryRun && pending && workspaceId && /^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
         workspaceOrigin = "https://workspace-pending.invalid";
       } else if (ctx.provisionModelKey && cred && (!settings.dryRun || !pending)) {
-        throw new UsageError(
-          ctx.localize({
-            "en-US":
-              "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
-            "zh-CN":
-              "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
-          }),
-        );
+        throw workspaceEndpointError();
       }
     }
     const apiClientDeps = {
@@ -746,6 +759,7 @@ function resolveApiKeyRoute(
     case "rerank":
     case "omni":
     case "image":
+    case "music":
     case "video":
       return "inference";
     case "speech":

@@ -906,3 +906,10 @@ export const MANAGED_AGENT_MEMORY_ROUTES: E2eRouteExports = {
   "managed-agent session create": "managedAgentSessionCreate",
   "managed-agent session run": "managedAgentSessionRun",
 };
+
+export const MUSIC_ROUTES: E2eRouteExports = {
+  "music generate": "musicGenerate",
+  "music ref": "musicRef",
+  "music edit": "musicEdit",
+  "music task get": "musicTaskGet",
+};
