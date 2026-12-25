@@ -198,6 +198,7 @@ async function invoke(name: "search" | "init" | "sync", display: Display) {
   const client = new Client({
     identity,
     settings,
+    modelWorkspaceId: "ws-test",
     baseUrl: "https://fixture.invalid",
     apiCred: { token: "fixture-api-token", source: "flag", baseUrl: "https://fixture.invalid" },
     debug: (record) => reporter.output.debug(record),
@@ -376,7 +377,7 @@ test.each([false, true])(
         {
           bin: "bl",
           path: ["knowledge", "delete"],
-          args: ["--index-id", "index-one", "--workspace-id", "ws-test"],
+          args: ["--index-id", "index-one", "--base-url", "https://fixture.invalid"],
         },
       ],
     });
