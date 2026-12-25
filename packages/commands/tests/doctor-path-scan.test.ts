@@ -132,6 +132,9 @@ describe("PATH scan supervisor", () => {
         request("/fixture"),
         ending === "timeout" ? 10 : 1000,
       );
+      // The worker reports every directory it attempted before sending the snapshot
+      // built from it, so omitting this frame would model a sequence it cannot produce.
+      child.emit("message", { type: "directory", path: "/fixture" });
       child.emit("message", {
         type: "enumeration",
         result: {
@@ -154,6 +157,39 @@ describe("PATH scan supervisor", () => {
       });
     },
   );
+
+  test("an enumeration from a partially swept PATH keeps the unreached directories unexamined", async () => {
+    const child = fakeChild();
+    const pending = supervisePathScan(
+      startChild(child),
+      request("/one:/two:/three", { platform: "linux" }),
+      1000,
+    );
+    // A snapshot's own `unexamined` only lists directories the worker gave up on. The
+    // ones its loop had not reached appear in neither list, and dropping them let the
+    // report claim a complete sweep.
+    child.emit("message", { type: "directory", path: "/one" });
+    child.emit("message", {
+      type: "enumeration",
+      result: {
+        hits: ["/one/bl"],
+        skipped: [],
+        unexamined: [],
+        versions: {},
+        targets: {},
+        versionsComplete: false,
+      },
+    });
+    child.emit("exit", 1);
+    await expect(pending).resolves.toEqual({
+      hits: ["/one/bl"],
+      skipped: [],
+      unexamined: ["/two", "/three"],
+      versions: {},
+      targets: {},
+      versionsComplete: false,
+    });
+  });
 
   test("child errors and exits produce conservative results", async () => {
     for (const event of ["error", "exit"] as const) {

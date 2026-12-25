@@ -11,24 +11,39 @@ import { renderDoctorText } from "./render.ts";
 
 type EmitSurface = Pick<CommandContext, "identity" | "settings" | "flags" | "localize" | "output">;
 
+/**
+ * Flags this run was given that the re-run command must repeat, keyed by the command
+ * path that actually accepts them. `--base-url` belongs here and not in
+ * `commandTargetArgs` because only the model-domain commands take it: suggesting it for
+ * `bl doctor` would print a command that fails its own flag validation.
+ */
 function filterArgumentValues(commandPath: string, ctx: EmitSurface): string[] {
-  const filters: Record<string, readonly [string, unknown]> = {
-    "doctor agent": ["--host", ctx.flags.host],
-    "doctor account": ["--model", ctx.flags.model],
-    "doctor auth": ["--type", ctx.flags.type],
+  const filters: Record<string, readonly (readonly [string, unknown])[]> = {
+    "doctor agent": [["--host", ctx.flags.host]],
+    "doctor account": [
+      ["--model", ctx.flags.model],
+      ["--base-url", ctx.flags.baseUrl],
+    ],
+    "doctor auth": [
+      ["--type", ctx.flags.type],
+      ["--base-url", ctx.flags.baseUrl],
+    ],
   };
-  const filter = filters[commandPath];
-  if (!filter) return [];
-  const [flag, raw] = filter;
-  if (typeof raw !== "string" && typeof raw !== "number") return [];
-  const value = String(raw);
-  return value ? [flag, value] : [];
+  const args: string[] = [];
+  for (const [flag, raw] of filters[commandPath] ?? []) {
+    if (typeof raw !== "string" && typeof raw !== "number") continue;
+    const value = String(raw);
+    if (value) args.push(flag, value);
+  }
+  return args;
 }
 
 /**
  * Re-run command for one report. Every flag the current run resolved is
  * repeated, so the structured output describes the same target as the text one:
- * a route filter, the Console target, and the active config profile.
+ * a route filter, the model origin, the Console target, and the active config profile.
+ * Secrets stay out of the printed command — a key comes from the Profile the hint
+ * already names with `--config`.
  */
 export function structuredOutputCommand(
   ctx: EmitSurface,

@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import {
   BailianError,
   commandRef,
+  commandTargetArgs,
+  configTargetArgs,
   formatCommand,
   quoteShellArgument,
   renderCommandText,
@@ -89,6 +91,24 @@ test("command formatting uses the invocation without changing product identity",
   expect(formatCommand(identity, "file --name '{{commandPrefix}}'")).toBe(
     "aliyun bl file --name '{{commandPrefix}}'",
   );
+});
+
+test("recovery hints keep an explicitly selected default Profile", () => {
+  // `configName` normalizes `--config default` into "no selection", so only
+  // recoveryConfigName can state that default was asked for while a named Profile is
+  // active. A hint that dropped it would sign into the named Profile instead.
+  expect(configTargetArgs({ configName: "team", recoveryConfigName: "default" })).toEqual([
+    "--config",
+    "default",
+  ]);
+  expect(configTargetArgs({ configName: "team" })).toEqual(["--config", "team"]);
+  expect(configTargetArgs({ configName: "default" })).toEqual([]);
+  expect(configTargetArgs({})).toEqual([]);
+  // The Console pair keeps the same Profile rule and adds nothing a login command needs.
+  expect(commandTargetArgs({ configName: "team" }, { console: true })).toEqual([
+    "--config",
+    "team",
+  ]);
 });
 
 test("only explicit command references are expanded, preserving surrounding text", () => {

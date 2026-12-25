@@ -171,9 +171,17 @@ export function describePersonalSubscription(
 }
 
 export function describePlanUsage(windows: TokenPlanWindow[], localize: Localize): Observation {
-  const measured = windows.filter(
+  const stated = windows.filter(
     (window): window is TokenPlanWindow & { percentage: number } => window.percentage !== undefined,
   );
+  /**
+   * A usage ratio is a fraction of its window, so only `0..1` states anything about
+   * usage. A negative or above-100% figure is a payload we cannot read, and printing
+   * "-50% used" as a green row would turn a server-side type error into a clean
+   * answer.
+   */
+  const measured = stated.filter((window) => window.percentage >= 0 && window.percentage <= 1);
+  const implausible = stated.filter((window) => window.percentage < 0 || window.percentage > 1);
   const usageLineText = (window: TokenPlanWindow & { percentage: number }): LocalizedText => {
     const name = windowLabelText(window);
     const percent = `${Math.round(window.percentage * 1000) / 10}%`;
@@ -185,10 +193,17 @@ export function describePlanUsage(windows: TokenPlanWindow[], localize: Localize
   const usageLine = (window: TokenPlanWindow & { percentage: number }) =>
     localize(usageLineText(window));
   const evidence = windows.map((window) => {
+    const outsideRange =
+      window.percentage !== undefined && (window.percentage < 0 || window.percentage > 1);
     const line =
       window.percentage === undefined
         ? windowLabel(window, localize)
-        : usageLine({ ...window, percentage: window.percentage });
+        : outsideRange
+          ? localize({
+              "en-US": `${windowLabel(window, localize)}: ratio ${window.percentage} is not a usable percentage`,
+              "zh-CN": `${windowLabel(window, localize)}：比例 ${window.percentage} 不是可用百分比`,
+            })
+          : usageLine({ ...window, percentage: window.percentage });
     if (window.resetTime === undefined) return line;
     const reset = formatDateTime(window.resetTime);
     return localize({
@@ -202,6 +217,18 @@ export function describePlanUsage(windows: TokenPlanWindow[], localize: Localize
     if (window.resetTime !== undefined) rawWindows[`${window.key}ResetTime`] = window.resetTime;
   }
   const structured = { windows: rawWindows };
+  if (implausible.length) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US": `Personal plan usage ratio could not be verified (${implausible.length} window(s) outside 0-100%)`,
+        "zh-CN": `个人套餐用量比例无法核验（${implausible.length} 个窗口超出 0-100%）`,
+      }),
+      evidence,
+      structured: { ...structured, implausible_windows: implausible.map((window) => window.key) },
+    };
+  }
   if (!measured.length)
     return {
       status: DoctorStatus.Unknown,

@@ -62,6 +62,25 @@ export interface CommandTargetSettings {
   consoleSite?: "domestic" | "international";
   consoleSwitchAgent?: number;
   configName?: string;
+  /**
+   * The Profile selection needed to reproduce this run. `configName` normalizes
+   * an explicit `--config default` away (it is indistinguishable from "no
+   * selection"), so only this field can say "default was asked for while a named
+   * Profile is active" — and a suggestion that drops it would act on that other
+   * account instead of the one the report describes.
+   */
+  recoveryConfigName?: string;
+}
+
+/**
+ * The `--config` pair that reproduces this run's Profile selection. Empty when
+ * the default Profile is implied by the absence of a selection. Split out of
+ * {@link commandTargetArgs} because a login instruction must not carry the
+ * workspace flags that command does not accept.
+ */
+export function configTargetArgs(settings: CommandTargetSettings): string[] {
+  const profile = targetProfile(settings);
+  return profile ? ["--config", profile] : [];
 }
 
 /**
@@ -82,9 +101,17 @@ export function commandTargetArgs(
     if (settings.consoleSwitchAgent)
       args.push("--console-switch-agent", String(settings.consoleSwitchAgent));
   }
-  if (settings.configName && settings.configName !== "default")
-    args.push("--config", settings.configName);
+  args.push(...configTargetArgs(settings));
   return args;
+}
+
+/**
+ * The Profile a suggested command must run under, or `undefined` when the
+ * default Profile is implied by the absence of a selection.
+ */
+function targetProfile(settings: CommandTargetSettings): string | undefined {
+  if (settings.recoveryConfigName !== undefined) return settings.recoveryConfigName;
+  return settings.configName && settings.configName !== "default" ? settings.configName : undefined;
 }
 
 /**

@@ -457,6 +457,16 @@ export function observeMcp(
   let registered: DoctorSubcheck;
   let registeredSummary: string;
   let registeredSummaryI18n: LocalizedText;
+  // Entries that name no server or no agent cannot be joined against anything. When the
+  // manifest also has usable records the row stays in its normal verdict, but saying
+  // nothing about the dropped ones would make a partly corrupt file look maintained.
+  const malformedDisclosure =
+    inventory.malformedCount === 0 || inventory.status === "malformed"
+      ? ""
+      : localize({
+          "en-US": `; ${inventory.malformedCount} registration(s) ignored for naming no server or no agent`,
+          "zh-CN": `；另有 ${inventory.malformedCount} 条因缺少服务名或宿主被忽略`,
+        });
   if (inventory.status === "unreadable") {
     registeredSummaryI18n = {
       "en-US": "MCP registrations unreadable",
@@ -472,6 +482,24 @@ export function observeMcp(
         "zh-CN": `无法读取全部托管 MCP 注册或宿主配置（${inventory.unreadable.join(", ") || inventory.manifest}）；${inventory.matchedRegistrationCount}/${inventory.managedCount} 条注册匹配`,
       }),
     };
+  } else if (inventory.status === "malformed") {
+    // The manifest read fine but every entry lacked a server code or an agent, so
+    // nothing could be joined. Answering "no managed MCP registrations" here would
+    // turn a corrupt file into a clean row.
+    registeredSummaryI18n = {
+      "en-US": "MCP registrations could not be interpreted",
+      "zh-CN": "MCP 注册无法解析",
+    };
+    registeredSummary = localize(registeredSummaryI18n);
+    registered = {
+      name: "mcp_registered",
+      status: DoctorStatus.Warn,
+      reason: null,
+      detail: localize({
+        "en-US": `${inventory.malformedCount} registration(s) in ${inventory.manifest} name no server or no agent, so none could be joined; this is not an empty registration list`,
+        "zh-CN": `${inventory.manifest} 中 ${inventory.malformedCount} 条注册缺少服务名或宿主，无法参与比对；这不代表注册表为空`,
+      }),
+    };
   } else if (inventory.status === "empty") {
     registeredSummaryI18n = {
       "en-US": "no managed MCP registrations",
@@ -484,11 +512,11 @@ export function observeMcp(
       reason: null,
       detail: localize({
         "en-US": options.agent
-          ? `no managed Bailian MCP registrations for ${options.agent}`
-          : "no managed Bailian MCP registrations on this machine",
+          ? `no managed Bailian MCP registrations for ${options.agent}${malformedDisclosure}`
+          : `no managed Bailian MCP registrations on this machine${malformedDisclosure}`,
         "zh-CN": options.agent
-          ? `${options.agent} 无托管的百炼 MCP 注册`
-          : "本机无托管的百炼 MCP 注册",
+          ? `${options.agent} 无托管的百炼 MCP 注册${malformedDisclosure}`
+          : `本机无托管的百炼 MCP 注册${malformedDisclosure}`,
       }),
     };
   } else if (inventory.status === "stale") {
@@ -502,8 +530,8 @@ export function observeMcp(
       status: DoctorStatus.Warn,
       reason: null,
       detail: localize({
-        "en-US": `${inventory.matchedRegistrationCount}/${inventory.managedCount} managed registration(s) match native Agent configs`,
-        "zh-CN": `${inventory.managedCount} 条托管注册中有 ${inventory.matchedRegistrationCount} 条与宿主 MCP 配置一致`,
+        "en-US": `${inventory.matchedRegistrationCount}/${inventory.managedCount} managed registration(s) match native Agent configs${malformedDisclosure}`,
+        "zh-CN": `${inventory.managedCount} 条托管注册中有 ${inventory.matchedRegistrationCount} 条与宿主 MCP 配置一致${malformedDisclosure}`,
       }),
     };
   } else {
@@ -517,8 +545,8 @@ export function observeMcp(
       status: DoctorStatus.Pass,
       reason: null,
       detail: localize({
-        "en-US": `${inventory.matchedCount} server(s) registered in ${inventory.agents.length} agent(s) (${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents})`,
-        "zh-CN": `${inventory.matchedCount} 个服务已注册到 ${inventory.agents.length} 个宿主（${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents}）`,
+        "en-US": `${inventory.matchedCount} server(s) registered in ${inventory.agents.length} agent(s) (${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents})${malformedDisclosure}`,
+        "zh-CN": `${inventory.matchedCount} 个服务已注册到 ${inventory.agents.length} 个宿主（${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents}）${malformedDisclosure}`,
       }),
     };
   }

@@ -744,6 +744,33 @@ test("shared package remains readable when the seat query fails, without pooling
   expect(rows.team_plan.reason).toBe("no_permission");
 });
 
+test("an unattributable base URL stops the team plan row instead of borrowing cn seats", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    // Rejecting rather than serving a seat payload matters: a fake answer would let a
+    // regressed gate produce a plausible count instead of failing here.
+    return rejectUnexpectedRequest(input);
+  });
+  const rows = await report(
+    [],
+    { language: "en-US", base_url: "https://gateway.example.invalid" },
+    {
+      ALIBABA_CLOUD_ACCESS_KEY_ID: "fixture-id",
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: "fixture-secret",
+    },
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  expect(rows.team_plan).toMatchObject({
+    status: "unknown",
+    reason: "inconclusive",
+    structured: { total: null, seats: null, shared_packages: null, site_unresolved: true },
+  });
+  expect(rows.team_plan.headline).toContain("could not be determined");
+  expect(rows.team_plan.subchecks?.map((sub) => [sub.name, sub.status])).toEqual([
+    ["seats", "unknown"],
+    ["shared_packages", "unknown"],
+  ]);
+});
+
 test.each(["visible", "partial", "absent", "ambiguous"] as const)(
   "workspace %s: share resolution, isolate failures, preserve independent evidence",
   async (mode) => {

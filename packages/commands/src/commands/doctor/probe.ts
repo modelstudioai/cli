@@ -2,6 +2,7 @@ import {
   ExitCode,
   modelCatalogPath,
   BailianError,
+  CredentialError,
   maskToken,
   openApiTimestampHint,
   type ApiKeyLoginKind,
@@ -154,6 +155,13 @@ export function classifyProbeError(error: unknown): ProbeFailureKind {
     // The authenticated client refusing to build a request is a local gap, not
     // a platform verdict: "no credential was injected for this command".
     if (error.exitCode === ExitCode.AUTH && error.api === undefined) return "local";
+    // A Console gateway `NotLogined` is a session the platform itself refused.
+    // `CredentialError` is CLI-authored text for a server response we hold
+    // (`error.api`), so naming it a rejected credential is our own fact to state,
+    // not a translation of a server message (AGENTS.md §3). Without a response the
+    // same reason stays the local judgement above.
+    if (error instanceof CredentialError && error.reason === "expired-console-session")
+      return "auth";
     if (error.exitCode === ExitCode.TIMEOUT) return "timeout";
     if (error.exitCode === ExitCode.NETWORK) return "transport";
     const status = error.api?.httpStatus;

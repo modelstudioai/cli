@@ -95,6 +95,25 @@ describe("usage coding-plan view", () => {
     expect(renderedOutput).toContain("Used: 950 / 1,000");
   });
 
+  test("a negative used quota is withheld instead of rendered as a signed rate", async () => {
+    const output = captureStdout();
+
+    await runCodingPlan(
+      makeInstanceResponse({ ...FULL_QUOTA_INFO, per5HourUsedQuota: -5 }, {}),
+      "json",
+    );
+
+    const parsed = JSON.parse(output.join("")) as {
+      per5Hour: Record<string, unknown>;
+      perWeek: Record<string, unknown>;
+    };
+    // A partial reset can report a negative remainder. Counting it would publish both a
+    // signed gauge and a ratio that contradicts the untouched window.
+    expect(parsed.per5Hour).not.toHaveProperty("usedQuota");
+    expect(parsed.per5Hour).not.toHaveProperty("percentage");
+    expect(parsed.perWeek).toMatchObject({ usedQuota: 500, percentage: 0.5 });
+  });
+
   test("skips non-VALID instances when picking quota info", async () => {
     const output = captureStdout();
 

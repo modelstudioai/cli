@@ -32,6 +32,12 @@ export interface DoctorLocalContext {
   installMethod: InstallMethod;
   configPath: string;
   profileName: string;
+  /**
+   * Profile a recovery command must run under to land on this account, or undefined
+   * when the default Profile is implied. `profileName` cannot carry that distinction:
+   * it normalizes an explicit `--config default` into the same string as no selection.
+   */
+  recoveryConfigName?: string;
   consoleSite?: "domestic" | "international";
   consoleRegion?: string;
   /** Distinguishes missing, corrupt, unreadable, and environment-mismatched config files. */
@@ -41,6 +47,12 @@ export interface DoctorLocalContext {
 export interface DoctorLocalContextOptions {
   /** Model-domain sources already resolved by the runtime (flags + selected profile). */
   sources?: ResolutionSources;
+  /**
+   * Model-domain sources after Profile capability fallback / key provisioning.
+   * This is where the injected Client actually reads its API Key from, so the
+   * reported key and the probed key cannot drift apart.
+   */
+  modelSources?: ResolutionSources;
   /** Pre-release control-plane sources when Console/OpenAPI come from another profile. */
   controlSources?: ResolutionSources;
 }
@@ -113,7 +125,11 @@ export function buildDoctorLocalContext(
   settings: Settings,
   options: DoctorLocalContextOptions = {},
 ): DoctorLocalContext {
-  const sources = options.sources ?? fallbackSources(settings);
+  // The model domain is described by the sources the Client was built from; the
+  // control plane keeps its own reading. `sources` alone is the *selected*
+  // Profile, which is not the same thing when a capability fallback replaced it.
+  const modelSources = options.modelSources ?? options.sources ?? fallbackSources(settings);
+  const sources = options.sources ?? modelSources;
   // A separate control plane is a genuinely different source set; the common
   // single-environment case must keep sharing one reading of the same profile.
   // A pre flag whose model sources are *not* the pre plane means the pre Profile
@@ -128,19 +144,20 @@ export function buildDoctorLocalContext(
   const controlSources = options.controlSources ?? (controlPlaneMissing ? undefined : sources);
   const controlScoped = controlSources !== sources;
   const configPath = sources.configPath ?? settings.configPath ?? getConfigPath();
-  const provenance = resolveModelConnectionProvenance(sources);
-  const modelAuth = describeAuthState(sources);
+  const provenance = resolveModelConnectionProvenance(modelSources);
+  const modelAuth = describeAuthState(modelSources);
   const controlAuth = controlSources ? describeAuthState(controlSources) : {};
   const auth = mergeAuthState(modelAuth, controlAuth, controlScoped);
   const aliyun = controlSources?.file.aliyun_oauth;
   return {
-    sources,
+    sources: modelSources,
     auth,
     provenance,
     connectionMismatch: isModelConnectionSourceMismatch(provenance),
     installMethod: getInstallMethod(identity),
     configPath,
     profileName: settings.configName ?? sources.configName ?? "default",
+    recoveryConfigName: settings.recoveryConfigName,
     consoleSite: settings.consoleSite ?? (aliyun ? profileSite(aliyun) : undefined),
     consoleRegion: settings.consoleRegion ?? aliyun?.console_region,
     configFileState: inspectConfigFileState(configPath),

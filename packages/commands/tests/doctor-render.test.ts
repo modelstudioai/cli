@@ -149,22 +149,57 @@ test("structured-output hints keep filters, the active profile and dry-run", () 
       dryRun: true,
     },
   } as never;
-  expect(structuredOutputCommand(context, "doctor account")).toBe(
+  // An explicit platform: the expected strings below use POSIX single-quoting, so
+  // leaving it to `process.platform` made this case pass on macOS/Linux and fail on
+  // a Windows runner without proving anything about the hint.
+  expect(structuredOutputCommand(context, "doctor account", "linux")).toBe(
     "bl doctor account --output json --model fixture --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic --console-switch-agent 22 --config 'team profile' --dry-run",
   );
-  expect(structuredOutputCommand(context, "doctor auth")).toContain("--type console");
-  expect(structuredOutputCommand(context, "doctor auth")).toContain("--dry-run");
+  expect(structuredOutputCommand(context, "doctor auth", "linux")).toContain("--type console");
+  expect(structuredOutputCommand(context, "doctor auth", "linux")).toContain("--dry-run");
   // A non-default profile must survive into the hint even for the plain command,
   // otherwise the re-run reads a different config than the report described.
-  expect(structuredOutputCommand(context, "doctor")).toBe(
+  expect(structuredOutputCommand(context, "doctor", "linux")).toBe(
     "bl doctor --output json --config 'team profile' --dry-run",
   );
   expect(
     structuredOutputCommand(
       { identity: { binName: "bl" }, flags: {}, settings: { configName: "default" } } as never,
       "doctor",
+      "linux",
     ),
   ).toBe("bl doctor --output json");
+});
+
+test("re-run hints repeat the model origin and never a credential", () => {
+  const context = {
+    identity: { binName: "bl" },
+    flags: {
+      model: "fixture",
+      baseUrl: "https://gateway.example.invalid",
+      apiKey: "sk-secret-value",
+    },
+    // An explicit `--config default` beside an active named Profile: the hint has to say
+    // "default", or the re-run reads the other account the report never described.
+    settings: { configName: "team profile", recoveryConfigName: "default" },
+  } as never;
+  expect(structuredOutputCommand(context, "doctor account", "linux")).toBe(
+    "bl doctor account --output json --model fixture --base-url https://gateway.example.invalid --config default",
+  );
+  expect(structuredOutputCommand(context, "doctor auth", "linux")).toContain(
+    "--base-url https://gateway.example.invalid",
+  );
+  // `bl doctor` and `bl doctor agent` reject --base-url, so repeating it would print a
+  // command that cannot run.
+  expect(structuredOutputCommand(context, "doctor", "linux")).toBe(
+    "bl doctor --output json --config default",
+  );
+  expect(structuredOutputCommand(context, "doctor agent", "linux")).toBe(
+    "bl doctor agent --output json --config default",
+  );
+  for (const commandPath of ["doctor", "doctor account", "doctor auth", "doctor agent"]) {
+    expect(structuredOutputCommand(context, commandPath, "linux")).not.toContain("sk-secret-value");
+  }
 });
 
 test("rendering follows the requested locale for bilingual report sources", () => {

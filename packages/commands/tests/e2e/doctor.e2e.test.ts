@@ -1234,6 +1234,28 @@ describe("e2e: doctor", () => {
     ]);
   });
 
+  test("--type 显式空值报用法错误，不回退为全部类型", async () => {
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
+    const empty = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "auth", "--type", "", "--output", "json"],
+      NO_CREDENTIAL_ENV,
+    );
+    // An empty value is a mistyped selection, not a wildcard. Treating it as "unset"
+    // made the command probe every credential domain the user had just narrowed away.
+    expect(empty.exitCode).toBe(2);
+    expect(JSON.parse(empty.stderr).error.message).toContain("--type must be one of");
+    expect(fetch).not.toHaveBeenCalled();
+
+    const unset = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "auth", "--output", "json"],
+      NO_CREDENTIAL_ENV,
+    );
+    expect(unset.exitCode, unset.stderr).toBe(0);
+    expect(parseStdoutJson<DoctorJson>(unset.stdout).findings.length).toBeGreaterThan(1);
+  });
+
   test("doctor 子命令 help 均可渲染", async () => {
     for (const sub of ["account", "agent", "auth"]) {
       const result = await runCommandHelp(DOCTOR_ROUTES, ["doctor", sub, "--help"]);

@@ -271,6 +271,33 @@ describe("config readability", () => {
     // Nothing configured: the advice is to sign in, which writes credentials.
     expect(riskOf(checkIdentity(IDENTITY, contextOf({ auth: {} }), en))).toBe("write-user-exec");
   });
+
+  test("the sign-in advice names a login mode and pins the measured Profile", () => {
+    const named = checkIdentity(
+      IDENTITY,
+      { profileName: "team", auth: {} } as unknown as DoctorLocalContext,
+      en,
+    );
+    const pinnedDefault = checkIdentity(
+      IDENTITY,
+      {
+        profileName: "team",
+        recoveryConfigName: "default",
+        consoleSite: "international",
+        auth: {},
+      } as unknown as DoctorLocalContext,
+      en,
+    );
+    // Bare `auth login` rejects itself — a mode is mandatory — and an unpinned one signs
+    // into whichever Profile happens to be active instead of the one this report covers.
+    expect(named.suggestion).toBe(
+      "Configure credentials with bl auth login --oauth --config team to enable platform-side checks.",
+    );
+    // OAuth is a Console-domain mode, so the site that was probed travels with it.
+    expect(pinnedDefault.suggestion).toBe(
+      "Configure credentials with bl auth login --oauth --console-site international --config default to enable platform-side checks.",
+    );
+  });
 });
 
 describe("terminal sanitisation", () => {

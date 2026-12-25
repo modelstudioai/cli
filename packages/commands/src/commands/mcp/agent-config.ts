@@ -780,12 +780,20 @@ export interface ConnectedMcpInventory {
   /** Manifest file path used for this inventory. */
   manifest: string;
   /**
+   * Manifest entries dropped because they name no server or no agent. These are
+   * neither a match nor a miss: counting them as absent would understate the
+   * inventory, so the caller has to be able to see them.
+   */
+  malformedCount: number;
+  /**
    * `empty` — no managed records;
    * `matched` — every managed record matches a native config;
    * `stale` — managed records exist but none match native configs;
+   * `malformed` — the manifest lists registrations, but none carry the fields a
+   *   record needs, so nothing could be joined at all;
    * `unreadable` — manifest or a native config could not be read.
    */
-  status: "empty" | "matched" | "stale" | "unreadable";
+  status: "empty" | "matched" | "stale" | "malformed" | "unreadable";
 }
 
 /**
@@ -813,13 +821,18 @@ export function inventoryConnectedMcp(
       pathsByServer: new Map(),
       unreadable: [manifest],
       manifest,
+      malformedCount: 0,
       status: "unreadable",
     };
   }
-  const records = Object.values(parsed.registrations).filter(
-    (record): record is ManagedRegistration =>
-      Boolean(record?.serverCode && record.agent) && (!agentFilter || record.agent === agentFilter),
+  // The shape check and the agent filter answer different questions, so they cannot
+  // share one predicate: an agent with no registrations really is empty, while a
+  // manifest whose entries all lack a server code yielded nothing without being empty.
+  const shaped = Object.values(parsed.registrations).filter(
+    (record): record is ManagedRegistration => Boolean(record?.serverCode && record.agent),
   );
+  const malformedCount = Object.keys(parsed.registrations).length - shaped.length;
+  const records = agentFilter ? shaped.filter((record) => record.agent === agentFilter) : shaped;
   if (records.length === 0) {
     return {
       managedCount: 0,
@@ -830,7 +843,8 @@ export function inventoryConnectedMcp(
       pathsByServer: new Map(),
       unreadable,
       manifest,
-      status: "empty",
+      malformedCount,
+      status: shaped.length === 0 && malformedCount > 0 ? "malformed" : "empty",
     };
   }
   const codes = new Set(records.map((record) => record.serverCode));
@@ -861,6 +875,7 @@ export function inventoryConnectedMcp(
     pathsByServer,
     unreadable,
     manifest,
+    malformedCount,
     status: unreadable.length
       ? "unreadable"
       : matchedRecords.size === records.length

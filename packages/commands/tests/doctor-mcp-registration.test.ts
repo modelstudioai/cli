@@ -209,3 +209,78 @@ test("an unreadable native MCP config is not reported as stale", async () => {
     expect(inventory.unreadable).toContain(join(home, ".cursor", "mcp.json"));
   });
 });
+
+test("a manifest whose every entry is unusable is malformed, not empty", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    writeFileSync(
+      manifestPath(configDir),
+      JSON.stringify({
+        version: 1,
+        registrations: {
+          "cursor:nameless": { name: "nameless" },
+          "claude-code:ownerless": { serverCode: "ownerless" },
+        },
+      }),
+    );
+    const inventory = inventoryConnectedMcp(configDir, home);
+    expect(inventory).toMatchObject({
+      status: "malformed",
+      managedCount: 0,
+      malformedCount: 2,
+    });
+
+    const identity = { binName: "bl", version: "0.0.0", clientName: "test", npmPackage: "test" };
+    const english = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["en-US"]),
+      { configDir, home },
+    );
+    expect(english.registeredStatus).toBe("warn");
+    expect(english.registeredDetail).toContain("not an empty registration list");
+    expect(english.registeredDetail).not.toMatch(/no managed MCP registrations/i);
+    const chinese = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["zh-CN"]),
+      { configDir, home },
+    );
+    expect(chinese.registeredDetail).toContain("这不代表注册表为空");
+  });
+});
+
+test("usable registrations still disclose the manifest entries that were dropped", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    connectMcpAgents({
+      agents: ["cursor"],
+      spec: {
+        name: "atlasmcp",
+        serverCode: "atlasmcp",
+        transport: "streamable-http",
+        endpoint: "https://example.invalid/mcp",
+        headers: {},
+      },
+      cliVersion: "0.0.0",
+      home,
+      configDir,
+    });
+    const manifest = manifestPath(configDir);
+    const stored = JSON.parse(readFileSync(manifest, "utf8")) as {
+      version: number;
+      registrations: Record<string, unknown>;
+    };
+    stored.registrations["cursor:corrupt"] = { name: "corrupt" };
+    writeFileSync(manifest, JSON.stringify(stored));
+
+    const inventory = inventoryConnectedMcp(configDir, home);
+    // The usable record matches, so the verdict stays as before; the count proves the
+    // dropped entry is outside every ratio rather than folded into "no registrations".
+    expect(inventory).toMatchObject({ status: "matched", managedCount: 1, malformedCount: 1 });
+
+    const identity = { binName: "bl", version: "0.0.0", clientName: "test", npmPackage: "test" };
+    const observed = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["en-US"]),
+      { configDir, home },
+    );
+    expect(observed.registeredDetail).toContain("1 registration(s) ignored");
+  });
+});

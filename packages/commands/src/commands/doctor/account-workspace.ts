@@ -20,13 +20,11 @@ type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
 export function inspectConsoleWorkspacePage(raw: unknown): {
   rows: ConsoleWorkspaceInfo[];
   total?: number;
-  /** No usable row although the server states a positive total. */
-  emptyButReported: boolean;
   malformed: boolean;
 } {
   const response = unwrapConsoleResponse(raw) as { list?: unknown; total?: unknown } | null;
   if (!response || !Array.isArray(response.list)) {
-    return { rows: [], emptyButReported: false, malformed: true };
+    return { rows: [], malformed: true };
   }
   const rows: ConsoleWorkspaceInfo[] = [];
   const seen = new Set<string>();
@@ -56,11 +54,16 @@ export function inspectConsoleWorkspacePage(raw: unknown): {
       malformed = true;
     }
   }
+  const emptyButReported = rows.length === 0 && total !== undefined && total > 0;
   return {
     rows,
     total,
-    emptyButReported: rows.length === 0 && total !== undefined && total > 0,
-    malformed,
+    // An empty page beside a positive total contradicts itself, and deciding that
+    // inside the inspector is what makes the rule shared: the account row applies
+    // it and the Console probe only reads `malformed`
+    // (docs/agents/doctor-change.md §D). A short later page counts too — stopping at
+    // zero rows while the server still claims more cannot support a total either.
+    malformed: malformed || emptyButReported,
   };
 }
 
@@ -103,9 +106,6 @@ export async function readAccountWorkspace({
       if (row.workspaceId === target) match = row;
     }
     malformed ||= inspected.malformed;
-    // An empty first page next to a positive total contradicts itself; treating it
-    // as "this account has no workspaces" would turn a bad payload into a real answer.
-    if (page === 1 && inspected.emptyButReported) malformed = true;
     if (total !== undefined && seen.size > total) malformed = true;
     if (malformed) break;
     complete = total !== undefined && seen.size === total;

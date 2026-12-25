@@ -15,18 +15,22 @@ function fallbackResult(
   completed: Set<string>,
   snapshot?: PathScanResult,
 ): PathScanResult {
+  // The worker reports every directory it attempted and lists only the ones it
+  // itself gave up on. Directories its loop had not reached when the snapshot was
+  // taken appear in neither, so they have to be recovered here: dropping them read
+  // as a complete sweep and let the report claim the shell and this run saw
+  // different copies when the sweep simply never got that far.
+  const unreached = request.path
+    .split(request.platform === "win32" ? ";" : ":")
+    .map((directory) => (request.platform === "win32" ? directory : directory || "."))
+    .filter(
+      (directory) =>
+        (request.platform !== "win32" || directory.length > 0) && !completed.has(directory),
+    );
   return {
     hits: snapshot?.hits ?? [],
     skipped: snapshot?.skipped ?? [],
-    unexamined:
-      snapshot?.unexamined ??
-      request.path
-        .split(request.platform === "win32" ? ";" : ":")
-        .map((directory) => (request.platform === "win32" ? directory : directory || "."))
-        .filter(
-          (directory) =>
-            (request.platform !== "win32" || directory.length > 0) && !completed.has(directory),
-        ),
+    unexamined: [...new Set([...(snapshot?.unexamined ?? []), ...unreached])],
     versions: {},
     targets: snapshot?.targets ?? {},
     versionsComplete: false,

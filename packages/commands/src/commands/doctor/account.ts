@@ -13,19 +13,20 @@ import {
   modelsLimitsPath,
   openApiTimestampHint,
   resolveDiagnosticWindow,
-  unwrapResponse,
+  unwrapConsoleResponse,
   type CommandContext,
   type BilingualText,
   type DoctorCheckResult,
   type Identity,
   type LocalizedText,
   type ResolvedWindow,
+  type Settings,
 } from "bailian-cli-core";
 import { deliveryStep, type DeliveryStep } from "../shared/delivery-step.ts";
 import { buildQuery } from "../shared/params.ts";
 import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
-import { limitRoute, readModelLimits, readModelSamples } from "./account-model.ts";
+import { limitRoute, readModelLimits, readModelSamples, safeBaseUrlView } from "./account-model.ts";
 import {
   SLR_STATUS_API,
   TELEMETRY_SUPPORTED_REGIONS,
@@ -55,7 +56,7 @@ import {
   deliverySuggestionText,
 } from "./account-display.ts";
 import { fetchLogServiceStatus, logNext, logSuggestionText } from "../log/status.ts";
-import { callTokenPlanApi } from "../token-plan/utils.ts";
+import { callTokenPlanApi, tryModelStudioHost } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
 import { serverCountLabel, serverCountLabelText } from "./counting.ts";
 import type { Localize } from "./checks.ts";
@@ -63,6 +64,7 @@ import { emitDoctorReport } from "./emit.ts";
 import { classifyProbeError, errorText, redactSecrets } from "./probe.ts";
 import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
+import { loginRecoveryCommand } from "./recovery.ts";
 
 type ProbeSurface = Pick<CommandContext, "client" | "identity" | "localize" | "settings">;
 
@@ -172,6 +174,21 @@ function deliverySuggestionRisk(step: DeliveryStep): DoctorCheckResult["suggesti
 }
 
 /**
+ * A Console login instruction that lands on the account this run measured.
+ *
+ * `--config` is what separates a named Profile from whichever Profile is active,
+ * and the Console domain repeats the site that was probed. Without the pin the
+ * reader re-signs a *different* account while the report still describes the one
+ * it just measured. `formatCommand` remains the fallback for callers that have no
+ * resolved settings to pin.
+ */
+function consoleLoginCommand(identity: Identity, settings: Settings | undefined): string {
+  return settings
+    ? loginRecoveryCommand(identity, settings, "--console")
+    : formatCommand(identity, "auth login --console");
+}
+
+/**
  * Map a failed account query onto a verdict without blaming the account.
  *
  * An account field is a data question, not a credential question, so even a
@@ -254,7 +271,11 @@ function skippedConsole(
   field: AccountField,
   localize: Localize,
   identity: Identity,
-  options: { openApiConfigured?: boolean; cacheUnreadable?: string } = {},
+  options: {
+    openApiConfigured?: boolean;
+    cacheUnreadable?: string;
+    settings?: Settings;
+  } = {},
 ): DoctorCheckResult {
   if (options.cacheUnreadable) {
     return {
@@ -302,8 +323,8 @@ function skippedConsole(
     ...(options.openApiConfigured
       ? {
           ...localizedSuggestion(localize, {
-            "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
-            "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
+            "en-US": `Doctor stays read-only and does not mint a Console token. Use ${consoleLoginCommand(identity, options.settings)} or a Console command when you need a session.`,
+            "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${consoleLoginCommand(identity, options.settings)} 或任意控制台命令。`,
           }),
           suggestionRisk: "write-user-exec" as const,
         }
@@ -737,6 +758,24 @@ async function checkFreeTier(
 }
 
 /** `account.personal_usage` — the personal token-plan metering window. */
+/**
+ * The innermost Console payload, after every protocol layer was verified.
+ *
+ * `unwrapResponse` only digs through the envelope, so an inner permission or
+ * business failure read as "no data" (and a failure payload carrying leftover
+ * fields could even read as a real answer). `unwrapConsoleResponse` checks each
+ * layer first and throws, which routes the failure into `queryVerdict` with its
+ * code and request id.
+ */
+function consolePayload(raw: Record<string, unknown>): Record<string, unknown> {
+  const payload = unwrapConsoleResponse(raw);
+  // A successful call may legitimately state a null payload: that is "no data",
+  // not a crash inside a diagnostic.
+  return payload && typeof payload === "object" && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : {};
+}
+
 async function checkPersonalUsage(
   ctx: ProbeSurface,
   localize: Localize,
@@ -744,7 +783,7 @@ async function checkPersonalUsage(
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
   const raw = await ctx.client.console<Record<string, unknown>>(TOKEN_PLAN_USAGE_API, {});
   return {
-    ...describePlanUsage(readTokenPlanWindows(unwrapResponse(raw)), localize),
+    ...describePlanUsage(readTokenPlanWindows(consolePayload(raw)), localize),
     suggestion: formatCommand(identity, "usage token-plan"),
     suggestionRisk: "read",
   };
@@ -758,10 +797,7 @@ async function checkPersonalSubscription(
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
   const raw = await ctx.client.console<Record<string, unknown>>(TOKEN_PLAN_SUBSCRIPTION_API, {});
   return {
-    ...describePersonalSubscription(
-      readTokenPlanSubscription(unwrapResponse(raw as Record<string, unknown>)),
-      localize,
-    ),
+    ...describePersonalSubscription(readTokenPlanSubscription(consolePayload(raw)), localize),
     suggestion: formatCommand(identity, "usage token-plan"),
     suggestionRisk: "read",
   };
@@ -774,6 +810,41 @@ async function checkTeamPlan(
   identity: Identity,
   secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
+  // `callTokenPlanApi` maps an unattributable base URL to cn-beijing, so without this
+  // gate a Singapore-only account got Beijing's seat list reported as its own. The
+  // model-limit row already refuses that guess; this row must not be the exception.
+  if (!tryModelStudioHost(ctx.client.baseUrl)) {
+    const detail = localize({
+      "en-US": "ModelStudio site could not be determined; no request was sent",
+      "zh-CN": "无法判定 ModelStudio 站点；未发送请求",
+    });
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US": "Team plan: ModelStudio site could not be determined from the base URL",
+        "zh-CN": "团队套餐：无法从 Base URL 判定 ModelStudio 站点",
+      }),
+      evidence: [
+        localize({
+          "en-US": `base URL host did not map to cn/intl; neither seat nor shared-package query ran (${safeBaseUrlView(ctx.client.baseUrl)})`,
+          "zh-CN": `Base URL 未能映射到 cn/intl；席位与共享包查询均未发送（${safeBaseUrlView(ctx.client.baseUrl)}）`,
+        }),
+      ],
+      structured: { total: null, seats: null, shared_packages: null, site_unresolved: true },
+      subchecks: [
+        { name: "seats", status: DoctorStatus.Unknown, reason: DoctorReason.Inconclusive, detail },
+        {
+          name: "shared_packages",
+          status: DoctorStatus.Unknown,
+          reason: DoctorReason.Inconclusive,
+          detail,
+        },
+      ],
+      suggestion: formatCommand(identity, "token-plan list-seats"),
+      suggestionRisk: "read",
+    };
+  }
   // Released seats often lack cycle surplus fields; doctor only judges active seats.
   const seatQuery = { PageNo: 1, PageSize: 100, StatusList: ["NORMAL"] };
   const packageQuery = { PageNo: 1, PageSize: 100 };
@@ -1020,7 +1091,10 @@ async function checkModelLimits(
    */
   const emptyPageWithTotal = quotas.length === 0 && parsedTotal !== undefined && parsedTotal > 0;
   const inconsistent = malformedTotal || unnamedRows || emptyPageWithTotal;
-  const safeTotal = malformedTotal ? undefined : parsedTotal;
+  // A page that contradicts its own total cannot keep an exact total either.
+  // Publishing it printed "5 limit row(s)" beside rows read 0, while the evidence
+  // line claimed only a lower bound was shown — the report argued with itself.
+  const safeTotal = malformedTotal || emptyPageWithTotal ? undefined : parsedTotal;
   const count = serverCountLabelText(safeTotal, quotas.length);
   const total = localize(count);
   const countEn = typeof count === "string" ? count : count["en-US"];
@@ -1041,7 +1115,7 @@ async function checkModelLimits(
         `, ` +
         localize({ "en-US": "server total", "zh-CN": "服务端 total" }) +
         ` ${total}`,
-      ...(inconsistent
+      ...(malformedTotal
         ? [
             localize({
               "en-US":
@@ -1113,11 +1187,14 @@ async function checkRecentUsage(
       suggestionRisk: "read",
     };
   }
-  if (
-    !overview ||
-    !Number.isFinite(overview.callSuccessCount) ||
-    !Number.isFinite(overview.modelCount)
-  ) {
+  // `Number.isFinite` admitted -1, 2.5 and "more successes than calls", and the row
+  // then printed a figure that cannot be a call count. `countValue` is the guard the
+  // seat and limit rows already use: a non-negative safe integer, or no answer.
+  const success = overview ? countValue(overview.callSuccessCount) : undefined;
+  const models = overview ? countValue(overview.modelCount) : undefined;
+  // `!overview` is stated here too so the later field reads stay narrowed; an
+  // absent overview already leaves `success` undefined, so the verdict is unchanged.
+  if (!overview || success === undefined || models === undefined) {
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoData,
@@ -1132,23 +1209,60 @@ async function checkRecentUsage(
   const evidence = (overview.usages ?? [])
     .slice(0, 3)
     .map((usage) => `${usage.key} ${usage.value}${usage.unit ? ` ${usage.unit}` : ""}`);
+  const statedTotal =
+    overview.callCount === undefined || overview.callCount === null
+      ? undefined
+      : countValue(overview.callCount);
+  /** A stated total that is not a usable count is a contradiction, not silence. */
+  const unusableStatedTotal =
+    statedTotal === undefined && overview.callCount !== undefined && overview.callCount !== null;
+  /** More successes than calls is arithmetic the platform cannot mean. */
+  const contradictory = unusableStatedTotal || (statedTotal !== undefined && success > statedTotal);
+  if (contradictory) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US": "The telemetry usage counters contradict each other",
+        "zh-CN": "遥测用量计数相互矛盾",
+      }),
+      evidence: [
+        localize({
+          "en-US": `successful ${success}; stated total ${statedTotal ?? String(overview.callCount)} — not judged from these figures`,
+          "zh-CN": `成功 ${success}；服务端总数 ${statedTotal ?? String(overview.callCount)} — 未据此判定`,
+        }),
+        ...evidence,
+      ],
+      structured: {
+        window_days: 7,
+        models,
+        success,
+        total_calls: statedTotal ?? null,
+        contradictory: true,
+      },
+      suggestion: formatCommand(identity, "usage summary"),
+      suggestionRisk: "read",
+    };
+  }
   return {
     status: DoctorStatus.Pass,
     reason: null,
     ...localizedHeadline(localize, {
-      "en-US": `${overview.callSuccessCount} successful call(s) across ${overview.modelCount} model(s) in 7 days`,
-      "zh-CN": `近 7 天成功调用 ${overview.callSuccessCount} 次，覆盖 ${overview.modelCount} 个模型`,
+      "en-US": `${success} successful call(s) across ${models} model(s) in 7 days`,
+      "zh-CN": `近 7 天成功调用 ${success} 次，覆盖 ${models} 个模型`,
     }),
     evidence: [
-      ...(Number.isFinite(overview.callCount)
-        ? [`${localize({ "en-US": "total calls", "zh-CN": "调用总数" })} ${overview.callCount}`]
+      ...(statedTotal !== undefined
+        ? [`${localize({ "en-US": "total calls", "zh-CN": "调用总数" })} ${statedTotal}`]
         : []),
       ...evidence,
     ],
     structured: {
       window_days: 7,
-      models: overview.modelCount,
-      success: overview.callSuccessCount,
+      models,
+      success,
+      total_calls: statedTotal ?? null,
+      contradictory: false,
     },
     suggestion: formatCommand(identity, "usage summary"),
     suggestionRisk: "read",
@@ -1395,6 +1509,7 @@ export default defineCommand({
     const consoleSkipOptions = {
       openApiConfigured: canOpenApi,
       cacheUnreadable: consoleCacheMessage,
+      settings,
     };
     const consoleSurface: ProbeSurface | undefined = consoleCredential
       ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }

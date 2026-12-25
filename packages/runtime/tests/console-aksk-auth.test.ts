@@ -338,6 +338,45 @@ test("OpenAPI resolves AccountId before the business call and reuses it across c
   });
 });
 
+test("read-only OpenAPI commands sign without attributing or caching the account", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const ctx: RunContext = {
+      ...original,
+      settings: { ...original.settings, telemetry: true },
+      command: defineCommand({
+        auth: "openapi",
+        readOnlyCredentials: true,
+        description: "fixture",
+        async run() {},
+      }),
+    };
+    const actions: Array<string | null> = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      actions.push(headers.get("x-acs-action"));
+      return Response.json({ Success: true, AccountId: "5678" });
+    });
+    const call = async () => {
+      await ctx.client.openApiQueryJson({
+        host: "modelstudio.cn-beijing.aliyuncs.com",
+        path: "/fixture",
+        action: "Fixture",
+        method: "POST",
+        version: "2026-02-10",
+        queryParams: {},
+      });
+    };
+    await authStage(ctx, call);
+    await authStage(ctx, call);
+    // Attribution is a signed GetCallerIdentity request plus a uid written back into the
+    // Profile. A read-only run pays neither, so the action list stays business-only.
+    expect(actions).toEqual(["Fixture", "Fixture"]);
+    expect(ctx.client.accountUid("openapi")).toBeUndefined();
+    expect(readConfigFile("selected")._telemetry_openapi).toBeUndefined();
+  });
+});
+
 test("mixed OpenAPI commands derive Console credentials from their primary identity", async () => {
   await withIsolatedHome(async () => {
     const original = await context(
@@ -695,6 +734,86 @@ test("read-only Console commands cannot exchange or persist a token", async () =
       authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
     ).rejects.toBeInstanceOf(CredentialError);
     expect(requests.calls).toHaveLength(0);
+    expect(readConfigFile("selected").access_token).toBe("expired-token");
+  });
+});
+
+test("read-only OpenAPI commands fail locally instead of minting an OAuth STS", async () => {
+  await withIsolatedHome(async () => {
+    const expiry = Date.now() + 3600_000;
+    await makeAuthStore({ flags: {}, file: {}, env: {}, configName: "selected" }).loginAliyun(
+      {
+        client_id: "fixture-client",
+        scope: "openid /internal/bailian/cli",
+        authorization_url: "https://authorize.example.test/authorize",
+        oauth_base_url: "https://oauth.example.test",
+        modelstudio_host: "modelstudio.example.test",
+        console_gateway: "https://console.example.test",
+        console_region: "cn-beijing",
+        console_enabled: true,
+        openapi_enabled: true,
+      },
+      {
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        accessTokenExpiresAt: expiry,
+        sts: {
+          accessKeyId: "fixture-sts-ak",
+          accessKeySecret: "fixture-sts-secret",
+          securityToken: "fixture-sts-token",
+          expiresAt: Date.now() - 1000,
+        },
+      },
+    );
+    const before = readConfigFile("selected");
+    const original = await context(before);
+    const ctx: RunContext = {
+      ...original,
+      command: defineCommand({
+        auth: "openapi",
+        readOnlyCredentials: true,
+        description: "fixture",
+        async run() {},
+      }),
+    };
+    const fetch = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected credential mint"));
+    await expect(
+      authStage(ctx, async () => {
+        await ctx.client.openApiJson({
+          host: "modelstudio.example.test",
+          path: "/fixture",
+          action: "Fixture",
+          version: "2026-02-10",
+          method: "GET",
+        });
+      }),
+    ).rejects.toBeInstanceOf(CredentialError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readConfigFile("selected")).toEqual(before);
+  });
+});
+
+test("a read-only OpenAPI command reports a stale Console session instead of renewing it", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context(invalidated({ access_token: "expired-token" }), hostCredentials);
+    const ctx: RunContext = {
+      ...original,
+      command: defineCommand({
+        auth: "openapi",
+        optionalConsole: true,
+        readOnlyCredentials: true,
+        description: "fixture",
+        async run() {},
+      }),
+    };
+    const requests = backend();
+    await expect(
+      authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
+    ).rejects.toBeInstanceOf(CredentialError);
+    expect(requests.generations()).toHaveLength(0);
+    expect(requests.gateways()).toHaveLength(0);
     expect(readConfigFile("selected").access_token).toBe("expired-token");
   });
 });

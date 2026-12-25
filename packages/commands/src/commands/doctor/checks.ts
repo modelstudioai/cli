@@ -16,6 +16,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import type { DoctorLocalContext } from "./local-context.ts";
+import { loginRecoveryCommand } from "./recovery.ts";
 import { scanPathHits } from "./path-scan-child.ts";
 export { scanPathHits } from "./path-scan-child.ts";
 export type { PathScanResult } from "./path-scan.ts";
@@ -572,8 +573,11 @@ export async function checkPath(
         }),
         runningIsOnPath
           ? localize({
-              "en-US": `${uniqueHits.length} installs on PATH: ${detail}`,
-              "zh-CN": `PATH 上有 ${uniqueHits.length} 份安装：${detail}`,
+              // Confirmed targets only. The evidence line above states that
+              // unresolved hits are not counted, so a headline using the raw hit
+              // count argued with its own report.
+              "en-US": `${resolvedHits.length} installs on PATH: ${detail}`,
+              "zh-CN": `PATH 上有 ${resolvedHits.length} 份安装：${detail}`,
             })
           : canLocateRun
             ? localize({
@@ -942,6 +946,18 @@ export function checkIdentity(
   if (configured.length === 0) {
     const emptyText = { "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" };
     const empty = localize(emptyText);
+    // OAuth is the documented first-run mode, and the mode must be named: bare
+    // `auth login` rejects itself. Pinning the Profile keeps the advice on the account
+    // this report describes instead of whichever one is active when it is pasted.
+    const loginCommand = loginRecoveryCommand(
+      identity,
+      {
+        configName: context.profileName,
+        recoveryConfigName: context.recoveryConfigName,
+        consoleSite: context.consoleSite,
+      },
+      "--oauth",
+    );
     return {
       id: "identity",
       section: DoctorSection.Credentials,
@@ -952,8 +968,8 @@ export function checkIdentity(
       headlineI18n: emptyText,
       evidence: [empty],
       ...localizedSuggestion(localize, {
-        "en-US": `Configure credentials with ${formatCommand(identity, "auth login")} to enable platform-side checks.`,
-        "zh-CN": `运行 ${formatCommand(identity, "auth login")} 配置凭证，才能进行平台侧检查。`,
+        "en-US": `Configure credentials with ${loginCommand} to enable platform-side checks.`,
+        "zh-CN": `运行 ${loginCommand} 配置凭证，才能进行平台侧检查。`,
       }),
       suggestionRisk: "write-user-exec",
       subchecks: [serverVerify],

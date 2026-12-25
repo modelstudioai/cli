@@ -493,7 +493,13 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               warning: (diagnostic) => reporter.output.warning(diagnostic),
             }),
             commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
-            setRecoveryConfigName: (name) => reporter.setRecoveryConfigName(name),
+            setRecoveryConfigName: (name) => {
+              // Error hints and command-suggested recovery must pin the same
+              // Profile, so an effective switch (capability fallback) lands in
+              // `ctx.settings` too, not only in the reporter.
+              settings.recoveryConfigName = name;
+              reporter.setRecoveryConfigName(name);
+            },
             client: new Client({
               identity,
               settings,

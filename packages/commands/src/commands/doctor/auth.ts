@@ -14,6 +14,7 @@ import {
   type DoctorCheckResult,
   type Identity,
   type LocalizedText,
+  type Settings,
 } from "bailian-cli-core";
 import { LIST_MY_WORKSPACES_API, workspaceListRequest } from "../shared/workspace.ts";
 import type { Localize } from "./checks.ts";
@@ -31,6 +32,7 @@ import {
   type DoctorLocalContext,
 } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
+import { loginRecoveryCommand } from "./recovery.ts";
 import { inspectConsoleWorkspacePage } from "./account-workspace.ts";
 
 type ProbeSurface = Pick<CommandContext, "client" | "identity" | "localize" | "settings">;
@@ -211,7 +213,7 @@ async function checkApiKeyOnline(
           "zh-CN": "API Key 来源：未配置",
         }),
       ],
-      suggestion: formatCommand(identity, "auth login --api-key <key>"),
+      suggestion: loginRecoveryCommand(identity, ctx.settings, "--api-key <key>"),
       suggestionRisk: "write-user-exec",
     };
   }
@@ -260,8 +262,8 @@ async function checkApiKeyOnline(
       localize,
       implicatesCredential(kind)
         ? {
-            "en-US": `Re-select a valid key with ${formatCommand(identity, "auth login --api-key <key>")}, or check the key in the Bailian console.`,
-            "zh-CN": `请用 ${formatCommand(identity, "auth login --api-key <key>")} 重新配置有效 Key，或在百炼控制台确认该 Key 状态。`,
+            "en-US": `Re-select a valid key with ${loginRecoveryCommand(identity, ctx.settings, "--api-key <key>")}, or check the key in the Bailian console.`,
+            "zh-CN": `请用 ${loginRecoveryCommand(identity, ctx.settings, "--api-key <key>")} 重新配置有效 Key，或在百炼控制台确认该 Key 状态。`,
           }
         : kind === "permission"
           ? {
@@ -406,10 +408,10 @@ async function checkConsoleOnline(
         ),
         ...(openApiReady
           ? localizedSuggestion(localize, {
-              "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
-              "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
+              "en-US": `Doctor stays read-only and does not mint a Console token. Use ${loginRecoveryCommand(identity, ctx.settings, "--console")} or a Console command when you need a session.`,
+              "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${loginRecoveryCommand(identity, ctx.settings, "--console")} 或任意控制台命令。`,
             })
-          : { suggestion: formatCommand(identity, "auth login --console") }),
+          : { suggestion: loginRecoveryCommand(identity, ctx.settings, "--console") }),
         suggestionRisk: "write-user-exec",
       };
     }
@@ -430,8 +432,8 @@ async function checkConsoleOnline(
         }),
       ],
       ...localizedSuggestion(localize, {
-        "en-US": `Run a Console command or ${formatCommand(identity, "auth login --oauth")} to obtain a session, then re-run doctor auth; doctor never refreshes tokens.`,
-        "zh-CN": `请先运行控制台命令或 ${formatCommand(identity, "auth login --oauth")} 取得会话，再重跑 doctor auth；doctor 不会刷新令牌。`,
+        "en-US": `Run a Console command or ${loginRecoveryCommand(identity, ctx.settings, "--oauth")} to obtain a session, then re-run doctor auth; doctor never refreshes tokens.`,
+        "zh-CN": `请先运行控制台命令或 ${loginRecoveryCommand(identity, ctx.settings, "--oauth")} 取得会话，再重跑 doctor auth；doctor 不会刷新令牌。`,
       }),
       suggestionRisk: "write-user-exec",
     };
@@ -448,12 +450,12 @@ async function checkConsoleOnline(
   const reauthSuggestionText: LocalizedText =
     via === "oauth-cache"
       ? {
-          "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")} (doctor never refreshes tokens for you).`,
-          "zh-CN": `请运行 ${formatCommand(identity, "auth login --oauth")} 重新登录（doctor 不会代你刷新令牌）。`,
+          "en-US": `Sign in again with ${loginRecoveryCommand(identity, ctx.settings, "--oauth")} (doctor never refreshes tokens for you).`,
+          "zh-CN": `请运行 ${loginRecoveryCommand(identity, ctx.settings, "--oauth")} 重新登录（doctor 不会代你刷新令牌）。`,
         }
       : {
-          "en-US": `Refresh it with ${formatCommand(identity, "auth login --console")} (doctor never refreshes tokens for you).`,
-          "zh-CN": `请运行 ${formatCommand(identity, "auth login --console")} 续期（doctor 不会代你刷新令牌）。`,
+          "en-US": `Refresh it with ${loginRecoveryCommand(identity, ctx.settings, "--console")} (doctor never refreshes tokens for you).`,
+          "zh-CN": `请运行 ${loginRecoveryCommand(identity, ctx.settings, "--console")} 续期（doctor 不会代你刷新令牌）。`,
         };
 
   if (expiredAt(credential.expiresAt)) {
@@ -528,12 +530,12 @@ async function checkConsoleOnline(
           : implicatesCredential(probed.kind)
             ? via === "oauth-cache"
               ? {
-                  "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")}.`,
-                  "zh-CN": `请重新登录：${formatCommand(identity, "auth login --oauth")}。`,
+                  "en-US": `Sign in again with ${loginRecoveryCommand(identity, ctx.settings, "--oauth")}.`,
+                  "zh-CN": `请重新登录：${loginRecoveryCommand(identity, ctx.settings, "--oauth")}。`,
                 }
               : {
-                  "en-US": `Sign in again with ${formatCommand(identity, "auth login --console")}.`,
-                  "zh-CN": `请重新登录：${formatCommand(identity, "auth login --console")}。`,
+                  "en-US": `Sign in again with ${loginRecoveryCommand(identity, ctx.settings, "--console")}.`,
+                  "zh-CN": `请重新登录：${loginRecoveryCommand(identity, ctx.settings, "--console")}。`,
                 }
             : {
                 "en-US":
@@ -559,6 +561,7 @@ const CONSOLE_LABEL: LocalizedText = {
 function checkOpenApiPresence(
   context: DoctorLocalContext,
   identity: Identity,
+  settings: Settings,
   localize: Localize,
 ): DoctorCheckResult {
   const scope = localize({
@@ -603,7 +606,7 @@ function checkOpenApiPresence(
         "en-US": "no OpenAPI AccessKey configured",
         "zh-CN": "未配置 OpenAPI AccessKey",
       }),
-      suggestion: formatCommand(identity, "auth login --open-api"),
+      suggestion: loginRecoveryCommand(identity, settings, "--open-api"),
       suggestionRisk: "write-user-exec",
     };
   }
@@ -631,12 +634,12 @@ function checkOpenApiPresence(
         localize,
         credential.method === "aliyun-oauth"
           ? {
-              "en-US": `Re-authorize with ${formatCommand(identity, "auth login --oauth")}.`,
-              "zh-CN": `请通过 ${formatCommand(identity, "auth login --oauth")} 重新授权。`,
+              "en-US": `Re-authorize with ${loginRecoveryCommand(identity, settings, "--oauth")}.`,
+              "zh-CN": `请通过 ${loginRecoveryCommand(identity, settings, "--oauth")} 重新授权。`,
             }
           : {
-              "en-US": `Save fresh AccessKey credentials with ${formatCommand(identity, "auth login --open-api")} (static AK/SK does not renew itself).`,
-              "zh-CN": `请用 ${formatCommand(identity, "auth login --open-api")} 重新保存 AccessKey（静态 AK/SK 不会自动续期）。`,
+              "en-US": `Save fresh AccessKey credentials with ${loginRecoveryCommand(identity, settings, "--open-api")} (static AK/SK does not renew itself).`,
+              "zh-CN": `请用 ${loginRecoveryCommand(identity, settings, "--open-api")} 重新保存 AccessKey（静态 AK/SK 不会自动续期）。`,
             },
       ),
       suggestionRisk: "write-user-exec",
@@ -658,10 +661,8 @@ function checkOpenApiPresence(
       }),
     ],
     ...localizedSuggestion(localize, {
-      "en-US":
-        "Verify these OpenAPI credentials through the command you actually need (for example connector or managed-agent calls).",
-      "zh-CN":
-        "请通过实际需要使用的 OpenAPI 命令核验这些凭证（例如 connector 或 managed-agent 相关调用）。",
+      "en-US": `Verify them with a command that signs as OpenAPI, for example ${formatCommand(identity, "token-plan list-seats")} (read-only).`,
+      "zh-CN": `请用真正走 OpenAPI 签名的命令核验，例如 ${formatCommand(identity, "token-plan list-seats")}（只读）。`,
     }),
     suggestionRisk: "read",
   };
@@ -704,7 +705,9 @@ export default defineCommand({
     },
   },
   validate: (flags) => {
-    if (!flags.type) return undefined;
+    // `!== undefined`, not truthiness: `--type ""` is an explicit empty selection
+    // and must not silently widen back to "all types".
+    if (flags.type === undefined) return undefined;
     // Tolerate `--type API-KEY`: rejecting a case variant is a typo tax on a
     // diagnostic command people copy out of docs.
     if ((AUTH_TYPES as readonly string[]).includes(normalizeAuthType(flags.type))) return undefined;
@@ -744,7 +747,8 @@ export default defineCommand({
     if (wanted.includes("api-key")) checks.push(await checkApiKeyOnline(ctx, context, localize));
     if (wanted.includes("console"))
       checks.push(await checkConsoleOnline(ctx, context, localize, consoleResolution));
-    if (wanted.includes("openapi")) checks.push(checkOpenApiPresence(context, identity, localize));
+    if (wanted.includes("openapi"))
+      checks.push(checkOpenApiPresence(context, identity, settings, localize));
 
     const report = buildDoctorReport({
       command: "doctor auth",

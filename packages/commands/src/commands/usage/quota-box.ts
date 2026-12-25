@@ -21,9 +21,14 @@ export interface QuotaSection {
   detail?: string;
 }
 
-/** Accept only finite numbers; anything else counts as absent (possibly unlimited). */
+/**
+ * Accept only finite, non-negative numbers; anything else counts as absent (possibly
+ * unlimited). The guard sits here rather than at each call site because every field
+ * this feeds is a quota, a ratio, or an epoch: the API has no legal negative value,
+ * and a stray one from a partial reset would otherwise render as "-12% used".
+ */
 export function readNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /** Match the `usage free` gauge label style: 0.1% precision, no trailing zeros. */

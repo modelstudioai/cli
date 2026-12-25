@@ -97,6 +97,25 @@ describe("usage token-plan view", () => {
     expect(output.join("")).toContain("Resets: not applicable (no usage yet)");
   });
 
+  test("a negative usage ratio is absent, not a signed gauge", async () => {
+    process.env.NO_COLOR = "1";
+    const output = captureStdout();
+
+    await runTokenPlan(makeUsageResponse(-0.5));
+
+    const rendered = output.join("");
+    expect(rendered).not.toContain("% used");
+    expect(rendered).toContain("The monthly limit may be unlimited");
+  });
+
+  test("a negative usage ratio is withheld from the JSON result too", async () => {
+    const output = captureStdout();
+
+    await runTokenPlan(makeUsageResponse(-0.5), "json");
+
+    expect(JSON.parse(output.join(""))).toMatchObject({ hasQuotaData: false });
+  });
+
   test("renders the monthly reset time when usage is present", async () => {
     const output = captureStdout();
 

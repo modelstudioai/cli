@@ -51,7 +51,8 @@ function rowWorkspaceId(row: RecordValue): string | null {
  * why a host did not map to a site, and an origin is all the routing decision
  * ever used. An unparseable value is described, never echoed.
  */
-function safeBaseUrlView(url: string): string {
+/** Origin only: a base URL may carry userinfo or a query token, and this lands in a report. */
+export function safeBaseUrlView(url: string): string {
   try {
     const parsed = new URL(url);
     if (!parsed.hostname) return "unparseable base URL";

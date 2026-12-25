@@ -91,6 +91,13 @@ export interface RunContext {
   /** Optional pre-release Console sources for a model command. Missing means no Console auth. */
   controlSources?: ResolutionSources;
   provisionModelKey?: boolean;
+  /**
+   * Model-domain sources after the capability fallback and any automatic key
+   * provisioning, i.e. the credential the injected client actually signs with.
+   * Set by `authStage`; missing for non-model commands. The Console / OpenAPI
+   * planes never fall back, so they keep reading `sources` / `controlSources`.
+   */
+  modelSources?: ResolutionSources;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -386,7 +393,11 @@ export const authStage: Middleware = async (ctx, next) => {
       consoleRecoveryHint: controlRecoveryHint(control),
       consoleCred,
       openApiProvider: provider,
-      consoleAccountSources: control,
+      // Account attribution is a telemetry convenience that resolves the uid by
+      // validating the Console token and caching the answer back into the Profile.
+      // A read-only diagnostic must not pay either cost, so it gets no sources to
+      // attribute with (docs/agents/doctor-change.md §D).
+      ...(options.readOnly ? {} : { consoleAccountSources: control }),
       // A read-only diagnostic reports the missing session instead of exchanging a
       // Console token behind the user's back (docs/agents/doctor-change.md §D).
       ...(options.readOnly
@@ -478,6 +489,9 @@ export const authStage: Middleware = async (ctx, next) => {
         cred = resolveApiKey(apiSources);
       } else if (requireCredential) throw missingKey;
     }
+    // From here on this is the credential surface the injected client uses, so a
+    // diagnostic that describes the run must read the same value.
+    ctx.modelSources = apiSources;
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
     const workspaceId = resolveWorkspaceId(apiSources);
     if (!workspaceOrigin && ctx.provisionModelKey && cred && route === "inference") {
@@ -531,7 +545,12 @@ export const authStage: Middleware = async (ctx, next) => {
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",
       ...(signingProvider
-        ? { openApiProvider: signingProvider, openApiAccountSources: controlSources }
+        ? {
+            openApiProvider: signingProvider,
+            // Same rule as the Console plane: an STS `GetCallerIdentity` ask plus a
+            // Profile write is not something a probe may spend.
+            ...(readOnlySigning ? {} : { openApiAccountSources: controlSources }),
+          }
         : {}),
     };
     ctx.client = new Client(apiClientDeps);
@@ -575,7 +594,11 @@ export const authStage: Middleware = async (ctx, next) => {
         }),
       );
     }
-    const provider = createProvider(sources);
+    // `readOnlyCredentials` carries the same promise here as in the other auth
+    // domains (docs/agents/doctor-change.md §D): sign with static AK/SK or an
+    // already-cached OAuth STS, and mint, persist, or attribute nothing else.
+    const readOnlySigning = command.readOnlyCredentials === true;
+    const provider = createProvider(sources, { cachedOnly: readOnlySigning });
     try {
       provider.assertAvailable();
     } catch (error) {
@@ -601,8 +624,12 @@ export const authStage: Middleware = async (ctx, next) => {
       },
       ...(consoleCred ? { consoleCred } : {}),
       openApiProvider: boundProvider,
-      openApiAccountSources: sources,
-      resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
+      // Account attribution signs a GetCallerIdentity request and caches the uid back
+      // into the Profile, so a read-only command gets no sources to attribute with.
+      ...(readOnlySigning ? {} : { openApiAccountSources: sources }),
+      ...(readOnlySigning
+        ? { consoleReadOnly: true }
+        : { resolveConsoleOpenApiCredential: () => boundProvider.getCredential() }),
     });
   }
   const defaultOrigin = command.defaultApiBaseUrl;
