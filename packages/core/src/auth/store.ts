@@ -17,7 +17,7 @@ import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { validatePreAliyunProfile } from "../config/control-plane.ts";
-import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
+import { clearGeneratedModelConnection, normalizeModelBaseUrl } from "../config/model-base-url.ts";
 import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
@@ -174,6 +174,9 @@ export function makeAuthStore(
       await mutateConfigFile(
         (current) => {
           const existing = { ...current } as Record<string, unknown>;
+          if (patch.api_key && patch.api_key !== current.api_key)
+            clearGeneratedModelConnection(existing);
+          if (patch.base_url !== undefined) delete existing._model_key_origin;
           for (const [key, value] of Object.entries(patch)) {
             if (value !== undefined) {
               if (key === "api_key_capabilities" && Array.isArray(value)) {
@@ -192,16 +195,6 @@ export function makeAuthStore(
             };
           }
           const next = existing as ConfigFile;
-          if (patch.api_key) {
-            if (
-              patch.base_url === undefined &&
-              current._model_key_origin?.workspaceOrigin === current.base_url &&
-              patch.api_key !== current.api_key
-            )
-              delete next.base_url;
-            delete next._model_key_request;
-            delete next._model_key_origin;
-          }
           if (patch.access_key_id && patch.access_key_secret) {
             delete next._telemetry_openapi;
             if (patch.security_token === undefined) delete next.security_token;

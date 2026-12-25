@@ -8,7 +8,7 @@ import {
   type ConfigProfiles,
 } from "./loader.ts";
 import { getConfigPath } from "./paths.ts";
-import { normalizeModelBaseUrl } from "./model-base-url.ts";
+import { clearGeneratedModelConnection, normalizeModelBaseUrl } from "./model-base-url.ts";
 
 /**
  * config 命令族的持久化能力面(lint 限定 commands/config/** 使用)。
@@ -39,6 +39,8 @@ export function makeConfigStore(
       await mutateConfigFile(
         (current) => {
           const existing = { ...current } as Record<string, unknown>;
+          if (Object.hasOwn(patch, "api_key") && patch.api_key !== current.api_key)
+            clearGeneratedModelConnection(existing);
           for (const [key, value] of Object.entries(patch)) {
             if (key === "base_url") delete existing._model_key_origin;
             if (value === undefined) delete existing[key];
@@ -54,6 +56,7 @@ export function makeConfigStore(
       await mutateConfigFile(
         (current) => {
           const existing = { ...current };
+          if (keys.includes("api_key")) clearGeneratedModelConnection(existing);
           for (const key of keys) {
             if (key === "base_url") delete existing._model_key_origin;
             delete existing[key];

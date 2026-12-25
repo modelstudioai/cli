@@ -914,24 +914,32 @@ test.each([
   },
 );
 
-test("replacing an automatic Key alone does not retain its paired endpoint", async () => {
-  useTempConfigDir();
-  const config = "company-plan";
-  await writeConfigFile(
-    { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
-    config,
-  );
-  mockWorkspaceCreation();
-  const context = makeContext(["text", "chat"], { config }, { DO_NOT_TRACK: "1" });
-  context.provisionModelKey = true;
-  await runAuth(context);
-  expect(readConfigFile(config).base_url).toBe("https://" + workspaceHost);
-  await context.authStore.login({ api_key: "sk-replacement" });
-  const saved = readConfigFile(config);
-  expect(saved.api_key).toBe("sk-replacement");
-  expect(saved.base_url).toBeUndefined();
-  expect(saved._model_key_origin).toBeUndefined();
-});
+test.each(["login", "set", "unset", "manual-url"])(
+  "changing an automatic pair via %s only drops a generated address",
+  async (action) => {
+    useTempConfigDir();
+    const config = "company-plan";
+    await writeConfigFile(
+      { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+      config,
+    );
+    mockWorkspaceCreation();
+    const context = makeContext(["text", "chat"], { config }, { DO_NOT_TRACK: "1" });
+    context.provisionModelKey = true;
+    await runAuth(context);
+    expect(readConfigFile(config).base_url).toBe("https://" + workspaceHost);
+    const store = makeConfigStore(config);
+    const proxy = "https://proxy.example.test";
+    if (action === "manual-url") await store.write({ base_url: proxy });
+    if (action === "login") await context.authStore.login({ api_key: "sk-replacement" });
+    else if (action === "unset") await store.unset(["api_key"]);
+    else await store.write({ api_key: "sk-replacement" });
+    const saved = readConfigFile(config);
+    expect(saved.api_key).toBe(action === "unset" ? undefined : "sk-replacement");
+    expect(saved.base_url).toBe(action === "manual-url" ? proxy : undefined);
+    expect(saved._model_key_origin).toBeUndefined();
+  },
+);
 
 test.each(["flag", "env", "profile"])(
   "workspace from %s scopes creation and reuses the V4 key and official endpoint",
