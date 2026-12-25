@@ -108,8 +108,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<res>",
       description: {
-        "en-US": "Resolution: 720P or 1080P (default: 1080P)",
-        "zh-CN": "分辨率：720P 或 1080P（默认：1080P）",
+        "en-US":
+          "Resolution tier: 480P / 720P / 1080P (default: 1080P; valid values depend on the model)",
+        "zh-CN": "分辨率档位：480P / 720P / 1080P（默认：1080P；可选值随模型而定）",
       },
     },
     ratio: {
@@ -219,6 +220,12 @@ export default defineCommand({
         "Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.",
       "zh-CN":
         "省略 --duration 时使用模型 API 默认值（HappyWan 为智能时长），不再固定为 5 秒。HappyWan 的 --duration 必须是整数：-1 或 2–45。",
+    },
+    {
+      "en-US":
+        "Resolution tiers by model: happywan, happywan-prime and wan3.0-video accept 480P / 720P / 1080P (4K only on happywan-prime); happyhorse i2v accepts 480P / 720P / 1080P; wan2.7-series models accept only 720P / 1080P.",
+      "zh-CN":
+        "各模型分辨率档位：happywan、happywan-prime 与 wan3.0-video 支持 480P / 720P / 1080P（4K 仅 happywan-prime）；happyhorse i2v 支持 480P / 720P / 1080P；wan2.7 系列仅支持 720P / 1080P。",
     },
     {
       "en-US": "Prime mode requires an explicit model.",
