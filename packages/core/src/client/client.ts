@@ -11,7 +11,11 @@ import {
   validatePreConsoleScope,
 } from "../config/control-plane.ts";
 import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
-import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
+import type {
+  OpenApiCredentialProvider,
+  SigningProbe,
+  SigningState,
+} from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { CredentialError } from "../errors/credential.ts";
@@ -208,6 +212,34 @@ export class Client {
     } catch {
       return undefined;
     }
+  }
+
+  /** Read a reusable signer without refreshing, exchanging or persisting credentials. */
+  async peekCachedOpenApiCredential(): Promise<OpenApiCredential | undefined> {
+    if (this.deps.openApiCred) return this.deps.openApiCred;
+    try {
+      return await this.deps.openApiProvider?.peekCachedOpenApiCredential?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Read-only signing availability; unreadable or conflicting state is not absence. */
+  async probeSigningSnapshot(): Promise<SigningProbe> {
+    if (this.deps.openApiCred) return { state: "ready", credential: this.deps.openApiCred };
+    if (!this.deps.openApiProvider) return { state: "absent" };
+    try {
+      if (this.deps.openApiProvider.probeSigningSnapshot)
+        return await this.deps.openApiProvider.probeSigningSnapshot();
+      const state = await this.probeSigningState();
+      return { state };
+    } catch {
+      return { state: "indeterminate" };
+    }
+  }
+
+  async probeSigningState(): Promise<SigningState> {
+    return (await this.probeSigningSnapshot()).state;
   }
 
   private async requireOpenApi(): Promise<OpenApiCredential> {
@@ -595,38 +627,52 @@ export class Client {
     const rawText = await res.text();
     debugResponse(this.http, res);
 
-    const redact = (value: string) =>
-      [cred.accessKeySecret, cred.securityToken].reduce<string>(
-        (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
-        value,
-      );
+    const values = [cred.accessKeyId, cred.accessKeySecret, cred.securityToken]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .sort((left, right) => right.length - left.length);
+    const redact = (text: string) =>
+      values.reduce((message, value) => message.replaceAll(value, "[REDACTED]"), text);
+    const cleanField = (value: unknown): string | undefined => {
+      if (typeof value === "string") return redact(value);
+      return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+    };
     let data: T;
     try {
       data = JSON.parse(rawText) as T;
     } catch {
       throw new BailianError(
-        redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
+        redact(`${res.status} ${res.statusText} - ${redact(rawText).slice(0, 500)}`),
         ExitCode.GENERAL,
         undefined,
         { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
-    if (!res.ok || data.Success === false || data.success === false) {
-      const code = data.Code ?? data.code;
-      throw new BailianError(
-        redact(`${code || res.status} - ${data.Message || data.errorMessage || res.statusText}`),
-        ExitCode.GENERAL,
-        undefined,
-        {
-          api: {
-            source: "openapi",
-            httpStatus: res.status,
-            apiCode: code,
-            requestId: data.RequestId ?? data.requestId,
-            retryAfterMs: authRetryAfter(res.headers),
-          },
+    const payload =
+      data !== null && typeof data === "object"
+        ? (data as {
+            Success?: unknown;
+            success?: unknown;
+            Code?: unknown;
+            code?: unknown;
+            RequestId?: unknown;
+            requestId?: unknown;
+            Message?: unknown;
+            errorMessage?: unknown;
+          })
+        : {};
+    if (!res.ok || payload.Success === false || payload.success === false) {
+      const code = cleanField(payload.Code ?? payload.code);
+      const requestId = cleanField(payload.RequestId ?? payload.requestId);
+      const message = cleanField(payload.Message ?? payload.errorMessage) ?? redact(res.statusText);
+      throw new BailianError(`${code || res.status} - ${message}`, ExitCode.GENERAL, undefined, {
+        api: {
+          source: "openapi",
+          httpStatus: res.status,
+          apiCode: code,
+          requestId,
+          retryAfterMs: authRetryAfter(res.headers),
         },
-      );
+      });
     }
 
     if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);

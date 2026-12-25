@@ -95,7 +95,7 @@ test("an unknown audit instance state is not reported as an unmet prerequisite",
   expect(rows.log_delivery).toMatchObject({
     status: "unknown",
     reason: "inconclusive",
-    structured: { audit_prerequisite_met: false, audit_prerequisite_verified: false },
+    structured: { audit_prerequisite_met: null, audit_prerequisite_verified: false },
   });
   expect(rows.log_delivery.headline).toContain("audit prerequisite unverified");
 });
@@ -175,7 +175,7 @@ test("the report window is also the window used by minute sampling", async () =>
     access_token: "fixture-console",
     language: "en-US",
   });
-  expect(envelope.window).toMatchObject({ start: now - 7 * 24 * 60 * 60_000, end: now });
+  expect(envelope.window).toMatchObject({ start: now - 5 * 60_000, end: now });
   expect(sampleWindows).toEqual([{ start: now - 5 * 60_000, end: now }]);
   expect(
     envelope.findings.find((check) => check.id === "account.recent_usage")?.structured,
@@ -428,7 +428,7 @@ test.each([undefined, "space-a"])(
     expect(rows.model_limits.structured?.limits).toEqual([
       {
         scope: "account",
-        workspace: "space-a",
+        workspace: null,
         requests: 7,
         request_period_seconds: 60,
         usage: null,
@@ -446,7 +446,7 @@ test.each([undefined, "space-a"])(
       })),
       {
         scope: "account",
-        workspace: "space-c",
+        workspace: null,
         requests: 8,
         request_period_seconds: 60,
         usage: null,

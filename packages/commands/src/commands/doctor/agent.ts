@@ -19,6 +19,8 @@ import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   aggregateStatus,
+  agentRepairSummary,
+  agentRepairText,
   buildAgentMcpCheck,
   attentionHosts,
   hostState,
@@ -139,14 +141,6 @@ const LABELS = {
     "en-US": "Skill links for one host: legal target, readable, SKILL.md present",
     "zh-CN": "指定宿主的技能软链：目标存在、可读、含 SKILL.md",
   },
-  fixAll: {
-    "en-US": `Install or repair the skill fan-out with {command}.`,
-    "zh-CN": `请用 {command} 安装或修复技能分发。`,
-  },
-  fixBroken: {
-    "en-US": `A broken link means the shared install dir was moved or deleted; re-run {command} to relink.`,
-    "zh-CN": `断链说明公共安装目录被移动或删除，请重跑 {command} 重新建立链接。`,
-  },
 } satisfies Record<string, LocalizedText>;
 
 /**
@@ -249,16 +243,7 @@ export default defineCommand({
         ],
       };
       if (status !== DoctorStatus.Pass) {
-        Object.assign(
-          check,
-          localizedSuggestion(
-            localize,
-            scan.entries.some((entry) => entry.state === "broken_link")
-              ? LABELS.fixBroken
-              : LABELS.fixAll,
-            (value) => value.replace("{command}", installCommand),
-          ),
-        );
+        Object.assign(check, localizedSuggestion(localize, agentRepairText(scan, installCommand)));
       }
       const report = buildDoctorReport({
         command: "doctor agent",
@@ -320,11 +305,7 @@ export default defineCommand({
     if (status !== DoctorStatus.Pass) {
       Object.assign(
         linksCheck,
-        localizedSuggestion(
-          localize,
-          broken.length > 0 ? LABELS.fixBroken : LABELS.fixAll,
-          (value) => value.replace("{command}", installCommand),
-        ),
+        localizedSuggestion(localize, agentRepairSummary(scans, installCommand)),
       );
     }
 

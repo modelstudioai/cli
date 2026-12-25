@@ -6,9 +6,12 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import type { TelemetryServiceStatus } from "../shared/telemetry.ts";
+import { deliveryStep, deliverySuggestionText } from "../shared/delivery-step.ts";
 import { formatDateTime } from "../usage/shared.ts";
 import type { TokenPlanSubscription, TokenPlanWindow } from "../usage/token-plan.ts";
 import type { Localize } from "./checks.ts";
+
+export { deliverySuggestionText } from "../shared/delivery-step.ts";
 
 type Observation = Pick<
   DoctorCheckResult,
@@ -216,47 +219,6 @@ export function describePlanUsage(windows: TokenPlanWindow[], localize: Localize
   };
 }
 
-export function deliverySuggestionText(
-  /** `null` = the platform never answered, which must not read as "go authorize". */
-  authorized: boolean | null,
-  service: TelemetryServiceStatus,
-  enabled: boolean | null,
-  statusCommand: string,
-): LocalizedText {
-  const next: LocalizedText =
-    authorized === null
-      ? {
-          "en-US": "Confirm the service-linked role authorization state first.",
-          "zh-CN": "请先核实服务关联角色的授权状态。",
-        }
-      : !authorized
-        ? {
-            "en-US": "Authorize the service-linked role.",
-            "zh-CN": "请先授权服务关联角色。",
-          }
-        : service.openStatus === false || service.instanceStatus === "NotExist"
-          ? {
-              "en-US": "Activate the service and provision its instance.",
-              "zh-CN": "请开通服务并创建实例。",
-            }
-          : service.instanceStatus !== "Ready"
-            ? {
-                "en-US": "Check whether the instance is ready.",
-                "zh-CN": "请核对实例是否已就绪。",
-              }
-            : enabled !== true
-              ? {
-                  "en-US": "Enable delivery in the target workspace.",
-                  "zh-CN": "请在目标工作空间打开投递开关。",
-                }
-              : "";
-  return {
-    "en-US":
-      `${typeof next === "string" ? next : next["en-US"]} Activation applies only to new requests; historical data is not backfilled. ${statusCommand}`.trim(),
-    "zh-CN": `${typeof next === "string" ? next : next["zh-CN"]}开通只对新请求生效，不会补投历史数据。${statusCommand}`,
-  };
-}
-
 export function deliverySuggestion(
   authorized: boolean | null,
   service: TelemetryServiceStatus,
@@ -271,7 +233,7 @@ export function deliverySuggestion(
 export function describeDelivery(
   service: TelemetryServiceStatus,
   deliverySwitch: boolean | null,
-  authorized: boolean,
+  authorized: boolean | null,
   localize: Localize,
 ) {
   const instanceLabels = {
@@ -301,20 +263,15 @@ export function describeDelivery(
     "zh-CN": `${serviceZh}，${switchZh}`,
   };
   const detail = localize(detailText);
-  if (
-    !authorized ||
-    service.openStatus === false ||
-    deliverySwitch !== true ||
-    instance === "NotReady" ||
-    instance === "NotExist"
-  )
-    return { detail, detailI18n: detailText, status: DoctorStatus.Warn, reason: null };
-  if (service.openStatus !== true || instance !== "Ready")
+  const step = deliveryStep(authorized, service, deliverySwitch);
+  if (step === "verify_role" || step === "verify_service" || step === "verify_instance")
     return {
       detail,
       detailI18n: detailText,
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
     };
+  if (step !== "ready")
+    return { detail, detailI18n: detailText, status: DoctorStatus.Warn, reason: null };
   return { detail, detailI18n: detailText, status: DoctorStatus.Pass, reason: null };
 }

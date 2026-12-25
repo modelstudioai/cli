@@ -685,16 +685,21 @@ export function connectedMcpPaths(
   onUnreadable: (path: string) => void,
   onMatch?: (record: ManagedRegistration) => void,
   agentFilter?: NativeMcpAgent,
+  manifestSnapshot?: RegistrationManifest,
 ) {
   type PathsByAgent = Partial<Record<NativeMcpAgent, string[]>>;
   const connections = new Map<string, PathsByAgent>();
   if (serverCodes.size === 0) return connections;
   let manifest: RegistrationManifest;
-  try {
-    manifest = readManifest(configDir);
-  } catch {
-    onUnreadable(manifestPath(configDir));
-    return connections;
+  if (manifestSnapshot) {
+    manifest = manifestSnapshot;
+  } else {
+    try {
+      manifest = readManifest(configDir);
+    } catch {
+      onUnreadable(manifestPath(configDir));
+      return connections;
+    }
   }
   const records = Object.values(manifest.registrations).filter(
     (record) =>
@@ -839,6 +844,7 @@ export function inventoryConnectedMcp(
     },
     (record) => matchedRecords.add(record),
     agentFilter,
+    parsed,
   );
   const serverCodes = [...pathsByServer.keys()].sort();
   const agentSet = new Set<NativeMcpAgent>();

@@ -1,10 +1,5 @@
-import { closeSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import {
-  readdir as readdirAsync,
-  realpath as realpathAsync,
-  stat as statAsync,
-} from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { closeSync, openSync, readSync } from "node:fs";
+import { resolve } from "node:path";
 import { homedir, machine } from "node:os";
 import {
   localizedHeadline,
@@ -21,8 +16,12 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import type { DoctorLocalContext } from "./local-context.ts";
+import { scanPathHits } from "./path-scan-child.ts";
+export { scanPathHits } from "./path-scan-child.ts";
+export type { PathScanResult } from "./path-scan.ts";
 import {
   aggregateStatus,
+  agentRepairSummary,
   buildAgentMcpCheck,
   attentionHosts,
   hostSubcheck,
@@ -102,183 +101,6 @@ export function compareSemver(left: string, right: string): number {
     return lower > upper ? 1 : -1;
   }
   return 0;
-}
-
-/**
- * Version of the package that owns a PATH hit, read from the filesystem only.
- *
- * `bl doctor` must never spawn another `bl --version`: that would execute code
- * found on PATH, inherit this process's environment, and could trip a command
- * with side effects. Walking up to the owning `package.json` answers the same
- * question from disk.
- */
-export function versionOwnedByPathHit(hit: string, npmPackage: string): string | undefined {
-  let directory = dirname(hit);
-  try {
-    directory = dirname(realpathSync(hit));
-  } catch {
-    /* keep the literal directory when the target is missing */
-  }
-  for (let depth = 0; depth < 6; depth++) {
-    try {
-      const parsed = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
-        name?: unknown;
-        version?: unknown;
-      };
-      if (parsed.name === npmPackage && typeof parsed.version === "string") return parsed.version;
-    } catch {
-      /* not a package root; keep walking up */
-    }
-    const parent = dirname(directory);
-    if (parent === directory) break;
-    directory = parent;
-  }
-  return undefined;
-}
-
-type DirRead = { entries: string[] } | { missing: true } | { stalled: true };
-type CandidateRead = { target: string } | { missing: true } | { stalled: true };
-
-/** One directory read, bounded so a stalled mount cannot hang the report. */
-async function readDirBounded(dir: string, timeoutMs: number): Promise<DirRead> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      readdirAsync(dir).then((entries) => ({ entries })),
-      new Promise<DirRead>((resolvePromise) => {
-        timer = setTimeout(() => resolvePromise({ stalled: true }), Math.max(1, timeoutMs));
-      }),
-    ]);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return { missing: true };
-    return { stalled: true };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** Resolve one PATH candidate without blocking the event loop on filesystem I/O. */
-async function executableTargetBounded(path: string, timeoutMs: number): Promise<CandidateRead> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const operation = async (): Promise<CandidateRead> => {
-    try {
-      const stat = await statAsync(path);
-      if (!stat.isFile()) return { missing: true };
-      if (process.platform !== "win32" && (stat.mode & 0o111) === 0) return { missing: true };
-      try {
-        return { target: await realpathAsync(path) };
-      } catch {
-        return { target: path };
-      }
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return { missing: true };
-      return { stalled: true };
-    }
-  };
-  try {
-    return await Promise.race([
-      operation(),
-      new Promise<CandidateRead>((resolvePromise) => {
-        timer = setTimeout(() => resolvePromise({ stalled: true }), Math.max(1, timeoutMs));
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-export interface PathScanResult {
-  /** Distinct installs, deduped by resolved target. */
-  hits: string[];
-  /** PATH entries that were attempted and could not be listed (stalled or unreadable). */
-  skipped: string[];
-  /**
-   * PATH entries the sweep never reached because the overall budget ran out.
-   * Kept apart from {@link skipped}: "we did not get to it" is not "it refused
-   * us", and merging them would blame the user's permissions for our own budget.
-   */
-  unexamined: string[];
-}
-
-const WINDOWS_PATHEXT = [
-  ".COM",
-  ".EXE",
-  ".BAT",
-  ".CMD",
-  ".VBS",
-  ".VBE",
-  ".JS",
-  ".JSE",
-  ".WSF",
-  ".WSH",
-  ".MSC",
-];
-
-/** Distinct executable installs of `binNames` found on PATH. */
-export async function scanPathHits(
-  binNames: string[],
-  perDirTimeoutMs = 250,
-  totalBudgetMs = 2000,
-): Promise<PathScanResult> {
-  const pathValue = process.env.PATH ?? process.env.Path ?? "";
-  if (!pathValue) return { hits: [], skipped: [], unexamined: [] };
-  const dirSet = pathValue.split(delimiter).filter((entry) => entry.length > 0);
-  const windows = process.platform === "win32";
-  const configuredPathext = process.env.PATHEXT?.split(";")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const exeExtensions = windows
-    ? [...(configuredPathext?.length ? configuredPathext : WINDOWS_PATHEXT), ""]
-    : [""];
-  const seenTargets = new Map<string, string>();
-  const skipped: string[] = [];
-  const unexamined: string[] = [];
-  const deadline = Date.now() + totalBudgetMs;
-  directoryLoop: for (const dir of dirSet) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      unexamined.push(dir);
-      continue;
-    }
-    const read = await readDirBounded(dir, Math.min(perDirTimeoutMs, remaining));
-    if (!("entries" in read)) {
-      if ("stalled" in read) skipped.push(dir);
-      continue;
-    }
-    const exactNames = new Set(read.entries);
-    const lowerNames = windows
-      ? new Set(read.entries.map((name) => name.toLowerCase()))
-      : undefined;
-    for (const bin of binNames) {
-      for (const extension of exeExtensions) {
-        const candidateName = `${bin}${extension}`;
-        const listed = windows
-          ? lowerNames!.has(candidateName.toLowerCase())
-          : exactNames.has(candidateName) || process.platform === "darwin";
-        if (!listed) continue;
-        const candidateRemaining = deadline - Date.now();
-        if (candidateRemaining <= 0) {
-          unexamined.push(dir);
-          continue directoryLoop;
-        }
-        const resolved = await executableTargetBounded(
-          join(dir, candidateName),
-          Math.min(perDirTimeoutMs, candidateRemaining),
-        );
-        if ("stalled" in resolved) {
-          if (!skipped.includes(dir)) skipped.push(dir);
-          continue;
-        }
-        if ("missing" in resolved) continue;
-        if (!seenTargets.has(resolved.target))
-          seenTargets.set(resolved.target, join(dir, candidateName));
-        break;
-      }
-    }
-  }
-  return { hits: [...seenTargets.values()], skipped, unexamined };
 }
 
 const PATH_SCOPE: LocalizedText = {
@@ -447,7 +269,7 @@ const NODE_ARCH_BY_MACHINE: Readonly<Record<string, string>> = {
 };
 
 export function binaryArchVerdict(
-  arches: string[] | undefined,
+  arches: readonly string[] | undefined,
   machineName: string,
 ): "matched" | "mismatch" | "unreadable" {
   const hostArch = NODE_ARCH_BY_MACHINE[machineName.toLowerCase()];
@@ -537,7 +359,14 @@ export async function checkPath(
     headline,
     headlineI18n: headlineText,
   };
-  const scan = await scanPathHits([identity.binName, "bailian"]);
+  const scan = await scanPathHits(
+    [identity.binName, "bailian"],
+    250,
+    2000,
+    undefined,
+    entry,
+    identity.npmPackage,
+  );
   const uniqueHits = scan.hits;
   // A blind PATH entry means the multi-install answer is incomplete, and an
   // incomplete answer must never be presented as a clean one.
@@ -577,9 +406,9 @@ export async function checkPath(
       ],
       ...localizedSuggestion(localize, {
         "en-US":
-          "The PATH sweep was incomplete (stalled or unreadable directories, or the time budget ran out), so an install sitting in one of them is invisible. Fix access, or shorten PATH, then re-run.",
+          "The PATH sweep was incomplete (unreadable directories, or the time budget ran out between entries), so an install sitting in one of them is invisible. Fix access, or shorten PATH, then re-run.",
         "zh-CN":
-          "PATH 扫描不完整（目录卡住或无权限，或超时预算耗尽），其中一个目录里的安装就看不见。请修复访问或精简 PATH，再重跑。",
+          "PATH 扫描不完整（目录无权限，或条目间的预算耗尽），其中一个目录里的安装就看不见。请修复访问或精简 PATH，再重跑。",
       }),
     };
   }
@@ -606,23 +435,21 @@ export async function checkPath(
     };
   }
 
-  let runningReal = entry;
-  try {
-    runningReal = realpathSync(entry);
-  } catch {
-    /* keep the unresolved path */
-  }
-  const others = uniqueHits.filter((hit) => {
-    try {
-      return realpathSync(hit) !== runningReal;
-    } catch {
-      return true;
-    }
-  });
-  const otherVersions = others.map((hit) => ({
-    path: hit,
-    version: versionOwnedByPathHit(hit, identity.npmPackage),
-  }));
+  const runningReal = scan.runningTarget ?? entry;
+  const resolvedOthers = uniqueHits.map((hit) => (scan.targets[hit] ?? hit) !== runningReal);
+  const otherHits = uniqueHits.filter((_, index) => resolvedOthers[index]);
+  const otherVersions = otherHits.map((hit) => ({ path: hit, version: scan.versions[hit] }));
+  const versionGaps = [
+    ...(blind ?? []),
+    ...(!scan.versionsComplete
+      ? [
+          localize({
+            "en-US": "The time budget expired before PATH package versions were fully checked",
+            "zh-CN": "超时预算耗尽，PATH 副本的包版本未能完整检查",
+          }),
+        ]
+      : []),
+  ];
   const newer = otherVersions.filter(
     (hit) => hit.version && compareSemver(hit.version, identity.version) > 0,
   );
@@ -645,6 +472,7 @@ export async function checkPath(
           "en-US": `a newer copy is also on PATH: ${detail}`,
           "zh-CN": `PATH 上存在更新副本：${detail}`,
         }),
+        ...versionGaps,
       ],
       ...localizedSuggestion(localize, {
         "en-US": `The running copy is older than another PATH hit. Remove the stale copy or fix PATH order, then re-run ${formatCommand(identity, "doctor")} to confirm.`,
@@ -653,10 +481,10 @@ export async function checkPath(
     };
   }
 
-  if (others.length > 0) {
-    const detail = others
+  if (otherHits.length > 0) {
+    const detail = otherHits
       .map((hit) => {
-        const found = versionOwnedByPathHit(hit, identity.npmPackage);
+        const found = otherVersions.find((candidate) => candidate.path === hit)?.version;
         return found ? `${shortenPath(hit)} ${found}` : shortenPath(hit);
       })
       .join(", ");
@@ -664,7 +492,7 @@ export async function checkPath(
     // multi-install situation. When it is not, the shell and this report are
     // looking at two different copies — which is exactly the "I fixed it and
     // nothing changed" trap, so it has to be said out loud.
-    const runningIsOnPath = uniqueHits.length > others.length;
+    const runningIsOnPath = uniqueHits.length > otherHits.length;
     return {
       ...base,
       status: DoctorStatus.Warn,
@@ -684,7 +512,7 @@ export async function checkPath(
               "en-US": `this run is not on PATH (source or ad-hoc); PATH resolves to: ${detail}`,
               "zh-CN": `本次执行的副本不在 PATH 上（源码或临时运行）；PATH 实际命中的是：${detail}`,
             }),
-        ...(blind ?? []),
+        ...versionGaps,
       ],
       ...localizedSuggestion(
         localize,
@@ -712,18 +540,28 @@ export async function checkPath(
         "en-US": `install ${context.installMethod}`,
         "zh-CN": `安装方式 ${context.installMethod}`,
       }),
-      ...(blind ?? []),
+      ...versionGaps,
     ],
     ...(blind
       ? {
           status: DoctorStatus.Warn,
           ...localizedSuggestion(localize, {
             "en-US":
-              "A PATH entry could not be read, so a duplicate install sitting there would be invisible. Check the stalled or permission-denied directory.",
-            "zh-CN": "有 PATH 目录读不到，其中的重复安装会被漏掉。请检查卡住或无权限的那个目录。",
+              "A PATH entry could not be read, so a duplicate install sitting there would be invisible. Check the unreadable directory.",
+            "zh-CN": "有 PATH 目录读不到，其中的重复安装会被漏掉。请检查无权限访问的那个目录。",
           }),
         }
-      : {}),
+      : !scan.versionsComplete
+        ? {
+            status: DoctorStatus.Warn,
+            ...localizedSuggestion(localize, {
+              "en-US":
+                "The time budget expired before PATH package versions were fully checked, so a newer duplicate cannot be ruled out. Shorten PATH and re-run doctor.",
+              "zh-CN":
+                "超时预算耗尽，PATH 副本的包版本未能完整检查，因此无法排除更新副本。请精简 PATH 后重跑 doctor。",
+            }),
+          }
+        : {}),
   };
 }
 
@@ -1062,10 +900,6 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     "en-US": "Per-host skill links and host config readability",
     "zh-CN": "逐宿主技能软链与宿主目录可读性",
   });
-  const incomplete = scans.filter(
-    (scan) =>
-      scan.dirState === "unreadable" || scan.entries.some((entry) => entry.state !== "installed"),
-  );
   const status = aggregateStatus(scans);
 
   // Bare doctor only names a few problem hosts; full per-host detail is doctor agent.
@@ -1088,10 +922,15 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
           "zh-CN": `${inventoryText["zh-CN"]} · ${attention.length} 个宿主需处理`,
         }
       : status !== DoctorStatus.Pass
-        ? {
-            "en-US": `${inventoryText["en-US"]} · no bailian skill installed anywhere`,
-            "zh-CN": `${inventoryText["zh-CN"]} · 均未安装 bailian 技能`,
-          }
+        ? scans.some((scan) => scan.dirState === "unreadable")
+          ? {
+              "en-US": `${inventoryText["en-US"]} · no readable bailian skill installation found`,
+              "zh-CN": `${inventoryText["zh-CN"]} · 未找到可读取的 bailian 技能安装`,
+            }
+          : {
+              "en-US": `${inventoryText["en-US"]} · no bailian skill installed anywhere`,
+              "zh-CN": `${inventoryText["zh-CN"]} · 均未安装 bailian 技能`,
+            }
         : {
             "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
             "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
@@ -1130,21 +969,12 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     },
   };
   if (status !== DoctorStatus.Pass) {
-    check.suggestion = localize(
-      broken.length > 0
-        ? {
-            "en-US": `A broken link means the shared install dir moved or was deleted. Re-run ${formatCommand(identity, "skill init")} to relink, then ${formatCommand(identity, "doctor agent")} to confirm.`,
-            "zh-CN": `断链说明公共安装目录被移动或删除。请重跑 ${formatCommand(identity, "skill init")} 重建链接，再用 ${formatCommand(identity, "doctor agent")} 确认。`,
-          }
-        : incomplete.length > 0
-          ? {
-              "en-US": `Some hosts have a skill dir without SKILL.md, so that host cannot load it. Re-install the family with ${formatCommand(identity, "skill init")} and check the host with ${formatCommand(identity, "doctor agent --host <host>")}.`,
-              "zh-CN": `部分宿主的技能目录缺少 SKILL.md，该宿主读不到它。请用 ${formatCommand(identity, "skill init")} 重装技能族，再用 ${formatCommand(identity, "doctor agent --host <宿主>")} 核对具体宿主。`,
-            }
-          : {
-              "en-US": `Install the skill family with ${formatCommand(identity, "skill init")}, or inspect one host with ${formatCommand(identity, "doctor agent --host <host>")}.`,
-              "zh-CN": `运行 ${formatCommand(identity, "skill init")} 安装技能族，或用 ${formatCommand(identity, "doctor agent --host <宿主>")} 检查指定宿主。`,
-            },
+    Object.assign(
+      check,
+      localizedSuggestion(
+        localize,
+        agentRepairSummary(scans, formatCommand(identity, "skill init")),
+      ),
     );
   }
   return check;

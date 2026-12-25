@@ -127,7 +127,10 @@ export function modelCatalogPath(
   kind: "ordinary" | "token-plan" | "unknown",
 ): string {
   const hostname = hostnameOf(baseUrl);
-  const compatible = kind === "token-plan" || hostname?.endsWith(".maas.aliyuncs.com") === true;
+  const compatible =
+    kind === "token-plan" ||
+    (hostname !== undefined &&
+      (workspaceHost.test(hostname) || hostname.endsWith(".maas.aliyuncs.com")));
   if (compatible) return "/compatible-mode/v1/models";
   return "/api/v1/models?page_no=1&page_size=1";
 }

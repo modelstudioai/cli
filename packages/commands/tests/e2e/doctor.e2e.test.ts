@@ -1,6 +1,9 @@
+import { spawn } from "node:child_process";
+import type { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   consoleCredentialKey,
@@ -8,7 +11,7 @@ import {
   oauthConfigurationFingerprint,
   type ConfigFile,
 } from "bailian-cli-core";
-import { withIsolatedHome } from "e2e/isolation";
+import { buildIsolatedCliEnv, withIsolatedHome } from "e2e/isolation";
 import { connectMcpAgents } from "../../src/commands/mcp/agent-config.ts";
 import { parseStdoutJson, runCommandHelp, runCommandInProcess } from "./helpers.ts";
 import { CONFIG_ROUTES, DOCTOR_ROUTES } from "./topic-routes.ts";
@@ -34,6 +37,7 @@ interface DoctorJson {
     section?: string;
     headline?: string;
     suggestion?: string;
+    evidence?: string[];
     structured?: Record<string, unknown>;
     subchecks?: {
       name: string;
@@ -53,9 +57,6 @@ const UNREACHABLE_ENV = {
   DASHSCOPE_API_KEY: "sk-doctor-e2e-unreachable-key",
   ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
   ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
-  https_proxy: "http://127.0.0.1:9",
-  http_proxy: "http://127.0.0.1:9",
-  NO_PROXY: "",
 };
 
 /**
@@ -98,7 +99,7 @@ function oauthProfileFields() {
 /**
  * A console-managed OAuth profile that passes the real schema validator. The
  * session reference resolves to nothing on a test machine, so commands must
- * fail closed on it; the black-hole proxy in each case keeps the network away.
+ * fail closed on it; each case keeps the network away with an isolated transport.
  */
 function oauthProfileConfig(): string {
   return `${JSON.stringify({ language: "en-US", aliyun_oauth: oauthProfileFields() }, null, 2)}\n`;
@@ -157,21 +158,11 @@ async function runDoctorAuthWithConfig(
     "utf8",
   );
   try {
-    const run = await runCommandInProcess(DOCTOR_ROUTES, ["doctor", "auth", ...args], {
-      HOME: configDir,
-      USERPROFILE: configDir,
-      BAILIAN_CONFIG_DIR: configDir,
-      ...NO_CREDENTIAL_ENV,
-      // A leaked pre switch would move the control plane off this config file and
-      // report an empty plane, so the crafted response would never be read.
-      BAILIAN_PRE: undefined,
-      // A leaked proxy would turn a crafted response into a transport error.
-      https_proxy: undefined,
-      http_proxy: undefined,
-      HTTPS_PROXY: undefined,
-      HTTP_PROXY: undefined,
-      NO_PROXY: undefined,
-    });
+    const run = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "auth", ...args],
+      doctorEnv(configDir),
+    );
     return run;
   } finally {
     rmSync(configDir, { recursive: true, force: true });
@@ -186,6 +177,7 @@ async function runDoctorAuthWithConfig(
  * `buildIsolatedCliEnv` keeps unrelated env vars on purpose, so clear them here.
  */
 const NO_CREDENTIAL_ENV = {
+  BAILIAN_PRE: undefined,
   DASHSCOPE_API_KEY: undefined,
   ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
   ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
@@ -194,6 +186,101 @@ const NO_CREDENTIAL_ENV = {
   BAILIAN_ACCESS_KEY_SECRET: undefined,
   BAILIAN_SECURITY_TOKEN: undefined,
 };
+
+function doctorEnv(dir: string) {
+  return {
+    ...NO_CREDENTIAL_ENV,
+    HOME: dir,
+    USERPROFILE: dir,
+    BAILIAN_CONFIG_DIR: dir,
+    BAILIAN_PRE: undefined,
+    BAILIAN_PRE_CONSOLE_ORIGIN: undefined,
+    BAILIAN_PRE_CONSOLE_GATEWAY: undefined,
+    BAILIAN_WORKSPACE_ID: undefined,
+    HTTP_PROXY: undefined,
+    HTTPS_PROXY: undefined,
+    ALL_PROXY: undefined,
+    http_proxy: undefined,
+    https_proxy: undefined,
+    all_proxy: undefined,
+    NO_PROXY: undefined,
+    no_proxy: undefined,
+  };
+}
+
+async function runDoctorSubprocess(configDir: string, path: string, stallWorker: boolean) {
+  const isolated = buildIsolatedCliEnv({ overrides: { ...doctorEnv(configDir), PATH: path } });
+  const preload = stallWorker
+    ? `data:text/javascript,${encodeURIComponent(`
+        import childProcess from "node:child_process";
+        import { syncBuiltinESMExports } from "node:module";
+        const original = childProcess.spawn;
+        childProcess.spawn = function(command, args, options) {
+          if (Array.isArray(args) && args.some((arg) => String(arg).includes("path-scan-worker"))) {
+            return original.call(this, process.execPath,
+              ["-e", "process.channel?.ref(); setInterval(() => {}, 1000);"], options);
+          }
+          return original.call(this, command, args, options);
+        };
+        syncBuiltinESMExports();
+      `)}`
+    : undefined;
+  const child = spawn(
+    process.execPath,
+    [
+      ...(preload ? ["--import", preload] : []),
+      "--import",
+      import.meta.resolve("tsx"),
+      fileURLToPath(new URL("./harness/main.ts", import.meta.url)),
+      "doctor",
+      "--output",
+      "json",
+    ],
+    {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      env: {
+        ...isolated.env,
+        BAILIAN_E2E_ROUTES: JSON.stringify(
+          Object.entries(DOCTOR_ROUTES).map(([path, name]) => ({ path, export: name })),
+        ),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    },
+  );
+  let stdout = "";
+  let stderr = "";
+  let stdoutAt = 0;
+  let timedOut = false;
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  child.stdout.on("end", () => (stdoutAt = Date.now()));
+  const timer = setTimeout(() => {
+    timedOut = true;
+    if (process.platform === "win32") child.kill("SIGKILL");
+    else process.kill(-child.pid!, "SIGKILL");
+  }, 8000);
+  try {
+    const started = Date.now();
+    const processHandle = child as unknown as EventEmitter;
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      processHandle.once("error", reject);
+      processHandle.once("close", (code: number | null) => resolve(code));
+    });
+    return {
+      stdout,
+      stderr,
+      exitCode,
+      timedOut,
+      reportAt: stdoutAt - started,
+      elapsed: Date.now() - started,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    isolated.dispose();
+  }
+}
 
 /**
  * `bl doctor` 离线体检 E2E
@@ -206,6 +293,47 @@ describe("e2e: doctor", () => {
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/doctor/i);
     expect(stderr.toLowerCase()).toMatch(/offline|network|json/);
+  });
+
+  test("a stalled PATH worker cannot delay the report or leave IPC hanging", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-path-timeout-"));
+    const pathDir = join(configDir, "bin");
+    mkdirSync(pathDir);
+    try {
+      const result = await runDoctorSubprocess(configDir, pathDir, true);
+      expect(result.timedOut, result.stderr).toBe(false);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.reportAt).toBeGreaterThan(0);
+      expect(result.reportAt).toBeLessThan(8000);
+      expect(result.elapsed).toBeLessThan(8000);
+      const report = parseStdoutJson<DoctorJson>(result.stdout);
+      expect(report.findings.filter((check) => check.id === "path")).toHaveLength(1);
+      const pathCheck = report.findings.find((check) => check.id === "path");
+      expect(pathCheck?.evidence?.join("\n")).toMatch(/not reached within the time budget/i);
+      expect(pathCheck?.suggestion).not.toMatch(/reinstall|install the package/i);
+      expect(result.stderr).toBe("");
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("the real PATH worker exits cleanly without duplicate report output", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-path-exit-"));
+    const pathDir = join(configDir, "bin");
+    mkdirSync(pathDir);
+    try {
+      const result = await runDoctorSubprocess(configDir, pathDir, false);
+      expect(result.timedOut, result.stderr).toBe(false);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.reportAt).toBeGreaterThan(0);
+      expect(result.reportAt).toBeLessThan(8000);
+      expect(result.elapsed).toBeLessThan(8000);
+      const report = parseStdoutJson<DoctorJson>(result.stdout);
+      expect(report.findings.map((check) => check.id)).toEqual(OFFLINE_IDS);
+      expect(result.stderr).toBe("");
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("doctor --output json 输出固定 ID 的离线契约", async () => {
@@ -254,11 +382,7 @@ describe("e2e: doctor", () => {
   test("an unreadable config still produces a Doctor report but fails ordinary commands", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-unreadable-"));
     mkdirSync(join(configDir, "config.json"));
-    const env = {
-      BAILIAN_CONFIG_DIR: configDir,
-      BAILIAN_PRE: undefined,
-      ...NO_CREDENTIAL_ENV,
-    };
+    const env = doctorEnv(configDir);
     try {
       const doctor = await runCommandInProcess(DOCTOR_ROUTES, ["doctor", "--output", "json"], env);
       expect(doctor.exitCode, doctor.stderr).toBe(0);
@@ -306,11 +430,11 @@ describe("e2e: doctor", () => {
       const outPath = join(configDir, "support-package.json");
       const env = {
         BAILIAN_CONFIG_DIR: configDir,
-        BAILIAN_PRE: "1",
         BAILIAN_PRE_CONSOLE_ORIGIN: undefined,
         BAILIAN_PRE_CONSOLE_GATEWAY: undefined,
         BAILIAN_WORKSPACE_ID: undefined,
         ...NO_CREDENTIAL_ENV,
+        BAILIAN_PRE: "1",
       };
       try {
         const doctor = await runCommandInProcess(
@@ -364,12 +488,8 @@ describe("e2e: doctor", () => {
     );
     writeFileSync(join(configDir, "pre", "control-pre.json"), "{broken");
     const env = {
-      BAILIAN_CONFIG_DIR: configDir,
+      ...doctorEnv(configDir),
       BAILIAN_PRE: "1",
-      BAILIAN_PRE_CONSOLE_ORIGIN: undefined,
-      BAILIAN_PRE_CONSOLE_GATEWAY: undefined,
-      BAILIAN_WORKSPACE_ID: undefined,
-      ...NO_CREDENTIAL_ENV,
     };
     try {
       const inherited = await runCommandInProcess(
@@ -412,26 +532,96 @@ describe("e2e: doctor", () => {
     }
   });
 
-  test("离线红线：黑洞代理下仍零网络完成本机体检", async () => {
+  test("配置控制面错配时裸 doctor 报错且不会借用文件内凭证", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-config-mismatch-"));
+    const productionPath = join(configDir, "config.json");
+    const production = JSON.stringify({
+      control_environment: "pre",
+      language: "en-US",
+      api_key: "sk-mismatched-production-key",
+      access_token: "mismatched-production-token",
+      workspace_id: "ws_mismatched_production",
+    });
+    writeFileSync(productionPath, production);
+    const preDir = join(configDir, "pre");
+    mkdirSync(preDir);
+    const prePath = join(preDir, "control-pre.json");
+    const pre = JSON.stringify({
+      language: "en-US",
+      api_key: "sk-mismatched-pre-key",
+      access_token: "mismatched-pre-token",
+      workspace_id: "ws_mismatched_pre",
+    });
+    writeFileSync(prePath, pre);
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("offline"));
+    try {
+      for (const [path, env] of [
+        [productionPath, doctorEnv(configDir)],
+        [prePath, { ...doctorEnv(configDir), BAILIAN_PRE: "1" }],
+      ] as const) {
+        const before = readFileSync(path, "utf8");
+        const doctor = await runCommandInProcess(
+          DOCTOR_ROUTES,
+          ["doctor", "--output", "json"],
+          env,
+        );
+        expect(doctor.exitCode, doctor.stderr).toBe(1);
+        const report = parseStdoutJson<DoctorJson>(doctor.stdout);
+        expect(report.findings.find((check) => check.id === "config")?.status).toBe("fail");
+        expect(report.credentials).toEqual({ apiKey: "missing", console: "missing" });
+        expect(report.target?.workspace).toBeUndefined();
+        expect(doctor.stdout).not.toMatch(/mismatched-(?:production|pre)-(?:key|token)/);
+        expect(readFileSync(path, "utf8")).toBe(before);
+
+        const ordinary = await runCommandInProcess(
+          CONFIG_ROUTES,
+          ["config", "show", "--output", "json"],
+          env,
+        );
+        expect(ordinary.exitCode).toBe(2);
+        expect(ordinary.stderr).toMatch(/does not match|environment/i);
+      }
+      expect(fetch).not.toHaveBeenCalled();
+
+      const account = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "account", "--output", "json"],
+        { ...doctorEnv(configDir), BAILIAN_PRE: "1" },
+      );
+      expect(account.exitCode, account.stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(account.stdout);
+      expect(report.findings).toHaveLength(10);
+      expect(report.findings.every((check) => check.status === "unknown")).toBe(true);
+      expect(report.credentials).toEqual({ apiKey: "missing", console: "missing" });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(readFileSync(productionPath, "utf8")).toBe(production);
+      expect(readFileSync(prePath, "utf8")).toBe(pre);
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("离线红线：零网络完成本机体检", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-offline-"));
     const fetch = vi
       .spyOn(httpTransport, "fetch")
       .mockRejectedValue(new Error("offline doctor attempted network access"));
-    const { stdout, stderr, exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "--output", "json"],
-      {
-        https_proxy: "http://127.0.0.1:9",
-        http_proxy: "http://127.0.0.1:9",
-        ALL_PROXY: "http://127.0.0.1:9",
-      },
-    );
-    expect(exitCode, stderr).toBe(0);
-    expect(fetch).not.toHaveBeenCalled();
-    const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.findings.map((check) => check.id)).toEqual(OFFLINE_IDS);
-    // 服务端核验在离线模式必须是未运行，而不是被伪造或触发网络错误
-    const identity = report.findings.find((check) => check.id === "identity");
-    expect(identity?.status).not.toBe("fail");
+    try {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "--output", "json"],
+        doctorEnv(configDir),
+      );
+      expect(exitCode, stderr).toBe(0);
+      expect(fetch).not.toHaveBeenCalled();
+      const report = parseStdoutJson<DoctorJson>(stdout);
+      expect(report.findings.map((check) => check.id)).toEqual(OFFLINE_IDS);
+      // 服务端核验在离线模式必须是未运行，而不是被伪造或触发网络错误
+      const identity = report.findings.find((check) => check.id === "identity");
+      expect(identity?.status).not.toBe("fail");
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("doctor 文本输出默认列出全部检查项，状态标记单列对齐", async () => {
@@ -549,7 +739,7 @@ describe("e2e: doctor", () => {
       };
       cursor.mcpServers.atlasmcp!.url = "https://changed.invalid/mcp";
       writeFileSync(cursorPath, JSON.stringify(cursor));
-      const env = { HOME: home, USERPROFILE: home, BAILIAN_CONFIG_DIR: configDir };
+      const env = { ...doctorEnv(configDir), HOME: home, USERPROFILE: home };
       for (const [host, expected] of [
         ["claude-code", "pass"],
         ["cursor", "warn"],
@@ -596,12 +786,7 @@ describe("e2e: doctor", () => {
       ({ stdout, stderr, exitCode } = await runCommandInProcess(
         DOCTOR_ROUTES,
         ["doctor", "account", "--output", "json"],
-        {
-          ...NO_CREDENTIAL_ENV,
-          HOME: configDir,
-          USERPROFILE: configDir,
-          BAILIAN_CONFIG_DIR: configDir,
-        },
+        doctorEnv(configDir),
       ));
     } finally {
       rmSync(configDir, { recursive: true, force: true });
@@ -637,7 +822,7 @@ describe("e2e: doctor", () => {
     // The complaint this case locks out: an account report where every row says
     // "not run" reads like a broken feature even when the probes are wired.
     // With an OAuth-managed console present, the console-backed rows must at
-    // least attempt the query — here they hit a black-hole proxy, so they come
+    // least attempt the query — the mocked transport fails here, so they come
     // back inconclusive, which is a different (and honest) statement.
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-account-console-"));
     writeFileSync(
@@ -655,22 +840,14 @@ describe("e2e: doctor", () => {
       )}\n`,
       "utf8",
     );
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("fetch failed"));
     try {
       const { stdout, stderr, exitCode } = await runCommandInProcess(
         DOCTOR_ROUTES,
         ["doctor", "account", "--output", "json"],
-        {
-          HOME: configDir,
-          USERPROFILE: configDir,
-          BAILIAN_CONFIG_DIR: configDir,
-          DASHSCOPE_API_KEY: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
-          https_proxy: "http://127.0.0.1:9",
-          http_proxy: "http://127.0.0.1:9",
-          NO_PROXY: "",
-        },
+        doctorEnv(configDir),
       );
+      expect(fetch).toHaveBeenCalled();
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
       const byId = new Map(report.findings.map((check) => [check.id, check]));
@@ -696,7 +873,7 @@ describe("e2e: doctor", () => {
       const seats = byId.get("account.team_plan")!;
       expect(seats.reasonCode).toBe("not_run");
       expect(JSON.stringify(seats)).toMatch(/OpenAPI/);
-      // A transport black hole is not an account fault.
+      // A transport failure is not an account fault.
       expect(report.summary.counts.fail).toBe(0);
       // Billing fields are not part of this report.
       for (const id of ["account.funds", "account.repayment"]) {
@@ -709,47 +886,55 @@ describe("e2e: doctor", () => {
   });
 
   test("传输失败不得写成凭证被拒绝，也不得因此退出 1", async () => {
-    const { stdout, stderr, exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "auth", "--type", "api-key", "--output", "json"],
-      UNREACHABLE_ENV,
-    );
-    expect(exitCode, stderr).toBe(0);
-    const report = parseStdoutJson<DoctorJson>(stdout);
-    const apiKey = report.findings.find((check) => check.id === "auth.api_key")!;
-    expect(apiKey.status).toBe("unknown");
-    expect(["inconclusive", "timeout"]).toContain(apiKey.reasonCode ?? "");
-    expect(report.summary.counts.fail).toBe(0);
-    expect(JSON.stringify(report)).not.toMatch(/rejected by|明确拒绝/);
-    // The suggestion must not re-attribute the failure to the credential.
-    const asText = JSON.stringify(apiKey);
-    expect(asText).toMatch(/proxy|网络|可达/);
-    expect(asText).not.toMatch(/auth login --api-key/);
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-transport-"));
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+    try {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "auth", "--type", "api-key", "--output", "json"],
+        { ...doctorEnv(configDir), ...UNREACHABLE_ENV },
+      );
+      expect(fetch).toHaveBeenCalled();
+      expect(exitCode, stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(stdout);
+      const apiKey = report.findings.find((check) => check.id === "auth.api_key")!;
+      expect(apiKey.status).toBe("unknown");
+      expect(["inconclusive", "timeout"]).toContain(apiKey.reasonCode ?? "");
+      expect(report.summary.counts.fail).toBe(0);
+      expect(JSON.stringify(report)).not.toMatch(/rejected by|明确拒绝/);
+      // The suggestion must not re-attribute the failure to the credential.
+      const asText = JSON.stringify(apiKey);
+      expect(asText).toMatch(/network|网络|可达/);
+      expect(asText).not.toMatch(/auth login --api-key/);
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("doctor auth uses the Token Plan catalog path selected by the key", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-token-plan-"));
     const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValue(Response.json({ data: [] }));
-    const { stdout, stderr, exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "auth", "--type", "api-key", "--output", "json"],
-      {
-        ...NO_CREDENTIAL_ENV,
-        DASHSCOPE_API_KEY: "sk-sp-doctor-fixture",
-        DASHSCOPE_BASE_URL: "https://dashscope.aliyuncs.com",
-        BAILIAN_PRE: undefined,
-        HTTP_PROXY: undefined,
-        HTTPS_PROXY: undefined,
-        http_proxy: undefined,
-        https_proxy: undefined,
-      },
-    );
-    expect(exitCode, stderr).toBe(0);
-    const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.findings.find((check) => check.id === "auth.api_key")?.status).toBe("pass");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const input = fetch.mock.calls[0]?.[0];
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
-    expect(url).toContain("/compatible-mode/v1/models");
+    try {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "auth", "--type", "api-key", "--output", "json"],
+        {
+          ...doctorEnv(configDir),
+          DASHSCOPE_API_KEY: "sk-sp-doctor-fixture",
+          DASHSCOPE_BASE_URL: "https://dashscope.aliyuncs.com",
+        },
+      );
+      expect(exitCode, stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(stdout);
+      expect(report.findings.find((check) => check.id === "auth.api_key")?.status).toBe("pass");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const input = fetch.mock.calls[0]?.[0];
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
+      expect(url).toContain("/compatible-mode/v1/models");
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("裸 doctor 与 doctor agent 对同一台机器的宿主结论一致", async () => {
@@ -772,23 +957,14 @@ describe("e2e: doctor", () => {
     // is `unknown`/`not_run`, never a green row.
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-oauth-"));
     writeFileSync(join(configDir, "config.json"), oauthProfileConfig(), "utf8");
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("fetch failed"));
     try {
       const { stdout, stderr, exitCode } = await runCommandInProcess(
         DOCTOR_ROUTES,
         ["doctor", "auth", "--type", "console", "--output", "json"],
-        {
-          HOME: configDir,
-          USERPROFILE: configDir,
-          BAILIAN_CONFIG_DIR: configDir,
-          DASHSCOPE_API_KEY: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
-          // Nothing may reach a real gateway from this case.
-          https_proxy: "http://127.0.0.1:9",
-          http_proxy: "http://127.0.0.1:9",
-          NO_PROXY: "",
-        },
+        doctorEnv(configDir),
       );
+      expect(fetch).not.toHaveBeenCalled();
       // Exit 0 is part of the contract: an unverifiable session is not a found
       // fault, and a diagnostic that exits 1 here teaches people to ignore it.
       expect(exitCode, stderr).toBe(0);
@@ -813,28 +989,19 @@ describe("e2e: doctor", () => {
   });
 
   test("OAuth consoleTokens 缓存命中时只读探测，不因托管而跳过", async () => {
-    // Cached console token must be probed (read-only). Black-hole proxy proves
-    // a network attempt happened: status stays non-pass, but reason must not be
-    // not_applicable / not_run cache-miss skip.
+    // Cached console token must be probed read-only; a transport failure proves
+    // the attempt without depending on a local proxy port.
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-oauth-cache-"));
     writeFileSync(join(configDir, "config.json"), oauthProfileConfig(), "utf8");
     writeOauthConsoleCache(configDir, "doctor-oauth-cached-console-token");
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("fetch failed"));
     try {
       const { stdout, stderr, exitCode } = await runCommandInProcess(
         DOCTOR_ROUTES,
         ["doctor", "auth", "--type", "console", "--output", "json"],
-        {
-          HOME: configDir,
-          USERPROFILE: configDir,
-          BAILIAN_CONFIG_DIR: configDir,
-          DASHSCOPE_API_KEY: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
-          ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
-          https_proxy: "http://127.0.0.1:9",
-          http_proxy: "http://127.0.0.1:9",
-          NO_PROXY: "",
-        },
+        doctorEnv(configDir),
       );
+      expect(fetch).toHaveBeenCalled();
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
       const consoleRow = report.findings.find((check) => check.id === "auth.console")!;

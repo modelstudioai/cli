@@ -6,6 +6,7 @@ import {
   unwrapResponse,
   type CommandContext,
   type DoctorCheckResult,
+  type ResolvedWindow,
 } from "bailian-cli-core";
 import { tryModelStudioHost, TOKEN_PLAN_API_VERSION } from "../token-plan/utils.ts";
 import { buildQuery } from "../shared/params.ts";
@@ -58,15 +59,46 @@ function safeBaseUrlView(url: string): string {
   }
 }
 
+export type LimitRoute = "openapi" | "apiKey" | "not_run" | "inconclusive";
+
+export function limitRoute(
+  state: "ready" | "absent" | "indeterminate",
+  hasApiKey: boolean,
+): LimitRoute {
+  if (state === "ready") return "openapi";
+  if (state === "indeterminate") return "inconclusive";
+  return hasApiKey ? "apiKey" : "not_run";
+}
+
 /** Never join an account limit to usage for another workspace (or vice versa). */
 export async function readModelLimits(
   { client, settings, localize }: Surface,
   model: string,
+  route: LimitRoute,
 ): Promise<Finding> {
+  if (route === "not_run" || route === "inconclusive") {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: route === "not_run" ? DoctorReason.NotRun : DoctorReason.Inconclusive,
+      ...localizedHeadline(
+        localize,
+        route === "not_run"
+          ? {
+              "en-US": "No reusable signing credential or model API key is available",
+              "zh-CN": "没有可复用的签名凭证或模型 API Key",
+            }
+          : {
+              "en-US":
+                "Signing credential state could not be determined; no fallback request was sent",
+              "zh-CN": "无法确定签名凭证状态；未发送跨域回退请求",
+            },
+      ),
+      structured: { model, planned_source: null, limits: [] },
+    };
+  }
   const workspace = settings.workspaceId;
-  const signed = client.hasCredential("openapi");
   let result: unknown;
-  if (signed) {
+  if (route === "openapi") {
     const host = tryModelStudioHost(client.baseUrl);
     if (!host) {
       return {
@@ -82,7 +114,7 @@ export async function readModelLimits(
             "zh-CN": `Base URL 未能映射到 cn/intl；未发送 ListModelLimits（${safeBaseUrlView(client.baseUrl)}）`,
           }),
         ],
-        structured: { model, source: "ListModelLimits", limits: [] },
+        structured: { model, planned_source: "ListModelLimits", limits: [] },
       };
     }
     const response = await client.openApiQueryJson<{ success?: boolean; limits?: unknown[] }>({
@@ -115,7 +147,7 @@ export async function readModelLimits(
         if (spec.requests === null && spec.usage === null) return [];
         // Workspace-scoped limits must match the requested workspace when set.
         if (scope === "workspace" && workspace && workspaceId !== workspace) return [];
-        return [{ scope, workspace: workspaceId, ...spec }];
+        return [{ scope, workspace: scope === "account" ? null : workspaceId, ...spec }];
       });
     });
   const rowsByKey = new Map<string, (typeof expandedRows)[number]>();
@@ -147,7 +179,11 @@ export async function readModelLimits(
       "en-US": `${model}: ${rows.length} scoped rate limits on this page`,
       "zh-CN": `${model}：本页 ${rows.length} 项分范围限额`,
     }),
-    structured: { model, source: signed ? "ListModelLimits" : "models/limits", limits: rows },
+    structured: {
+      model,
+      source: route === "openapi" ? "ListModelLimits" : "models/limits",
+      limits: rows,
+    },
     evidence: rows.map((row) =>
       localize({
         "en-US": `${row.scope} (${row.workspace ?? "—"}): requests ${row.requests ?? "?"}/${row.request_period_seconds ?? "?"}s; usage ${row.usage ?? "?"} ${row.usage_unit ?? "?"}/${row.usage_period_seconds ?? "?"}s`,
@@ -160,9 +196,9 @@ export async function readModelLimits(
 export async function readModelSamples(
   { client, localize, settings }: Surface,
   model: string,
-  end = Date.now(),
+  window: ResolvedWindow,
 ): Promise<Finding> {
-  const start = end - 5 * 60_000;
+  const { start, end } = window;
   const result = await pollTelemetryApi(
     client,
     "zeldaEasy.bailian-telemetry.monitor.getMonitorData",
@@ -186,7 +222,13 @@ export async function readModelSamples(
         "en-US": `${model}: monitor samples timed out`,
         "zh-CN": `${model}：分钟采样超时`,
       }),
-      structured: { model, pressure_percent: null, samples: [] },
+      structured: {
+        model,
+        window_start: start,
+        window_end: end,
+        pressure_percent: null,
+        samples: [],
+      },
     };
   }
   const payload = unwrapResponse(result as Record<string, unknown>) as unknown;
@@ -209,7 +251,7 @@ export async function readModelSamples(
   // The request asked for one specific five-minute window, so only points inside it
   // answer that question. A payload that parses but sits entirely outside the window
   // is a mismatch between what was asked and what came back, not a healthy sample.
-  const samples = readable.filter((point) => point.timestamp >= start && point.timestamp <= end);
+  const samples = readable.filter((point) => point.timestamp >= start && point.timestamp < end);
   const outsideWindow = readable.length - samples.length;
   return {
     // Either shape of "no sample in the window" is unverified, not unhealthy: this

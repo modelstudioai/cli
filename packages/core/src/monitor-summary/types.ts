@@ -164,7 +164,7 @@ export interface LogStatusSummary {
 }
 
 export interface DeliveryStatusSummary {
-  cmsSlrAuthorized: boolean;
+  cmsSlrAuthorized: boolean | null;
   serviceOpen: boolean | undefined;
   deliverySwitch: boolean | null;
 }

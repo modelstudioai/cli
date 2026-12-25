@@ -43,6 +43,8 @@ export interface ModelListParams {
 export interface ModelListResult {
   total: number;
   models: Record<string, unknown>[];
+  reportedTotal?: number;
+  grouped?: boolean;
 }
 
 /** Page the console model-list API. `call` makes the gateway request (e.g. `client.console`). */
@@ -75,20 +77,29 @@ export async function fetchModelList(
   const result = (await call(MODEL_LIST_API, { input })) as Record<string, unknown>;
 
   const responseData = unwrapResponse(result);
-  const total = (responseData.total as number) ?? 0;
+  const rawTotal = responseData.total;
+  const total = (rawTotal as number) ?? 0;
   const groups = (responseData.list as Record<string, unknown>[]) ?? [];
+  const numericTotal =
+    typeof rawTotal === "string" && /^\d+$/.test(rawTotal) ? Number(rawTotal) : rawTotal;
+  const reportedTotal =
+    typeof numericTotal === "number" && Number.isSafeInteger(numericTotal) && numericTotal >= 0
+      ? numericTotal
+      : undefined;
 
   const models: Record<string, unknown>[] = [];
+  let grouped = false;
   for (const group of groups) {
     const items = group.items as Record<string, unknown>[] | undefined;
     if (items?.length) {
+      grouped = true;
       for (const item of items) models.push(item);
     } else {
       models.push(group);
     }
   }
 
-  return { total, models };
+  return { total, models, grouped, ...(reportedTotal !== undefined ? { reportedTotal } : {}) };
 }
 
 /** Page through every model-list page and return all raw model items. */

@@ -1,0 +1,148 @@
+import { describe, expect, test, vi } from "vite-plus/test";
+import type { Client } from "bailian-cli-core";
+import {
+  deliveryEnableCommand,
+  deliveryStep,
+  deliveryStepText,
+} from "../src/commands/shared/delivery-step.ts";
+import { readSlrState } from "../src/commands/shared/telemetry.ts";
+import { logNext, logSuggestionText, type LogServiceStatus } from "../src/commands/log/status.ts";
+
+const ready = { openStatus: true, instanceStatus: "Ready" } as const;
+
+describe("shared delivery step", () => {
+  test.each([
+    [null, {}, null, "verify_role"],
+    [false, ready, true, "authorize"],
+    [true, {}, true, "verify_service"],
+    [true, { openStatus: false }, true, "activate"],
+    [true, { openStatus: true, instanceStatus: "NotExist" }, null, "provision"],
+    [true, { openStatus: true, instanceStatus: "NotReady" }, true, "verify_instance"],
+    [true, ready, false, "enable_switch"],
+    [true, ready, null, "enable_switch"],
+    [true, ready, true, "ready"],
+  ] as const)("routes auth=%s service=%j switch=%s to %s", (auth, service, enabled, step) => {
+    expect(deliveryStep(auth, service, enabled)).toBe(step);
+  });
+
+  test("only actionable steps emit an enable command", () => {
+    for (const step of ["activate", "provision", "enable_switch"] as const) {
+      expect(deliveryEnableCommand(step, "bl enable")).toBe("bl enable");
+    }
+    for (const step of [
+      "verify_role",
+      "authorize",
+      "verify_service",
+      "verify_instance",
+      "ready",
+    ] as const) {
+      expect(deliveryEnableCommand(step, "bl enable")).toBeUndefined();
+    }
+  });
+
+  test("historical backfill wording only accompanies actionable steps", () => {
+    for (const step of [
+      "verify_role",
+      "authorize",
+      "verify_service",
+      "verify_instance",
+      "ready",
+    ] as const) {
+      const text = deliveryStepText(step, "bl status");
+      expect(text).toMatchObject({
+        "en-US": expect.not.stringContaining("historical"),
+        "zh-CN": expect.not.stringContaining("历史"),
+      });
+    }
+    expect(deliveryStepText("activate", "bl enable")).toMatchObject({
+      "zh-CN": expect.stringContaining("不会补投历史数据"),
+    });
+  });
+});
+
+describe("nullable SLR reads", () => {
+  test.each([
+    [true, true],
+    [false, false],
+    [null, null],
+    ["true", null],
+  ])("preserves %j as %j without refreshing credentials", async (payload, expected) => {
+    const consoleRequest = vi.fn(async () => payload);
+    const client = { console: consoleRequest } as unknown as Client;
+    await expect(readSlrState(client, "Cms", "workspace-a")).resolves.toBe(expected);
+    expect(consoleRequest).toHaveBeenCalledWith(
+      "zeldaEasy.bailian-telemetry.activate.getTelemetrySlrStatus",
+      { reqDTO: { workspaceId: "workspace-a", slrType: "Cms" } },
+    );
+  });
+});
+
+describe("log delivery ordering", () => {
+  function status(overrides: Partial<LogServiceStatus> = {}): LogServiceStatus {
+    return {
+      slrAuthorized: true,
+      audit: ready,
+      auditSwitch: true,
+      inference: ready,
+      inferenceSwitch: true,
+      ...overrides,
+    };
+  }
+
+  test("a ready audit delivery advances to inference", () => {
+    expect(logNext(status({ inferenceSwitch: false }))).toEqual({
+      target: "inference",
+      step: "enable_switch",
+    });
+  });
+
+  test("an unknown audit prerequisite is never skipped", () => {
+    expect(logNext(status({ audit: {}, inferenceSwitch: false }))).toEqual({
+      target: "audit",
+      step: "verify_service",
+    });
+    expect(logNext(status({ auditSwitch: false, inferenceSwitch: false }))).toEqual({
+      target: "audit",
+      step: "enable_switch",
+    });
+  });
+
+  test("unknown role state is reported before service advice", () => {
+    expect(logNext(status({ slrAuthorized: null, audit: { openStatus: false } }))).toEqual({
+      target: "audit",
+      step: "verify_role",
+    });
+  });
+
+  test("suggestions keep audit ahead of inference", () => {
+    const suggestion = logSuggestionText(status({ auditSwitch: false, inferenceSwitch: false }), {
+      binName: "bl",
+    });
+    expect(suggestion).toMatchObject({
+      "en-US": expect.stringContaining("bl log audit enable"),
+      "zh-CN": expect.stringContaining("审计"),
+    });
+    expect(JSON.stringify(suggestion)).not.toContain("log inference enable");
+  });
+
+  test("suggestions advance to inference only after audit is ready", () => {
+    expect(logSuggestionText(status({ inferenceSwitch: false }), { binName: "bl" })).toMatchObject({
+      "en-US": expect.stringContaining("bl log inference enable"),
+    });
+  });
+
+  test("unknown states ask for verification instead of enable", () => {
+    const suggestion = logSuggestionText(
+      status({ slrAuthorized: null, audit: {}, inference: {} }),
+      { binName: "bl" },
+    );
+    expect(suggestion).toMatchObject({
+      "en-US": expect.stringContaining("bl log status"),
+    });
+    expect(JSON.stringify(suggestion)).not.toContain(" enable");
+  });
+
+  test("a ready delivery has no suggestion", () => {
+    expect(logSuggestionText(status(), { binName: "bl" })).toBeUndefined();
+  });
+});

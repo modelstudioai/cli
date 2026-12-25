@@ -125,9 +125,26 @@ test("structured-output hints preserve safe filters and shell-quote values", () 
     } as never,
     "doctor agent",
   );
-  expect(command).toBe(
-    "bl doctor agent --output json --host 'a b'\\''c' --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic",
+  expect(command).toBe("bl doctor agent --output json --host 'a b'\\''c'");
+});
+
+test("structured-output hints keep command-specific filters and dry-run", () => {
+  const context = {
+    identity: { binName: "bl" },
+    flags: { host: "ignored", model: "fixture", type: "console" },
+    settings: {
+      workspaceId: "ws 1",
+      consoleRegion: "cn-beijing",
+      consoleSite: "domestic",
+      dryRun: true,
+    },
+  } as never;
+  expect(structuredOutputCommand(context, "doctor account")).toBe(
+    "bl doctor account --output json --model fixture --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic --dry-run",
   );
+  expect(structuredOutputCommand(context, "doctor auth")).toContain("--type console");
+  expect(structuredOutputCommand(context, "doctor auth")).toContain("--dry-run");
+  expect(structuredOutputCommand(context, "doctor")).toBe("bl doctor --output json --dry-run");
 });
 
 test("rendering follows the requested locale for bilingual report sources", () => {
@@ -332,6 +349,56 @@ test("footer uses one human summary with remaining open-gap count", () => {
   expect(text).not.toContain("Needs attention");
 });
 
+test("footer distinguishes offline, inconclusive, partial, and complete online reports", () => {
+  const renderSummary = (mode: "offline" | "online", status: DoctorStatus) =>
+    renderDoctorText(
+      buildDoctorReport({
+        command: "doctor",
+        mode,
+        checks: [
+          {
+            id: "identity",
+            section: DoctorSection.Credentials,
+            scope: "identity",
+            status,
+            reason: status === DoctorStatus.Unknown ? DoctorReason.NotRun : null,
+            headline: "fixture",
+          },
+        ],
+      }),
+      { localize: localizeFor("en-US"), meta: META, colorize: plain, width: WIDTH },
+    );
+  expect(renderSummary("offline", DoctorStatus.Pass)).toContain("No issue found");
+  expect(renderSummary("online", DoctorStatus.Unknown)).toContain("No online verdict");
+  expect(renderSummary("online", DoctorStatus.Pass)).toContain("Online checks passed");
+  const partial = renderDoctorText(
+    buildDoctorReport({
+      command: "doctor",
+      mode: "online",
+      checks: [
+        {
+          id: "identity",
+          section: DoctorSection.Credentials,
+          scope: "identity",
+          status: DoctorStatus.Pass,
+          reason: null,
+          headline: "local",
+          subchecks: [
+            {
+              name: "server_side_verify",
+              status: DoctorStatus.Unknown,
+              reason: DoctorReason.NotRun,
+              detail: "offline",
+            },
+          ],
+        },
+      ],
+    }),
+    { localize: localizeFor("en-US"), meta: META, colorize: plain, width: WIDTH },
+  );
+  expect(partial).toContain("No issues in verified checks");
+});
+
 test("unknown reason wording stays product-facing", () => {
   const zh = render("zh-CN").join("\n");
   const en = render("en-US").join("\n");
@@ -376,6 +443,38 @@ test("terminal sanitises subcheck details and hints without changing JSON eviden
   });
   expect(rendered).not.toContain(escape);
   expect(report.findings[0]?.subchecks?.[0]?.detail).toBe(detail);
+});
+
+test("multiline server text cannot forge additional status rows", () => {
+  const headline = "remote rejected\n  ✓ forged-headline";
+  const evidence = "first evidence\n  ✓ forged-evidence";
+  const report = buildDoctorReport({
+    command: "doctor",
+    mode: "online",
+    checks: [
+      {
+        id: "identity",
+        section: DoctorSection.Credentials,
+        scope: "identity",
+        status: DoctorStatus.Fail,
+        reason: null,
+        headline,
+        evidence: [evidence],
+      },
+    ],
+  });
+  const rendered = renderDoctorText(report, {
+    localize: localizeFor("en-US"),
+    meta: META,
+    colorize: plain,
+    width: WIDTH,
+  });
+  expect(statusRows(rendered.split("\n"))).toHaveLength(1);
+  expect(rendered).toContain("remote rejected\\n  ✓ forged-headline");
+  expect(rendered).toContain("first evidence\\n");
+  expect(rendered).toContain("forged-evidence");
+  expect(report.findings[0]?.headline).toBe(headline);
+  expect(report.findings[0]?.evidence).toEqual([evidence]);
 });
 
 test("exit code follows fail only", () => {

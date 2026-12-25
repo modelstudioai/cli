@@ -34,15 +34,16 @@ describe("model limit scope", () => {
     }));
     const finding = await readModelLimits(
       {
-        client: { hasCredential: () => false, requestJson },
+        client: { peekCachedOpenApiCredential: async () => undefined, requestJson },
         settings: { workspaceId: "workspace-target" },
         localize: en,
       } as never,
       "qwen-fixture",
+      "apiKey",
     );
     expect(finding.status).toBe(DoctorStatus.Pass);
     expect(finding.structured?.limits).toEqual([
-      expect.objectContaining({ scope: "account", requests: 100, workspace: "workspace-other" }),
+      expect.objectContaining({ scope: "account", requests: 100, workspace: null }),
       expect.objectContaining({ scope: "account", requests: 200, workspace: null }),
     ]);
   });
@@ -134,7 +135,7 @@ describe("账号诊断展示", () => {
     [true, "Ready", true, true, "实例已就绪，投递开关已开启", "pass"],
     [true, "Ready", false, true, "实例已就绪，投递开关已关闭", "warn"],
     [true, "NotExist", null, true, "未创建实例，投递开关未配置", "warn"],
-    [true, "NotReady", true, true, "实例未就绪，投递开关已开启", "warn"],
+    [true, "NotReady", true, true, "实例未就绪，投递开关已开启", "unknown"],
     [true, "Ready", true, false, "实例已就绪，投递开关已开启", "warn"],
     [false, undefined, false, true, "服务未开通，投递开关已关闭", "warn"],
     [true, undefined, true, true, "实例状态未知，投递开关已开启", "unknown"],

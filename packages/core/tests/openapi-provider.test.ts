@@ -649,6 +649,84 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(await configText()).toBe(before);
   });
 
+  describe("signing state probes", () => {
+    test("static credentials are ready without storage or transport", async () => {
+      const instance = await setup({
+        file: {},
+        flags: {
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+        },
+      });
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: "ready",
+        credential: { source: "flag", accessKeyId: "fixture-static-id" },
+      });
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a warm reusable STS is ready without refresh or persistence", async () => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      await instance.provider.getCredential();
+      instance.store.read.mockClear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["expired STS", "absent"],
+      ["empty cache", "absent"],
+      ["pending refresh", "indeterminate"],
+      ["fingerprint mismatch", "indeterminate"],
+      ["corrupt cache", "indeterminate"],
+    ] as const)("%s is classified as %s", async (scenario, expected) => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      if (scenario === "expired STS") {
+        instance.values.set(REFERENCE, JSON.stringify(session({ sts: sts(NOW - 1) })));
+      } else if (scenario === "empty cache") {
+        instance.values.clear();
+      } else if (scenario === "pending refresh") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), refreshPending: true })),
+        );
+      } else if (scenario === "fingerprint mismatch") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), configurationFingerprint: "wrong" })),
+        );
+      } else {
+        instance.values.set(REFERENCE, "not json");
+      }
+      const before = await configText();
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test("a storage read failure is indeterminate rather than absent", async () => {
+      const instance = await setup();
+      instance.store.read.mockRejectedValueOnce(new Error("permission denied"));
+      await expect(instance.provider.probeSigningState()).resolves.toBe("indeterminate");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a selected OAuth profile without a cached session is absent", async () => {
+      const instance = await setup();
+      instance.values.clear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("absent");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+  });
+
   describe("cachedOnly (read-only diagnostics such as bl doctor)", () => {
     test("an expired access token is never refreshed, while a stored STS is signed from cache", async () => {
       // The provider's in-memory map is empty on the first call of a run, so the
@@ -667,6 +745,58 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
       expect(transport).not.toHaveBeenCalled();
       expect(instance.store.write).not.toHaveBeenCalled();
       expect(await configText()).toBe(before);
+    });
+
+    test("cached signer peeks never refresh, exchange, or persist", async () => {
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      const before = await configText();
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test.each([
+      ["expired STS", session({ sts: sts(NOW + 30_000) })],
+      ["missing STS", session({ sts: undefined })],
+      ["pending refresh", session({ refreshPending: true, sts: sts() })],
+    ] as const)("cached signer peek returns unavailable for %s", async (_label, cached) => {
+      const instance = await setup({ oauthSession: cached });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toBeUndefined();
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("cached signer peek accepts static AK/SK without persistence", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        accessKeyId: "fixture-static-id",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
     });
 
     test("a session without usable STS reports a missing session instead of exchanging one", async () => {

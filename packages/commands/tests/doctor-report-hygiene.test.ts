@@ -116,6 +116,23 @@ describe("pre-release credential isolation", () => {
     expect(doctorCredentialState(context, { consoleSession: true }).console).toBe("resolved");
   });
 
+  test("OAuth enablement alone does not claim a cached Console session", () => {
+    const oauth = sourcesOf(
+      {
+        aliyun_oauth: {
+          session_ref: "cached-ref",
+          console_enabled: true,
+          openapi_enabled: true,
+          console_region: "cn-beijing",
+        },
+      },
+      MODEL_PATH,
+    );
+    const context = buildDoctorLocalContext(IDENTITY, SETTINGS, { sources: oauth });
+    expect(context.auth.aliyunOAuth?.session_ref).toBe("cached-ref");
+    expect(doctorCredentialState(context).console).toBe("missing");
+  });
+
   test("an unreadable pre-release profile is reported as an empty control plane", () => {
     // create-cli.ts drops `controlSources` when the pre Profile cannot be read, so
     // the run holds no Console credential at all. Falling back to the model Profile
@@ -202,12 +219,13 @@ describe("terminal sanitisation", () => {
     expect(clean).toContain("pass");
   });
 
-  test("whitespace the layout depends on survives", () => {
-    expect(sanitizeTerminalText(`en${LF}zh`)).toBe(`en${LF}zh`);
-    expect(sanitizeTerminalText(`tab${TAB}here`)).toBe(`tab${TAB}here`);
-    // A server-authored CRLF must stay ONE break, not rewind a row or add a blank one.
-    expect(sanitizeTerminalText(`first${CR}${LF}second`)).toBe(`first${LF}second`);
-    expect(sanitizeTerminalText(`lone${CR}cr`)).toBe(`lone${LF}cr`);
+  test("line separators and tabs become visible before layout", () => {
+    expect(sanitizeTerminalText(`en${LF}zh`)).toBe("en\\nzh");
+    expect(sanitizeTerminalText(`tab${TAB}here`)).toBe("tab\\there");
+    expect(sanitizeTerminalText(`first${CR}${LF}second`)).toBe("first\\nsecond");
+    expect(sanitizeTerminalText(`lone${CR}cr`)).toBe("lone\\ncr");
+    expect(sanitizeTerminalText(`line${String.fromCharCode(0x2028)}sep`)).toBe("line\\nsep");
+    expect(sanitizeTerminalText(`para${String.fromCharCode(0x2029)}sep`)).toBe("para\\nsep");
   });
 });
 

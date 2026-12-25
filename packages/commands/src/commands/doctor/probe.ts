@@ -157,7 +157,8 @@ export function classifyProbeError(error: unknown): ProbeFailureKind {
     if (error.exitCode === ExitCode.TIMEOUT) return "timeout";
     if (error.exitCode === ExitCode.NETWORK) return "transport";
     const status = error.api?.httpStatus;
-    const apiCode = (error.api?.apiCode ?? "").trim().toLowerCase();
+    const rawApiCode = error.api?.apiCode;
+    const apiCode = typeof rawApiCode === "string" ? rawApiCode.trim().toLowerCase() : "";
     // A rejected timestamp (even HTTP 403) is not evidence of a bad credential.
     if (openApiTimestampHint(error)) return "server";
     if (status === 401) return "auth";

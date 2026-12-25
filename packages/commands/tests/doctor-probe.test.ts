@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { machine, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   BailianError,
   DoctorReason,
@@ -149,6 +149,14 @@ describe("probe failure classification", () => {
     expect(classifyProbeError(permissionLike)).toBe("server");
   });
 
+  test("numeric api codes stay server errors without a secondary exception", () => {
+    const error = new BailianError("numeric server code", ExitCode.GENERAL, undefined, {
+      api: { httpStatus: 400, apiCode: 40001 as never },
+    });
+    expect(classifyProbeError(error)).toBe("server");
+    expect(errorText(error)).toContain("40001");
+  });
+
   test("TimeoutError from AbortSignal.timeout is classified as timeout", () => {
     const timedOut = new DOMException("The operation was aborted due to timeout", "TimeoutError");
     expect(classifyProbeError(timedOut)).toBe("timeout");
@@ -252,6 +260,20 @@ describe("probe response validation", () => {
     const result = await probeModelCatalog(
       {
         baseUrl: "https://workspace.cn-beijing.maas.aliyuncs.com/v1",
+        requestJson,
+      } as never,
+      [],
+      "ordinary",
+    );
+    expect(result.ok).toBe(true);
+    expect(requestJson).toHaveBeenCalledWith({ path: "/compatible-mode/v1/models" });
+  });
+
+  test("pre-release workspace MaaS also uses the compatible catalog", async () => {
+    const requestJson = vi.fn().mockResolvedValue({ data: [] });
+    const result = await probeModelCatalog(
+      {
+        baseUrl: "https://workspace.cn-beijing.pre-maas.aliyuncs.com/v1",
         requestJson,
       } as never,
       [],
@@ -550,9 +572,15 @@ const BLANK_CONTEXT = {
 } as unknown as DoctorLocalContext;
 
 describe("executable header parsing", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
   /** Write a crafted header so every format is covered without shipping binaries. */
   function binaryOf(build: (head: Buffer) => void, size = 512): string {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-bin-")));
+    roots.push(root);
     const path = join(root, "payload");
     const head = Buffer.alloc(size);
     build(head);
@@ -746,12 +774,15 @@ describe("compat top-level verdict", () => {
     }
   });
 
-  test.runIf(executableArchitectures(process.execPath) !== undefined)(
+  const executableArchesForMismatch = executableArchitectures(process.execPath);
+  const mismatchedArchitecture = (["x86_64", "arm64", "i386"] as const).find(
+    (host) => binaryArchVerdict(executableArchesForMismatch, host) === "mismatch",
+  );
+  test.runIf(mismatchedArchitecture !== undefined)(
     "an architecture mismatch never mixes localized detail into the English headline",
     () => {
       const actualHost = machine();
-      const mismatchedHost = (actualHost === "x64" ? "arm64" : "x64") as ReturnType<typeof machine>;
-      vi.mocked(machine).mockReturnValue(mismatchedHost);
+      vi.mocked(machine).mockReturnValue(mismatchedArchitecture!);
       try {
         const report = checkCompat(
           BLANK_IDENTITY,
@@ -759,7 +790,7 @@ describe("compat top-level verdict", () => {
           localizeZh,
         );
         expect(report.status).toBe(DoctorStatus.Fail);
-        expect(report.headline).toContain(mismatchedHost);
+        expect(report.headline).toContain(mismatchedArchitecture);
         expect(report.headlineI18n?.["zh-CN"]).toBe(report.headline);
         expect(report.headlineI18n?.["en-US"]).toContain("executable carries");
         expect(report.headlineI18n?.["en-US"]).not.toContain("可执行文件");
@@ -769,6 +800,14 @@ describe("compat top-level verdict", () => {
       }
     },
   );
+
+  test.each([
+    [["x64"], "x86_64", "matched"],
+    [["arm64"], "amd64", "mismatch"],
+    [["x64", "arm64"], "i386", "mismatch"],
+  ] as const)("architecture verdict %j on %s is %s", (arches, host, expected) => {
+    expect(binaryArchVerdict(arches, host)).toBe(expected);
+  });
 
   test("the host architecture comes from the OS rather than the Node ABI", () => {
     const actualHost = machine();
@@ -840,11 +879,9 @@ const unreadableDirsAreReal = (() => {
 })();
 
 describe("PATH sweep budget", () => {
-  test("the whole sweep honours an overall deadline, not only a per-directory one", async () => {
+  test("a zero overall budget leaves PATH entries unexamined", async () => {
     const savedPath = process.env.PATH;
     try {
-      // A per-directory timeout of 250ms across ~60 PATH entries would take
-      // minutes; a zero budget must therefore skip everything, immediately.
       process.env.PATH = ["/usr/bin", "/bin", "/sbin", "/opt/homebrew/bin"].join(":");
       const scan = await scanPathHits(["bl"], 250, 0);
       expect(scan.hits).toEqual([]);
@@ -856,7 +893,27 @@ describe("PATH sweep budget", () => {
     }
   });
 
-  test("a directory that loses the race never becomes an unhandled rejection", async () => {
+  test("an aborted parent signal leaves remaining PATH entries unexamined", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-abort-")));
+    const savedPath = process.env.PATH;
+    try {
+      process.env.PATH = [root, join(root, "not-reached")].join(delimiter);
+      const scan = await scanPathHits(["bl"], 250, 2000, AbortSignal.abort());
+      expect(scan).toEqual({
+        hits: [],
+        skipped: [],
+        unexamined: [root, join(root, "not-reached")],
+        versions: {},
+        targets: {},
+        versionsComplete: false,
+      });
+    } finally {
+      process.env.PATH = savedPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("filesystem failures never become unhandled rejections", async () => {
     const seen: unknown[] = [];
     const note = (reason: unknown): void => {
       seen.push(reason);
@@ -864,11 +921,8 @@ describe("PATH sweep budget", () => {
     process.on("unhandledRejection", note);
     const savedPath = process.env.PATH;
     try {
-      // Tiny deadline: the timer wins for real directories, so the losing
-      // readdir promises settle *after* the race. If they reject unhandled,
-      // Node's default mode turns this into a process crash.
       process.env.PATH = ["/usr/bin", "/bin", "/etc", "/tmp"].join(":");
-      await scanPathHits(["bl"], 1, 50);
+      await scanPathHits(["bl"], 250, 50);
       await new Promise((resolveSettle) => setTimeout(resolveSettle, 50));
       expect(seen).toEqual([]);
     } finally {
@@ -943,10 +997,12 @@ describe("PATH sweep", () => {
 
   test("Windows PATH candidates follow PATHEXT order", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-win-path-")));
-    const cmd = join(root, "BL.CMD");
-    const exe = join(root, "BL.EXE");
+    const cmd = join(root, "bl.CMD");
+    const exe = join(root, "bl.EXE");
     writeFileSync(cmd, "@echo off\n");
     writeFileSync(exe, "binary\n");
+    chmodSync(cmd, 0o755);
+    chmodSync(exe, 0o755);
     const savedPath = process.env.PATH;
     const savedPathext = process.env.PATHEXT;
     const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
@@ -955,7 +1011,7 @@ describe("PATH sweep", () => {
       process.env.PATH = root;
       process.env.PATHEXT = ".CMD;.EXE";
       const scan = await scanPathHits(["bl"]);
-      expect(scan.hits.map((hit) => hit.toLowerCase())).toEqual([cmd.toLowerCase()]);
+      expect(scan.hits).toEqual([cmd]);
     } finally {
       if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
       process.env.PATH = savedPath;

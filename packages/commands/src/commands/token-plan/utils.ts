@@ -2,6 +2,7 @@ import {
   formatCommand,
   REGIONS,
   PRE_INTL_MODEL_STUDIO_HOST,
+  PRE_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   hostnameOf,
   type Client,
@@ -88,6 +89,7 @@ export function resolveModelStudioRegion(baseUrl: string): Region | undefined {
   }
   if (
     hostname === "modelstudio.cn-beijing.aliyuncs.com" ||
+    hostname === PRE_MODEL_STUDIO_HOST ||
     /^[a-z0-9_-]+\.cn-beijing\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname ?? "") ||
     hostname === "dashscope.aliyuncs.com"
   ) {

@@ -20,18 +20,22 @@ function quoteHintValue(value: unknown): string | undefined {
 
 export function structuredOutputCommand(ctx: EmitSurface, commandPath: string): string {
   const args = [commandPath, "--output", "json"];
-  const filters: Array<[string, unknown]> = [
-    ["--host", ctx.flags.host],
-    ["--model", ctx.flags.model],
-    ["--type", ctx.flags.type],
-    ["--workspace-id", ctx.settings.workspaceId],
-    ["--console-region", ctx.settings.consoleRegion],
-    ["--console-site", ctx.settings.consoleSite],
+  const account = commandPath === "doctor account";
+  const agent = commandPath === "doctor agent";
+  const auth = commandPath === "doctor auth";
+  const filters: ReadonlyArray<readonly [string, unknown]> = [
+    ...(agent ? [["--host", ctx.flags.host] as const] : []),
+    ...(account ? [["--model", ctx.flags.model] as const] : []),
+    ...(auth ? [["--type", ctx.flags.type] as const] : []),
+    ...(account || auth ? [["--workspace-id", ctx.settings.workspaceId] as const] : []),
+    ...(account || auth ? [["--console-region", ctx.settings.consoleRegion] as const] : []),
+    ...(account || auth ? [["--console-site", ctx.settings.consoleSite] as const] : []),
   ];
   for (const [flag, raw] of filters) {
     const value = quoteHintValue(raw);
     if (value) args.push(flag, value);
   }
+  if (ctx.settings.dryRun) args.push("--dry-run");
   return formatCommand(ctx.identity, args.join(" "));
 }
 

@@ -90,7 +90,13 @@ const LABELS = {
   // broken, which is exactly the signal the status was built to avoid.
   nextStep: { "en-US": "Next", "zh-CN": "下一步" },
   more: { "en-US": "more", "zh-CN": "项" },
-  allClear: { "en-US": "No local issue found", "zh-CN": "本机未发现需要处理的问题" },
+  allClear: { "en-US": "No issue found", "zh-CN": "未发现需要处理的问题" },
+  noOnlineVerdict: { "en-US": "No online verdict", "zh-CN": "联网检查未得出结论" },
+  verifiedClear: {
+    "en-US": "No issues in verified checks",
+    "zh-CN": "已核验项未发现异常",
+  },
+  onlinePassed: { "en-US": "Online checks passed", "zh-CN": "联网检查通过" },
   issuesFound: { "en-US": "issue(s) to handle", "zh-CN": "项待处理" },
   checks: { "en-US": "Checks", "zh-CN": "检查项" },
   localOnly: {
@@ -170,19 +176,18 @@ function fitLine(text: string, maxWidth: number): string {
  * letting a remote message forge extra doctor rows or recolour a verdict. The JSON
  * contract keeps the original string; only the terminal view is sanitised.
  *
- * Whitespace that layout depends on stays intact: `\n` is split into rows by the
- * caller, and `\t` is a normal visible gap. Everything else in the C0 range, the
- * DEL byte, and the C1 range (which is how ESC sequences reach us as text) become
- * a single `?`.
+ * Line breaks and tabs are made visible before layout so external text cannot
+ * create unindented rows or move content into another column. Everything else in
+ * the C0 range, the DEL byte, and the C1 range becomes a single `?`.
  */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
 
 export function sanitizeTerminalText(text: string): string {
-  // LF is excluded above because the wrapper needs it. A CR is normalised rather
-  // than dropped: a lone CR would rewind the cursor over a finished row, and a
-  // CRLF must collapse into the one line break its author meant.
-  return text.replace(CONTROL_CHARS, "?").replace(/\r\n|\r/g, "\n");
+  return text
+    .replace(/\r\n|[\r\n\u2028\u2029]/gu, "\\n")
+    .replace(/\t/gu, "\\t")
+    .replace(CONTROL_CHARS, "?");
 }
 
 /**
@@ -251,30 +256,32 @@ function splitAtoms(text: string): TextAtom[] {
  * is usually at the end. An atom too long for one line is elided, never split.
  */
 function wrapText(text: string, maxWidth: number): string[] {
-  if (maxWidth <= 1) return [text];
-  const lines: string[] = [];
-  let line = "";
-  let lineWidth = 0;
-  for (const atom of splitAtoms(text)) {
-    const joiner = lineWidth > 0 && atom.spaced ? " " : "";
-    const needed = atom.width + joiner.length;
-    if (lineWidth + needed <= maxWidth) {
-      line += `${joiner}${atom.text}`;
-      lineWidth += needed;
-      continue;
+  if (maxWidth <= 1) return text.split("\n");
+  return text.split("\n").flatMap((paragraph) => {
+    const lines: string[] = [];
+    let line = "";
+    let lineWidth = 0;
+    for (const atom of splitAtoms(paragraph)) {
+      const joiner = lineWidth > 0 && atom.spaced ? " " : "";
+      const needed = atom.width + joiner.length;
+      if (lineWidth + needed <= maxWidth) {
+        line += `${joiner}${atom.text}`;
+        lineWidth += needed;
+        continue;
+      }
+      if (line) lines.push(line);
+      if (atom.width <= maxWidth) {
+        line = atom.text;
+        lineWidth = atom.width;
+        continue;
+      }
+      lines.push(fitLine(atom.text, maxWidth));
+      line = "";
+      lineWidth = 0;
     }
     if (line) lines.push(line);
-    if (atom.width <= maxWidth) {
-      line = atom.text;
-      lineWidth = atom.width;
-      continue;
-    }
-    lines.push(fitLine(atom.text, maxWidth));
-    line = "";
-    lineWidth = 0;
-  }
-  if (line) lines.push(line);
-  return lines.length > 0 ? lines : [""];
+    return lines.length > 0 ? lines : [""];
+  });
 }
 
 /** Compact display headline for body rows (paths shortened). */
@@ -309,8 +316,12 @@ function checkRow(
       ? localize(REASON_WORD[check.reason])
       : "";
   const suffix = reasonWord && !headline.includes(reasonWord) ? ` (${reasonWord})` : "";
-  const body = fitLine(headline + suffix, headlineBudget);
-  return `${" ".repeat(CHECK_INDENT)}${tag} ${name} ${body}`.trimEnd();
+  const headlineLines = headline
+    .split("\n")
+    .map((line, index) => fitLine(index === 0 ? line + suffix : line, headlineBudget));
+  const first = `${" ".repeat(CHECK_INDENT)}${tag} ${name} ${headlineLines[0] ?? ""}`.trimEnd();
+  const continuationIndent = " ".repeat(CHECK_INDENT + TAG_WIDTH + 1 + nameWidth + 1);
+  return [first, ...headlineLines.slice(1).map((line) => continuationIndent + line)].join("\n");
 }
 
 function suggestionLabelWidth(localize: Localize): number {
@@ -426,9 +437,15 @@ function footerSummaryLine(
 ): string {
   const open = report.summary.unverified;
   const health =
-    problems.length === 0
-      ? localize(LABELS.allClear)
-      : `${problems.length} ${localize(LABELS.issuesFound)}`;
+    problems.length > 0
+      ? `${problems.length} ${localize(LABELS.issuesFound)}`
+      : report.mode === "offline"
+        ? localize(LABELS.allClear)
+        : report.completion === "none" || report.summary.counts.pass === 0
+          ? localize(LABELS.noOnlineVerdict)
+          : report.completion === "partial" || open > 0
+            ? localize(LABELS.verifiedClear)
+            : localize(LABELS.onlinePassed);
   if (open <= 0) return colorize(health, "dim");
   return colorize(`${health}${dot}${open} ${localize(LABELS.openGaps)}`, "dim");
 }

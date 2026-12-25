@@ -255,7 +255,75 @@ const NO_SKILL_WORD: BilingualText = {
   "zh-CN": "该宿主未安装 bailian 技能",
 };
 
+export function agentRepairText(scan: HostScan, installCommand: string): BilingualText {
+  if (scan.dirState === "unreadable") {
+    return {
+      "en-US": "Check directory read and traversal permissions, then retry.",
+      "zh-CN": "请检查技能目录的读取权限及父目录的访问权限，再复查。",
+    };
+  }
+  if (scan.entries.some((entry) => entry.state === "broken_link")) {
+    return {
+      "en-US": `A broken link means the shared install dir was moved or deleted; re-run ${installCommand} to relink.`,
+      "zh-CN": `断链说明公共安装目录被移动或删除，请重跑 ${installCommand} 重新建立链接。`,
+    };
+  }
+  if (scan.entries.some((entry) => entry.state !== "installed" && entry.state !== "copy")) {
+    return {
+      "en-US": `This host has an incomplete skill installation; re-run ${installCommand} to repair it.`,
+      "zh-CN": `该宿主的技能安装不完整，请重跑 ${installCommand} 修复。`,
+    };
+  }
+  return {
+    "en-US": `Install or repair the skill fan-out with ${installCommand}.`,
+    "zh-CN": `请用 ${installCommand} 安装或修复技能分发。`,
+  };
+}
+
+export function agentRepairSummary(scans: HostScan[], installCommand: string): BilingualText {
+  const unreadable = scans.filter((scan) => scan.dirState === "unreadable");
+  const broken = scans.filter(
+    (scan) =>
+      scan.dirState !== "unreadable" && scan.entries.some((entry) => entry.state === "broken_link"),
+  );
+  const incomplete = scans.filter(
+    (scan) =>
+      scan.dirState !== "unreadable" &&
+      !broken.includes(scan) &&
+      scan.entries.some((entry) => entry.state !== "installed" && entry.state !== "copy"),
+  );
+  const parts: BilingualText[] = [];
+  const ids = (items: HostScan[]) => items.map((scan) => scan.target.id).join(", ");
+  if (unreadable.length > 0)
+    parts.push({
+      "en-US": `${ids(unreadable)}: check directory read and traversal permissions, then retry.`,
+      "zh-CN": `${ids(unreadable)}：请检查技能目录的读取权限及父目录的访问权限，再复查。`,
+    });
+  if (broken.length > 0)
+    parts.push({
+      "en-US": `${ids(broken)}: re-run ${installCommand} to relink broken links.`,
+      "zh-CN": `${ids(broken)}：请重跑 ${installCommand} 重新建立断链。`,
+    });
+  if (incomplete.length > 0)
+    parts.push({
+      "en-US": `${ids(incomplete)}: re-run ${installCommand} to repair incomplete skill installations.`,
+      "zh-CN": `${ids(incomplete)}：请重跑 ${installCommand} 修复不完整的技能安装。`,
+    });
+  if (parts.length === 0)
+    parts.push({
+      "en-US": `Install or repair the skill fan-out with ${installCommand}.`,
+      "zh-CN": `请用 ${installCommand} 安装或修复技能分发。`,
+    });
+  return {
+    "en-US": parts.map((part) => part["en-US"]).join(" "),
+    "zh-CN": parts.map((part) => part["zh-CN"]).join(""),
+  };
+}
+
 export function summarizeStatesText(scan: HostScan): BilingualText {
+  if (scan.dirState === "unreadable") {
+    return { "en-US": "directory unreadable", "zh-CN": "目录不可读" };
+  }
   const counts = new Map<EntryState, number>();
   for (const entry of scan.entries) counts.set(entry.state, (counts.get(entry.state) ?? 0) + 1);
   const parts = [...counts.entries()].map(([state, count]) => {

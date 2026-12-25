@@ -22,7 +22,7 @@ import {
 import { buildQuery } from "../shared/params.ts";
 import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
-import { readModelLimits, readModelSamples } from "./account-model.ts";
+import { limitRoute, readModelLimits, readModelSamples } from "./account-model.ts";
 import {
   SLR_STATUS_API,
   TELEMETRY_SUPPORTED_REGIONS,
@@ -51,7 +51,7 @@ import {
   describeDelivery,
   deliverySuggestionText,
 } from "./account-display.ts";
-import { fetchLogServiceStatus } from "../log/status.ts";
+import { fetchLogServiceStatus, logSuggestionText } from "../log/status.ts";
 import { callTokenPlanApi } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
 import { serverCountLabel } from "./counting.ts";
@@ -122,8 +122,8 @@ const ACCOUNT_FIELDS: AccountField[] = [
   {
     id: "account.model_limits",
     scope: {
-      "en-US": "Rate-limit rows the platform holds for this key",
-      "zh-CN": "平台为当前 Key 返回的限流记录",
+      "en-US": "Rate-limit rows visible to the selected model identity",
+      "zh-CN": "当前模型身份可见的限流记录",
     },
   },
   {
@@ -281,8 +281,8 @@ function skippedOpenApi(
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotRun,
     ...localizedHeadline(localize, {
-      "en-US": "needs OpenAPI credentials (AK/SK or OAuth STS, not configured)",
-      "zh-CN": "需要 OpenAPI 凭证（AK/SK 或 OAuth STS，当前未配置）",
+      "en-US": "needs OpenAPI credentials (AK/SK or reusable OAuth STS, unavailable)",
+      "zh-CN": "需要 OpenAPI 凭证（AK/SK 或可复用 OAuth STS，当前不可用）",
     }),
     suggestion: formatCommand(identity, "doctor auth --type openapi"),
   };
@@ -344,6 +344,28 @@ async function fieldResult(
   }
 }
 
+async function guarded(
+  id: string,
+  localize: Localize,
+  run: () => Promise<DoctorCheckResult>,
+): Promise<DoctorCheckResult> {
+  try {
+    return await run();
+  } catch {
+    return {
+      id,
+      section: DoctorSection.Account,
+      scope: localize(fieldOf(id).scope),
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US": "Could not interpret this check",
+        "zh-CN": "无法解析此项检查结果",
+      }),
+    };
+  }
+}
+
 function countValue(value: unknown): number | undefined {
   const numeric = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
   return typeof numeric === "number" && Number.isSafeInteger(numeric) && numeric >= 0
@@ -370,37 +392,57 @@ async function checkFreeTier(
    * much of the account is covered.
    */
   let catalogTotal: number | null;
+  let reportedTotal: number | null;
   let sampled: boolean;
   if (target) {
     models = [target];
     catalogTotal = 1;
+    reportedTotal = null;
     sampled = false;
   } else {
     const page = await fetchModelList((api, data) => ctx.client.console(api, data), {
       pageNo: 1,
       pageSize: FREE_TIER_CATALOG_QUERY_LIMIT,
     });
-    models = page.models
-      .map((item) => (typeof item.model === "string" ? item.model.trim() : ""))
-      .filter(Boolean)
-      .slice(0, FREE_TIER_CATALOG_QUERY_LIMIT);
-    // A short page came back with everything this key can see; a full page means
-    // the cap bit, so coverage is a sample and the size is whatever the service
-    // stated — unknown stays unknown instead of being invented from page one.
-    const statedTotal =
-      Number.isFinite(page.total) && page.total >= models.length ? page.total : null;
+    const names = page.models.map((item) =>
+      typeof item.model === "string" ? item.model.trim() : "",
+    );
+    models = [...new Set(names.filter(Boolean))].slice(0, FREE_TIER_CATALOG_QUERY_LIMIT);
+    reportedTotal = countValue(page.reportedTotal) ?? null;
+    const comparable = page.grouped === false;
     catalogTotal =
-      page.models.length >= FREE_TIER_CATALOG_QUERY_LIMIT ? statedTotal : models.length;
-    sampled = catalogTotal === null || catalogTotal > models.length;
+      comparable && reportedTotal !== null && reportedTotal >= models.length ? reportedTotal : null;
+    sampled =
+      catalogTotal === null || catalogTotal > models.length || names.length !== models.length;
   }
+  if (models.length === 0) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.NoData,
+      ...localizedHeadline(localize, {
+        "en-US": "No models available for the quota query",
+        "zh-CN": "没有可查询免费额度的模型",
+      }),
+      structured: {
+        catalog: catalogTotal,
+        catalog_reported_total: reportedTotal,
+        catalog_queried: 0,
+        sampled,
+        sample: [],
+      },
+    };
+  }
+  const requested = new Set(models);
   const result = await ctx.client.console<Record<string, unknown>>(FREE_TIER_API, {
-    queryFreeTierQuotaRequest: { models },
+    queryFreeTierQuotaRequest: { models: [...requested] },
   });
   const quotas = extractQuotas(result).filter(
-    (quota) => typeof quota?.model === "string" && (!target || quota.model === target),
+    (quota) => typeof quota?.model === "string" && requested.has(quota.model),
   );
   const now = Date.now();
-  const expired = (expiry: number) => expiry > 0 && expiry <= now;
+  const expiryKnown = (value: unknown): value is number =>
+    typeof value === "number" && value > 0 && Number.isFinite(new Date(value).getTime());
+  const expired = (value: unknown) => expiryKnown(value) && value <= now;
   const measured = quotas.filter(
     (quota) =>
       Number.isFinite(quota.quotaTotal) &&
@@ -409,9 +451,21 @@ async function checkFreeTier(
       quota.quotaInitTotal > 0,
   );
   const active = measured.filter(
-    (quota) => quota.quotaStatus === "VALID" && !expired(quota.quotaValidityPeriod),
+    (quota) =>
+      quota.quotaStatus === "VALID" &&
+      expiryKnown(quota.quotaValidityPeriod) &&
+      quota.quotaValidityPeriod > now,
   );
   const exhausted = active.filter((quota) => quota.quotaTotal === 0);
+  const incompleteRows = quotas.filter(
+    (quota) =>
+      !Number.isFinite(quota.quotaTotal) ||
+      quota.quotaTotal < 0 ||
+      !Number.isFinite(quota.quotaInitTotal) ||
+      quota.quotaInitTotal <= 0 ||
+      !expiryKnown(quota.quotaValidityPeriod) ||
+      (quota.quotaStatus !== "VALID" && !expired(quota.quotaValidityPeriod)),
+  );
   /**
    * Sampling wording that never invents a denominator. `catalogTotal` is null when
    * the service did not state a size, and printing "20/20" there would read as
@@ -428,16 +482,15 @@ async function checkFreeTier(
           "zh-CN": ` / ${catalogTotal}（目录抽样）`,
         })
     : "";
-  const sampleHeadline = sampled
+  const sampleHeadlineEn = sampled
     ? catalogTotal === null
-      ? localize({
-          "en-US": ` (sampled ${models.length}, catalog size unknown)`,
-          "zh-CN": `（抽样 ${models.length} 个，目录总数未知）`,
-        })
-      : localize({
-          "en-US": ` (sample ${models.length}/${catalogTotal})`,
-          "zh-CN": `（抽样 ${models.length}/${catalogTotal}）`,
-        })
+      ? ` (sampled ${models.length}, catalog size unknown)`
+      : ` (sample ${models.length}/${catalogTotal})`
+    : "";
+  const sampleHeadlineZh = sampled
+    ? catalogTotal === null
+      ? `（抽样 ${models.length} 个，目录总数未知）`
+      : `（抽样 ${models.length}/${catalogTotal}）`
     : "";
   const evidence = [
     localize({ "en-US": "models queried", "zh-CN": "查询模型数" }) +
@@ -475,6 +528,18 @@ async function checkFreeTier(
         "zh-CN": "未返回可核验的免费额度",
       }),
       evidence,
+      structured: {
+        active: active.length,
+        exhausted: exhausted.length,
+        expired: expiredCount,
+        catalog: catalogTotal,
+        catalog_reported_total: reportedTotal,
+        catalog_queried: models.length,
+        sampled,
+        incomplete_rows: incompleteRows.length,
+        auto_stop_checked: false,
+        sample: [],
+      },
       suggestion: formatCommand(identity, "usage free"),
     };
   }
@@ -491,11 +556,11 @@ async function checkFreeTier(
     evidence.push(errorText(error, secrets));
   }
   const details = sample.map((quota) => {
-    const expires =
-      quota.quotaValidityPeriod > 0 &&
-      Number.isFinite(new Date(quota.quotaValidityPeriod).getTime())
-        ? quota.quotaValidityPeriod
-        : null;
+    const validityKnown = expiryKnown(quota.quotaValidityPeriod);
+    const expires = validityKnown ? quota.quotaValidityPeriod : null;
+    const expiryText = expires
+      ? new Date(expires).toISOString()
+      : localize({ "en-US": "unknown", "zh-CN": "未知" });
     const autoStop = stops.get(quota.model) ?? null;
     const atEnd = expired(quota.quotaValidityPeriod) || quota.quotaTotal === 0;
     const behavior =
@@ -506,8 +571,8 @@ async function checkFreeTier(
           : localize({ "en-US": "auto-stop off", "zh-CN": "用完即停已关" });
     evidence.push(
       localize({
-        "en-US": `${quota.model}: ${quota.quotaTotal}/${quota.quotaInitTotal}, expiry: ${expires ? new Date(expires).toISOString() : "unknown"}; ${behavior}${atEnd && autoStop !== null ? (autoStop ? "; requests may stop" : "; paid usage may apply") : ""}`,
-        "zh-CN": `${quota.model}：${quota.quotaTotal}/${quota.quotaInitTotal}，到期：${expires ? new Date(expires).toISOString() : "未知"}；${behavior}${atEnd && autoStop !== null ? (autoStop ? "；调用可能停止" : "；可能转入付费") : ""}`,
+        "en-US": `${quota.model}: ${quota.quotaTotal}/${quota.quotaInitTotal}, expiry: ${expiryText}; ${behavior}${atEnd && autoStop !== null ? (autoStop ? "; requests may stop" : "; paid usage may apply") : ""}`,
+        "zh-CN": `${quota.model}：${quota.quotaTotal}/${quota.quotaInitTotal}，到期：${expiryText}；${behavior}${atEnd && autoStop !== null ? (autoStop ? "；调用可能停止" : "；可能转入付费") : ""}`,
       }),
     );
     return {
@@ -515,12 +580,13 @@ async function checkFreeTier(
       remaining: quota.quotaTotal,
       total: quota.quotaInitTotal,
       expires_at: expires,
+      expiry_known: validityKnown,
       auto_stop: autoStop,
       quota_status: quota.quotaStatus,
     };
   });
   const partial =
-    failure || details.some((row) => row.auto_stop === null || row.expires_at === null);
+    Boolean(failure) || incompleteRows.length > 0 || details.some((row) => row.auto_stop === null);
   const warn = unhealthy.length > 0;
   return {
     status: warn
@@ -534,8 +600,8 @@ async function checkFreeTier(
         ? (failure?.reason ?? DoctorReason.Inconclusive)
         : null,
     ...localizedHeadline(localize, {
-      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredCount > 0 ? `, ${expiredCount} expired` : ""}${sampleHeadline}`,
-      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredCount > 0 ? `，已过期 ${expiredCount} 项` : ""}${sampleHeadline}`,
+      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredCount > 0 ? `, ${expiredCount} expired` : ""}${sampleHeadlineEn}`,
+      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredCount > 0 ? `，已过期 ${expiredCount} 项` : ""}${sampleHeadlineZh}`,
     }),
     evidence,
     structured: {
@@ -543,8 +609,11 @@ async function checkFreeTier(
       exhausted: exhausted.length,
       expired: expiredCount,
       catalog: catalogTotal,
+      catalog_reported_total: reportedTotal,
       catalog_queried: models.length,
       sampled,
+      incomplete_rows: incompleteRows.length,
+      auto_stop_checked: details.every((row) => row.auto_stop !== null),
       sample: details,
     },
     subchecks: [
@@ -944,6 +1013,7 @@ async function checkLogDelivery(
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["en-US"];
   const prerequisiteZh =
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["zh-CN"];
+  const suggestion = logSuggestionText(status, identity);
   return {
     status: topStatus,
     reason: topReason,
@@ -965,18 +1035,10 @@ async function checkLogDelivery(
       inference_switch: status.inferenceSwitch,
       audit_switch: status.auditSwitch,
       inference_instance: status.inference.instanceStatus,
-      audit_prerequisite_met: status.slrAuthorized === null ? null : auditReady,
+      audit_prerequisite_met: auditStateKnown ? auditReady : null,
       audit_prerequisite_verified: auditStateKnown,
     },
-    ...localizedSuggestion(
-      localize,
-      deliverySuggestionText(
-        status.slrAuthorized,
-        status.inference,
-        status.inferenceSwitch,
-        formatCommand(identity, "log status"),
-      ),
-    ),
+    ...(suggestion ? localizedSuggestion(localize, suggestion) : {}),
   };
 }
 
@@ -1098,7 +1160,9 @@ export default defineCommand({
   async run(ctx) {
     const { identity, settings, localize } = ctx;
     const hasApiKey = ctx.client.hasCredential("apiKey");
-    const canOpenApi = ctx.client.hasCredential("openapi");
+    const signingProbe = await ctx.client.probeSigningSnapshot();
+    const cachedSigner = signingProbe.credential;
+    const canOpenApi = signingProbe.state === "ready";
     // Same sources authStage resolved, so the reported credential state and the
     // redaction list describe the credentials this run actually holds.
     const localContext = buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx));
@@ -1112,7 +1176,7 @@ export default defineCommand({
     // that text lands in evidence. The explicit list is complete by construction
     // (flag / env / config all resolve into these same fields) and, unlike a pattern
     // scan over messages, it cannot mangle a model name or a path.
-    const signing = localContext.auth.openapi;
+    const signing = cachedSigner ?? localContext.auth.openapi;
     const secrets = [
       consoleCredential?.token,
       localContext.auth.apiKey?.token,
@@ -1122,7 +1186,14 @@ export default defineCommand({
     ].filter((value): value is string => typeof value === "string" && value.length > 0);
     const withSecrets = { secrets };
     const model = ctx.flags.model?.trim();
-    const queryWindow = resolveDiagnosticWindow({}, Date.now());
+    const windowEnd = Date.now();
+    const queryWindow = model
+      ? {
+          ...resolveDiagnosticWindow({}, windowEnd),
+          start: windowEnd - 5 * 60_000,
+          source: "relative-resolved" as const,
+        }
+      : resolveDiagnosticWindow({}, windowEnd);
     let workspaceRead: ReturnType<typeof readAccountWorkspace> | undefined;
     const workspace = () => (workspaceRead ??= readAccountWorkspace(consoleSurface!));
     let scopedClient: ProbeSurface["client"] | undefined;
@@ -1184,8 +1255,8 @@ export default defineCommand({
           localize,
           identity,
           () =>
-            model && (hasApiKey || canOpenApi)
-              ? readModelLimits(ctx, model)
+            model
+              ? readModelLimits(ctx, model, limitRoute(signingProbe.state, hasApiKey))
               : checkModelLimits(ctx, localize, identity, hasApiKey),
           withSecrets,
         ),
@@ -1257,7 +1328,7 @@ export default defineCommand({
         telemetry(
           "account.recent_usage",
           model
-            ? (surface, localize, identity, window) => readModelSamples(surface, model, window.end)
+            ? (surface, localize, identity, window) => readModelSamples(surface, model, window)
             : checkRecentUsage,
         ),
       "account.log_delivery": async () => telemetry("account.log_delivery", checkLogDelivery),
@@ -1283,11 +1354,44 @@ export default defineCommand({
                   "zh-CN": "预演，未发送查询",
                 }),
               }
-            : await run(),
+            : await guarded(id, localize, run),
         );
       }),
     );
-    const checks = ACCOUNT_FIELDS.map((field) => byId.get(field.id) as DoctorCheckResult);
+    const checks = ACCOUNT_FIELDS.map((field) => {
+      const row = byId.get(field.id) as DoctorCheckResult;
+      if (!model) return row;
+      if (field.id === "account.recent_usage") {
+        return {
+          ...row,
+          scope: localize({
+            "en-US": "Selected model, last five minutes",
+            "zh-CN": "指定模型最近五分钟采样",
+          }),
+        };
+      }
+      if (field.id !== "account.model_limits") return row;
+      const source = row.structured?.source;
+      const domain =
+        source === "ListModelLimits" ? "openapi" : source === "models/limits" ? "apiKey" : null;
+      const scope =
+        domain === "openapi"
+          ? {
+              "en-US": "Selected model limits for the signing identity",
+              "zh-CN": "签名身份下的指定模型限额",
+            }
+          : domain === "apiKey"
+            ? {
+                "en-US": "Selected model limits visible to this API key",
+                "zh-CN": "当前模型 Key 可见的指定模型限额",
+              }
+            : { "en-US": "Selected model limits", "zh-CN": "指定模型限额" };
+      return {
+        ...row,
+        scope: localize(scope),
+        structured: { ...row.structured, auth_domain: domain },
+      };
+    });
 
     const report = buildDoctorReport({
       command: "doctor account",
@@ -1302,7 +1406,7 @@ export default defineCommand({
         localContext,
         // The envelope must agree with the rows: this run only has a Console session
         // if the peek found one, because doctor never exchanges a token to make one.
-        { consoleSession: Boolean(consoleCredential) },
+        { consoleSession: Boolean(consoleCredential?.token?.trim()) },
       ),
       window: queryWindow,
     });

@@ -50,15 +50,9 @@ export function doctorCredentialState(
   context: DoctorLocalContext,
   options: { consoleSession?: boolean } = {},
 ): CredentialState {
-  const { apiKey, console: consoleCred, openapi, aliyunOAuth } = context.auth;
-  // An OAuth profile that merely *claims* Console is not a session this report can
-  // use: the online rows report `auth.console` as not_run because doctor refuses to
-  // exchange one (docs/agents/doctor-change.md §D), and the envelope must not then
-  // claim the opposite. Callers that did peek pass what they actually found; the
-  // offline entries have no session question to answer and keep the local reading.
-  const consoleReady =
-    options.consoleSession ??
-    Boolean(consoleCred || openapi || aliyunOAuth?.console_enabled || aliyunOAuth?.openapi_enabled);
+  const { apiKey, console: consoleCred } = context.auth;
+  // OAuth enablement is authorization capability, not a cached Console session.
+  const consoleReady = options.consoleSession ?? Boolean(consoleCred?.token?.trim());
   return {
     apiKey: apiKey ? "resolved" : "missing",
     console: consoleReady ? "resolved" : "missing",

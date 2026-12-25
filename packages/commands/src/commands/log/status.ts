@@ -1,4 +1,4 @@
-import { formatCommand } from "bailian-cli-core";
+import { formatCommand, type Identity, type LocalizedText } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import {
   defineTelemetryCommand,
@@ -9,6 +9,7 @@ import {
   unwrapConsolePrimitive,
   type TelemetryServiceStatus,
 } from "../shared/telemetry.ts";
+import { deliveryStep, deliveryStepText, type DeliveryStep } from "../shared/delivery-step.ts";
 import { getLogSwitch } from "./shared.ts";
 
 const SLR_STATUS_API = "zeldaEasy.bailian-telemetry.activate.getTelemetrySlrStatus";
@@ -47,6 +48,39 @@ export async function fetchLogServiceStatus(
   return { slrAuthorized, audit, inference, auditSwitch, inferenceSwitch };
 }
 
+export function logNext(status: LogServiceStatus): {
+  target: "audit" | "inference";
+  step: DeliveryStep;
+} {
+  const step = deliveryStep(status.slrAuthorized, status.audit, status.auditSwitch);
+  if (step !== "ready") return { target: "audit", step };
+  return {
+    target: "inference",
+    step: deliveryStep(status.slrAuthorized, status.inference, status.inferenceSwitch),
+  };
+}
+
+export function logSuggestionText(
+  status: LogServiceStatus,
+  identity: Pick<Identity, "binName" | "commandInvocation">,
+): LocalizedText | undefined {
+  const next = logNext(status);
+  if (next.step === "ready") return undefined;
+  const actionable =
+    next.step === "activate" || next.step === "provision" || next.step === "enable_switch";
+  const command = formatCommand(identity, actionable ? `log ${next.target} enable` : "log status");
+  const commandText = actionable
+    ? {
+        "en-US": `Run \`${command}\` to enable ${next.target} log delivery.`,
+        "zh-CN": `请运行 \`${command}\` 开启${next.target === "audit" ? "审计" : "推理"}日志投递。`,
+      }
+    : {
+        "en-US": `Run \`${command}\` to check the current state.`,
+        "zh-CN": `请运行 \`${command}\` 查看当前状态。`,
+      };
+  return deliveryStepText(next.step, commandText);
+}
+
 function statusText(status: TelemetryServiceStatus): string {
   if (status.openStatus === undefined) return "Unknown";
   if (!status.openStatus) return "Not activated";
@@ -75,7 +109,7 @@ export default defineTelemetryCommand({
     },
   ],
   async run(ctx) {
-    const { settings, identity } = ctx;
+    const { settings, identity, localize } = ctx;
     const format = settings.output;
 
     if (settings.dryRun) {
@@ -128,22 +162,8 @@ export default defineTelemetryCommand({
         textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
       }
 
-      const auditKnown = status.slrAuthorized !== null && status.audit.openStatus !== undefined;
-      const inferenceKnown =
-        status.slrAuthorized !== null && status.inference.openStatus !== undefined;
-      if (auditKnown && status.auditSwitch !== true) {
-        textChunks.push(
-          color.dim(
-            `\nRun \`${formatCommand(identity, "log audit enable")}\` to enable audit log delivery.`,
-          ),
-        );
-      } else if (auditKnown && inferenceKnown && status.inferenceSwitch !== true) {
-        textChunks.push(
-          color.dim(
-            `\nRun \`${formatCommand(identity, "log inference enable")}\` to enable inference log delivery.`,
-          ),
-        );
-      }
+      const suggestion = logSuggestionText(status, identity);
+      if (suggestion) textChunks.push(color.dim(`\n${localize(suggestion)}`));
 
       text = textChunks.join("").replace(/\n$/, "");
     }

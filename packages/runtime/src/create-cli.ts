@@ -591,15 +591,19 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             if (!recoverable) {
               registry ??= await getRegistry(translator);
               resolution ??= resolve(argv, registry, localize);
+              const doctorRun = resolution.kind === "run" && resolution.path[0] === "doctor";
+              const bareDoctor =
+                resolution.kind === "run" && resolution.path.join(" ") === "doctor";
               recoverable =
-                resolution.kind === "run" &&
-                resolution.path[0] === "doctor" &&
+                doctorRun &&
                 (isConfigReadFailure(error) ||
-                  (preControlPlane !== undefined &&
-                    error instanceof ConfigEnvironmentMismatchError));
-              if (recoverable) sources.configPath = getConfigPath(sourcePlane);
+                  (error instanceof ConfigEnvironmentMismatchError &&
+                    (bareDoctor || preControlPlane !== undefined)));
+              if (recoverable) {
+                sources.configPath = getConfigPath(sourcePlane);
+              }
+              if (!recoverable) throw error;
             }
-            if (!recoverable) throw error;
           }
         }
         const recoveryConfigName = resolveRecoveryConfigName(sources);

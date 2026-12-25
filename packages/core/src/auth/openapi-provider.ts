@@ -294,6 +294,15 @@ export function bindOpenApiConsoleCredentials(
     async peekConsoleCredential(target) {
       return provider.peekConsoleCredential?.(target);
     },
+    async peekCachedOpenApiCredential() {
+      return provider.peekCachedOpenApiCredential?.();
+    },
+    async probeSigningState() {
+      return provider.probeSigningState?.() ?? "absent";
+    },
+    async probeSigningSnapshot() {
+      return provider.probeSigningSnapshot?.() ?? { state: "absent" };
+    },
   };
 }
 
@@ -316,7 +325,8 @@ export function createOpenApiCredentialProvider(
      */
     cachedOnly?: boolean;
   } = {},
-): OpenApiCredentialProvider {
+): OpenApiCredentialProvider &
+  Required<Pick<OpenApiCredentialProvider, "probeSigningState" | "probeSigningSnapshot">> {
   const boundSources: ResolutionSources = {
     ...sources,
     flags: { ...sources.flags },
@@ -374,17 +384,74 @@ export function createOpenApiCredentialProvider(
     await getStore().write(profile.session_ref, JSON.stringify(session));
     sessions.set(profile.session_ref, session);
   };
-  /**
-   * Cache-only session read for read-only diagnostics: a plain store read, never a
-   * file lock, a token exchange or a write. Undefined means "nothing usable cached",
-   * which the caller must report instead of silently minting a session.
-   */
-  const readStoredSession = async (sessionRef: string): Promise<AliyunOAuthSession | undefined> => {
-    try {
-      return parseOAuthSession(await getStore().read(sessionRef));
-    } catch {
+  type CachedSigner =
+    | { state: "ready"; credential: OpenApiCredential }
+    | { state: "absent" | "indeterminate" };
+  const reusableSigner = (
+    profile: AliyunOAuthProfile,
+    session: AliyunOAuthSession | undefined,
+  ): OpenApiCredential | undefined => {
+    if (
+      !session ||
+      session.refreshPending ||
+      session.configurationFingerprint !== oauthConfigurationFingerprint(profile) ||
+      !session.sts ||
+      session.sts.expiresAt <= now() + 30_000
+    )
       return undefined;
+    return credentialFrom(profile, session);
+  };
+  const readCachedSigner = async (): Promise<CachedSigner> => {
+    let current: ResolutionSources;
+    try {
+      current = currentSources();
+    } catch {
+      return { state: "indeterminate" };
     }
+    let profile: AliyunOAuthProfile | undefined;
+    try {
+      profile = selectedOAuth(current, "openapi");
+    } catch {
+      return { state: "indeterminate" };
+    }
+    if (!profile) {
+      try {
+        return { state: "ready", credential: staticCredential(current) };
+      } catch (error) {
+        return { state: error instanceof CredentialError ? "absent" : "indeterminate" };
+      }
+    }
+    try {
+      assertReference(profile, "openapi");
+    } catch {
+      return { state: "indeterminate" };
+    }
+    const cached = sessions.get(profile.session_ref);
+    if (cached) {
+      try {
+        assertOAuthConfiguration(profile, cached);
+      } catch {
+        return { state: "indeterminate" };
+      }
+      if (cached.refreshPending) return { state: "indeterminate" };
+      const credential = reusableSigner(profile, cached);
+      if (credential) return { state: "ready", credential };
+    }
+    let stored: AliyunOAuthSession | undefined;
+    try {
+      const raw = await getStore().read(profile.session_ref);
+      stored = raw === undefined ? undefined : parseOAuthSession(raw);
+    } catch {
+      return { state: "indeterminate" };
+    }
+    if (!stored) return { state: "absent" };
+    if (stored.refreshPending) return { state: "indeterminate" };
+    if (stored.configurationFingerprint !== oauthConfigurationFingerprint(profile))
+      return { state: "indeterminate" };
+    const credential = reusableSigner(profile, stored);
+    if (!credential) return { state: "absent" };
+    sessions.set(profile.session_ref, stored);
+    return { state: "ready", credential };
   };
   // Each provider belongs to one invocation. A second worker must not retry
   // a failed refresh, but it may adopt credentials rotated by another process.
@@ -518,17 +585,8 @@ export function createOpenApiCredentialProvider(
       // the first call of a run, so the store must also be consulted — a plain file
       // read, never a lock, an exchange, or a write.
       if (options.cachedOnly) {
-        const stored = await readStoredSession(profile.session_ref);
-        if (
-          stored &&
-          !stored.refreshPending &&
-          stored.configurationFingerprint === oauthConfigurationFingerprint(profile) &&
-          stored.sts &&
-          stored.sts.expiresAt > now() + 30_000
-        ) {
-          sessions.set(profile.session_ref, stored);
-          return credentialFrom(profile, stored);
-        }
+        const cached = await readCachedSigner();
+        if (cached.state === "ready") return cached.credential;
         throw new CredentialError(
           "missing-aliyun-session",
           "No reusable cached OAuth session is available; this command never refreshes or exchanges credentials. / 没有可复用的缓存 OAuth 会话，且本命令不会刷新或换取凭据。",
@@ -674,6 +732,19 @@ export function createOpenApiCredentialProvider(
     // Raw provider already cache-only; expose the same path for doctor peeks.
     async peekConsoleCredential(target) {
       return this.getConsoleCredential(target);
+    },
+    async peekCachedOpenApiCredential() {
+      const cached = await readCachedSigner();
+      return cached.state === "ready" ? cached.credential : undefined;
+    },
+    async probeSigningSnapshot() {
+      const cached = await readCachedSigner();
+      return cached.state === "ready"
+        ? { state: cached.state, credential: cached.credential }
+        : { state: cached.state };
+    },
+    async probeSigningState() {
+      return (await readCachedSigner()).state;
     },
     async saveConsoleCredential(credential, purpose = "console") {
       if (credential.method !== "aliyun-oauth" || credential.source !== "config") return;

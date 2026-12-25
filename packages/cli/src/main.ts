@@ -4,6 +4,7 @@ import { commandAliases, commands } from "./commands.ts";
 import { commandPackPolicy } from "./command-pack-policy.ts";
 import pkg from "../package.json" with { type: "json" };
 import { resolveAliyunIntegration } from "./integrations/aliyun.ts";
+import { runPathScanWorker } from "bailian-cli-commands";
 
 const quickStartTasks = [
   "帮我创建一个能够生成短片分镜和视频的 Managed Agent。\n   Help me create a Managed Agent that can generate short-film storyboards and videos.",
@@ -13,19 +14,23 @@ const quickStartTasks = [
   "介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。\n   Explain what Bailian CLI can help me accomplish, and recommend how to use it based on my needs.",
 ] as const;
 
-void runToExit(
-  createCli(
-    { ...commands, ...commandAliases },
-    {
-      binName: "bl",
-      ...resolveAliyunIntegration(process.env),
-      version: pkg.version,
-      clientName: "bailian-cli",
-      npmPackage: "bailian-cli",
-      quickStartTasks,
-      commandPacks: commandPackPolicy,
-      modelKeyProvisioning: true,
-      preControlPlane: () => resolvePreControlPlane(process.env),
-    },
-  ),
-);
+if (process.argv[2] === "--__doctor-path-scan-worker") {
+  runPathScanWorker();
+} else {
+  void runToExit(
+    createCli(
+      { ...commands, ...commandAliases },
+      {
+        binName: "bl",
+        ...resolveAliyunIntegration(process.env),
+        version: pkg.version,
+        clientName: "bailian-cli",
+        npmPackage: "bailian-cli",
+        quickStartTasks,
+        commandPacks: commandPackPolicy,
+        modelKeyProvisioning: true,
+        preControlPlane: () => resolvePreControlPlane(process.env),
+      },
+    ),
+  );
+}
