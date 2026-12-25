@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.28.0] - 2026-12-25
+
+### Music generation
+
+- [Added] **Music creation commands**: New `bl music generate`, `bl music ref`, `bl music edit` and `bl music task get` create music from text, create from reference audio, edit existing tracks and query or download tasks with HappyShrimp 2.0.
+- [Added] **Lyrics and reference audio**: `--lyrics`/`--title` set custom lyrics and song title; `--audio` takes up to 3 MP3/WAV inputs (320 KB–25 MB, 10–600 s); `--ref-audios` adds tags and paired start/end milliseconds.
+- [Added] **Saving and async runs**: By default waits and saves MP3 under `music/`; `--download` ending in `.wav` saves WAV. `--async` only submits; query later with `music task get` on the same workspace. Download links expire in 24 hours.
+- [Added] **Requirements**: Beijing workspace endpoint only (`--base-url`); activate HappyShrimp separately on the China site. The default watermark is audible in the audio.
+
+### Document parsing
+
+- [Added] **Local file input**: `--file-url` on `bl parsex parse submit` / `extract submit` now accepts local paths and uploads to Console OSS before submission. Upload needs `bl auth login --oauth`; files stay in OSS after submission.
+
+### Image & video generation
+
+- [Added] **Activation guidance**: On `AccessDenied.Unpurchased` for Wan/Happy models, errors now include the Model Service Management link; FAILED task lookups still exit 0 with a new JSON `hint` field.
+- [Changed] **Resolution tier docs**: `--resolution` help now lists 480P/720P/1080P tiers per model (4K only on happywan-prime; wan2.7 only 720P/1080P); validation unchanged.
+
+### Auth
+
+- [Fixed] **Pinned shared endpoints reject before key creation**: When config pins a shared endpoint but the model needs a workspace, the usage error now comes before automatic API-key creation. Set `--base-url` to the workspace API Host or sign in to Console with a workspace ID.
+
+### Skills
+
+- [Changed] **Activation wait rule**: On `AccessDenied.Unpurchased`, bailian-gen must include the Model Service Management link and wait for the user to confirm activation before retrying, instead of switching models or generating local substitutes.
+
+### CLI updates
+
+- [Fixed] **Telemetry drops local paths**: The `--download` flag is now recorded as download intent (`true`) in telemetry instead of the local path.
+
 ## [2.27.1] - 2026-12-24
 
 ### Usage & billing
