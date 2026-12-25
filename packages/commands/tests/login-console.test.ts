@@ -197,6 +197,41 @@ async function startLoginProbe(
   };
 }
 
+test.each(["key", "url", "both"] as const)(
+  "Console callback saves a model connection only when complete (%s)",
+  async (fields) => {
+    const probe = await startLoginProbe();
+    const apiKey = "sk-fixture-console-key";
+    const baseUrl = "https://ws-example.cn-beijing.maas.aliyuncs.com";
+    try {
+      const response = await fetch(probe.callbackUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          access_token: "fixture-console-token",
+          ...(fields !== "url" ? { api_key: apiKey } : {}),
+          ...(fields !== "key" ? { base_url: baseUrl } : {}),
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(await probe.pending).toBeUndefined();
+      expect(probe.save).toHaveBeenCalledTimes(1);
+      const saved = probe.save.mock.calls[0]?.[0];
+      expect(saved).toMatchObject({ access_token: "fixture-console-token" });
+      if (fields === "both") {
+        expect(saved).toMatchObject({ api_key: apiKey, base_url: baseUrl });
+      } else {
+        expect(saved).not.toHaveProperty("api_key");
+        expect(saved).not.toHaveProperty("base_url");
+        expect(probe.output.join("")).toContain("模型配置未变更");
+      }
+      expect(probe.output.join("")).not.toContain(apiKey);
+    } finally {
+      await probe.cleanup();
+    }
+  },
+);
+
 const INTERNATIONAL_ORIGIN = "https://modelstudio.console.alibabacloud.com";
 
 test.each(["disabled", "lookup-failed", "verified"] as const)(

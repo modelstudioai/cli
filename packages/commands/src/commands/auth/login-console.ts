@@ -493,6 +493,7 @@ async function waitForConsoleLogin(
   const needApiKey = !preTarget && opts?.needApiKey;
   const state = randomBytes(16).toString("hex");
   let callbackError: unknown;
+  let incompleteModelPair = false;
   let savedSessionWithoutApiKey = false;
   let savedCredentials = false;
   let savingCredentials = false;
@@ -626,16 +627,14 @@ async function waitForConsoleLogin(
               { identity: deps.identity },
             );
           }
-          if (apiKey) {
+          if (apiKey && baseUrl) {
             await persistApiKey(deps, apiKey, {
-              persistBaseUrl: baseUrl || undefined,
+              persistBaseUrl: baseUrl,
               persistPatch: callbackPatch,
             });
           } else {
-            await deps.authStore.login({
-              ...callbackPatch,
-              base_url: baseUrl || undefined,
-            });
+            await deps.authStore.login(callbackPatch);
+            incompleteModelPair = Boolean(apiKey || baseUrl);
             savedSessionWithoutApiKey = true;
           }
         }
@@ -749,7 +748,17 @@ async function waitForConsoleLogin(
     );
   }
 
-  if (needApiKey && savedSessionWithoutApiKey) {
+  if (incompleteModelPair) {
+    deps.output.warning({
+      code: "MODEL_CONNECTION_INCOMPLETE",
+      message: {
+        "en-US":
+          "Console session saved. The callback did not include both an API key and a base URL. Model settings are unchanged. To import a key, pass --api-key and --base-url together.",
+        "zh-CN":
+          "已保存控制台会话。回调未同时提供 API Key 和 Base URL，模型配置未变更。如需导入，请同时传入 --api-key 和 --base-url。",
+      },
+    });
+  } else if (needApiKey && savedSessionWithoutApiKey) {
     deps.output.warning({
       message: {
         "en-US": `Saved the Console session. The first model command can create an ordinary API key, or import one with ${formatCommand(deps.identity, "auth login --api-key <key> --base-url <url>")}`,

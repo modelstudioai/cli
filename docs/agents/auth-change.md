@@ -118,6 +118,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `resolveCLIAccessTokenTarget()` 使用控制台地域，未设置时按控制台站点取默认值。Console 和 AK/SK 在同一 Profile 共用地域和空间。模型地址不参与控制面地域选择。
 - 登录 OAuth 时保留可用的独立 Console Token、目标和 UID。登录 Console 时保留 OAuth 的可用状态。业务请求、建 Key 和 `auth status` 均优先使用可用的 Console Token。缺失、过期或已被拒绝时使用同一套兑换规则。保留显式凭据的优先级，在当前 Profile 内优先使用可用的 OAuth，OAuth 不可用时再用静态 AK/SK。无需匹配旧 Token 的签发账号，也不要求用户确认。需要指定账号时请显式选择 Profile。
 - bl 内置命令需要普通 API Key，且 Key 与地址都未配置时才尝试自动创建。已有地址时提示补充 Key。可选 Key、本地操作、命令扩展包和 MCP 自定义接收地址不触发创建。已有 Key 时直接使用显式地址、该 Key 绑定的地址或本地配置的工作空间和地域，不调用 Console 查询地址。预发、静态 dry-run、Token Plan 和自定义服务地址不自动创建。
+- Console 登录回调仅在同时返回 API Key 和 Base URL 时保存模型配置。缺少其中一项时保存会话并提示，原有模型配置保持不变。
 - 工作空间列表按 `total` 翻页。建 Key 按目标空间的 `tenantId` 选择身份，校验服务返回的专属地址和地域。所有入口在建 Key 前都要求专属地址有效。
 - 已保存的公共地址继续使用，失效后透传服务端错误。命令行或环境变量注入的普通 Key 需在同一来源补齐地址。存量 Profile 缺少地址和空间时，仅拼接当前地域的 trial 地址。网关能力由服务端判断，CLI 不根据地域、网关类型或业务命令提前拒绝。禁止跨地域、跨网关重试。工作空间和订阅地址均不把 trial 当作空间 ID。
 - 同步 Batch 对话优先使用显式指定的地址。国际站和 Token Plan 使用当前地址，国内默认使用 Batch 专用地址。静态预览不联网查询。
