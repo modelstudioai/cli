@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   runCommandInProcess,
 } from "./helpers.ts";
 import { FINETUNE_ROUTES } from "./topic-routes.ts";
+import * as core from "bailian-cli-core";
 
 // A dummy key keeps the offline cases hermetic; the confirmation gate runs
 // before auth, and dry-run swallows credential resolution for these commands.
@@ -1430,24 +1431,33 @@ describe.skipIf(!rlLiveReady)("e2e: finetune rl (live, opt-in)", () => {
 describe("e2e: finetune rl region availability", () => {
   const INTL_BASE_URL = ["--base-url", "https://dashscope-intl.aliyuncs.com"];
 
-  test("rl get on an international endpoint fails fast with the cn-beijing constraint (2)", async () => {
-    const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
-      "finetune",
-      "rl",
-      "get",
-      "--job-id",
-      "rl-job-example",
-      ...DUMMY_KEY,
-      ...INTL_BASE_URL,
-      "--output",
-      "json",
-    ]);
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/cn-beijing/);
-    expect(stderr).toMatch(/RL/);
-  });
+  test.each(["https://dashscope-intl.aliyuncs.com", "https://trial.cn-beijing.maas.aliyuncs.com"])(
+    "rl get leaves management routing to the SDK for %s",
+    async (baseUrl) => {
+      const sdk = vi.spyOn(core, "executeInSandbox").mockResolvedValue({ status: "RUNNING" });
+      try {
+        const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+          "finetune",
+          "rl",
+          "get",
+          "--job-id",
+          "rl-job-example",
+          ...DUMMY_KEY,
+          "--base-url",
+          baseUrl,
+          "--output",
+          "json",
+        ]);
+        expect(exitCode, stderr).toBe(0);
+        expect(sdk).toHaveBeenCalledTimes(1);
+        expect(sdk.mock.calls[0]?.[0].credential).toEqual({ token: "e2e-dummy-key" });
+      } finally {
+        sdk.mockRestore();
+      }
+    },
+  );
 
-  test("rl get dry-run still previews on an international endpoint (guard is execution-only)", async () => {
+  test("rl get dry-run previews on an international endpoint", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
       "finetune",
       "rl",

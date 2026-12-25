@@ -1995,7 +1995,7 @@ bl finetune rl logs --job-id rl-xxx --offset 0 --lines 100
 
 #### Notes
 
-- RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (ws-example.cn-beijing.maas.aliyuncs.com).
+- RL uses the SDK’s Beijing management endpoint independently of the inference Base URL. Use a Beijing profile. The service determines availability.
 - Runs inside an isolated sandbox. Prepare the runtime first with `finetune runtime prepare`, or pass --install-runtime.
 - max_prompt_length must be smaller than max_length so generated responses have room. This is checked after merging YAML and --hp, including during --dry-run.
 - Timing out with --watch stops waiting only; it does not cancel the cloud job.

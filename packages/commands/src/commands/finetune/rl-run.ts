@@ -27,9 +27,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (ws-example.cn-beijing.maas.aliyuncs.com).",
+        "RL uses the SDK’s Beijing management endpoint independently of the inference Base URL. Use a Beijing profile. The service determines availability.",
       "zh-CN":
-        "RL 训练仅支持华北2（北京）地域。在国际站（或其他非北京）端点上会直接报错；请使用北京 Profile（ws-example.cn-beijing.maas.aliyuncs.com）。",
+        "RL 使用 SDK 的北京管理地址，不沿用推理 Base URL。请使用北京 Profile，具体可用性由服务端判断。",
     },
     {
       "en-US":

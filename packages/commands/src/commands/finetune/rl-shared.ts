@@ -7,7 +7,6 @@ import {
   createSnapshot,
   executeInSandbox,
   getFineTune,
-  isNonBeijingDashScopeEndpoint,
   resolveTrainingSpec,
   runRlAuthorization,
   stageDataFiles,
@@ -71,21 +70,6 @@ export async function executeRl<F extends FlagsDef>(
   sdkArgs: string[] | ((layout: ITaskDirLayout) => string[]),
   options: IRlExecuteOptions = {},
 ): Promise<unknown> {
-  // RL training is offered only in cn-beijing. The sandboxed SDK always uses its
-  // default Beijing RL management gateway, so an international (or any other
-  // non-Beijing official) profile would send a foreign-region key to Beijing and
-  // fail confusingly. Fail fast with the documented region constraint instead.
-  // Custom proxies (unknown hosts) are left to the service.
-  if (isNonBeijingDashScopeEndpoint(ctx.client.baseUrl)) {
-    throw new BailianError(
-      "RL training is available only in the cn-beijing region. / RL 训练仅支持华北2（北京）地域。",
-      ExitCode.USAGE,
-      ctx.localize({
-        "en-US": `The current profile targets a non-Beijing endpoint (${ctx.client.baseUrl}). Run RL with a cn-beijing profile (ws-example.cn-beijing.maas.aliyuncs.com). See ${RL_TRAINING_DOC}.`,
-        "zh-CN": `当前 Profile 指向非北京端点（${ctx.client.baseUrl}）。请使用华北2（北京）Profile（ws-example.cn-beijing.maas.aliyuncs.com）运行 RL。参见 ${RL_TRAINING_DOC}。`,
-      }),
-    );
-  }
   const credential = ctx.client.exportApiCredential();
   if (!credential) {
     throw new BailianError(
