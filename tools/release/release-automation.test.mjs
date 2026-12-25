@@ -1769,25 +1769,17 @@ Capability list (1 entries).
     list
       .replace("| bailian-cli | 平台与通用能力 |", "| " + skill + " | 平台与通用能力 |")
       .replace(domainLink("bailian-cli"), domainLink(skill));
+  const doctorList = capabilityList.replace(
+    "bl text chat --message <你的问题>",
+    "bl doctor ask --message <问题>",
+  );
+  for (const skill of ["bailian-cli", "bailian-gen"]) {
+    expect(() =>
+      validateCapabilityAssets(withDomain(doctorList, skill), relatedDomains, { commands }),
+    ).toThrow(/Capability domain does not own entry command: text-chat/);
+  }
   expect(() =>
-    validateCapabilityAssets(
-      withDomain(
-        capabilityList.replace(
-          "bl text chat --message <你的问题>",
-          "bl doctor ask --message <问题>",
-        ),
-        "bailian-gen",
-      ),
-      relatedDomains,
-      { commands },
-    ),
-  ).toThrow(/Capability domain does not own entry command: text-chat/);
-  expect(() =>
-    validateCapabilityAssets(
-      capabilityList.replace("bl text chat --message <你的问题>", "bl doctor ask --message <问题>"),
-      relatedDomains,
-      { commands },
-    ),
+    validateCapabilityAssets(withDomain(doctorList, "bailian-ops"), relatedDomains, { commands }),
   ).not.toThrow();
   const ambiguousCommands = new Map(commands);
   ambiguousCommands.set("bl text chat", new Set(["bailian-cli", "bailian-gen"]));

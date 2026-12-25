@@ -11,14 +11,13 @@ description: >-
   watch → export → 可选 compress 量化压缩 → deploy，需要 API key；
   Console 版本状态与独立部署服务查询使用 Console 鉴权。
   评测集（eval-* 格式）的创建、发布与版本跟踪走 `bl dataset create` / `publish` / `version --follow`（Console 鉴权）；
-  评测维度与评测任务本身归 bailian-cli（`bl eval`）。
+  评测任务归 bailian-eval。OSS 模型导入走 `bl cmodel`。
   决策模型微调（choice/noul/score 决策数据）走 `bl finetune decision create`，固定 efficient_sft。
   百炼模型智能路由（智能选模、smart routing / model routing）的版本查询、服务创建、配置更新与删除，
   以及吞吐预留（PTU）、ModelCode 容量购买、扩缩容、续费、释放、退订与溢出策略，也由本 skill 承接，不要求先精调。
   强化学习（RL）训练走 `bl finetune rl`（隔离沙箱，需先 `bl finetune runtime prepare`，仅支持 macOS / Linux）；
   OPD 蒸馏训练走 `bl finetune opd`（直连 fine-tunes OpenAPI，无需沙箱）；授权检查与开通走 `bl finetune rl|opd authorize`（Console 鉴权）。
-  反触发：用户点名火山方舟/ark 的精调不走本 skill；只是要选哪个模型走
-  bailian-model-recommend；百炼其他资源管理走 bailian-cli。
+  反触发：用户点名火山方舟/ark 的精调不走本 skill；模型推荐和其他资源管理走 bailian-cli。
   官方安装：`bl skill init`（与共享协议 bailian-protocol 同装）。
 ---
 
@@ -81,7 +80,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-f
 | OPD distillation training                                     | `bl finetune opd run --teacher-model <id>` / `get` / `watch` / `logs` / `cancel` / `delete` (OpenAPI; forces `pg_opd`; list via `finetune list`)                                                                                                                 |
 | OPD training / resource parameter query                       | `bl finetune opd params --base-model <id> [--param-type hyper\|resource]`                                                                                                                                                                                        |
 | Prepare / check / clean the RL sandbox runtime                | `bl finetune runtime prepare` / `doctor` / `clean`                                                                                                                                                                                                               |
-| Import an external OSS LoRA model                             | Hand-off: `bl cmodel import *` — hub-owned commands; see `bailian-cli` reference or `bl cmodel --help`                                                                                                                                                           |
+| Import an external model from OSS                             | [`bl cmodel base-models` → `import` → `watch`](references/commands/cmodel.md) · use the returned job ID                                                                                                                                                          |
 | Trainable capability lookup                                   | `bl finetune capability`                                                                                                                                                                                                                                         |
 | Dynamic train-option combinations (modality / reasoning-mode) | `bl finetune train-options --base-model <base>` (Console auth; params / preset-datasets / text create precheck against it automatically)                                                                                                                         |
 | Preset datasets that can be mixed into training               | `bl finetune preset-datasets --base-model <base> [--training-type <t>]` (API key; pass `dataset_code` to `finetune text create --augmentation-types`, lowercased, with `--augmentation-ratio`)                                                                   |
@@ -113,63 +112,31 @@ Flags, usage, and examples: see [`references/commands/`](references/commands/ind
 
 `bl dataset split` and `bl dataset generate` prepare decision-model training data (`--schema decision` only today; future modalities extend the same commands). Chain: `dataset generate` (or `split` on already-labelled data) → `dataset validate --schema decision` → `finetune decision create`.
 
-- `bl dataset split --input labeled.jsonl [--out-dir <dir>] [--prefix tickets] [--seed 0] [--dev-ratio 0.15] [--workload workload.json | --id-fields a,b]` — keyless, zero cost: dedupes states (ignoring `id_fields`, default `ticket_id`), requires ≥7 records, seeded shuffle, writes `<prefix>.train.jsonl` / `<prefix>.development.jsonl` and self-checks the train split. Duplicate states or too few records are usage errors; `--dry-run` previews counts without writing.
+- `bl dataset split --input labeled.jsonl [--out-dir <dir>] [--prefix <name>] [--seed 0] [--dev-ratio 0.15] [--workload workload.json | --id-fields a,b]` — keyless, zero cost: dedupes states (ignoring `id_fields`, default `ticket_id`), requires ≥7 records, seeded shuffle, writes `<prefix>.train.jsonl` / `<prefix>.development.jsonl` and self-checks the train split. Duplicate states or too few records are usage errors; `--dry-run` previews counts without writing.
 - `bl dataset generate --workload workload.json [--samples 200] [--unknowable 0] [--model qwen4-max] [--batch 5] [--concurrency 8] [--target-temp 1.5] [--out-dir data]` — teacher pipeline: balanced state synthesis → per-state probability labelling → hard labels + smoothed soft targets (`--no-soft-target` for hard only) → 15% development split → manifest (workload sha256, label balance, generator/teacher agreement, usage). Generation and labelling call the teacher model and consume tokens (billing applies); preview plans and prompts with `--dry-run` (zero network).
   - Modes: `--states-only` stops after synthesis (no labelling spend); `--from-states <file>` labels existing `{state, plan?}` JSONL; `--from-states` + `--resume-raw <file>` skips already-labelled states to continue an interrupted run; `--from-raw <file>` re-converts saved teacher labels with zero API calls (e.g. to adjust `--target-temp`).
-  - workload.json: field rules and a complete three-question example — see [workload.json format](#workloadjson-format) below.
+  - workload.json: field rules and question types — see [workload.json format](#workloadjson-format) below.
   - Crash resilience: states append per batch, labels per row; bad batches and invalid teacher distributions are skipped with warnings. Labelling forces `enable_search=false`. The shuffle PRNG differs from Python `random.Random` — the same seed reproduces results within this CLI only. The state token-budget check is skipped (needs the Python transformers tokenizer).
 - Flags, usage, and examples: see [`references/commands/dataset.md`](references/commands/dataset.md) or `bl dataset split --help` / `bl dataset generate --help`.
 
 ### Evaluation sets (Console)
 
-`bl dataset create` builds a Console evaluation set (group + first version) from a local file in one call: local validation (`dataset validate --schema eval-<format>` rules, skip with `--no-validate`) → upload through the console OSS post policy → create (with `--publish` sets releaseAfterImport so the version releases after the import). Chain: `dataset create` → `dataset version --dataset-id <version-id> --follow` (wait for import + release) → hand the published version's `datasetId` to `bl eval task create` (skill `bailian-cli`). A draft version only becomes published through `dataset publish --dataset-id`. Schemas: `eval-prompt-completion` (type 2, .xls/.xlsx), `eval-chatml` (17, .jsonl/.xls/.xlsx), `eval-vision` (18, .zip), `eval-text-to-image` (22), `eval-image-to-image` (23), `eval-video-first-frame` (19), `eval-video-first-last-frame` (20) — the ZIP types need a `data.jsonl` plus media files; image/video ZIP cap is 1GB, text-like caps 300MB. The create response is printed as returned; take the version `datasetId` from it.
+`bl dataset create` builds a Console evaluation set (group + first version) from a local file in one call: local validation (`dataset validate --schema eval-<format>` rules, skip with `--no-validate`) → upload through the console OSS post policy → create (with `--publish` sets releaseAfterImport so the version releases after the import). Chain: `dataset create` → `dataset version --dataset-id <version-id> --follow` (wait for import + release) → hand the published version's `datasetId` to `bl eval task create` (skill `bailian-eval`). A draft version only becomes published through `dataset publish --dataset-id`. Schemas: `eval-prompt-completion` (type 2, .xls/.xlsx), `eval-chatml` (17, .jsonl/.xls/.xlsx), `eval-vision` (18, .zip), `eval-text-to-image` (22), `eval-image-to-image` (23), `eval-video-first-frame` (19), `eval-video-first-last-frame` (20) — the ZIP types need a `data.jsonl` plus media files; image/video ZIP cap is 1GB, text-like caps 300MB. The create response is printed as returned; take the version `datasetId` from it.
 
 ### workload.json format
 
-Complete example (one question of each type; copy and adapt to your business — field names are free to rename):
+Derive `state_schema` from the available inputs and `questions` from the decisions to learn. Choose each question type independently. Use only the labels, ordering and business rules supplied for this workload. Keep the same definitions for training, evaluation and serving.
 
-```json
-{
-  "name": "cloud-support-zh",
-  "description": "客服工单分流：判断处理团队、是否升级、严重程度",
-  "state_schema": {
-    "ticket_id": "工单编号",
-    "content": "工单正文，包含客户问题与关键事实"
-  },
-  "id_fields": ["ticket_id"],
-  "questions": {
-    "team": {
-      "type": "choice",
-      "instructions": "应该由哪个团队处理？",
-      "criteria": { "billing": "账单与支付问题", "technical": "产品故障问题" }
-    },
-    "escalate": {
-      "type": "noul",
-      "instructions": "是否需要升级处理？",
-      "criteria": { "false": "常规流程可解决", "true": "涉及退款或投诉，需升级" }
-    },
-    "severity": {
-      "type": "score",
-      "instructions": "问题严重程度",
-      "criteria": ["轻微", "一般", "严重", "紧急"]
-    }
-  },
-  "guidance": ["涉及退款一律升级"],
-  "axes": { "team": ["billing", "technical"], "severity": [0, 1, 2, 3] },
-  "difficulty_hints": { "clean": "信息完整，判断依据明确。" }
-}
-```
-
-| Field               | Required        | Rules                                                                                                                                                                                                    |
-| ------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `questions`         | yes             | Non-empty object keyed by question ID. Same definition format as training records and online `bl decision` requests — keep ID / type / instructions / criteria identical across train, eval and serving. |
-| `description`       | generation mode | Non-empty business goal; tells the generator what to synthesize.                                                                                                                                         |
-| `state_schema`      | generation mode | At least one input field; each value is a non-empty content-requirement string. Generated states carry exactly these fields.                                                                             |
-| `name` / `language` | no              | Free-form metadata.                                                                                                                                                                                      |
-| `id_fields`         | no              | Record-id fields ignored by dedup; default `["ticket_id"]`; set `[]` when states have no ids.                                                                                                            |
-| `guidance`          | no              | String array of business rules appended to the teacher prompt.                                                                                                                                           |
-| `axes`              | no              | Axis → non-empty value array; the balanced cross product is cycled to `--samples`. A profile field named after a question ID is the expected answer (score: 0-based level index).                        |
-| `difficulty_hints`  | no              | Overrides the built-in generation hints for `clean` / `unknowable` profiles.                                                                                                                             |
+| Field               | Required        | Rules                                                                                                                                                                             |
+| ------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `questions`         | yes             | Non-empty object keyed by question ID. Same definition format as training records and online `bl decision` requests.                                                              |
+| `description`       | generation mode | Non-empty business goal; tells the generator what to synthesize.                                                                                                                  |
+| `state_schema`      | generation mode | At least one input field; each value is a non-empty content-requirement string. Generated states carry exactly these fields.                                                      |
+| `name` / `language` | no              | Free-form metadata.                                                                                                                                                               |
+| `id_fields`         | no              | Record-id fields ignored by dedup; default `["ticket_id"]`; set `[]` when states have no ids.                                                                                     |
+| `guidance`          | no              | String array of business rules appended to the teacher prompt.                                                                                                                    |
+| `axes`              | no              | Axis → non-empty value array; the balanced cross product is cycled to `--samples`. A profile field named after a question ID is the expected answer (score: 0-based level index). |
+| `difficulty_hints`  | no              | Overrides the built-in generation hints for `clean` / `unknowable` profiles.                                                                                                      |
 
 Question types (`instructions` is an optional string for all three):
 
@@ -260,8 +227,8 @@ Prefer (ids): `deploy` → `deploy-router` → `finetune-opd` → `observability
 
 - After deployment, try the model or generate content → skill `bailian-gen` (media) or `bl text chat` (fallback: `bl image\|video\|text --help`).
 - Guided end-to-end OPD distillation → skill `bailian-opd` (fallback: `bl finetune opd --help`).
-- Unsure which base model to pick → `bailian-model-recommend` / `bl advisor recommend`.
-- Training quota / usage / call monitoring → skill `bailian-cli` (fallback: `bl quota` / `bl usage` / `bl monitor --help`).
+- Unsure which base model to pick → `bailian-cli` / `bl advisor recommend`.
+- Model rate limits and monitoring → `bailian-ops`. Model consumption and bills → `bailian-usage-and-billing`. Use the corresponding command help if unavailable.
 
 ## references
 

@@ -6,8 +6,7 @@ metadata:
     bins: ["bl"]
 description: >-
   阿里云百炼 `bl` 家族共享执行协议（consent 确认、版本预检、鉴权/安装、错误上报、本地文件与输出约定、安装成功/升级后的能力触达契约）。
-  不是面向用户意图的业务入口；当任一 bailian-* 业务 skill（bailian-cli / bailian-gen / bailian-usage-and-billing /
-  bailian-finetune / bailian-opd / bailian-managed-agent / bailian-sandbox / bailian-memory / bailian-knowledge / bailian-web-search）执行前需要公共上下文，或用户首次安装/鉴权/`bl` 报错需上报时读取本 skill。
+  不是面向用户意图的业务入口；当任一 bailian-* 业务 skill 执行前需要公共上下文，或用户首次安装/鉴权/`bl` 报错需上报时读取本 skill。
   官方安装为整包：`bl skill init`（与业务 skill 同装）。
 ---
 
@@ -67,7 +66,7 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 | Intent                                                     | Skill                       | Fallback                                                    |
 | ---------------------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
 | 生图 / 生视频 / 语音 / 图片理解 / 视频理解 / omni / vision | `bailian-gen`               | `bl image\|video\|speech\|omni\|vision --help`              |
-| 精调 / 训练数据集 / 部署                                   | `bailian-finetune`          | `bl dataset\|finetune\|deploy --help`                       |
+| 精调 / 训练和评测数据集 / 部署 / 自定义模型导入            | `bailian-finetune`          | `bl dataset\|finetune\|deploy\|cmodel --help`               |
 | OPD 蒸馏端到端工作流（授权→校验→确认→提交→监控）           | `bailian-opd`               | `bl finetune opd --help`                                    |
 | agents.yaml IaC                                            | `bailian-managed-agent`     | `bl managed-agent --help`                                   |
 | 百炼 Sandbox 实例 / 模版生命周期                           | `bailian-sandbox`           | `bl sandbox --help`                                         |
@@ -75,7 +74,9 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 | 个人长期记忆 / 百炼记忆资源                                | `bailian-memory`            | `bl memory --help`（未启用不自动上传）                      |
 | 个人历史资料辅助任务 / 资料接入与知识库管理                | `bailian-knowledge`         | `bl knowledge --help`                                       |
 | 模型用量 / 费用账单 / 免费额度与用完即停                   | `bailian-usage-and-billing` | `bl usage --help`, `bl billing --help`, `bl benefit --help` |
-| 应用 / 限流与套餐额度 / 鉴权配置等资源                     | `bailian-cli`               | `bl flow-agent\|quota\|auth\|config --help`                 |
+| 模型评测、评分器、报告、标注与榜单                         | `bailian-eval`              | `bl eval --help`                                            |
+| 监控、日志、告警、限流配额、诊断和工单                     | `bailian-ops`               | `bl monitor --help` 或对应命令组的 `--help`                 |
+| 应用 / 套餐额度 / 鉴权配置等资源                           | `bailian-cli`               | `bl flow-agent\|auth\|config --help`                        |
 
 **共享协议** vs **软 hand-off**：
 
@@ -152,13 +153,18 @@ $env:BAILIAN_CALLER_TYPE='script'; $env:BAILIAN_CALLER_NAME='<host>'; bl <args>;
 
 Reuse the same four-variable shape on every later **inline agent** `bl`, but change `BAILIAN_SKILL_NAME` when the command belongs to a different skill; keep `BAILIAN_CALLER_NAME` as this host. `script` invocations omit skill variables. Each business skill shows one filled-in agent sample for its own commands.
 
-| Task                                                                               | `<owning-skill>`                       |
-| ---------------------------------------------------------------------------------- | -------------------------------------- |
-| Install, `skill init` / `skill update`, `bl update`, protocol pre-flight           | `bailian-protocol`                     |
-| Model usage, billing, benefit                                                      | `bailian-usage-and-billing`            |
-| auth, config, text, app, knowledge, quota, `usage token-plan`, `usage coding-plan` | `bailian-cli`                          |
-| image / video / speech / vision / omni                                             | `bailian-gen`                          |
-| Other domain commands                                                              | The `bailian-*` skill currently in use |
+| Task                                                                     | `<owning-skill>`                       |
+| ------------------------------------------------------------------------ | -------------------------------------- |
+| Install, `skill init` / `skill update`, `bl update`, protocol pre-flight | `bailian-protocol`                     |
+| Model usage, billing, benefit                                            | `bailian-usage-and-billing`            |
+| eval                                                                     | `bailian-eval`                         |
+| monitor, log, alert, doctor, ticket, quota                               | `bailian-ops`                          |
+| OPD distillation workflow                                                | `bailian-opd`                          |
+| dataset, finetune, deploy, cmodel                                        | `bailian-finetune`                     |
+| knowledge                                                                | `bailian-knowledge`                    |
+| auth, config, text, app, `usage token-plan`, `usage coding-plan`         | `bailian-cli`                          |
+| image / video / speech / vision / omni                                   | `bailian-gen`                          |
+| Other domain commands                                                    | The `bailian-*` skill currently in use |
 
 `BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). The family currently shares one version across skills.
 
@@ -202,7 +208,7 @@ bl text chat --message "Write a poem about spring"  # real inference; consumes q
 - **Capability type** = exactly one row `id` in [`references/guides/capability-list.md`](references/guides/capability-list.md) (dedup / silence keyed by that `id`).
 - **T1 content** stays on the existing install tip channel (`INSTALL.md` / published install doc §能力 tip, and CLI `quickStartTasks`) — do not invent a second ladder here.
 - **T2 / T3 content** comes only from [`references/guides/capability-list.md`](references/guides/capability-list.md); lay out per `reach.md` (≤5 proactive T2/T3 cap; suggestion ≠ authorization). Trigger fired and not deduped ⇒ **must lay out**; silence only for the reasons in `reach.md` §5 / §3.2 / §3.3 / Caps (empty active search set, or budget deferral).
-- **Full list pull:** when the user asks for the complete capability picture, lay out **every** `id` from [`references/guides/capability-list.md`](references/guides/capability-list.md) (row count must match; currently 47). Group **only** by 能力域 using that file’s fixed 展示名 map — do not invent or merge section titles (`reach.md` Caps and pull).
+- **Full list pull:** when the user asks for the complete capability picture, lay out **every** `id` from [`references/guides/capability-list.md`](references/guides/capability-list.md) (match the current list by ID). Group **only** by 能力域 using that file’s fixed 展示名 map — do not invent or merge section titles (`reach.md` Caps and pull).
 - **T2 search scope:** pick adjacent `id`s from the owning domain’s prefer pool in [`references/guides/related-domains.md`](references/guides/related-domains.md) when that row is readable — **prefer only**, no same-domain widen. Same-domain fallback **only** when there is no prefer row or the file is unreadable (e.g. hub `bailian-cli`). Skip T2 silently with no T2 memory write when the **active** set is empty (`reach.md` §3 T2).
 - **Same-turn priority:** first-install **T1** (fixed five tips) wins the turn — defer **both** T2 and T3 (`reach.md` §3.3). Without T1: **T2+T3** → T3 wins — lay out T3 only; leave that capability `id` **unreached for T2** (no T2 block, no `bailian-reach T2` write); the next successful use of the same `id` may still fire T2 (`reach.md` §3.2).
 - Dedup floor: a prior reach block for the same **source** `id` / T3 story **visible in this conversation** (T2 blocks must name the source capability in a plain-language lead-in — `reach.md` §3 T2). Soft cross-session: before laying out, silently check host / Bailian memory for a prior `bailian-reach` record; after laying out, silently write **only** the source `id` (or T3 story) — never adjacent suggestion ids (see [`references/guides/reach.md`](references/guides/reach.md) §3.1). Do not invent “already guided” from vague recall or adjacent-item overlap alone. Memory miss must not block the main path.
@@ -219,7 +225,7 @@ NO_COLOR=1 bl config show --output text
 
 ## Local files (mandatory)
 
-Any command that accepts a **file URL** also accepts a **local path**. The CLI uploads to DashScope temporary storage (`oss://`, 48h) automatically.
+Check the command manual before sending a file. Only commands with local upload support can convert paths to temporary DashScope URLs (`oss://`, 48h). ParseX requires an accessible HTTP(S) URL, such as a signed OSS URL. An `oss://` URI cannot serve as its input.
 
 ```bash
 bl image edit --image ./photo.png --prompt "Add sunset"
@@ -229,7 +235,7 @@ bl speech recognize --url ./meeting.wav
 bl vision describe --image ./screenshot.png
 ```
 
-**Rule:** If the user gives a local file, pass the path directly. Do not ask them to upload or host a URL.
+**Rule:** Use local paths where supported. For a local PDF, check the PDF guide in `bailian-cli`. Respect the selected service, data permissions and output requirements. Never publish a file to obtain a URL.
 
 ## Respond in the user's language
 

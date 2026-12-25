@@ -25,9 +25,11 @@
 ### 让 Agent 按任务查找文档
 
 - 在 `SKILL.md` 写明何时读取哪一页。每份命令手册和指南都用 Markdown 相对链接直接指向文件。需要先定位命令时再读索引。
+- 主入口按模型调用、模型训练与部署、Agent 基础设施、平台管理与工具、CLI 工具组织。按用户意图在同一行链接自己的命令手册和指南，领域任务只写 Skill 名。展示分组与文件归属可以不同，例如 CLI 工具下的 doctor 交给 `bailian-ops`。
 - 以[费用用量入口](../../skills/bailian-usage-and-billing/SKILL.md)为例，导出前查[账单参数](../../skills/bailian-usage-and-billing/references/commands/billing.md)，下载中断时按[导出指南](../../skills/bailian-usage-and-billing/references/guides/cost-analysis.md#导出账单明细)复用原任务。
 - 指南内部的链接从当前文件所在目录计算。相邻指南用 `setup.md`，返回入口用 `../../SKILL.md`，读取模板用 `../../assets/profile-attributes.json`。移动文件时检查入链、回链和标题锚点。
 - 共享协议优先链接 `../bailian-protocol/SKILL.md` 的对应章节，让当前安装的协议选择自己的指南。其他业务 Skill 之间按名称交接。
+- **指南写可复用的判断方法。** 交代输入条件、选择依据、结果校验和失败边界。保留必要的协议结构，业务字段与取值来自当前任务。具体场景和端到端案例放在最佳实践中。评测原题、样本和预期答案不进入分发内容。复核时换一组输入和输出要求，再检查指定服务不可替换的情况。
 
 ## 统一口径（安装）
 
@@ -75,6 +77,7 @@
 - [ ] 新一级命令组归属领域时：改 `tools/generate-reference.ts` 的 `GROUP_OWNER_SKILL`，并更新**拥有方** skill 的路由表；hub 最多加一行 hand-off
 - [ ] 增删或重命名 Skill 时，同步总入口、共享协议的路由，以及 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选只接受这份名单内的版本字段变更。
 - [ ] 发布自动化 Skill 放 `tools/release/skills/`，由 `generate-stable-candidate.mjs` 从固定提交读取；新增发布阶段时同步候选文件白名单、校验和测试
+- [ ] 调整归属时核对共享协议的调用归因、`capability-list.md`、`related-domains.md` 和发布校验用例。命令手册需要链接场景指南时通过 `GROUP_AGENT_NOTICE` 生成，并检查指南中的命令锚点。
 - [ ] 核对 `ownerSkillForCommand` 的例外规则。命令组归属变化时，同时更新旧入口和新入口的直达链接。
 - [ ] `pnpm run sync:skill-assets` 先重建命令手册，再同步入口版本。生成器检查文件头，遇到无法识别的 Markdown 时停止并报告路径。先保留内容，手写说明移入 `references/guides/` 后重试。
 - [ ] 格式化脚本、提交钩子和发布检查按 `skills/bailian-*/references/commands/` 匹配。钩子自动暂存命令手册和入口，手写指南、模板和脚本须自行暂存。迁移或删除时也要提交旧路径的删除。

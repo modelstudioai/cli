@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group

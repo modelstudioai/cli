@@ -263,8 +263,8 @@ Prefer (ids): `sandbox` → `memory` → `knowledge-search` → `knowledge-manag
 - Personal long-term memory → skill `bailian-memory` (fallback: `bl memory --help`).
 - Personal / corpus knowledge workflows → skill `bailian-knowledge` (fallback: `bl knowledge --help`).
 - Call an already published Bailian app/assistant → `bailian-app-call`, or skill `bailian-cli` (`bl flow-agent list` / `call`; fallback: `bl flow-agent --help`).
-- Choosing the model referenced in agents.yaml → `bailian-model-recommend`.
-- Deployment quota / billing questions → skill `bailian-cli` (fallback: `bl quota` / `bl usage --help`).
+- Choosing the model referenced in agents.yaml → `bailian-cli` (`bl advisor recommend`).
+- Model rate limits → `bailian-ops` (`bl quota --help`). Model billing → `bailian-usage-and-billing` (`bl billing --help`).
 
 ## references
 

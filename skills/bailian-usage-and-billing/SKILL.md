@@ -7,7 +7,7 @@ metadata:
 description: >-
   Use when a user asks about Alibaba Cloud Model Studio (Bailian / DashScope) model usage, billing, bill exports, cost changes, free-tier balances or stopping paid use when free quota runs out.
   百炼模型用量、Token 消耗、调用次数、费用账单、账单导出、费用上涨排查、免费额度、用完即停。
-  RPM/TPM 限流配额、Token Plan 与 Coding Plan 额度归 bailian-cli，托管 Agent 或 Session 用量归 bailian-managed-agent。
+  RPM/TPM 限流配额归 bailian-ops，Token Plan 与 Coding Plan 额度归 bailian-cli，托管 Agent 或 Session 用量归 bailian-managed-agent。
 ---
 
 # 百炼用量与费用 · Usage & Billing
@@ -84,7 +84,7 @@ bl benefit free-tier --output json
 
 ## 路由与兼容
 
-- RPM/TPM 限流、Token Plan 或 Coding Plan 套餐额度交给 `bailian-cli`。托管 Agent 或 Session 用量交给 `bailian-managed-agent`。按名称读取已安装的 Skill，未安装时查看对应命令帮助。
+- RPM/TPM 限流交给 `bailian-ops`，Token Plan 或 Coding Plan 套餐额度交给 `bailian-cli`。托管 Agent 或 Session 用量交给 `bailian-managed-agent`。按名称读取已安装的 Skill，未安装时查看对应命令帮助。
 - 迁移旧脚本时，`usage stats` 按合计或列表分别选 `usage overview` 或 `usage models`。把 `usage summary` 拆成用量与免费额度两项查询，保留原用量查询的 `--workspace-id`。
 - 旧 `usage free` 迁到 `benefit free-tier`。旧 `usage freetier` 是写操作，迁到 `benefit free-tier free-quota-only` 前须确认方向和范围。用户只问余额时不修改设置。
 

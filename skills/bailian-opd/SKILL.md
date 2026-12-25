@@ -12,7 +12,7 @@ description: >-
   (teacher_model / OPD / 蒸馏 / 在线蒸馏) and run the whole creation chain safely.
   Not for RL / agentic rollout training, SFT/DPO/CPT fine-tuning, or deployment
   (those go to bailian-finetune); not for model selection advice
-  (bailian-model-recommend).
+  (bailian-cli, bl advisor recommend).
 ---
 
 # Bailian OPD Distillation Workflow
@@ -187,7 +187,7 @@ Success = terminal `SUCCEEDED` **and** checkpoints listed (the wait script
 includes them). Give the protocol one-line summary. Export / deployment /
 metrics → soft hand-off to skill `bailian-finetune` (`bl finetune checkpoints /
 export / metrics`, then `bl deploy`). Listing jobs: `bl finetune list` (there is
-no `opd list`). Call monitoring / logs / alerts → skill `bailian-cli`
+no `opd list`). Call monitoring / logs / alerts → skill `bailian-ops`
 (`bl monitor` / `bl log` / `bl alert --help`).
 
 ## Related capability scope

@@ -45,6 +45,14 @@ const DEFAULT_OWNER_SKILL = "bailian-cli";
  * When adding a new top-level `bl <group>`, either add it here or accept the hub fallback.
  */
 const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
+  eval: "bailian-eval",
+  monitor: "bailian-ops",
+  log: "bailian-ops",
+  alert: "bailian-ops",
+  doctor: "bailian-ops",
+  ticket: "bailian-ops",
+  quota: "bailian-ops",
+  cmodel: "bailian-finetune",
   usage: "bailian-usage-and-billing",
   billing: "bailian-usage-and-billing",
   benefit: "bailian-usage-and-billing",
@@ -75,10 +83,22 @@ const GENERATED_BANNER =
 
 /**
  * Optional agent-facing notice injected at the top of a group's reference file.
- * Used when the hub owns the command docs but a domain skill owns the routing
- * decision (e.g. web search must go through bailian-web-search first).
+ * Link to task guides owned by this skill or explain a required hand-off.
  */
 const GROUP_AGENT_NOTICE: Readonly<Record<string, string>> = {
+  text: "[PDF input](../guides/pdf-parsing.md) · [Structured output](../guides/structured-output.md) · [Batch Chat](../guides/batch-inference.md) · [Intent detection](../guides/intent-detection.md)",
+  parsex: "[Choose PDF input or ParseX](../guides/pdf-parsing.md)",
+  decision: "[Classification and decision models](../guides/structured-output.md)",
+  batch: "[File batch or synchronous Chat](../guides/batch-inference.md)",
+  "flow-agent": "[Apps and workflow drafts](../guides/workflow-canvas.md)",
+  eval: "[Evaluation workflow](../guides/evaluation-workflow.md) · [Graders](../guides/custom-grader.md) · [Reports](../guides/report-comparison.md) · [Annotation](../guides/human-annotation.md)",
+  monitor: "[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md)",
+  log: "[Trace a request](../guides/trace-analysis.md)",
+  doctor:
+    "[Diagnosis](../guides/error-diagnosis.md) · [Support handoff](../guides/ticket-workflow.md)",
+  quota: "[Rate limits](../guides/rate-limit-troubleshooting.md)",
+  alert: "[Alert management](../guides/alert-management.md)",
+  ticket: "[Ticket workflow](../guides/ticket-workflow.md)",
   search:
     "> **Agent routing (mandatory):** Before running any `bl search *` command, " +
     "Read skill `bailian-web-search` if installed and follow its routing " +
