@@ -50,9 +50,7 @@ import { createTranslator } from "./i18n.ts";
 import {
   canSilentlyInstall,
   checkForUpdate,
-  compareVersion,
   getPendingUpdatePlan,
-  isPrerelease,
   performAutoUpdate,
   pinRecordStatus,
   readPinnedVersion,
@@ -66,7 +64,6 @@ import { runPreparedCommand } from "./preparation.ts";
  * {@link authStage}). A stage reads these and may augment them before `next()`.
  */
 export interface RunContext {
-  readonly versionedSkills?: readonly string[];
   hasCommand?: (path: string) => boolean;
   withRefreshSignal?: <Result>(
     refresh: (signal: AbortSignal) => Promise<Result>,
@@ -636,49 +633,14 @@ export const telemetryStage: Middleware = (ctx, next) => {
   );
 };
 
-// Compare the skill the agent actually loaded, even when a different copy is
-// installed in the shared directory. No registry lookup or state change.
-function warnIfSkillBehind(ctx: RunContext) {
-  if (!ctx.versionedSkills?.length || ctx.path[0] === "skill" || ctx.path[0] === "update") return;
-  const caller = readCaller(process.env);
-  if (caller.callerType !== "agent") return;
-  const { skillName, skillVersion } = caller;
-  const { version } = ctx.identity;
-  if (
-    !skillName ||
-    !ctx.versionedSkills.includes(skillName) ||
-    !skillVersion ||
-    isPrerelease(skillVersion) ||
-    isPrerelease(version) ||
-    compareVersion(skillVersion, version) >= 0
-  )
-    return;
-
-  const updateCommand = formatCommand(ctx.identity, "skill update --source oss");
-  ctx.output.warning({
-    code: "SKILL_VERSION_BEHIND",
-    message: {
-      "en-US": `${skillName} ${skillVersion} is older than the installed CLI ${version}. Run ${updateCommand} to update installed OSS skills.`,
-      "zh-CN": `当前使用的 ${skillName} ${skillVersion} 低于本机 CLI 版本 ${version}。可运行 ${updateCommand} 更新已安装的 OSS Skill。`,
-    },
-    details: {
-      skill_name: skillName,
-      skill_version: skillVersion,
-      cli_version: version,
-      update_command: updateCommand,
-    },
-  });
-}
-
 /**
- * Warn about an outdated active skill before execution. Separately, check for
- * CLI releases in the background and surface that notice only on success.
+ * Kick off a debounced update check before the command, then — only on success
+ * — surface any pending notification. Never affects the command's exit code:
+ * if `next()` throws, the notice is skipped (no update nag on failure).
  */
 export const versionCheckStage: Middleware = async (ctx, next) => {
-  if (process.env.NO_UPDATE_NOTIFIER === "1") return next();
-  warnIfSkillBehind(ctx);
-  // Planning must not trigger background writes.
-  if (ctx.command.prepare) {
+  // Planning and explicitly disabled update checks must not trigger background writes.
+  if (ctx.command.prepare || process.env.NO_UPDATE_NOTIFIER === "1") {
     await next();
     return;
   }

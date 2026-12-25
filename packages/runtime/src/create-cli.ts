@@ -67,8 +67,6 @@ export interface CliOptions {
   clientName: string;
   /** npm package name for self-update (e.g. "bailian-cli", "bailian-cli-rag"). */
   npmPackage: string;
-  /** Skills released in lockstep with this product. Omit to disable local version comparisons. */
-  versionedSkills?: readonly string[];
   /** Root-help suggestions shown after credentials are configured. */
   quickStartTasks?: readonly string[];
   /** Command Packs accepted by this product. Omit when the product supports none. */
@@ -450,7 +448,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           }
           const ctx: RunContext = {
             hasCommand,
-            versionedSkills: opts.versionedSkills,
             withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
             identity,

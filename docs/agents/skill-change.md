@@ -73,7 +73,7 @@
 ### C. 归属与生成
 
 - [ ] 新一级命令组归属领域时：改 `tools/generate-reference.ts` 的 `GROUP_OWNER_SKILL`，并更新**拥有方** skill 的路由表；hub 最多加一行 hand-off
-- [ ] 增删或重命名 Skill 时，同步总入口、共享协议的路由，以及 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选只接受这份名单内的版本字段变更。同步维护 `packages/cli/src/versioned-skills.ts` 和协议的 [Versioned skills](../../skills/bailian-protocol/references/guides/versioning.md#versioned-skills)，运行 `tools/skill-layout.test.ts` 核对三份名单。独立发版的 Skill 即使带 `bailian-` 前缀也不与 CLI 比版本。
+- [ ] 增删或重命名 Skill 时，同步总入口、共享协议的路由，以及 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选只接受这份名单内的版本字段变更。
 - [ ] 发布自动化 Skill 放 `tools/release/skills/`，由 `generate-stable-candidate.mjs` 从固定提交读取；新增发布阶段时同步候选文件白名单、校验和测试
 - [ ] 核对 `ownerSkillForCommand` 的例外规则。命令组归属变化时，同时更新旧入口和新入口的直达链接。
 - [ ] `pnpm run sync:skill-assets` 先重建命令手册，再同步入口版本。生成器检查文件头，遇到无法识别的 Markdown 时停止并报告路径。先保留内容，手写说明移入 `references/guides/` 后重试。

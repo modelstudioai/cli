@@ -15,17 +15,10 @@ Only these official skills ship in lockstep with the CLI. Other skills can have 
 
 ## Agent pre-flight checklist (MANDATORY)
 
-1. **Once per session**, before the first business command, run `bl --version` (see [Missing `bl`](#missing-bl) if unavailable). Read the active `bailian-protocol/SKILL.md` frontmatter. Check `npm view bailian-cli version` once for the latest CLI release. A failed npm lookup must not prevent the local checks.
-2. **On first use of each listed skill**, including a hand-off within the same session, read `metadata.version` from the actual `SKILL.md` loaded by the agent. Check this even when the protocol is current. A missing required skill calls for `bl skill init` with user approval. A missing version is unknown. Never infer it from a sibling or the central installation.
-3. Compare the protocol and each active listed skill **separately** with the installed CLI. Compare stable `X.Y.Z` numerically, ignoring build metadata. Skip pre-release comparisons. A skill ahead of the CLI does not need a downgrade. Cache checks and decisions per skill, active path and version pair for this session.
-
-## Update and verify
-
-- **Ask before updating.** If a checked skill is older than the CLI, name it, show both versions and offer `bl skill update --source oss`. Explain that this refreshes all installed OSS skills. For example, “当前使用的 bailian-gen 为 2.13.0，本机 CLI 为 2.27.0。是否先更新已安装的 OSS Skill？”
-- If the CLI is behind npm, show the installed and latest CLI versions and ask about `bl update` in the same prompt. This also attempts OSS skill synchronization. Do not run a second update automatically. Use `bl skill init` only for missing skills.
-- After an approved update, invalidate the cached checks. Re-read `bl --version`, the active protocol and the active skill files, including any updated command guides. Check the nested `skill_update` result when available. Report failed or skipped updates and any remaining mismatch even if the CLI upgrade succeeded.
-- Treat a `SKILL_VERSION_BEHIND` warning on stderr as a reason to check the named active skill. Surface it once per version pair. Never replay a completed business command to refresh a skill.
-- If the user declines or an update or lookup fails, explain what remains unchanged or unverified. Use the installed command's `--help` to verify flags before continuing with potentially stale guidance.
+1. **Once per session**, run `bl --version` (see [Missing `bl`](#missing-bl) if unavailable). Compare `metadata.version` from the active `bailian-protocol/SKILL.md` with the installed CLI. Check `npm view bailian-cli version` for CLI updates. If npm is unavailable, continue the local checks.
+2. **On first use of each listed skill**, including after a hand-off, compare its own `metadata.version` from the loaded `SKILL.md` with the installed CLI, even when the protocol is current. Compare stable `X.Y.Z` versions numerically. Skip unknown and pre-release versions.
+3. **Ask before updating.** For any outdated skill, show its name and both versions and offer `bl skill update --source oss` (updates all installed OSS skills). If the CLI is outdated, offer `bl update` first, which also attempts the skill update. Use `bl skill init` only for missing skills.
+4. After updating, recheck the CLI, protocol and current skill. Report any remaining mismatch. If the user declines or the update fails, continue with the installed versions and verify flags with `--help`.
 
 ---
 

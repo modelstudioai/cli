@@ -164,7 +164,7 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 
 ## Version & updates (after provider selection, before the first `bl` command)
 
-**MANDATORY:** Follow the [Agent pre-flight checklist](references/guides/versioning.md) before the first business command. Check the CLI and this protocol once per session. On first use of **each** [skill released with the CLI](references/guides/versioning.md#versioned-skills), including after a hand-off, compare its own version with the installed CLI. Exclude independently released skills. Ask before updating and verify the active files afterwards. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
+**MANDATORY:** Follow the [version checklist](references/guides/versioning.md) before the first business command. Compare the installed CLI with this protocol once per session and with each [official skill released with the CLI](references/guides/versioning.md#versioned-skills) on first use, including after a hand-off. Ask before updating. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
 
 ## Setup & auth
 

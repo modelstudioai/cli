@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
-import { versionedSkills } from "../packages/cli/src/versioned-skills.ts";
 import cliPackage from "../packages/cli/package.json" with { type: "json" };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,17 +52,4 @@ test("formatting, commit and release cover command groups without collecting gui
   for (const script of [hook, release]) {
     expect(script).toContain("skills/bailian-*/SKILL.md");
   }
-});
-
-test("the CLI and the protocol compare exactly the skills released with the CLI", () => {
-  // release-automation.test.mjs also checks SKILL_MANIFESTS against these files.
-  const releaseSkills = names.filter((name) => existsSync(join(skills, name, "SKILL.md"))).sort();
-  expect([...versionedSkills].sort()).toEqual(releaseSkills);
-  const protocol = join(skills, "bailian-protocol");
-  const guide = readFileSync(join(protocol, "references/guides/versioning.md"), "utf8");
-  const scope = guide.split("## Versioned skills")[1]?.split("\n## ")[0] ?? "";
-  const listed = [...scope.matchAll(/`(bailian-[a-z0-9-]+)`/g)].map((match) => match[1]);
-  expect(listed.sort()).toEqual(releaseSkills);
-  expect(guide).toContain("SKILL_VERSION_BEHIND");
-  expect(guide).not.toContain("all `bailian-*` skills share the same version");
 });
