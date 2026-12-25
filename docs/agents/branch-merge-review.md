@@ -17,6 +17,7 @@
 
 ```sh
 git fetch origin <base>
+# 下文 <base> 使用刚拉取的 origin/<base>，<head> 使用待评审的提交。
 git log --oneline <base>..<head>     # head 比 base 多的提交
 git log --oneline <head>..<base>     # base 比 head 多的提交(双向都看,base 已大幅领先时尤其重要)
 ```
@@ -24,13 +25,12 @@ git log --oneline <head>..<base>     # base 比 head 多的提交(双向都看,b
 ### ② 干跑合并,先确认有无冲突
 
 ```sh
-git merge-tree $(git merge-base <base> <head>) <base> <head> > /tmp/merge.txt
+git merge-tree --write-tree --name-only <base> <head>
 echo "exit=$?"
-grep -E "^(<<<<<<<|>>>>>>>|CONFLICT)" /tmp/merge.txt | head -20
 ```
 
-- exit=0 且无 `<<<<<<<` → 机器可合,继续 ③
-- 有冲突 → 先列冲突文件,把方案讲清楚再动手
+- 退出码 0 表示可自动合并，继续 ③。该命令不改工作区、暂存区或分支。
+- 退出码 1 表示存在冲突，先列出冲突文件与处理方案。其他退出码表示命令失败，需先排查 Git 版本和提交引用。
 
 ### ③ 拆 diff:共享文件 vs 新增文件
 
@@ -45,19 +45,19 @@ git diff --name-only <base>...<head>
 ## 清单 A:侵入性(共享文件必看)
 
 - [ ] **运行时行为没静默变化**:默认值、错误码 / `ExitCode`、retry 次数、并发度、超时
-- [ ] **公共类型 / 导出签名向后兼容**:新增可选字段 OK;改必填、删字段、改返回类型 → 不行(参考 [packages/core/src/types/](packages/core/src/types/))
+- [ ] **公共类型 / 导出签名向后兼容**:新增可选字段 OK;改必填、删字段、改返回类型 → 不行(参考 [packages/core/src/types/](../../packages/core/src/types/))
 - [ ] **`pnpm-workspace.yaml` 没收窄通配**:`packages/*` 改成显式列表会漏掉目标分支新增的子包(本次 pipeline → main 踩过这个坑,漏了 `packages/skills`)
 - [ ] **`package.json` 没破坏发布元数据**:`bin` / `exports` / `files` / `inlinedDependencies` 字段任何删除或改名都要单独评估
 - [ ] **公共依赖没被悄悄升级**:catalog / 根 lockfile 改动要列出来
 - [ ] **`package.json` version 没倒退**:目标分支已经更高时(如 main 1.0.3 vs head 1.0.0-beta.1),手动对齐版本号,不要被 head 覆盖
-- [ ] **全局表没冲突**:`packages/cli/src/commands.ts` / `packages/kscli/src/main.ts` command map、`defineCommand({ auth })`、`GLOBAL_FLAGS` / `MODEL_AUTH_FLAGS` / `CONSOLE_AUTH_FLAGS` / `OPENAPI_AUTH_FLAGS`、`ExitCode` 新增项不和现有项冲突
+- [ ] **全局表没冲突**:`packages/cli/src/commands.ts` / `packages/kscli/src/commands.ts` command map、`defineCommand({ auth })`、`GLOBAL_FLAGS` / `MODEL_AUTH_FLAGS` / `CONSOLE_AUTH_FLAGS` / `OPENAPI_AUTH_FLAGS`、`ExitCode` 新增项不和现有项冲突
 
 ## 清单 B:用户透出(用户可见的新东西必看)
 
 - [ ] **新命令 / 新 flag** 已同步到用户面文档:
-  - [README.md](README.md) + [README.zh.md](README.zh.md)(中英文都要,常漏 `_CN`)
-  - 各 `skills/<skill>/references/commands/` + 对应 `SKILL.md` 通过 `pnpm run sync:skill-assets` 更新并提交
-- [ ] **`bl <cmd> --help`** 文案完整:`description` / `examples` 都填了
+  - [README.md](../../README.md) + [README.zh.md](../../README.zh.md)（中英文同步）
+  - 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)复查手写内容和生成差异。
+- [ ] **`bl <cmd> --help`** 文案完整:`description` / `exampleArgs` 都填了
 - [ ] **demo / quickstart**:用户可调用的新命令至少有一个示例
 - [ ] **行为变化的老命令**:在 commit message / CHANGELOG 注明用户感知的差异
 - [ ] **错误信息 / 提示文案**:面向用户的字符串通顺、双语(项目主体是中文场景)
@@ -79,8 +79,8 @@ git diff --name-only <base>...<head>
     删了不该删的字段等。这些 fix 应该作为 head 分支上的新 commit,而不是合并解冲突时顺手处理。
 解冲突要点(merge 时不要漏):
   - <冲突文件> + <字段/段落> + <怎么取舍>
-  ↑ 放"合并那一刻才会出现"的细节,例如 package.json 的 files/scripts/devDependencies 各取并集、
-    command map / `auth` / 全局 flags 这类元数据两边都加项时不要丢一侧、pnpm-lock.yaml 直接 rm 后 pnpm install 重生等。
+  ↑ 列出仅在合并时出现的问题。核对双方新增的命令、鉴权域和全局参数，保留有意删除的变更。
+    锁文件冲突时先合并依赖声明，再运行 pnpm install --lockfile-only 并核对差异。
 建议修(可后置):
   - ...
 仅信息(无需动作,告知即可):
@@ -94,11 +94,11 @@ git diff --name-only <base>...<head>
 
 ## 常见漏点(基于历史踩坑)
 
-| 漏点                                                                                                 | 后果                                                                          |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `pnpm-workspace.yaml` 把 `packages/*` 收窄成显式列表                                                 | 合并后目标分支的新子包不再被 workspace 识别,`pnpm install` 看似正常但子包失联 |
-| 源分支 version 比目标分支低,直接 merge 覆盖                                                          | npm 上版本号回退,latest tag 错乱                                              |
-| `packages/cli/src/commands.ts` 注册新命令但忘了 [README](README.md) / [README.zh](README.zh.md)      | 用户完全感知不到新功能                                                        |
-| 共享 util 重构(抽公共函数)只改了一处调用方                                                           | 其它调用方静默走旧分支,行为分裂                                               |
-| 命令 `auth` 域设错（如 Console Gateway 用了 `apiKey`）                                               | 凭证域 flag/help/credential 注入都错,运行期才暴露                             |
-| `packages/cli/src/commands.ts` / `packages/kscli/src/main.ts` 这类 map 两边都加项,解冲突时被合掉一侧 | 某个新命令注册丢失,编译能过、回归不易察觉                                     |
+| 漏点                                                                                                        | 后果                                                                          |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `pnpm-workspace.yaml` 把 `packages/*` 收窄成显式列表                                                        | 合并后目标分支的新子包不再被 workspace 识别,`pnpm install` 看似正常但子包失联 |
+| 源分支 version 比目标分支低,直接 merge 覆盖                                                                 | npm 上版本号回退,latest tag 错乱                                              |
+| `packages/cli/src/commands.ts` 注册新命令但忘了 [README](../../README.md) / [README.zh](../../README.zh.md) | 用户完全感知不到新功能                                                        |
+| 共享 util 重构(抽公共函数)只改了一处调用方                                                                  | 其它调用方静默走旧分支,行为分裂                                               |
+| 命令 `auth` 域设错（如 Console Gateway 用了 `apiKey`）                                                      | 凭证域 flag/help/credential 注入都错,运行期才暴露                             |
+| `packages/cli/src/commands.ts` / `packages/kscli/src/commands.ts` 这类 map 两边都加项,解冲突时被合掉一侧    | 某个新命令注册丢失,编译能过、回归不易察觉                                     |
