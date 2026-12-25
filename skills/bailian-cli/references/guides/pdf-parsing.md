@@ -2,10 +2,10 @@
 
 先确认百炼已获授权处理该文件，再看输入形式和交付要求。翻译交 `bailian-gen`，单次阅读无需建库。
 
-| 用户需要                                            | 选择                                                  | 前提                                                            |
-| --------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
-| 理解原件、回答问题、按指定结构提取信息              | [Chat 原生文件输入](../commands/text.md#bl-text-chat) | 模型和接入点支持 PDF，文件符合大小和页数限制                    |
-| 指定 ParseX、可回查的解析任务、精确版面或服务端引用 | [ParseX](../commands/parsex.md)                       | 确认服务支持所需产物，已有可复用任务或可访问的 HTTP(S) 原件地址 |
+| 用户需要                                            | 选择                                                  | 前提                                                      |
+| --------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| 理解原件、回答问题、按指定结构提取信息              | [Chat 原生文件输入](../commands/text.md#bl-text-chat) | 模型和接入点支持 PDF，文件符合大小和页数限制              |
+| 指定 ParseX、可回查的解析任务、精确版面或服务端引用 | [ParseX](../commands/parsex.md)                       | 本地文件、可访问的 HTTP(S) 地址，或抽取时可复用的解析任务 |
 
 ## 原生 PDF 输入
 
@@ -33,10 +33,16 @@ bl text chat --model "$MODEL" --messages-file "$MESSAGES" --enable-search false 
 
 ## ParseX 解析与抽取
 
-确认工作空间已开通服务并使用普通 API Key。直接提交原件用 `--file-url` 传可访问的 HTTP(S) 地址，包括已授权的 OSS 签名 URL。本地路径、`file://` 和 `oss://` 不适用，不要为获得 URL 公开文件。
+确认工作空间已开通 ParseX 并使用普通 API Key。解析和抽取都可用 `--file-url` 提交原件。
+
+- **本地文件**用 `--file-url "$PDF"` 直接传路径。确认允许上传并留存文件，且已有控制台凭证（可用 `bl auth login --oauth` 登录）。CLI 会将文件上传到控制台 OSS，将下载地址提交给指定的 ParseX 服务，提交后不会自动删除 OSS 对象。`--dry-run` 仅预览请求，不上传文件或提交任务。
+- **已有地址**可直接传 ParseX 能访问的 HTTP(S) URL，包括已授权的 OSS 签名 URL，无需控制台凭证。不支持 `file://` 或 `oss://`，不要为获取 URL 公开文件。
+- **复用解析结果**时，抽取命令用 `--parsed-file-biz-id` 指定已完成且仍保留的解析任务。它与 `--file-url` 互斥，无需再次上传或提供控制台凭证。
+
+按交付要求选择命令。
 
 - **版面或全文**。用 [parse submit](../commands/parsex.md#bl-parsex-parse-submit) 提交，再用 [parse result](../commands/parsex.md#bl-parsex-parse-result) 查询。`--follow` 只等待所请求的分片。需要全文时，按返回范围推进 `--step-start`，按需设置 `--step-size`，核对是否覆盖全部目标页。
-- **按字段抽取或需要服务端引用**。用 [extract submit](../commands/parsex.md#bl-parsex-extract-submit) 直接提交原件，或用 `--parsed-file-biz-id` 复用已完成且仍保留的解析任务。用 `--schema-file` 指定 JSON Schema，需要引用时加 `--citation-required true`。已有处理配置可改用 `--processing-file` 或 `--config-id`。用新返回的抽取任务 ID 查询 [extract result](../commands/parsex.md#bl-parsex-extract-result)，核对字段及引用。
+- **按字段抽取或需要服务端引用**。用 [extract submit](../commands/parsex.md#bl-parsex-extract-submit) 提交抽取任务。用 `--schema-file` 指定 JSON Schema，需要引用时加 `--citation-required true`。已有处理配置可改用 `--processing-file` 或 `--config-id`。用新返回的抽取任务 ID 查询 [extract result](../commands/parsex.md#bl-parsex-extract-result)，核对字段及引用。
 
 每次提交都保存 `data.biz_id`，查询时将它传给对应命令的 `--biz-id`，按需加 `--follow`。超时后复用该 ID。单次查询退出码为 0 时任务也可能失败，以服务端状态为准。
 

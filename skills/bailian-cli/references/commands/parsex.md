@@ -57,18 +57,18 @@ bl parsex extract result --biz-id biz-example --follow --poll-timeout 600 --outp
 
 ### `bl parsex extract submit`
 
-| Field              | Value                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `parsex extract submit`                                                                                                                                   |
-| **Description**    | Submit ParseX structured field extraction                                                                                                                 |
-| **Authentication** | API Key                                                                                                                                                   |
-| **Usage**          | `bl parsex extract submit (--file-url <url> \| --parsed-file-biz-id <id>) (--schema-file <path> \| --processing-file <path> \| --config-id <id>) [flags]` |
+| Field              | Value                                                                                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `parsex extract submit`                                                                                                                                           |
+| **Description**    | Submit ParseX structured field extraction                                                                                                                         |
+| **Authentication** | API Key                                                                                                                                                           |
+| **Usage**          | `bl parsex extract submit (--file-url <url-or-path> \| --parsed-file-biz-id <id>) (--schema-file <path> \| --processing-file <path> \| --config-id <id>) [flags]` |
 
 #### Flags
 
 | Flag                                | Type    | Required | Description                                                              |
 | ----------------------------------- | ------- | -------- | ------------------------------------------------------------------------ |
-| `--file-url <url>`                  | string  | no       | Accessible source file URL                                               |
+| `--file-url <url-or-path>`          | string  | no       | HTTP(S) URL or local path (upload requires Console access)               |
 | `--file-name <name>`                | string  | no       | File name (alternative to --file-name-extension)                         |
 | `--file-name-extension <extension>` | string  | no       | File extension, e.g. pdf                                                 |
 | `--config-id <id>`                  | string  | no       | Saved ParseX configuration ID                                            |
@@ -79,17 +79,24 @@ bl parsex extract result --biz-id biz-example --follow --poll-timeout 600 --outp
 | `--user-prompt <text>`              | string  | no       | Extraction instruction (with --schema-file)                              |
 | `--citation-required <boolean>`     | boolean | no       | Include citations (with --schema-file; service default: true)            |
 | `--allow-inference <boolean>`       | boolean | no       | Allow inference (with --schema-file; service default: false)             |
-| `--workspace-id <id>`               | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)          |
 | `--api-key <key>`                   | string  | no       | API key                                                                  |
 | `--base-url <url>`                  | string  | no       | API base URL                                                             |
+| `--console-region <region>`         | string  | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                 |
+| `--console-site <site>`             | string  | no       | Console site: domestic, international                                    |
+| `--console-switch-agent <uid>`      | number  | no       | Switch agent UID for delegated access                                    |
+| `--workspace-id <id>`               | string  | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                 |
 
 #### Notes
 
 - Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
-- Returns data.biz_id without waiting; query the matching result command with --follow. Input must be an accessible HTTP(S) URL (including a signed OSS URL); local file upload is not part of this API. Inline processing takes precedence over config-id. Dry-run makes no business requests and redacts OSS credentials and URL query strings.
+- Returns data.biz_id immediately. Use result --follow to wait. Local files upload to Console OSS. ParseX rejects oss://. Inline processing overrides config-id. Dry-run makes no requests and redacts OSS credentials and URL queries.
 - schema.json example: {"type":"object","properties":{"title":{"type":"string"}}}. The schema is sent as an object, not a JSON string. Extraction does not support audio/video; reused parse results must still be retained by the service.
 
 #### Examples
+
+```bash
+bl parsex extract submit --file-url "./contract.pdf" --schema-file schema.json --workspace-id ws-example
+```
 
 ```bash
 bl parsex extract submit --file-url "https://example.com/contract.pdf" --schema-file schema.json --workspace-id ws-example
@@ -145,18 +152,18 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 
 ### `bl parsex parse submit`
 
-| Field              | Value                                                                   |
-| ------------------ | ----------------------------------------------------------------------- |
-| **Name**           | `parsex parse submit`                                                   |
-| **Description**    | Submit a ParseX document or media parsing task                          |
-| **Authentication** | API Key                                                                 |
-| **Usage**          | `bl parsex parse submit --file-url <url> [--workspace-id <id>] [flags]` |
+| Field              | Value                                                                           |
+| ------------------ | ------------------------------------------------------------------------------- |
+| **Name**           | `parsex parse submit`                                                           |
+| **Description**    | Submit a ParseX document or media parsing task                                  |
+| **Authentication** | API Key                                                                         |
+| **Usage**          | `bl parsex parse submit --file-url <url-or-path> [--workspace-id <id>] [flags]` |
 
 #### Flags
 
 | Flag                                     | Type   | Required | Description                                                              |
 | ---------------------------------------- | ------ | -------- | ------------------------------------------------------------------------ |
-| `--file-url <url>`                       | string | yes      | Accessible source file URL                                               |
+| `--file-url <url-or-path>`               | string | yes      | HTTP(S) URL or local path (upload requires Console access)               |
 | `--file-name <name>`                     | string | no       | File name (alternative to --file-name-extension)                         |
 | `--file-name-extension <extension>`      | string | no       | File extension, e.g. pdf                                                 |
 | `--config-id <id>`                       | string | no       | Saved ParseX configuration ID                                            |
@@ -164,17 +171,24 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 | `--oss-config-file <path>`               | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint |
 | `--output-file-format <markdown>`        | array  | no       | Result file format (markdown)                                            |
 | `--layout-table-format <markdown\|html>` | string | no       | Table format inside Markdown results                                     |
-| `--workspace-id <id>`                    | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)          |
 | `--api-key <key>`                        | string | no       | API key                                                                  |
 | `--base-url <url>`                       | string | no       | API base URL                                                             |
+| `--console-region <region>`              | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                 |
+| `--console-site <site>`                  | string | no       | Console site: domestic, international                                    |
+| `--console-switch-agent <uid>`           | number | no       | Switch agent UID for delegated access                                    |
+| `--workspace-id <id>`                    | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                 |
 
 #### Notes
 
 - Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
-- Returns data.biz_id without waiting; query the matching result command with --follow. Input must be an accessible HTTP(S) URL (including a signed OSS URL); local file upload is not part of this API. Inline processing takes precedence over config-id. Dry-run makes no business requests and redacts OSS credentials and URL query strings.
+- Returns data.biz_id immediately. Use result --follow to wait. Local files upload to Console OSS. ParseX rejects oss://. Inline processing overrides config-id. Dry-run makes no requests and redacts OSS credentials and URL queries.
 - processing.json example: {"doc_processing_config":{"page_index":"1-10","layout_position":true}}. For media use media_processing_config (diarization, synopsis and frame_extraction).
 
 #### Examples
+
+```bash
+bl parsex parse submit --file-url "./document.pdf" --workspace-id ws-example --output-file-format markdown
+```
 
 ```bash
 bl parsex parse submit --file-url "https://example.com/document.pdf" --file-name document.pdf --workspace-id ws-example

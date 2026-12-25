@@ -225,7 +225,7 @@ NO_COLOR=1 bl config show --output text
 
 ## Local files (mandatory)
 
-Check the command manual before sending a file. Only commands with local upload support can convert paths to temporary DashScope URLs (`oss://`, 48h). ParseX requires an accessible HTTP(S) URL, such as a signed OSS URL. An `oss://` URI cannot serve as its input.
+Check the command manual before sending a file. Some commands convert local paths to temporary DashScope URLs (`oss://`, 48h). ParseX accepts HTTP(S) URLs and local paths via `--file-url`, but rejects `oss://` and `file://`. Only local paths require Console credentials (`bl auth login --oauth`). The CLI uploads the file to Console OSS, submits the download URL and leaves the object in storage.
 
 ```bash
 bl image edit --image ./photo.png --prompt "Add sunset"
