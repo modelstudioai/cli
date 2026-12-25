@@ -1,6 +1,7 @@
 import { createCli, runToExit } from "bailian-cli-runtime";
 import { resolvePreControlPlane } from "bailian-cli-core";
 import { commandAliases, commands } from "./commands.ts";
+import { versionedSkills } from "./versioned-skills.ts";
 import { commandPackPolicy } from "./command-pack-policy.ts";
 import pkg from "../package.json" with { type: "json" };
 import { resolveAliyunIntegration } from "./integrations/aliyun.ts";
@@ -23,6 +24,7 @@ void runToExit(
       clientName: "bailian-cli",
       npmPackage: "bailian-cli",
       quickStartTasks,
+      versionedSkills,
       commandPacks: commandPackPolicy,
       modelKeyProvisioning: true,
       preControlPlane: () => resolvePreControlPlane(process.env),

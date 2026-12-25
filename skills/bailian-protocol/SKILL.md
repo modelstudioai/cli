@@ -160,11 +160,11 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 | image / video / music / speech / vision / omni                                     | `bailian-gen`                          |
 | Other domain commands                                                              | The `bailian-*` skill currently in use |
 
-`BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). The family currently shares one version across skills.
+`BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). Use the version of the copy actually loaded by this agent, even if the protocol or another installation reports a different version.
 
 ## Version & updates (after provider selection, before the first `bl` command)
 
-**MANDATORY:** Before running any `bl` command, complete the **Agent pre-flight checklist** in [`references/guides/versioning.md`](references/guides/versioning.md). Do NOT run any `bl` command until the checklist is complete. If versions mismatch, ask the user whether to upgrade — do not proceed silently. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
+**MANDATORY:** Follow the [Agent pre-flight checklist](references/guides/versioning.md) before the first business command. Check the CLI and this protocol once per session. On first use of **each** [skill released with the CLI](references/guides/versioning.md#versioned-skills), including after a hand-off, compare its own version with the installed CLI. Exclude independently released skills. Ask before updating and verify the active files afterwards. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
 
 ## Setup & auth
 
