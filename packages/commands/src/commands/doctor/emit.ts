@@ -7,6 +7,7 @@ import {
   type DoctorReport,
 } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
+import type { Localize } from "./checks.ts";
 import { renderDoctorText } from "./render.ts";
 
 type EmitSurface = Pick<CommandContext, "identity" | "settings" | "flags" | "localize" | "output">;
@@ -55,6 +56,22 @@ export function structuredOutputCommand(
   args.push(...commandTargetArgs(ctx.settings, { console: consoleRoute }));
   if (ctx.settings.dryRun) args.push("--dry-run");
   return formatCommandArgs(ctx.identity, commandPath, args, platform);
+}
+
+/**
+ * A credential that came from this command's flags or its environment cannot ride
+ * along in the printed re-run hint: writing it there would put a secret into a report
+ * that persists to disk, and dropping it means the copied command signs as whatever
+ * the named Profile holds instead. The hint stays useful, but only after the same
+ * credentials are supplied again.
+ */
+export function credentialReentryHint(localize: Localize): string {
+  return localize({
+    "en-US":
+      "This run signed with credentials that are not saved in the Profile. The re-run command above cannot carry them — supply the same credentials again, or the copy runs with the Profile's own.",
+    "zh-CN":
+      "本次运行使用的凭证没有保存在 Profile 中，上面的复查命令无法携带它们。请重新提供同一套凭证后再执行，否则复制的命令会改用 Profile 里保存的凭证。",
+  });
 }
 
 /**

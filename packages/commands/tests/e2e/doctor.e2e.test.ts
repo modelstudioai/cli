@@ -604,6 +604,50 @@ describe("e2e: doctor", () => {
     }
   });
 
+  test("the online checks never buy an account uid with a signature and a Profile write", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-attribution-"));
+    const configPath = join(configDir, "config.json");
+    const config = JSON.stringify({
+      language: "en-US",
+      access_key_id: "LTAI-doctor-attribution-ak",
+      access_key_secret: "doctor-attribution-secret",
+      workspace_id: "ws_attribution",
+    });
+    writeFileSync(configPath, config);
+    const actions: Array<string | null> = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers ?? {});
+      actions.push(headers.get("x-acs-action"));
+      // A usable answer, so a backfill would have completed and been written if it ran.
+      return Response.json({
+        Success: true,
+        AccountId: "123456789012",
+        data: { success: true },
+        limits: [],
+        output: { quotas: [] },
+      });
+    });
+    try {
+      for (const args of [
+        ["doctor", "account", "--model", "qwen-max", "--output", "json"],
+        ["doctor", "auth", "--output", "json"],
+      ]) {
+        const run = await runCommandInProcess(DOCTOR_ROUTES, args, doctorEnv(configDir));
+        expect(run.exitCode, run.stderr).toBe(0);
+      }
+      // Attribution is a signed STS call plus a uid cached back into the Profile. A
+      // read-only diagnostic owes the user neither.
+      expect(actions).not.toContain("GetCallerIdentity");
+      // The business call did run, and its signer is a config-sourced AK/SK pair — the
+      // exact binding shape the backfill writes under, so an unchanged file proves the
+      // write path was never entered rather than that the lookup came back empty.
+      expect(actions).toContain("ListModelLimits");
+      expect(readFileSync(configPath, "utf8")).toBe(config);
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   test("离线红线：零网络完成本机体检", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-offline-"));
     const fetch = vi

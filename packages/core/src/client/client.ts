@@ -177,11 +177,20 @@ export class Client {
     return this.deps.apiCred;
   }
 
-  /** Local availability only: never exchange credentials, send a request or expose a token. */
+  /**
+   * Local availability only: never exchange credentials, send a request or expose a
+   * token. "Available" means this run *holds* a credential for the domain.
+   *
+   * For Console that is a session in hand — the static token the runtime injected.
+   * A `resolveConsoleOpenApiCredential` callback is deliberately not an answer: it
+   * says a session could be minted on the first Console call, which is a capability
+   * and not a credential, and a diagnostic that read it as one would report a session
+   * the run never had. {@link peekConsoleCredential} is the full read-only question,
+   * because a cached OAuth session is only visible after the cache lookup.
+   */
   hasCredential(domain: "apiKey" | "console" | "openapi"): boolean {
     if (domain === "apiKey") return Boolean(this.deps.apiCred);
-    if (domain === "console")
-      return Boolean(this.deps.consoleCred || this.deps.resolveConsoleOpenApiCredential);
+    if (domain === "console") return Boolean(this.deps.consoleCred);
     if (!this.deps.openApiProvider) return Boolean(this.deps.openApiCred);
     try {
       this.deps.openApiProvider.assertAvailable("openapi");

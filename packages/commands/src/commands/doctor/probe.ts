@@ -86,7 +86,12 @@ const TIMEOUT_CODES = new Set([
  * dead credential, and this list is matched before the permission list, so keeping
  * it turned a pure ACL refusal into `auth` — a red row and exit code 1 on
  * `doctor auth`. A genuinely unauthenticated call still says so with HTTP 401, and
- * the word belongs to {@link PERMISSION_API_CODE} instead.
+ * the word belongs to {@link PERMISSION_API_CODES} instead.
+ *
+ * The session family (`SessionExpired`, `InvalidSession`, `NotLogined`, `LoginRequired`)
+ * is listed next to the key family because a dead session is the same verdict for a
+ * read-only probe, and the Console gateway answers with HTTP 200 plus a business code
+ * far more often than with a 401.
  */
 const AUTH_API_CODES = new Set([
   "invalidapikey",
@@ -97,6 +102,10 @@ const AUTH_API_CODES = new Set([
   "authenticationfail",
   "tokenexpired",
   "expiredtoken",
+  "sessionexpired",
+  "invalidsession",
+  "notlogined",
+  "loginrequired",
   "invalidacceskey",
   "invalidaccesskey",
   "invalidaccesskeyid",
@@ -117,7 +126,6 @@ const PERMISSION_API_CODES = new Set([
   "notauthorized",
   "unauthorized",
   "unauthorizedoperation",
-  "accessdenied.unauthorized",
 ]);
 
 function causeCode(error: unknown): string | undefined {
@@ -149,6 +157,20 @@ function isTimeoutError(error: unknown): boolean {
   });
 }
 
+/**
+ * Match a service code against one of the credential lists structurally.
+ *
+ * Codes arrive namespaced (`BailianGateway.Login.NotLogined`), so each dot-separated
+ * segment is tested as well as the whole code: the segments are the service's own
+ * grouping and an exact-name comparison keeps that decision reproducible. Nothing here
+ * reads the message text — a substring or keyword scan would turn any error that
+ * happened to mention a token into an auth verdict.
+ */
+function matchesApiCode(codes: ReadonlySet<string>, apiCode: string): boolean {
+  if (!apiCode) return false;
+  return apiCode.split(".").some((segment) => segment.length > 0 && codes.has(segment));
+}
+
 /** Classify one probe failure without inventing a server-side explanation. */
 export function classifyProbeError(error: unknown): ProbeFailureKind {
   if (error instanceof BailianError) {
@@ -169,8 +191,8 @@ export function classifyProbeError(error: unknown): ProbeFailureKind {
     const apiCode = typeof rawApiCode === "string" ? rawApiCode.trim().toLowerCase() : "";
     // A rejected timestamp (even HTTP 403) is not evidence of a bad credential.
     if (openApiTimestampHint(error)) return "server";
-    if (AUTH_API_CODES.has(apiCode)) return "auth";
-    if (PERMISSION_API_CODES.has(apiCode)) return "permission";
+    if (matchesApiCode(AUTH_API_CODES, apiCode)) return "auth";
+    if (matchesApiCode(PERMISSION_API_CODES, apiCode)) return "permission";
     if (status === 401) return "auth";
     if (status === 403) return "permission";
     // Any other HTTP/business answer is the server's own error: we report that
@@ -301,6 +323,26 @@ export function errorText(error: unknown, secrets: readonly string[] = []): stri
     raw = `${message}${errorContextSuffix(message, parts)}`;
   }
   return redactSecrets(raw, secrets);
+}
+
+/** How much of an un-authored failure a report is allowed to carry. */
+const CACHE_FAILURE_LIMIT = 500;
+
+/**
+ * Turn a credential-cache read failure into report text. The message comes from an
+ * errno or a store we did not write, so it can name an absolute path under a real
+ * home directory, echo a `Bearer` header, or run to a full stack. Reports persist to
+ * `~/.bailian/doctor/last-report.json`, so redact first, keep one line, and cap it:
+ * the reader needs the reason, not the tail of a stack trace.
+ */
+export function cacheFailureText(message: string, secrets: readonly string[] = []): string {
+  const oneLine = redactSecrets(message, secrets)
+    .replace(/\s*(?:[\r\n]+\s*)+/g, " ")
+    .trim();
+  if (!oneLine) return "unreadable cache entry";
+  return oneLine.length > CACHE_FAILURE_LIMIT
+    ? `${oneLine.slice(0, CACHE_FAILURE_LIMIT - 1)}…`
+    : oneLine;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

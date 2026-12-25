@@ -42,6 +42,7 @@ import {
   extractOverviewData,
   extractQuotas,
   extractFreeTierOnlyStatuses,
+  type FreeTierQuota,
 } from "../usage/shared.ts";
 import {
   TOKEN_PLAN_SUBSCRIPTION_API,
@@ -60,9 +61,13 @@ import { callTokenPlanApi, tryModelStudioHost } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
 import { serverCountLabel, serverCountLabelText } from "./counting.ts";
 import type { Localize } from "./checks.ts";
-import { emitDoctorReport } from "./emit.ts";
-import { classifyProbeError, errorText, redactSecrets } from "./probe.ts";
-import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
+import { credentialReentryHint, emitDoctorReport } from "./emit.ts";
+import { cacheFailureText, classifyProbeError, errorText, redactSecrets } from "./probe.ts";
+import {
+  buildDoctorLocalContext,
+  credentialReplayFields,
+  doctorCredentialState,
+} from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import { loginRecoveryCommand } from "./recovery.ts";
 
@@ -484,6 +489,22 @@ function timestampValue(value: unknown): number | null {
 /** One catalog page only — bare `doctor account` must not page the full model list. */
 const FREE_TIER_CATALOG_QUERY_LIMIT = 20;
 
+/**
+ * The single classification a free-tier quota row can hold. `unknown` means this run
+ * cannot say: the amounts were unusable, the status is not `VALID`, or the row carries
+ * no end date while it still has balance.
+ */
+type QuotaState = "active" | "exhausted" | "expired" | "unknown";
+
+interface QuotaRow {
+  quota: FreeTierQuota;
+  state: QuotaState;
+  /** Both balances are usable numbers, so the row can be shown as a measurement. */
+  measurable: boolean;
+  /** The service stated when this quota ends. Zero-with-unknown-expiry is spent. */
+  expiryKnown: boolean;
+}
+
 /** `account.free_tier` — quota per model, over the catalog this key can see. */
 async function checkFreeTier(
   ctx: ProbeSurface,
@@ -555,21 +576,36 @@ async function checkFreeTier(
   const now = Date.now();
   const expiryKnown = (value: unknown): value is number =>
     typeof value === "number" && value > 0 && Number.isFinite(new Date(value).getTime());
-  const expired = (value: unknown) => expiryKnown(value) && value <= now;
-  const measured = quotas.filter(
-    (quota) =>
+  /**
+   * One state per row, then every count and the warning derived from that single
+   * list. Deriving them separately let the headline claim a used-up quota while
+   * `exhausted` read `0`: a row at zero with no stated end date was unhealthy but
+   * never `active`, so it fell between the two definitions.
+   */
+  const quotaStates = quotas.map((quota) => {
+    const measurable =
       Number.isFinite(quota.quotaTotal) &&
       quota.quotaTotal >= 0 &&
       Number.isFinite(quota.quotaInitTotal) &&
-      quota.quotaInitTotal > 0,
-  );
-  const active = measured.filter(
-    (quota) =>
-      quota.quotaStatus === "VALID" &&
-      expiryKnown(quota.quotaValidityPeriod) &&
-      quota.quotaValidityPeriod > now,
-  );
-  const exhausted = active.filter((quota) => quota.quotaTotal === 0);
+      quota.quotaInitTotal > 0;
+    const expiry = expiryKnown(quota.quotaValidityPeriod) ? quota.quotaValidityPeriod : undefined;
+    const state: QuotaState = !measurable
+      ? "unknown"
+      : expiry !== undefined && expiry <= now
+        ? "expired"
+        : // A balance of zero is spent whatever the service says about its status or
+          // end date; the missing end date is carried as its own flag.
+          quota.quotaTotal === 0
+          ? "exhausted"
+          : quota.quotaStatus !== "VALID" || expiry === undefined
+            ? "unknown"
+            : "active";
+    return { quota, state, measurable, expiryKnown: expiry !== undefined };
+  });
+  const active = quotaStates.filter((row) => row.state === "active");
+  const exhausted = quotaStates.filter((row) => row.state === "exhausted");
+  const expiredRows = quotaStates.filter((row) => row.state === "expired");
+  const unclassifiedRows = quotaStates.filter((row) => row.state === "unknown");
   const incompleteRows = quotas.filter(
     (quota) =>
       !Number.isFinite(quota.quotaTotal) ||
@@ -577,7 +613,8 @@ async function checkFreeTier(
       !Number.isFinite(quota.quotaInitTotal) ||
       quota.quotaInitTotal <= 0 ||
       !expiryKnown(quota.quotaValidityPeriod) ||
-      (quota.quotaStatus !== "VALID" && !expired(quota.quotaValidityPeriod)),
+      (quota.quotaStatus !== "VALID" &&
+        !(expiryKnown(quota.quotaValidityPeriod) && quota.quotaValidityPeriod <= now)),
   );
   /**
    * Sampling wording that never invents a denominator. `catalogTotal` is null when
@@ -624,23 +661,22 @@ async function checkFreeTier(
       localize({ "en-US": "quota rows", "zh-CN": "额度记录" }) +
       ` ${quotas.length}`,
   ];
-  // Health uses every measurable row; the sample only limits display / switch probes.
-  const unhealthy = measured.filter(
-    (quota) => expired(quota.quotaValidityPeriod) || quota.quotaTotal === 0,
-  );
-  /**
-   * Exact expired count, shared by the headline and the machine field. Deriving it
-   * as `unhealthy - exhausted` is wrong in both directions: a row that is *both*
-   * expired and at zero is already inside `exhausted`, and an exhausted row whose
-   * validity status is simply unknown is not expired at all.
-   */
-  const expiredCount = measured.filter((quota) => expired(quota.quotaValidityPeriod)).length;
-  const sample = [...measured]
+  // Health is judged on every measurable row; the sample only bounds the display and
+  // the auto-stop probe. A row that is spent or past its end date is unhealthy, and
+  // that is the same set the counts below report — no warning can appear without a
+  // number behind it.
+  const measurableRows = quotaStates.filter((row) => row.measurable);
+  const warn = exhausted.length > 0 || expiredRows.length > 0;
+  /** Rows the reader has to act on come first, then the ones that simply lack an answer. */
+  const displayRank = (row: QuotaRow) =>
+    row.state === "expired" || row.state === "exhausted" ? 0 : row.state === "unknown" ? 1 : 2;
+  const sample = [...measurableRows]
     .sort((left, right) => {
-      const leftBad = expired(left.quotaValidityPeriod) || left.quotaTotal === 0 ? 0 : 1;
-      const rightBad = expired(right.quotaValidityPeriod) || right.quotaTotal === 0 ? 0 : 1;
-      if (leftBad !== rightBad) return leftBad - rightBad;
-      return left.quotaTotal / left.quotaInitTotal - right.quotaTotal / right.quotaInitTotal;
+      if (left.state !== right.state) return displayRank(left) - displayRank(right);
+      return (
+        left.quota.quotaTotal / left.quota.quotaInitTotal -
+        right.quota.quotaTotal / right.quota.quotaInitTotal
+      );
     })
     .slice(0, 3);
   if (!sample.length) {
@@ -656,6 +692,8 @@ async function checkFreeTier(
         active: null,
         exhausted: null,
         expired: null,
+        unclassified: null,
+        expiry_unknown_rows: null,
         catalog: catalogTotal,
         catalog_reported_total: reportedTotal,
         catalog_queried: models.length,
@@ -672,7 +710,7 @@ async function checkFreeTier(
   let failure: FieldVerdict | undefined;
   try {
     const raw = await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-      queryFreeTierOnlyStatusRequest: { models: sample.map((quota) => quota.model) },
+      queryFreeTierOnlyStatusRequest: { models: sample.map((row) => row.quota.model) },
     });
     for (const row of extractFreeTierOnlyStatuses(raw))
       if (typeof row?.freeTierOnly === "boolean") stops.set(row.model, row.freeTierOnly);
@@ -680,14 +718,14 @@ async function checkFreeTier(
     failure = queryVerdict(error, localize, identity);
     evidence.push(errorText(error, secrets));
   }
-  const details = sample.map((quota) => {
-    const validityKnown = expiryKnown(quota.quotaValidityPeriod);
-    const expires = validityKnown ? quota.quotaValidityPeriod : null;
+  const details = sample.map((row) => {
+    const quota = row.quota;
+    const expires = row.expiryKnown ? quota.quotaValidityPeriod : null;
     const expiryText = expires
       ? new Date(expires).toISOString()
       : localize({ "en-US": "unknown", "zh-CN": "未知" });
     const autoStop = stops.get(quota.model) ?? null;
-    const atEnd = expired(quota.quotaValidityPeriod) || quota.quotaTotal === 0;
+    const atEnd = row.state === "expired" || row.state === "exhausted";
     const behavior =
       autoStop === null
         ? localize({ "en-US": "auto-stop unverified", "zh-CN": "用完即停未核验" })
@@ -705,14 +743,15 @@ async function checkFreeTier(
       remaining: quota.quotaTotal,
       total: quota.quotaInitTotal,
       expires_at: expires,
-      expiry_known: validityKnown,
+      expiry_known: row.expiryKnown,
       auto_stop: autoStop,
       quota_status: quota.quotaStatus,
+      state: row.state,
     };
   });
   const partial =
     Boolean(failure) || incompleteRows.length > 0 || details.some((row) => row.auto_stop === null);
-  const warn = unhealthy.length > 0;
+  const expiryUnknownRows = quotaStates.filter((row) => !row.expiryKnown).length;
   return {
     status: warn
       ? DoctorStatus.Warn
@@ -725,14 +764,16 @@ async function checkFreeTier(
         ? (failure?.reason ?? DoctorReason.Inconclusive)
         : null,
     ...localizedHeadline(localize, {
-      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredCount > 0 ? `, ${expiredCount} expired` : ""}${sampleHeadlineEn}`,
-      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredCount > 0 ? `，已过期 ${expiredCount} 项` : ""}${sampleHeadlineZh}`,
+      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredRows.length > 0 ? `, ${expiredRows.length} expired` : ""}${unclassifiedRows.length > 0 ? `, ${unclassifiedRows.length} unclear` : ""}${sampleHeadlineEn}`,
+      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredRows.length > 0 ? `，已过期 ${expiredRows.length} 项` : ""}${unclassifiedRows.length > 0 ? `，${unclassifiedRows.length} 项无法判定` : ""}${sampleHeadlineZh}`,
     }),
     evidence,
     structured: {
       active: active.length,
       exhausted: exhausted.length,
-      expired: expiredCount,
+      expired: expiredRows.length,
+      unclassified: unclassifiedRows.length,
+      expiry_unknown_rows: expiryUnknownRows,
       catalog: catalogTotal,
       catalog_reported_total: reportedTotal,
       catalog_queried: models.length,
@@ -1504,16 +1545,6 @@ export default defineCommand({
     // An unreadable cache is its own answer, not "signed out".
     const consolePeek = await ctx.client.peekConsoleCredential();
     const consoleCredential = consolePeek.state === "ready" ? consolePeek.credential : undefined;
-    const consoleCacheMessage =
-      consolePeek.state === "indeterminate" ? consolePeek.message : undefined;
-    const consoleSkipOptions = {
-      openApiConfigured: canOpenApi,
-      cacheUnreadable: consoleCacheMessage,
-      settings,
-    };
-    const consoleSurface: ProbeSurface | undefined = consoleCredential
-      ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
-      : undefined;
     // Redact every secret this run can put on the wire, not only the Console token.
     // A server message may echo an Authorization header or an AccessKeyId back, and
     // that text lands in evidence. The explicit list is complete by construction
@@ -1528,6 +1559,20 @@ export default defineCommand({
       signing?.securityToken,
     ].filter((value): value is string => typeof value === "string" && value.length > 0);
     const withSecrets = { secrets };
+    // Sanitised here so no consumer can forget: a store error is text we did not
+    // author and this run holds no session token to leak past it.
+    const consoleCacheMessage =
+      consolePeek.state === "indeterminate"
+        ? cacheFailureText(consolePeek.message, secrets)
+        : undefined;
+    const consoleSkipOptions = {
+      openApiConfigured: canOpenApi,
+      cacheUnreadable: consoleCacheMessage,
+      settings,
+    };
+    const consoleSurface: ProbeSurface | undefined = consoleCredential
+      ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
+      : undefined;
     const model = ctx.flags.model?.trim();
     const windowEnd = Date.now();
     const queryWindow = model
@@ -1783,6 +1828,7 @@ export default defineCommand({
       };
     });
 
+    const replay = credentialReplayFields(localContext);
     const report = buildDoctorReport({
       command: "doctor account",
       mode: "online",
@@ -1791,6 +1837,7 @@ export default defineCommand({
         profile: settings.configName ?? "default",
         ...(model ? { model } : {}),
         ...(settings.workspaceId ? { workspace: settings.workspaceId } : {}),
+        ...replay,
       },
       credentials: doctorCredentialState(
         localContext,
@@ -1800,7 +1847,12 @@ export default defineCommand({
       ),
       window: queryWindow,
     });
-    emitDoctorReport(ctx, report, "doctor account");
+    emitDoctorReport(
+      ctx,
+      report,
+      "doctor account",
+      replay.requires_reentry ? [credentialReentryHint(localize)] : [],
+    );
   },
 });
 

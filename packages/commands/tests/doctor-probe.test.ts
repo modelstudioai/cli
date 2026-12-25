@@ -21,6 +21,7 @@ import {
 } from "bailian-cli-core";
 import type { DoctorLocalContext } from "../src/commands/doctor/local-context.ts";
 import {
+  cacheFailureText,
   classifyProbeError,
   errorText,
   implicatesCredential,
@@ -158,6 +159,72 @@ describe("probe failure classification", () => {
     expect(errorText(error)).toContain("40001");
   });
 
+  test("every session code names a dead credential even when http 200 says success", () => {
+    // The console gateway answers a dead session with HTTP 200 plus a business code,
+    // so the code list — not the status — is what keeps `doctor auth` from reporting
+    // a generic server error for the one failure the user can actually fix.
+    for (const apiCode of [
+      "TokenExpired",
+      "ExpiredToken",
+      "SessionExpired",
+      "InvalidSession",
+      "NotLogined",
+      "LoginRequired",
+    ]) {
+      expect(
+        classifyProbeError(
+          new BailianError("server message", ExitCode.GENERAL, undefined, {
+            api: { httpStatus: 200, apiCode },
+          }),
+        ),
+        apiCode,
+      ).toBe("auth");
+    }
+    for (const apiCode of ["Forbidden", "AccessDenied", "UnauthorizedOperation"]) {
+      expect(
+        classifyProbeError(
+          new BailianError("server message", ExitCode.GENERAL, undefined, {
+            api: { httpStatus: 200, apiCode },
+          }),
+        ),
+        apiCode,
+      ).toBe("permission");
+    }
+  });
+
+  test("namespaced service codes match on their concrete segment", () => {
+    // `BailianGateway.Login.NotLogined` states the failure in the last segment. The
+    // split is on the service's own dot-separated structure, never on message text.
+    for (const apiCode of [
+      "BailianGateway.Login.NotLogined",
+      "bailian-gateway.login.sessionexpired",
+    ]) {
+      expect(
+        classifyProbeError(
+          new BailianError("server message", ExitCode.GENERAL, undefined, {
+            api: { httpStatus: 200, apiCode },
+          }),
+        ),
+        apiCode,
+      ).toBe("auth");
+    }
+    expect(
+      classifyProbeError(
+        new BailianError("server message", ExitCode.GENERAL, undefined, {
+          api: { httpStatus: 200, apiCode: "BailianGateway.Workspace.AccessDenied" },
+        }),
+      ),
+    ).toBe("permission");
+    // An unknown namespace must not be read as a credential verdict.
+    expect(
+      classifyProbeError(
+        new BailianError("server message", ExitCode.GENERAL, undefined, {
+          api: { httpStatus: 200, apiCode: "Throttling.User" },
+        }),
+      ),
+    ).toBe("server");
+  });
+
   test("TimeoutError from AbortSignal.timeout is classified as timeout", () => {
     const timedOut = new DOMException("The operation was aborted due to timeout", "TimeoutError");
     expect(classifyProbeError(timedOut)).toBe("timeout");
@@ -195,6 +262,39 @@ describe("probe failure classification", () => {
     const trailing = redactSecrets("see https://example.test/v1/download?sig=x.");
     expect(trailing).toContain("https://example.test.");
     expect(trailing).not.toMatch(/sig=x|\/v1\//);
+  });
+
+  test("a cache failure line never carries the credential it tripped over", () => {
+    const accessKeyId = "LTAI5tCacheProbeAccessKey";
+    const securityToken = "CAIS-probe-security-token-value";
+    const message = [
+      "ENOENT: cannot read ~/.bailian/oauth/6f1c9a2e.json",
+      `GET https://sts.cn-beijing.aliyuncs.com/?AccessKeyId=${accessKeyId}&SecurityToken=${securityToken}&Signature=aB3%2DcD`,
+      `Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature`,
+      `fallback token STS.${securityToken}.json`,
+    ].join("\n   ");
+    const line = cacheFailureText(message, [accessKeyId, securityToken]);
+    // Evidence lands in the report verbatim, so every known value must already be
+    // masked here rather than relying on the reader to avoid printing it.
+    expect(line).not.toContain(accessKeyId);
+    expect(line).not.toContain(securityToken);
+    expect(line).not.toContain("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9");
+    // A query string on a URL is dropped below its origin even when the caller
+    // cannot name every parameter in it.
+    expect(line).not.toMatch(/Signature|aB3/);
+    // One evidence row is rendered on one line; a raw multi-line error would break
+    // the column alignment of the text report.
+    expect(line).not.toMatch(/[\r\n]/);
+    expect(line).toContain("sts.cn-beijing.aliyuncs.com");
+    expect(line).toContain("6f1c9a2e.json");
+  });
+
+  test("a cache failure line stays bounded and never empty", () => {
+    expect(cacheFailureText("")).toBe("unreadable cache entry");
+    expect(cacheFailureText("   \n  \t ")).toBe("unreadable cache entry");
+    const long = cacheFailureText("x".repeat(5000), []);
+    expect(long.length).toBeLessThanOrEqual(500);
+    expect(long.endsWith("…")).toBe(true);
   });
 
   test("errorText keeps request context after a long server message", () => {

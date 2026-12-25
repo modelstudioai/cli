@@ -1221,6 +1221,201 @@ test("no measurable quota rows produce unknown counts, not exact zeroes", async 
   });
 });
 
+test("a zero balance with no stated end date is counted, not left between the two buckets", async () => {
+  const now = Date.now();
+  const models = ["zero-without-expiry", "healthy", "lapsed", "unrecognized-status"];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    const api = url.searchParams.get("api") ?? "";
+    if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
+    if (api.includes("listFoundationModels")) {
+      return Response.json({
+        data: {
+          DataV2: { data: { data: { list: models.map((model) => ({ model })) } } },
+        },
+      });
+    }
+    if (api.endsWith("queryFreeTierQuota"))
+      return Response.json({
+        data: {
+          data: {
+            freeTierQuotas: [
+              // Drained with no readable validity window. The earlier derivation called
+              // this row unhealthy yet never `exhausted`, so the headline warned over a
+              // zero count.
+              {
+                model: "zero-without-expiry",
+                quotaStatus: "VALID",
+                quotaInitTotal: 10,
+                quotaTotal: 0,
+              },
+              {
+                model: "healthy",
+                quotaStatus: "VALID",
+                quotaInitTotal: 10,
+                quotaTotal: 8,
+                quotaValidityPeriod: now + 60_000,
+              },
+              {
+                model: "lapsed",
+                quotaStatus: "INVALID",
+                quotaInitTotal: 10,
+                quotaTotal: 6,
+                quotaValidityPeriod: now - 60_000,
+              },
+              // A positive balance whose status means nothing to us stays unjudged.
+              {
+                model: "unrecognized-status",
+                quotaStatus: "SUSPENDED",
+                quotaInitTotal: 10,
+                quotaTotal: 6,
+                quotaValidityPeriod: now + 60_000,
+              },
+            ],
+          },
+        },
+      });
+    if (api.endsWith("queryFreeTierOnlyStatus"))
+      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
+    return rejectUnexpectedRequest(url);
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  const structured = rows.free_tier.structured as Record<string, unknown>;
+  // Every count and the warning come off one per-row state table, so they cannot
+  // disagree: one spent, one lapsed, one still active, one unjudgeable.
+  expect(structured).toMatchObject({
+    active: 1,
+    exhausted: 1,
+    expired: 1,
+    unclassified: 1,
+    expiry_unknown_rows: 1,
+  });
+  expect(rows.free_tier.status).toBe("warn");
+  expect(rows.free_tier.reason).toBeNull();
+  expect(rows.free_tier.headline).toContain("1 used up");
+  expect(rows.free_tier.headline).toContain("1 unclear");
+  const sample = structured.sample as Array<Record<string, unknown>>;
+  // The soft edge is carried per row instead of being hidden by the bucket name: a
+  // zero balance with no expiry is still spent, and the reader can see it has no date.
+  expect(sample.find((row) => row.model === "zero-without-expiry")).toMatchObject({
+    remaining: 0,
+    state: "exhausted",
+    expires_at: null,
+    expiry_known: false,
+  });
+  // The sample is a display bound, not a second verdict: the rows the reader has to
+  // act on come first, so the still-active one is counted above without being shown.
+  expect(sample.map((row) => row.model)).toEqual([
+    "zero-without-expiry",
+    "lapsed",
+    "unrecognized-status",
+  ]);
+  expect(sample.at(-1)).toMatchObject({ state: "unknown", expiry_known: true });
+});
+
+test("a temporary credential is marked as unreplayable and never enters the report", async () => {
+  const modelKey = "sk-doctor-flag-key-value";
+  const accessKey = "LTAI-doctor-flag-access-key";
+  const accessSecret = "doctor-flag-access-secret";
+  const sent: Record<string, string>[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const url = requestUrl(input);
+    sent.push(Object.fromEntries(new Headers(init?.headers ?? {})));
+    const api = url.searchParams.get("api") ?? "";
+    if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
+    if (api.endsWith("queryFreeTierQuota"))
+      return Response.json({ data: { data: { freeTierQuotas: [] } } });
+    if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
+    if (url.pathname.endsWith("/models/limits"))
+      return Response.json({ success: true, limits: [] });
+    return rejectUnexpectedRequest(url);
+  });
+  const envelope = await reportEnvelope(
+    ["--model", "fixture", "--api-key", modelKey],
+    { access_token: "fixture-console", language: "en-US" },
+    {
+      ALIBABA_CLOUD_ACCESS_KEY_ID: accessKey,
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: accessSecret,
+    },
+  );
+  // The printed re-run command names the Profile, not these values, so the copy would
+  // silently sign as whatever the Profile holds. The report has to say so.
+  expect(envelope.target).toMatchObject({
+    credential_source: "temporary",
+    requires_reentry: true,
+  });
+  const serialized = JSON.stringify(envelope);
+  for (const secret of [modelKey, accessKey, accessSecret]) {
+    expect(serialized).not.toContain(secret);
+  }
+  // The run really was online, so the absence above is a judgement and not an empty
+  // report: the Profile's own Console session travelled, the flag key never appeared.
+  expect(sent.some((headers) => headers.authorization === "Bearer fixture-console")).toBe(true);
+
+  const profileRun = await reportEnvelope(["--model", "fixture"], {
+    api_key: "sk-doctor-profile-key-value",
+    access_key_id: "LTAI-doctor-profile-access-key",
+    access_key_secret: "doctor-profile-access-secret",
+    access_token: "fixture-console",
+    language: "en-US",
+  });
+  expect(profileRun.target).toMatchObject({
+    credential_source: "profile",
+    requires_reentry: false,
+  });
+  expect(JSON.stringify(profileRun)).not.toContain("sk-doctor-profile-key-value");
+});
+
+test("a temporary credential adds a re-entry note to the text report only when it is needed", async () => {
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    const api = url.searchParams.get("api") ?? "";
+    if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
+    if (api.endsWith("queryFreeTierQuota"))
+      return Response.json({ data: { data: { freeTierQuotas: [] } } });
+    if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
+    if (url.pathname.endsWith("/models/limits"))
+      return Response.json({ success: true, limits: [] });
+    return rejectUnexpectedRequest(url);
+  });
+  await withIsolatedHome(async (home, configDir) => {
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({ language: "en-US", api_key: "sk-doctor-saved-key-value" }),
+    );
+    const env = {
+      HOME: home,
+      USERPROFILE: home,
+      BAILIAN_CONFIG_DIR: configDir,
+      DASHSCOPE_API_KEY: undefined,
+      BAILIAN_ACCESS_KEY_ID: undefined,
+      BAILIAN_ACCESS_KEY_SECRET: undefined,
+      ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
+      BAILIAN_WORKSPACE_ID: undefined,
+      BAILIAN_PRE: undefined,
+      HTTPS_PROXY: undefined,
+      HTTP_PROXY: undefined,
+    };
+    const saved = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "account", "--model", "fixture"],
+      env,
+    );
+    expect(saved.exitCode, saved.stderr).toBe(0);
+    expect(saved.stdout).not.toMatch(/not saved in the Profile/);
+
+    const temporary = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "account", "--model", "fixture", "--api-key", "sk-doctor-temp-key-value"],
+      env,
+    );
+    expect(temporary.exitCode, temporary.stderr).toBe(0);
+    expect(temporary.stdout).toMatch(/not saved in the Profile/);
+    expect(temporary.stdout).not.toContain("sk-doctor-temp-key-value");
+  });
+});
+
 test("team totals smaller than returned rows are withheld and inconclusive", async () => {
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (_input, init) => {
     const action = new Headers(init?.headers).get("x-acs-action");

@@ -71,6 +71,37 @@ export function doctorCredentialState(
   };
 }
 
+/**
+ * Did this run sign with a credential that only exists for the duration of the
+ * command? A key passed as a flag or read from the environment is not in the Profile,
+ * and the printed re-run command names only the Profile, so copying it would silently
+ * switch credentials.
+ */
+function outsideProfile(context: DoctorLocalContext): boolean {
+  const used = [
+    context.auth.apiKey?.source,
+    context.auth.console?.source,
+    context.auth.openapi?.source,
+  ];
+  return used.some((source) => source !== undefined && source !== "config");
+}
+
+/**
+ * Non-sensitive replay state for the report's redacted target view. Only the
+ * provenance is recorded — never a value, because the report is written to
+ * `~/.bailian/doctor/last-report.json`.
+ */
+export function credentialReplayFields(context: DoctorLocalContext): {
+  credential_source: "temporary" | "profile";
+  requires_reentry: boolean;
+} {
+  const temporary = outsideProfile(context);
+  return {
+    credential_source: temporary ? "temporary" : "profile",
+    requires_reentry: temporary,
+  };
+}
+
 /** Detect config readability and control-plane compatibility without warning callbacks. */
 export function inspectConfigFileState(path: string): DoctorLocalContext["configFileState"] {
   try {

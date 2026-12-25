@@ -1,4 +1,4 @@
-import { constants, access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants, access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 export interface PathScanRequest {
@@ -48,23 +48,59 @@ const LAUNCHER_SCRIPT_LIMIT = 8 * 1024;
 /** Thrown when one filesystem step runs past the scan deadline for its directory. */
 class ScanDeadlineExceeded extends Error {}
 
+/** True once a step group has no budget left to queue further work with. */
+function budgetSpent(deadline: number): boolean {
+  return Date.now() >= deadline;
+}
+
+/**
+ * Refuse to queue a step the budget can no longer wait for. Steps already handed
+ * to the thread pool cannot be recalled, which is why the whole sweep also runs in
+ * a worker the parent kills (see path-scan-child.ts).
+ */
+function guardDeadline(deadline: number): void {
+  if (budgetSpent(deadline)) throw new ScanDeadlineExceeded();
+}
+
 /**
  * Bound one filesystem step so a slow or hung directory (network mount, huge
- * folder) cannot consume the whole scan budget. A late settlement of the raced
- * operation is still handled here, so it never surfaces as an unhandled
- * rejection.
+ * folder) cannot consume the whole scan budget. Two mechanisms, because the
+ * primitives differ: a signal cancels the APIs that honour one — `readFile` today —
+ * and the race releases the scan when a step ignores it, since `readdir`, `stat` and
+ * `realpath` have no cancellation path at all. Dropping the race would make the
+ * budget a request rather than a deadline; dropping the signal would let a hung read
+ * run on after we stopped waiting for it.
  */
-async function withinDeadline<T>(deadline: number, operation: () => Promise<T>): Promise<T> {
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new ScanDeadlineExceeded();
+async function withinDeadline<T>(
+  deadline: number,
+  operation: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  guardDeadline(deadline);
+  const controller = new AbortController();
+  const pending = (async () => operation(controller.signal))();
+  // A step that ignores the signal settles after we stopped waiting for it. Swallow
+  // that outcome here instead of leaving an unhandled rejection behind.
+  pending.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => {
+        controller.abort();
+        reject(new ScanDeadlineExceeded());
+      },
+      Math.max(0, deadline - Date.now()),
+    );
+  });
   try {
-    return await new Promise<T>((settle, reject) => {
-      timer = setTimeout(() => reject(new ScanDeadlineExceeded()), remaining);
-      operation().then(settle, reject);
-    });
+    return await Promise.race([pending, expired]);
+  } catch (error) {
+    // An abort is the deadline arriving, not a fault of the file itself.
+    if (controller.signal.aborted && !(error instanceof ScanDeadlineExceeded)) {
+      throw new ScanDeadlineExceeded();
+    }
+    throw error;
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -72,7 +108,11 @@ function isMissingPathError(code: string | undefined): boolean {
   return code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP";
 }
 
-async function packageVersion(hit: string, npmPackage: string): Promise<string | undefined> {
+async function packageVersion(
+  hit: string,
+  npmPackage: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   let directory = dirname(hit);
   try {
     directory = dirname(await realpath(hit));
@@ -80,16 +120,21 @@ async function packageVersion(hit: string, npmPackage: string): Promise<string |
     // Keep the literal directory when the target vanished.
   }
   for (let depth = 0; depth < 6; depth++) {
+    // A cancelled walk is a budget event, not a missing package root: swallowing it
+    // here would report the versions that were never read as simply absent.
+    if (signal.aborted) throw new ScanDeadlineExceeded();
+    const manifestPath = join(directory, "package.json");
     try {
-      const manifest = await stat(join(directory, "package.json"));
+      const manifest = await stat(manifestPath);
       if (manifest.isFile() && manifest.size <= MANIFEST_LIMIT) {
-        const parsed = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as {
+        const parsed = JSON.parse(await readFile(manifestPath, { encoding: "utf8", signal })) as {
           name?: unknown;
           version?: unknown;
         };
         if (parsed.name === npmPackage && typeof parsed.version === "string") return parsed.version;
       }
     } catch {
+      if (signal.aborted) throw new ScanDeadlineExceeded();
       // Not a readable package root; keep walking up.
     }
     const parent = dirname(directory);
@@ -97,6 +142,32 @@ async function packageVersion(hit: string, npmPackage: string): Promise<string |
     directory = parent;
   }
   return undefined;
+}
+
+/**
+ * Read the head of a launcher stub, or `undefined` when there is no bounded head to
+ * read. The byte cap is enforced by the read itself rather than by a size seen from a
+ * separate `stat`: a stub can be replaced between the two calls, and a check that
+ * describes a different file than the one being opened guards nothing.
+ */
+async function readLauncherPrefix(path: string, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) return undefined;
+  const handle = await open(path, "r");
+  try {
+    if (!(await handle.stat()).isFile()) return undefined;
+    const buffer = Buffer.alloc(LAUNCHER_SCRIPT_LIMIT + 1);
+    let filled = 0;
+    // Short reads are legal, so fill the window instead of trusting one call to do it.
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    if (filled > LAUNCHER_SCRIPT_LIMIT) return undefined;
+    return buffer.subarray(0, filled).toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -108,9 +179,8 @@ async function packageVersion(hit: string, npmPackage: string): Promise<string |
  */
 async function windowsLauncherTarget(path: string, deadline: number): Promise<string | undefined> {
   try {
-    const info = await withinDeadline(deadline, () => stat(path));
-    if (!info.isFile() || info.size > LAUNCHER_SCRIPT_LIMIT) return undefined;
-    const source = await withinDeadline(deadline, () => readFile(path, "utf8"));
+    const source = await withinDeadline(deadline, (signal) => readLauncherPrefix(path, signal));
+    if (source === undefined) return undefined;
     const match = source.match(
       /(?:%dp0%|%~dp0|\$basedir|\$PSScriptRoot)[\\/]([^"'\r\n]+\.(?:js|mjs|cjs))/i,
     );
@@ -164,7 +234,16 @@ async function executableTarget(
     throw error;
   }
   if (platform === "win32" && /\.(?:cmd|bat|ps1)$/i.test(path)) {
-    return await windowsLauncherTarget(path, deadline);
+    try {
+      return await windowsLauncherTarget(path, deadline);
+    } catch (error) {
+      if (!(error instanceof ScanDeadlineExceeded)) throw error;
+      // A launcher this run never finished reading keeps an unknown target — the same
+      // safe answer as an unreadable one. Dropping the hit instead would lose a real
+      // copy from PATH over one slow read, and a resolved target the scan never
+      // confirmed cannot be invented here.
+      return undefined;
+    }
   }
   return resolved;
 }
@@ -203,9 +282,8 @@ export async function scanPathHitsInProcess(
     versionsComplete: false,
   });
   for (const directory of directories) {
-    const remaining = deadline - Date.now();
     const dirDeadline = Math.min(deadline, Date.now() + request.perDirTimeoutMs);
-    if (remaining <= 0) {
+    if (budgetSpent(deadline)) {
       result.unexamined.push(directory);
       continue;
     }
@@ -215,7 +293,7 @@ export async function scanPathHitsInProcess(
       const byName = new Map(entries.map((name) => [name.toLowerCase(), name]));
       bins: for (const bin of request.binNames) {
         for (const extension of extensions) {
-          if (Date.now() >= dirDeadline) {
+          if (budgetSpent(dirDeadline)) {
             result.unexamined.push(directory);
             break bins;
           }
@@ -265,8 +343,8 @@ export async function scanPathHitsInProcess(
   }
   for (const hit of result.hits) {
     try {
-      const version = await withinDeadline(deadline, () =>
-        packageVersion(result.targets[hit] ?? hit, request.npmPackage),
+      const version = await withinDeadline(deadline, (signal) =>
+        packageVersion(result.targets[hit] ?? hit, request.npmPackage, signal),
       );
       if (version) result.versions[hit] = version;
     } catch (error) {

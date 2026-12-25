@@ -377,6 +377,39 @@ test("read-only OpenAPI commands sign without attributing or caching the account
   });
 });
 
+test("read-only Console commands validate nothing and cache no account uid", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({
+      access_token: "fresh-token",
+      console_site: "domestic",
+      console_region: "cn-beijing",
+    });
+    const ctx: RunContext = {
+      ...original,
+      settings: { ...original.settings, telemetry: true },
+      command: defineCommand({
+        auth: "console",
+        readOnlyCredentials: true,
+        description: "fixture",
+        async run() {},
+      }),
+    };
+    const requests = backend();
+    await authStage(ctx, async () => {
+      await ctx.client.console("test.api", {});
+      await ctx.client.console("test.other", {});
+    });
+    // Console attribution validates the token through loginInfo and writes the uid into
+    // the Profile, so a read-only run must not be charged a third gateway call either.
+    expect(requests.gateways().map(({ url }) => url.searchParams.get("api"))).toEqual([
+      "test.api",
+      "test.other",
+    ]);
+    expect(ctx.client.accountUid("console")).toBeUndefined();
+    expect(readConfigFile("selected")._telemetry_account).toBeUndefined();
+  });
+});
+
 test("mixed OpenAPI commands derive Console credentials from their primary identity", async () => {
   await withIsolatedHome(async () => {
     const original = await context(

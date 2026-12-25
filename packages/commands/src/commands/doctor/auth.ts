@@ -18,8 +18,9 @@ import {
 } from "bailian-cli-core";
 import { LIST_MY_WORKSPACES_API, workspaceListRequest } from "../shared/workspace.ts";
 import type { Localize } from "./checks.ts";
-import { emitDoctorReport } from "./emit.ts";
+import { credentialReentryHint, emitDoctorReport } from "./emit.ts";
 import {
+  cacheFailureText,
   implicatesCredential,
   probeModelCatalog,
   probeOnce,
@@ -28,6 +29,7 @@ import {
 } from "./probe.ts";
 import {
   buildDoctorLocalContext,
+  credentialReplayFields,
   doctorCredentialState,
   type DoctorLocalContext,
 } from "./local-context.ts";
@@ -334,7 +336,10 @@ async function resolveConsoleCredentialForProbe(
 ): Promise<{
   credential?: ConsoleCredential;
   via: "static" | "oauth-cache" | "none";
-  /** Set when the cache could not be read — that is not the same as "no session". */
+  /**
+   * Set when the cache could not be read — that is not the same as "no session".
+   * Already redacted and length-capped: this string is copied straight into evidence.
+   */
   cacheUnreadable?: string;
 }> {
   const peek = await ctx.client.peekConsoleCredential();
@@ -344,7 +349,19 @@ async function resolveConsoleCredentialForProbe(
       via: peek.credential.method === "aliyun-oauth" ? "oauth-cache" : "static",
     };
   }
-  if (peek.state === "indeterminate") return { via: "none", cacheUnreadable: peek.message };
+  if (peek.state === "indeterminate") {
+    // The read failed before any session was in hand, so the secrets worth masking
+    // are the ones this run signs with elsewhere. A store error can name a path
+    // under a real home directory or echo a header, and the report is persisted.
+    const secrets = [
+      context.auth.console?.token,
+      context.auth.apiKey?.token,
+      context.auth.openapi?.accessKeyId,
+      context.auth.openapi?.accessKeySecret,
+      context.auth.openapi?.securityToken,
+    ].filter((value): value is string => typeof value === "string" && value.length > 0);
+    return { via: "none", cacheUnreadable: cacheFailureText(peek.message, secrets) };
+  }
   if (context.auth.console) return { credential: context.auth.console, via: "static" };
   return { via: "none" };
 }
@@ -750,6 +767,7 @@ export default defineCommand({
     if (wanted.includes("openapi"))
       checks.push(checkOpenApiPresence(context, identity, settings, localize));
 
+    const replay = credentialReplayFields(context);
     const report = buildDoctorReport({
       command: "doctor auth",
       mode: "online",
@@ -759,11 +777,17 @@ export default defineCommand({
         // Defensive lookup: an unmapped value must not crash a diagnostic on a
         // label when the verdict itself is fine.
         scope: wanted.map((type) => localize(TYPE_LABEL[type] ?? TYPE_LABEL["api-key"])),
+        ...replay,
       },
       credentials: doctorCredentialState(context, {
         consoleSession: Boolean(consoleResolution.credential),
       }),
     });
-    emitDoctorReport(ctx, report, "doctor auth");
+    emitDoctorReport(
+      ctx,
+      report,
+      "doctor auth",
+      replay.requires_reentry ? [credentialReentryHint(localize)] : [],
+    );
   },
 });

@@ -187,3 +187,113 @@ test("withReadOnlyConsole does not mint after NotLogined", async () => {
     }),
   ).toBe(true);
 });
+
+/** A provider whose only Console session is the one sitting in the OAuth cache. */
+function cachedSessionProvider(
+  peekConsoleCredential: OpenApiCredentialProvider["peekConsoleCredential"],
+) {
+  const getConsoleCredential = vi.fn(async () => {
+    throw new Error("a capability check must not exchange a Console session");
+  });
+  const provider: OpenApiCredentialProvider = {
+    getCredential: async () => {
+      throw new Error("a capability check must not resolve OpenAPI credentials");
+    },
+    assertAvailable: () => undefined,
+    resolveHost: (host: string) => host,
+    resolveConsoleTarget: (target) => target,
+    getConsoleCredential,
+    saveConsoleCredential: async () => {
+      throw new Error("a capability check must not persist a Console session");
+    },
+    peekConsoleCredential,
+  };
+  return { provider, getConsoleCredential };
+}
+
+const cachedOAuthSession = {
+  token: "cached-oauth-console",
+  source: "config" as const,
+  region: "cn-beijing",
+  site: "domestic" as const,
+  method: "aliyun-oauth" as const,
+  sessionRef: "session",
+  configurationFingerprint: "fp",
+};
+
+test("an exchange callback is not reported as a Console session in hand", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(() => {
+    throw new Error("a capability check must not reach the network");
+  });
+  // Before this split, the mere presence of the callback made the check true, so a
+  // diagnostic could announce a login the run never had.
+  const exchangeOnly = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    consoleReadOnly: true,
+    resolveConsoleOpenApiCredential: () => ({
+      accessKeyId: "fixture-id",
+      accessKeySecret: "fixture-secret",
+      source: "config",
+    }),
+  });
+  expect(exchangeOnly.hasCredential("console")).toBe(false);
+  await expect(exchangeOnly.peekConsoleCredential()).resolves.toEqual({ state: "absent" });
+
+  const nothing = new Client({ identity, settings, baseUrl: "https://dashscope.aliyuncs.com" });
+  expect(nothing.hasCredential("console")).toBe(false);
+  await expect(nothing.peekConsoleCredential()).resolves.toEqual({ state: "absent" });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("a cached OAuth session is a real session and a static token is the quicker answer", async () => {
+  const staticClient = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    consoleCred: {
+      token: "static-console",
+      source: "config",
+      region: "cn-beijing",
+      site: "domestic",
+    },
+  });
+  expect(staticClient.hasCredential("console")).toBe(true);
+  await expect(staticClient.peekConsoleCredential()).resolves.toEqual({
+    state: "ready",
+    credential: expect.objectContaining({ token: "static-console" }),
+  });
+
+  // The cache lookup needs the file layer, so the synchronous check cannot see it.
+  // It stays false rather than guessing; only the peek answers whether a cached
+  // session exists, and it must never reach the exchange path to find out.
+  const { provider, getConsoleCredential } = cachedSessionProvider(async () => cachedOAuthSession);
+  const cachedClient = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    consoleReadOnly: true,
+    openApiProvider: provider,
+  });
+  expect(cachedClient.hasCredential("console")).toBe(false);
+  await expect(cachedClient.peekConsoleCredential()).resolves.toEqual({
+    state: "ready",
+    credential: expect.objectContaining({ token: "cached-oauth-console" }),
+  });
+  expect(getConsoleCredential).not.toHaveBeenCalled();
+});
+
+test("narrowing the Console check leaves the other credential domains alone", () => {
+  const { provider } = cachedSessionProvider(async () => undefined);
+  const client = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    apiCred: { token: "fixture-key", baseUrl: "https://dashscope.aliyuncs.com", source: "config" },
+    openApiProvider: provider,
+  });
+  expect(client.hasCredential("apiKey")).toBe(true);
+  expect(client.hasCredential("openapi")).toBe(true);
+  expect(client.hasCredential("console")).toBe(false);
+});

@@ -429,17 +429,17 @@ describe("PATH scan worker integration", () => {
     const root = fixtureRoot();
     const launcher = join(root, "BL.CMD");
     writeFileSync(launcher, '"%~dp0\\node_modules\\bailian-cli\\dist\\index.js" %*\r\n');
-    let launcherReads = 0;
+    let launcherOpens = 0;
     vi.doMock("node:fs/promises", async (importOriginal) => {
       const actual = await importOriginal<typeof import("node:fs/promises")>();
       return {
         ...actual,
-        readFile: vi.fn(async (path: string | URL | Buffer) => {
+        open: vi.fn(async (path: string | URL | Buffer) => {
           if (String(path) === launcher) {
-            launcherReads += 1;
+            launcherOpens += 1;
             throw Object.assign(new Error("unreadable launcher"), { code: "EACCES" });
           }
-          return actual.readFile(path, "utf8");
+          return actual.open(path as Parameters<typeof actual.open>[0]);
         }),
       };
     });
@@ -456,25 +456,45 @@ describe("PATH scan worker integration", () => {
       // the scan never read must not take part in duplicate detection.
       expect(result.targets).toEqual({});
       expect(result.skipped).toEqual([]);
-      expect(launcherReads).toBe(1);
+      expect(launcherOpens).toBe(1);
     } finally {
       vi.doUnmock("node:fs/promises");
       vi.resetModules();
     }
   });
 
-  test("a Windows launcher above the read limit keeps an unknown target", async () => {
+  test("an oversized Windows launcher is read only within the stub budget", async () => {
     const root = fixtureRoot();
     const launcher = join(root, "BL.CMD");
-    writeFileSync(launcher, `${"@echo rem\r\n".repeat(900)}"%~dp0\\dist\\index.js" %*\r\n`);
-    let launcherReads = 0;
+    const source = Buffer.from(
+      `${"@echo rem\r\n".repeat(4000)}"%~dp0\\node_modules\\bailian-cli\\dist\\index.js" %*\r\n`,
+    );
+    writeFileSync(launcher, source);
+    // The cap is the 8 KiB launcher-stub budget in path-scan.ts. A stub larger than
+    // that is never a launcher worth following, and reading it whole would let one
+    // hostile or misplaced file turn the PATH sweep into an unbounded slurp.
+    const requestedBytes: number[] = [];
+    let closes = 0;
     vi.doMock("node:fs/promises", async (importOriginal) => {
       const actual = await importOriginal<typeof import("node:fs/promises")>();
       return {
         ...actual,
-        readFile: vi.fn(async (path: string | URL | Buffer) => {
-          if (String(path) === launcher) launcherReads += 1;
-          return actual.readFile(path, "utf8");
+        open: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) !== launcher) {
+            return actual.open(path as Parameters<typeof actual.open>[0]);
+          }
+          return {
+            stat: async () => ({ isFile: () => true }),
+            read: async (buffer: Buffer, offset: number, length: number, position: number) => {
+              requestedBytes.push(length);
+              const chunk = source.subarray(position, position + length);
+              buffer.set(chunk, offset);
+              return { bytesRead: chunk.length, buffer };
+            },
+            close: async () => {
+              closes += 1;
+            },
+          };
         }),
       };
     });
@@ -488,8 +508,55 @@ describe("PATH scan worker integration", () => {
       );
       expect(result.hits).toEqual([launcher]);
       expect(result.targets).toEqual({});
-      // A multi-megabyte stub is never slurped whole just to look for a path.
-      expect(launcherReads).toBe(0);
+      // The cap is enforced by the read window itself, so no size claim from a
+      // separate stat can widen it, and the descriptor is always released.
+      expect(requestedBytes.reduce((total, length) => total + length, 0)).toBeLessThanOrEqual(
+        8 * 1024 + 1,
+      );
+      expect(closes).toBe(1);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("a launcher read that ignores the deadline leaves the hit without a target", async () => {
+    const root = fixtureRoot();
+    const launcher = join(root, "BL.CMD");
+    writeFileSync(launcher, '"%~dp0\\node_modules\\bailian-cli\\dist\\index.js" %*\r\n');
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        open: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) !== launcher) {
+            return actual.open(path as Parameters<typeof actual.open>[0]);
+          }
+          return {
+            stat: async () => ({ isFile: () => true }),
+            // Never settles, and never looks at the signal: the worst case a
+            // network-mounted stub can present.
+            read: () => new Promise<never>(() => {}),
+            close: async () => {},
+          };
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanHung } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanHung(
+        request(root, {
+          platform: "win32",
+          pathext: ".CMD",
+          totalBudgetMs: 80,
+          perDirTimeoutMs: 40,
+        }),
+        () => {},
+      );
+      expect(result.hits).toEqual([launcher]);
+      expect(result.targets).toEqual({});
     } finally {
       vi.doUnmock("node:fs/promises");
       vi.resetModules();
@@ -586,6 +653,60 @@ describe("PATH scan worker integration", () => {
       expect(result.hits).toEqual([hit]);
       expect(result.versions).toEqual({});
       expect(result.versionsComplete).toBe(false);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("a manifest read is handed the deadline signal so a hung read unwinds", async () => {
+    const root = fixtureRoot();
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "bailian-cli", version: "9.8.7" }),
+    );
+    const hit = join(root, "bl");
+    writeFileSync(hit, "#!/bin/sh\n");
+    chmodSync(hit, 0o755);
+    const signals: AbortSignal[] = [];
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        readFile: vi.fn(async (path: string | URL | Buffer, options?: unknown) => {
+          if (!String(path).endsWith("package.json")) return actual.readFile(path, "utf8");
+          const signal = (options as { signal?: AbortSignal } | undefined)?.signal;
+          // Waiting alone would leave the read running; the cooperative API needs
+          // the deadline handed to it, or a network mount never lets go.
+          if (!signal) throw new Error("manifest read was not given a cancellation signal");
+          signals.push(signal);
+          return new Promise<string>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () =>
+                reject(
+                  Object.assign(new Error("aborted"), {
+                    name: "AbortError",
+                    code: "ABORT_ERR",
+                  }),
+                ),
+              { once: true },
+            );
+          });
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanCancelled } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const started = Date.now();
+      const result = await scanCancelled(request(root, { totalBudgetMs: 120 }), () => {});
+      expect(result.hits).toEqual([hit]);
+      expect(result.versionsComplete).toBe(false);
+      expect(signals.length).toBeGreaterThan(0);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2000);
     } finally {
       vi.doUnmock("node:fs/promises");
       vi.resetModules();
