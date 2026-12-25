@@ -178,10 +178,10 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
       if (
         selection.code !== undefined ||
         selection.source === "store" ||
-        selection.type?.toLowerCase() === "private" ||
-        (!combined && skillSource(selection) === "oss")
+        selection.type?.toLowerCase() === "private"
       )
         return;
+      if (!combined && skillSource(selection) === "oss") return command.resolveApiTarget?.(target);
       if (workspaceApiSite(target) === "international") {
         target.output.warning({
           code: "SKILL_OSS_FALLBACK",

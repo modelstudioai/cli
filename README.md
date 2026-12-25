@@ -341,7 +341,7 @@ On any site, browse OSS with `bl skill list --source oss` or `bl skill search --
 
 Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
 
-Installing a Skill configures its declared MCP dependencies by default. Activation may incur charges. Preview the plan with `--dry-run` or skip setup with `--with-mcp false`.
+Installing a Skill configures its declared MCP dependencies by default. International profiles skip this step for public OSS packages unless you pass `--with-mcp true`. Activation may incur charges. Preview the plan with `--dry-run` or skip setup with `--with-mcp false`.
 
 By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
 

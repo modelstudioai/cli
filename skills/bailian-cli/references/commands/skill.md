@@ -30,23 +30,23 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                                                                     |
-| --------------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`       | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                        |
-| `--source <oss\|store>`     | string  | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry.                   |
-| `--agent <agent\|all>`      | string  | no       | Target agent ID, or all detected agents                                                                         |
-| `--scope <user\|project>`   | string  | no       | Installation scope (default user)                                                                               |
-| `--skill-version <version>` | string  | no       | Install and pin this exact version                                                                              |
-| `--with-mcp <bool>`         | boolean | no       | Read serverCode entries from mcp-config.json beside SKILL.md and activate inactive dependencies (default true). |
-| `--all`                     | switch  | no       | Install all skills from the public OSS registry                                                                 |
-| `--name <name,...>`         | string  | no       | Public OSS registry skill names, separated by commas                                                            |
-| `--code <code,...>`         | string  | no       | Skill codes returned by skill search --source store, separated by commas                                        |
-| `--api-key <key>`           | string  | no       | API key                                                                                                         |
-| `--base-url <url>`          | string  | no       | API base URL                                                                                                    |
+| Flag                        | Type    | Required | Description                                                                                                                        |
+| --------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`       | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                           |
+| `--source <oss\|store>`     | string  | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry.                                      |
+| `--agent <agent\|all>`      | string  | no       | Target agent ID, or all detected agents                                                                                            |
+| `--scope <user\|project>`   | string  | no       | Installation scope (default user)                                                                                                  |
+| `--skill-version <version>` | string  | no       | Install and pin this exact version                                                                                                 |
+| `--with-mcp <bool>`         | boolean | no       | Activate MCP dependencies declared in mcp-config.json. Defaults to false for international public OSS installs and true otherwise. |
+| `--all`                     | switch  | no       | Install all skills from the public OSS registry                                                                                    |
+| `--name <name,...>`         | string  | no       | Public OSS registry skill names, separated by commas                                                                               |
+| `--code <code,...>`         | string  | no       | Skill codes returned by skill search --source store, separated by commas                                                           |
+| `--api-key <key>`           | string  | no       | API key                                                                                                                            |
+| `--base-url <url>`          | string  | no       | API base URL                                                                                                                       |
 
 #### Notes
 
-- Use --dry-run to inspect the selected package versions and preview MCP activation. Installation activates inactive dependencies and may incur charges. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.
+- Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.
 
 #### Examples
 

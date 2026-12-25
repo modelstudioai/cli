@@ -1001,7 +1001,38 @@ test("manual MCP setup preserves local installation and reports a console link",
   expect(existsSync(join(project, ".cursor", "skills", "reader", "SKILL.md"))).toBe(true);
 });
 
-test("OSS install checks MCP on the international origin unless disabled", async () => {
+test.each([["--name", "reader"], ["--all"]])(
+  "international OSS install skips MCP by default for %s",
+  async (...selector) => {
+    const { run, requests, state } = fixture("ws-sg", "ap-southeast-1");
+    state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+    const result = await run(["add", ...selector], {
+      DASHSCOPE_API_KEY: "",
+      DASHSCOPE_BASE_URL: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      summary: { succeeded: 1 },
+      mcp_dependency_status: "disabled",
+    });
+    expect(requests.some((path) => path.includes("/mcp/"))).toBe(false);
+  },
+);
+
+test("international OSS install activates MCP only on explicit opt-in", async () => {
+  const { run, requests, state } = fixture("ws-sg", "ap-southeast-1");
+  state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+  const args = ["add", "--name", "reader"];
+  const env = { DASHSCOPE_BASE_URL: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com" };
+  const installed = await run(args, env);
+  expect(installed.exitCode, installed.stderr).toBe(0);
+  expect(requests.some((path) => path.includes("/mcp/"))).toBe(false);
+  const optedIn = await run([...args, "--with-mcp", "true"], env);
+  expect(optedIn.exitCode, optedIn.stderr).toBe(0);
+  expect(requests).toContain("/api/v1/mcp/servers/market-finance/activate");
+});
+
+test("OSS install checks MCP on the international origin only when enabled", async () => {
   const { run, requests, state } = fixture("ws-sg", "ap-southeast-1");
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
   const args = ["add", "--name", "reader"];

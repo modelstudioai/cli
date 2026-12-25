@@ -1,4 +1,4 @@
-import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { WORKSPACE_FLAG, workspaceApiSite } from "../shared/workspace.ts";
 import { defineSkillCommand } from "./update-check.ts";
 import { BailianError, type CommandContext } from "bailian-cli-core";
 import { runSkillLifecycle, useTargetRecords, withSkillMutation } from "./lifecycle.ts";
@@ -21,9 +21,9 @@ const flags = {
     valueHint: "<bool>",
     description: {
       "en-US":
-        "Read serverCode entries from mcp-config.json beside SKILL.md and activate inactive dependencies (default true).",
+        "Activate MCP dependencies declared in mcp-config.json. Defaults to false for international public OSS installs and true otherwise.",
       "zh-CN":
-        "读取 SKILL.md 同目录下 mcp-config.json 声明的 serverCode 并开通未启用的依赖（默认 true）。",
+        "开通 mcp-config.json 声明的 MCP 依赖。国际站安装公开 OSS 包时默认关闭，其他情况默认开启。",
     },
   },
   all: {
@@ -85,6 +85,11 @@ export default defineSkillCommand<typeof flags, SkillAddPackages | undefined>({
     "zh-CN": "将百炼 Skill Registry 中的 Skill 安装到本地 Agent",
   },
   auth: "apiKey",
+  resolveApiTarget(target) {
+    if (target.flags.withMcp === undefined && workspaceApiSite(target) === "international") {
+      return { flags: { ...target.flags, withMcp: false } };
+    }
+  },
   requiresApiKey: (values) => values.code !== undefined || (values.withMcp !== false && "optional"),
   defaultOutput: "json",
   usageArgs:
@@ -93,9 +98,9 @@ export default defineSkillCommand<typeof flags, SkillAddPackages | undefined>({
   notes: [
     {
       "en-US":
-        "Use --dry-run to inspect the selected package versions and preview MCP activation. Installation activates inactive dependencies and may incur charges. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.",
+        "Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.",
       "zh-CN":
-        "用 --dry-run 查看所选版本声明的依赖及开通计划。安装时会开通未启用的依赖，可能产生费用。公开 OSS 包可免鉴权安装，检查其 MCP 服务需要百炼 API Key。只安装 Skill 可用 --with-mcp false。",
+        "用 --dry-run 查看所选版本声明的依赖及开通计划。开通依赖可能产生费用。国际站安装 OSS 包时默认跳过，需开通可加 --with-mcp true。公开 OSS 包可免鉴权安装，检查其 MCP 服务需要百炼 API Key。只安装 Skill 可用 --with-mcp false。",
     },
   ],
   validate(flags) {
