@@ -103,7 +103,7 @@ bl app list
 ```
 
 ```bash
-bl app list --name customer service
+bl app list --name "customer service"
 ```
 
 ```bash

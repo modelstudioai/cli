@@ -27,7 +27,7 @@ description: >-
 | --------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | 文本对话、多轮消息、内置工具                        | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | —                                                     |
 | 意图识别与多轮补槽                                  | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | [意图与槽位](references/guides/intent-detection.md)   |
-| PDF 阅读、内容抽取与版面解析                        | `bl text chat` 或 `bl parsex`        | [text](references/commands/text.md) · [parsex](references/commands/parsex.md)           | [选择模型或 ParseX](references/guides/pdf-parsing.md) |
+| PDF 阅读、版面解析、字段抽取与引用                  | `bl text chat` 或 `bl parsex`        | [text](references/commands/text.md) · [parsex](references/commands/parsex.md)           | [选择模型或 ParseX](references/guides/pdf-parsing.md) |
 | 结构化输出、字段约束、分类与评分                    | `bl text chat` 或 `bl decision`      | [text](references/commands/text.md) · [decision](references/commands/decision.md)       | [结构化输出](references/guides/structured-output.md)  |
 | 文件批任务或单次同步 Batch                          | `bl batch` 或 `bl text chat --batch` | [batch](references/commands/batch.md) · [text](references/commands/text.md)             | [批量推理](references/guides/batch-inference.md)      |
 | 文本翻译 Qwen-MT                                    | `bl text translate`                  | [text](references/commands/text.md#bl-text-translate)                                   | 目标语言用英文全名                                    |
@@ -47,7 +47,7 @@ description: >-
 | 用户意图                       | 命令或领域 Skill        | 命令手册                                                                                    | 场景指南与边界                                          |
 | ------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | 应用调用、管理、画布保存与发布 | `bl flow-agent`         | [flow-agent](references/commands/flow-agent.md) · [旧 app 别名](references/commands/app.md) | [应用与工作流](references/guides/workflow-canvas.md)    |
-| MCP 工具发现、调用、激活与连接 | `bl mcp`                | [mcp](references/commands/mcp.md)                                                           | 北京工具检索可能触发开通，先预览。国际站看 tools / call |
+| MCP 工具发现、调用、激活与连接 | `bl mcp`                | [mcp](references/commands/mcp.md)                                                           | 北京工具检索可能触发下单，先预览。国际站看 tools / call |
 | 工作空间连接器                 | `bl connector`          | [connector](references/commands/connector.md)                                               | tools → schema → call，沿用 traceId 和授权实例          |
 | Skill 搜索、详情、安装与更新   | `bl skill`              | [skill](references/commands/skill.md)                                                       | 区分 store 和 OSS 及安装宿主，同名记录保留来源          |
 | 联网检索                       | `bailian-web-search`    | [search](references/commands/search.md)                                                     | 执行前先读路由规则                                      |
@@ -55,6 +55,8 @@ description: >-
 | 个人记忆或应用记忆             | `bailian-memory`        | —                                                                                           | 核实启用及上传授权                                      |
 | 托管 Agent、会话及其用量       | `bailian-managed-agent` | —                                                                                           | apply / destroy 先 plan 再确认                          |
 | 沙箱实例、模板                 | `bailian-sandbox`       | —                                                                                           | —                                                       |
+
+`bl mcp connect` 默认激活未开通的服务，国内站 `bl skill add` 默认激活 MCP 依赖，可能产生费用。先用 `--dry-run` 预览并确认授权。仅连接已激活服务用 `--and-activate=false`，只安装 Skill 用 `--with-mcp false`。
 
 ### 平台管理与工具
 

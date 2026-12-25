@@ -34,9 +34,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Agent details come from app-control 2.0; workflow details from app-data. For the workflow canvas config use `app workflow get`.",
+        "Agent details come from app-control 2.0; workflow details from app-data. For the workflow canvas config use `flow-agent workflow get`.",
       "zh-CN":
-        "智能体详情走 app-control 2.0；工作流详情走 app-data。工作流画布配置请用 `app workflow get`。",
+        "智能体详情走 app-control 2.0；工作流详情走 app-data。工作流画布配置请用 `flow-agent workflow get`。",
     },
   ],
   exampleArgs: [
@@ -49,8 +49,9 @@ export default defineCommand({
     if (resolveAppType(flags) === "workflow" && flags.agentVersion !== undefined) {
       return {
         "en-US":
-          "--agent-version only applies to agent; use `app workflow get --flow-version` for workflow",
-        "zh-CN": "--agent-version 仅适用于智能体；工作流请用 `app workflow get --flow-version`",
+          "--agent-version only applies to agent; use `flow-agent workflow get --flow-version` for workflow",
+        "zh-CN":
+          "--agent-version 仅适用于智能体；工作流请用 `flow-agent workflow get --flow-version`",
       };
     }
     return undefined;

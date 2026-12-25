@@ -26,8 +26,9 @@ export default defineCommand({
   },
   notes: [
     {
-      "en-US": "Deletion is irreversible. Run `app list` or `app get` first to confirm the app ID.",
-      "zh-CN": "删除不可撤销。建议先用 `app list` 或 `app get` 确认应用 ID。",
+      "en-US":
+        "Deletion is irreversible. Run `flow-agent list` or `flow-agent get` first to confirm the app ID.",
+      "zh-CN": "删除不可撤销。建议先用 `flow-agent list` 或 `flow-agent get` 确认应用 ID。",
     },
   ],
   exampleArgs: ["--app-id abc123", "--app-id abc123 --yes"],

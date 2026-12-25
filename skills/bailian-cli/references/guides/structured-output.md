@@ -18,10 +18,10 @@
 3. 将原始输入和约束放进同一请求，要求模型调用该函数。只采集返回的参数，无需执行任何外部动作。用 `--dry-run` 预览时检查请求中是否同时保留输入和约束。
 
 ```bash
-bl text chat --model "$MODEL" --messages-file "$MESSAGES" --tool "$TOOL" --no-stream --output json
+bl text chat --model "$MODEL" --messages-file "$MESSAGES" --tool "$TOOL" --enable-search false --no-stream --output json
 ```
 
-优先使用已指定且支持严格工具定义的模型。未指定时可参考已验证的 `qwen3.8-max`。仅依赖所给材料时，若模型默认联网，传 `--enable-search false`。
+优先使用已指定且支持严格工具定义的模型。未指定时可参考已验证的 `qwen3.8-max`。示例只依据输入材料，显式关闭联网搜索。需要且获准检索外部信息时再开启。
 
 `--output json` 控制 CLI 回执格式，不能保证模型内容符合约束。保留所需的原始回执，检查截断、拒答和缺失调用。在 `choices[].message.tool_calls[]` 中按函数名定位，解析 `function.arguments` 后对照原约束验证。不要用手工补值掩盖失败。
 
