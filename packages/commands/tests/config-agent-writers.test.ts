@@ -557,8 +557,7 @@ describe("config agent writers", () => {
       apiKey: "sk-x",
       model: "qwen3-coder-plus",
     });
-    // 默认路径无警告
-    expect(summary.warnings).toBeUndefined();
+    expect(summary.warnings?.some((warning) => warning.includes("0.118.0"))).toBe(true);
     const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
     expect(toml).toContain('model_provider = "bailian-cli"');
     expect(toml).toContain('model = "qwen3-coder-plus"');
@@ -574,13 +573,15 @@ describe("config agent writers", () => {
     expect(toml).toContain("[model_providers.other]");
 
     expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
-    expect(readJsonAt(".codex", "bailian-cli-auth.json")).toEqual({ api_key: "sk-x" });
+    const credentialPath = summary.paths.find((path) => path.includes("bailian-cli-auth-") && path.endsWith(".json"));
+    expect(credentialPath).toBeDefined();
+    expect(JSON.parse(readFileSync(credentialPath!, "utf8"))).toEqual({ api_key: "sk-x" });
     const codexConfig = parseToml(toml) as {
       model_providers: Record<string, { auth: { command: string; args: string[] } }>;
     };
     const authCommand = codexConfig.model_providers["bailian-cli"].auth;
-    expect(authCommand.command).toBe(process.execPath);
-    expect(authCommand.args).toEqual([join(home, ".codex", "codex-auth.mjs")]);
+    expect(authCommand.command).toBe("node");
+    expect(authCommand.args).toEqual([summary.paths.find((path) => path.endsWith("bailian-cli-provider-auth.mjs"))]);
     expect(execFileSync(authCommand.command, authCommand.args, { encoding: "utf8" })).toBe("sk-x");
 
     // --wire-api chat：仅旧版 Codex <= 0.80.0 可用，附带警告
