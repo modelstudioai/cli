@@ -79,6 +79,7 @@ function setup() {
     timeout: false,
     wrongDoc: false,
     failModel: false,
+    extract: undefined as undefined | (() => Response | undefined),
     privacyTimeout: false,
     privacy: "ordinary",
     synthesis: undefined as undefined | ((text: string) => Response | undefined),
@@ -107,6 +108,8 @@ function setup() {
         });
       }
       if (body.messages[0].content.includes('"keep"')) {
+        const custom = flags.extract?.();
+        if (custom) return custom;
         const parts = JSON.parse(body.messages[1].content) as { text: string }[];
         return ok({
           choices: [
@@ -536,7 +539,7 @@ it("recovers exactly one failed topic once without leaking model fields", async 
   ]);
   expect(results.map((result) => result.state).sort()).toEqual(["blocked", "done"]);
   expect((await start().archive!.cloudDream!.recover(row.at, 5, true)).state).toBe("blocked");
-  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(2);
+  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(3);
   expect(
     b.archive!.store.all<{ state: string }>("dreamNote").filter((note) => note.state === "waiting"),
   ).toHaveLength(1);
@@ -624,7 +627,7 @@ it.each(["type", "source", "oldValue", "newValue", "supplement", "replacement"])
     const requests = sent.filter((item) =>
       JSON.stringify(item.body.messages ?? []).includes("conclusions"),
     );
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     expect(sent.some((item) => item.path.endsWith("job/create"))).toBe(false);
     const body = requests[0].body;
     expect(body).toMatchObject({
@@ -832,6 +835,148 @@ it("checks daily content and source while ignoring phone-like digits in generate
   dream.register(relPath, otherId, "联系电话 13800000000");
   expect(b.archive!.store.all("dreamNote")).toHaveLength(1);
 });
+it("isolates grants, sources and audiences while preserving significant punctuation", async () => {
+  const { groupTopics } = await import("../src/v3/dream-ledger.ts");
+  const note = {
+    key: "one",
+    grant: "active",
+    journal: "agent",
+    at: 1,
+    hash: "digest",
+    segment: "segment",
+    state: "waiting" as const,
+  };
+  const text = "【温度】上限-1.5";
+  for (const boundary of [
+    { grant: "new" },
+    { audience: "team" },
+    { generation: 1 },
+    { sourceName: "agents.codex" as const },
+    { auth: "renewed" },
+  ]) {
+    const groups = groupTopics([
+      { note, text },
+      { note: { ...note, ...boundary, key: "two" }, text },
+    ]);
+    expect(groups.map((group) => group.length)).toEqual([1, 1]);
+  }
+  const facts = [text, text + "。", "【温度】上限1.5", "【温度】上限-15", text + "？"];
+  expect(groupTopics(facts.map((value) => ({ note, text: value }))).flat()).toHaveLength(4);
+});
+it("requires exact document coverage and rejects ambiguous legacy hashes", async () => {
+  const { covered, legacyCoverage, referenceIndex } = await import("../src/v3/dream-ledger.ts");
+  const { digest } = await import("../src/v3/store.ts");
+  const { b: runtime } = await setupCloudDream();
+  const store = runtime.archive!.store;
+  const job = {
+    key: "sample",
+    state: "done",
+    action: "knowledge",
+  } as import("../src/v3/jobs.ts").Job;
+  referenceIndex(store, job, "温度上限-1.5。确认参数？", "daily", 0);
+  const { hashes } = store.require<{ hashes: string[] }>("dreamReference", job.key);
+  expect(covered("温度上限-1.5", hashes)).toBe(true);
+  expect(covered("温度上限15", hashes)).toBe(false);
+  expect(covered("确认参数", hashes)).toBe(false);
+  expect(covered("温度上限15", [digest("温度上限15")])).toBe(false);
+  expect(legacyCoverage("温度上限-1.5", [digest("温度上限15")])).toBe(true);
+  expect(legacyCoverage("温度上限15", hashes)).toBe(false);
+  const target = runtime.archive!.options.manualTarget!;
+  store.put("ref", "legacy", { key: "legacy", target });
+  store.put("dreamReference", "legacy", {
+    job: "legacy",
+    source: "daily",
+    generation: access(store, "daily").generation,
+    audience: "default",
+    hashes: [digest("温度上限15")],
+  });
+  vi.spyOn(runtime.archive!.gateway!, "visible").mockReturnValue(true);
+  await runtime.engine.curate({ text: "温度上限-1.5" });
+  expect((await runtime.dream.run()).cloud).toMatchObject({
+    state: "waiting",
+    count: 0,
+    legacyBySource: { daily: 1 },
+  });
+  store.drop("dreamReference", "legacy");
+  expect((await runtime.dream.run()).cloud).toEqual({ state: "waiting", count: 1 });
+});
+it("does not count a review as coverage or let a copy bypass it", async () => {
+  const { b: runtime, flags, start, sent } = await setupCloudDream();
+  for (const text of ["【规范】流程甲已确认", "【规范】流程甲已确认。", "【规范】流程乙已确认"])
+    await runtime.engine.curate({ text });
+  flags.synthesis = () =>
+    Response.json({ choices: [{ finish_reason: "length", message: { content: "{" } }] });
+  await runtime.dream.run();
+  const resumed = start();
+  const before = sent.length;
+  await resumed.engine.curate({ text: "【规范】流程丙已确认" });
+  expect((await resumed.dream.run()).cloud).toEqual({
+    state: "waiting",
+    count: 1,
+    duplicateBySource: { daily: 1 },
+  });
+  expect(sent).toHaveLength(before);
+  expect(resumed.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+    counts: { discovered: 4, eligible: 1, linked: 0 },
+    reasons: { truncated: 2, duplicate: 1, single_evidence: 1 },
+  });
+});
+it("promotes a valid copy when the representative revision disappears", async () => {
+  const { b: runtime, sent } = await setupCloudDream();
+  for (const text of ["【格式】导出采用单栏", "【格式】导出采用单栏。"])
+    await runtime.engine.curate({ text });
+  await runtime.dream.run();
+  const store = runtime.archive!.store;
+  const original = store
+    .all<import("../src/v3/dream-ledger.ts").Note>("dreamNote")
+    .find((note) => note.state === "waiting" && !note.reason)!;
+  store.put("dreamNote", original.key, { ...original, hash: "obsolete" });
+  await runtime.dream.run();
+  const history = runtime.archive!.cloudDream!.history(true);
+  expect(history.items[0].reasons).toEqual({ invalid_grant_or_revision: 1, single_evidence: 1 });
+  expect(history.bySource.daily).toEqual({ invalid_grant_or_revision: 1, waiting: 1 });
+  expect(sent).toHaveLength(0);
+});
+it("accounts for repeated daily evidence across restarts and receipt visibility", async () => {
+  const { b: runtime, flags, start, sent } = await setupCloudDream();
+  for (const text of ["【格式】导出采用单栏", "【格式】导出采用单栏。"])
+    await runtime.engine.curate({ text });
+  const before = sent.length;
+  expect((await runtime.dream.run({ dryRun: true })).cloud).toMatchObject({
+    count: 1,
+    duplicateBySource: { daily: 1 },
+  });
+  await runtime.dream.run();
+  const resumed = start();
+  await resumed.dream.run();
+  expect(sent).toHaveLength(before);
+  expect(resumed.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+    counts: { discovered: 2, eligible: 1 },
+    reasons: { duplicate: 1, single_evidence: 1 },
+    waitingBySource: { daily: 1 },
+    duplicateBySource: { daily: 1 },
+  });
+  const sizes: number[] = [];
+  flags.synthesis = (raw) => {
+    sizes.push(JSON.parse(raw).length);
+    return dreamResponse("确认导出格式");
+  };
+  await resumed.engine.curate({ text: "【格式】导出文件采用白底" });
+  await resumed.dream.run();
+  expect((await resumed.dream.run({ dryRun: true })).cloud).toMatchObject({
+    count: 0,
+    coveredBySource: { daily: 1 },
+  });
+  expect((await resumed.dream.run()).cloud).toMatchObject({
+    state: "linked",
+    count: 0,
+    coveredBySource: { daily: 1 },
+  });
+  await resumed.dream.run();
+  expect(resumed.archive!.cloudDream!.history(true).items[0].reasons).toEqual({ no_input: 1 });
+  expect(sizes).toEqual([2]);
+  expect(resumed.archive!.cloudDream!.history(true).bySource.daily).toMatchObject({ linked: 1 });
+});
 it("drains 70 daily originals with the legacy limit", async () => {
   const { b, flags } = await setupCloudDream();
   for (const [source, size] of [
@@ -979,7 +1124,11 @@ it("Dream only sends fresh curated default notes to Plus, with one KB job across
   expect(calls).toHaveLength(1);
   expect(calls[0].body.model).toBe("qwen-plus");
   const messages = calls[0].body.messages as { content: string }[];
-  expect(JSON.parse(messages[1].content).sort()).toEqual([note, next].sort());
+  expect(
+    JSON.parse(messages[1].content)
+      .map((part: { text: string }) => part.text)
+      .sort(),
+  ).toEqual([note, next].sort());
   expect(sent.some((s) => /systemone|memory|add-async/.test(s.path))).toBe(false);
   expect(sent.filter((s) => s.path.endsWith("/job/create"))).toHaveLength(1);
   expect(upload()).toContain("团队统一使用标准格式导出材料");
@@ -2764,7 +2913,7 @@ it("13 isolates malformed output and explicit length across topics and accepts v
             usage: { output_tokens: 512 },
           });
   await b.dream.run();
-  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(3);
+  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(4);
   expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
   expect(b.archive!.cloudDream!.history(true).items[0]).toMatchObject({
     state: "partial",
@@ -3354,4 +3503,156 @@ it("11 keeps the verified rule visible if replacement probe mismatches, and fenc
   expect(b.archive!.gateway!.visible(prior)).toBe(true);
   expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
   expect(store.get("dreamSuperseded", prior.key)).toBeUndefined();
+});
+
+function structuredResult(value: unknown) {
+  return Response.json({
+    choices: [{ finish_reason: "stop", message: { content: JSON.stringify(value) } }],
+  });
+}
+function evidenceResult(...groups: (number | string)[][]) {
+  return structuredResult({
+    scope: "default",
+    until: Number.MAX_SAFE_INTEGER,
+    conflicts: [],
+    conclusions: groups.map((evidence, i) => ({
+      claim: ["团队导出规范包含签字", "附录内必须包含双栏", "离线结果采用单列", "缺少引用的内容"][
+        i
+      ],
+      evidence,
+    })),
+  });
+}
+it("rejects duplicate and unknown ids per claim, retaining the valid pair", async () => {
+  const { b, flags, sent, upload } = await setupCloudDream();
+  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【归档】团队规范签字" + label });
+  flags.synthesis = (raw) => {
+    expect(JSON.parse(raw).map((x: { id: string }) => x.id)).toEqual(["E0", "E1"]);
+    return evidenceResult(["E0", "E1"], ["E0", 0], ["E1", "E99"], ["E1"]);
+  };
+  await b.dream.run();
+  const row = b.archive!.cloudDream!.history(true).items[0];
+  expect(row.validation).toMatchObject([
+    { code: "duplicate_id", index: "0" },
+    { code: "out_of_range", index: "99" },
+    { code: "insufficient_ids" },
+  ]);
+  expect(upload()).toContain("团队导出规范包含签字");
+  expect(upload()).not.toMatch(/双栏|单列|缺少引用/u);
+  expect(sent.filter((r) => r.path.endsWith("completions"))).toHaveLength(1);
+});
+it("corrects evidence once and never repeats a knowledge job", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【归档】团队规范签字" + label });
+  let n = 0;
+  flags.synthesis = () => (++n === 1 ? evidenceResult(["E0", "E0"]) : evidenceResult(["E0", "E1"]));
+  await b.dream.run();
+  expect(b.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+    counts: { model: 2 },
+    sentBySource: { daily: 2 },
+    validation: [{ code: "duplicate_id" }],
+  });
+  await b.dream.run();
+  expect(n).toBe(2);
+  expect(sent.filter((r) => r.path.endsWith("job/create"))).toHaveLength(1);
+});
+it.each([true, false])(
+  "isolates a failed slice or accepts the corrected keep object %s",
+  async (repaired) => {
+    const { b, flags, sent } = await setupCloudDream();
+    for (let i = 0; i < 9; i++)
+      await b.engine.curate({ text: "【方案】规则" + i + "。" + "背景信息。".repeat(245) });
+    const cloudJobs = () =>
+      b.archive!.store.all<{ action: string }>("job").filter((job) => job.action !== "segment");
+    const prior = cloudJobs();
+    let n = 0;
+    flags.extract = () =>
+      ++n === 1 ? structuredResult([]) : repaired ? undefined : structuredResult({});
+    await b.dream.run();
+    const archive = b.archive!,
+      row = archive.cloudDream!.history(true).items[0];
+    const calls = sent.filter((r) => r.path.endsWith("completions"));
+    expect(calls.every((r) => Buffer.byteLength(JSON.stringify(r.body)) <= 30000)).toBe(true);
+    expect(JSON.stringify(calls[1].body)).toContain("上次输出校验失败");
+    expect(row.validation?.[0]).toMatchObject({ phase: "extract", slice: "0", actual: "array" });
+    if (repaired) {
+      expect(row.counts.review).toBe(0);
+      expect(row.sentBySource).toEqual({ daily: 9 });
+      expect(sent.filter((r) => r.path.endsWith("job/create"))).toHaveLength(1);
+    } else {
+      expect(row.validation?.[1]).toMatchObject({ phase: "extract", field: "keep" });
+      expect(row.counts.review).toBe(1);
+      expect(row.reasons).toMatchObject({ slice_deferred: 8, invalid_format: 1 });
+      expect(row.sentBySource).toEqual({ daily: 1 });
+      expect(
+        archive.store
+          .all<{ state: string }>("dreamNote")
+          .filter((note) => note.state === "waiting"),
+      ).toHaveLength(8);
+      expect(calls).toHaveLength(2);
+      expect(cloudJobs()).toEqual(prior);
+      expect(sent.some((r) => r.path.endsWith("job/create"))).toBe(false);
+      expect(row.jobs).toHaveLength(0);
+    }
+  },
+);
+it("previews and claims only one verified batch in a mixed run, once across restarts", async () => {
+  const { b, flags, sent, start } = await setupCloudDream();
+  for (const label of ["红", "蓝", "绿"])
+    for (const detail of ["甲", "乙"])
+      await b.engine.curate({ text: "【" + label + "】规范" + detail + "已确认" });
+  flags.synthesis = (raw) =>
+    raw.includes("红")
+      ? structuredResult({})
+      : raw.includes("蓝")
+        ? evidenceResult(["E0", "E9"])
+        : dreamResponse("团队规范统一采用电子签字");
+  await b.dream.run();
+  const cloud = b.archive!.cloudDream!,
+    row = cloud.history(true).items[0];
+  const batches = cloud.failedBatches(row.at);
+  expect(batches).toHaveLength(2);
+  const batch = batches.find((row) => row.reason === "invalid_evidence")!;
+  const before = sent.length;
+  const recover = (execute = false, at = row.at, id = batch.id, count = 2) =>
+    cloud.recover(at, count, execute, undefined, undefined, id);
+  expect((await recover(false, row.at + 1)).state).toBe("blocked");
+  expect((await recover(false, row.at, batch.id, 3)).state).toBe("blocked");
+  expect((await recover(false, row.at, "a".repeat(64))).state).toBe("blocked");
+  expect(await recover()).toMatchObject({ state: "preview", count: 2 });
+  expect(sent).toHaveLength(before);
+  flags.synthesis = (raw) => {
+    expect(raw).toContain("蓝");
+    expect(raw).not.toMatch(/红|绿/u);
+    return dreamResponse("发布需确认导出文件完整性");
+  };
+  const results = await Promise.all([recover(true), recover(true)]);
+  expect(results.map((r) => r.state).sort()).toEqual(["blocked", "done"]);
+  expect(
+    (await start().archive!.cloudDream!.recover(row.at, 2, true, undefined, undefined, batch.id))
+      .state,
+  ).toBe("blocked");
+  expect(cloud.failedBatches(row.at).map((r) => r.reason)).toEqual(["invalid_format"]);
+  expect(sent.filter((r) => r.path.endsWith("job/create"))).toHaveLength(2);
+});
+
+it("revalidates evidence on correction and refuses batch recovery after withdrawal", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【签署】确认文件签字" + label });
+  const store = b.archive!.store,
+    cloud = b.archive!.cloudDream!;
+  flags.synthesis = () => {
+    const proof = store.all<{ refs: string[] }>("synthesis")[0];
+    b.archive!.registry.withdraw(proof.refs[0]);
+    return structuredResult({});
+  };
+  await b.dream.run();
+  const row = cloud.history(true).items[0];
+  expect(sent.filter((r) => r.path.endsWith("completions"))).toHaveLength(1);
+  expect(row.jobs).toHaveLength(0);
+  const batch = cloud.failedBatches(row.at)[0];
+  expect((await cloud.recover(row.at, 2, true, undefined, undefined, batch.id)).state).toBe(
+    "blocked",
+  );
+  expect(sent.filter((r) => r.path.endsWith("completions"))).toHaveLength(1);
 });

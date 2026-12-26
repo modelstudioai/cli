@@ -186,6 +186,10 @@ function userQuestion(raw: string) {
     .trim();
 }
 
+const noise =
+  /^(?:什么|怎么|如何|帮我|请问|这个|之前|上次|我们|一下|please|this|that|with|from|what|does|have|should|could|would|the|for|and)$/u;
+const greeting =
+  /^(?:hi|hello|hey|ok|thanks|thank you|你好|您好|谢谢|好的|收到|明白|早上好|下午好|晚上好|辛苦了|再见|在吗|谢谢你)[\s\p{P}]*$/iu;
 function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
   const prompt = automatic ? userQuestion(raw) : originalTurn(raw).trim();
   if (!prompt) return { reason: "no_question" };
@@ -196,12 +200,7 @@ function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
     /<(?:system|developer|pctx_|instructions)|^# AGENTS\.md/imu.test(prompt)
   )
     return { reason: "privacy" };
-  if (
-    /^(?:hi|hello|hey|ok|thanks|thank you|你好|您好|谢谢|好的|收到|明白|早上好|下午好|晚上好|辛苦了|再见|在吗|谢谢你)[\s\p{P}]*$/iu.test(
-      prompt,
-    )
-  )
-    return { reason: "inapplicable" };
+  if (greeting.test(prompt)) return { reason: "inapplicable" };
   const sample = prompt.length > 4096 ? prompt.slice(-2048) + " " + prompt.slice(0, 2048) : prompt;
   const terms = [
     ...new Set([
@@ -210,12 +209,7 @@ function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
       ...tokenizeText(sample).filter((word) => /^[a-z][a-z0-9]{2,39}$/u.test(word)),
     ]),
   ]
-    .filter(
-      (term) =>
-        !/^(?:什么|怎么|如何|帮我|请问|这个|之前|上次|我们|一下|please|this|that|with|from|what|does|have|should|could|would|the|for|and)$/u.test(
-          term,
-        ),
-    )
+    .filter((term) => !noise.test(term))
     .slice(0, 100);
   if (!terms.length && automatic && /\p{L}/u.test(prompt))
     terms.push(prompt.slice(0, 48).toLowerCase());
@@ -381,7 +375,13 @@ export function prepareRecall(
     rights.private ||
     (session && permission.strategy === "off") ||
     store.get("mode", "writer") === "readonly";
-  const terms = input.terms ?? [];
+  // Cloud routing can retain raw fallback text. Require a local keyword even then.
+  const terms = (input.terms ?? []).filter(
+    (term) =>
+      !noise.test(term) &&
+      !greeting.test(term) &&
+      (!/\p{Script=Han}/u.test(term) || /^\p{Script=Han}{2}$/u.test(term)),
+  );
   const local: Item[] = [];
   const proofs = new Map<string, Evidence>();
   const verdicts = new Map<string, string>();
@@ -500,7 +500,7 @@ export function prepareRecall(
       detail.local = local.length;
       return;
     }
-    const cache = keyOf(version, terms, candidates);
+    const cache = keyOf("keyword-v2", version, terms, candidates);
     const stored = store.get<{ until: number; ranks: [number, number][] }>("recallRanks", cache);
     if (stored && stored.until > store.now()) {
       detail.cached = true;
@@ -531,12 +531,10 @@ export function prepareRecall(
       })) {
         const index = Number(hit.doc.id),
           item = candidates[index];
-        const matches = terms.filter((term) => item.text.toLowerCase().includes(term));
-        if (
-          matches.some((term) => /^[a-z]/u.test(term)) ||
-          matches.length >= 2 ||
-          (matches.length === 1 && terms.length === 1)
-        )
+        const body = item.text.toLowerCase();
+        // The index also scores individual Han characters. Require a literal keyword.
+        const matches = terms.filter((term) => body.includes(term));
+        if (matches.length)
           ranks.push([
             index,
             matches.reduce((sum, term) => sum + (/^[a-z]/u.test(term) ? 3 : 1), 0) +
@@ -639,9 +637,18 @@ export function prepareRecall(
         detail.reason = "denied";
       if (!detail.reason) {
         const matched = [...local, ...remote].sort((left, right) => right.score - left.score);
+        // A single bigram scores [1,2). Allow two independent accounts of a
+        // topic, but spend less on partial matches as literal coverage rises.
+        let partialSlots = 2;
         for (const item of matched) {
           if (items.length >= Math.min(req.topK ?? limits.results, limits.results)) break;
-          if (items.some((prior) => prior.text === item.text) || !evidenceText(item.text, cfg))
+          const fromCloud = remote.includes(item);
+          const partial = !citation && terms.length > 1 && item.score < 2 && !fromCloud;
+          if (partial && !partialSlots) continue;
+          if (
+            items.some((prior) => prior.text === item.text || prior.ref === item.ref) ||
+            !evidenceText(item.text, cfg)
+          )
             continue;
           const seen = keyOf(version, session, item.ref, digest(item.text));
           if (session && (store.get<number>("recallSeen", seen) ?? 0) > store.now()) {
@@ -653,8 +660,13 @@ export function prepareRecall(
             continue;
           }
           items.push(item);
-          if (remote.includes(item))
-            store.put("recallCited", keyOf(version, item.ref), store.now() + ttl);
+          if (partial) partialSlots--;
+          else if (!fromCloud && terms.length > 1) {
+            const body = item.text.toLowerCase();
+            const coverage = terms.filter((term) => body.includes(term)).length;
+            partialSlots = Math.min(partialSlots, Math.max(0, 3 - coverage));
+          }
+          if (fromCloud) store.put("recallCited", keyOf(version, item.ref), store.now() + ttl);
           if (session) {
             store.put("recallSeen", seen, store.now() + ttl);
             store.put("recallEcho", keyOf(session, item.text.trim()), true);

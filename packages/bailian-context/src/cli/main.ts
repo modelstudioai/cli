@@ -361,6 +361,8 @@ Usage:
   pctx dream retry --failed   Recheck eligible failures / 复验可恢复失败，未知写入不重发
   pctx dream recover-schema <failed-ms> <count> <original-ms> [execute]   Preview or rerun one failed rederivation once / 预览或一次性重跑再归纳的结论字段错误
   pctx dream rederive <original-ms> <count> <review-ms> [execute]   Preview or rederive one recovered review once / 预览或重新归纳一次已恢复的审核批次
+  pctx dream failed-batches <unix-ms>     List failed batch IDs / 查看指定运行的失败批次标识
+  pctx dream recover-batch <unix-ms> <count> <synthesis-id> [execute]   Preview or recover a single failed batch / 按原始运行和批次标识一次性恢复格式或引用异常
   pctx dream recover <unix-ms> <count> [execute]   Preview or recover one format failure / 预览或一次性恢复指定格式异常批次
   pctx dream [--dry-run] [--if-due] [--local] [--json]
       Cloud Dream processes complete topics by source in turn. / 云归纳按来源轮转处理本轮完整主题，单条等候补证。
@@ -1146,6 +1148,44 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         restPos.length === 5,
         action === "rederive" ? Number(restPos[3]) : undefined,
         action === "recover-schema" ? Number(restPos[3]) : undefined,
+      );
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (action === "failed-batches") {
+      if (
+        !cloud ||
+        !cfg.v3?.detail ||
+        restPos.length !== 2 ||
+        !/^[1-9]\d*$/u.test(restPos[1]) ||
+        !Number.isSafeInteger(Number(restPos[1]))
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid run / 运行参数无效", 400);
+      const view = cloud.failedBatches(Number(restPos[1]));
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (action === "recover-batch") {
+      if (
+        !cloud ||
+        !cfg.v3?.detail ||
+        forceLocal ||
+        "no-cloud" in parsed.flags ||
+        ![4, 5].includes(restPos.length) ||
+        !restPos
+          .slice(1, 3)
+          .every((value) => /^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))) ||
+        !/^[a-f0-9]{64}$/u.test(restPos[3]) ||
+        (restPos.length === 5 && (restPos[4] !== "execute" || boolFlag(parsed.flags, "dry-run")))
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid batch / 批次参数无效", 400);
+      const view = await cloud.recover(
+        Number(restPos[1]),
+        Number(restPos[2]),
+        restPos.length === 5,
+        undefined,
+        undefined,
+        restPos[3],
       );
       writeOut(view, asJson, JSON.stringify(view, null, 2));
       return 0;
@@ -2257,12 +2297,20 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     const res = daemonClient
       ? await daemonClient.request<DreamRunResult>("POST", "/v1/dream", { dryRun })
       : await dream.run({ dryRun, localOnly: forceLocal });
+    const breakdown = [
+      res.cloud?.legacyBySource &&
+        "Legacy index pending / 旧索引待核 " + JSON.stringify(res.cloud.legacyBySource),
+      res.cloud?.duplicateBySource &&
+        "Duplicates / 重复待核 " + JSON.stringify(res.cloud.duplicateBySource),
+      res.cloud?.coveredBySource && "Covered / 已覆盖 " + JSON.stringify(res.cloud.coveredBySource),
+    ].filter(Boolean);
     writeOut(
       res,
       asJson,
       res.reason === "disabled"
         ? "Dream disabled / Dream 已关闭"
-        : `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length} cloud=${res.cloud?.state ?? "off"} (${res.cloud?.count ?? 0})`,
+        : `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length} cloud=${res.cloud?.state ?? "off"} (${res.cloud?.count ?? 0})` +
+            (breakdown.length ? " " + breakdown.join(" ") : ""),
     );
     return 0;
   }

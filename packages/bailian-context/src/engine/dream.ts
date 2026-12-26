@@ -87,7 +87,14 @@ export function filterDailyContentForDream(
 
 export interface DreamRunResult {
   governance?: { state: string; count: number };
-  cloud?: { state: string; count: number; job?: string };
+  cloud?: {
+    state: string;
+    count: number;
+    job?: string;
+    legacyBySource?: Record<string, number>;
+    coveredBySource?: Record<string, number>;
+    duplicateBySource?: Record<string, number>;
+  };
   reason?: "disabled";
   dryRun: boolean;
   scannedDailyFiles: string[];

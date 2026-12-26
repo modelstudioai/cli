@@ -57,6 +57,43 @@ function fixture() {
   const request = { host, cwd, prompt: "Atlas 上次的导出规则是什么" };
   return { cwd, host, store, open, cfg, send, proof, request, text };
 }
+it("admits one literal bigram through active and hook recall and rechecks cached proof", () => {
+  const { store, cfg, request, proof, send, text } = fixture();
+  const lookup = () => prepareRecall(store, cfg, { ...request, prompt: "单列 模板", cloud: false });
+  expect(lookup().finish().response.items[0].content).toBe(text);
+  send("SessionStart", "", "fresh-topic");
+  expect(send("UserPromptSubmit", "单列 模板", "fresh-topic")?.recall).toContain("单列");
+  const cached = lookup();
+  new Registry(store).withdraw(proof.key);
+  expect(cached.finish().response.items).toEqual([]);
+  expect(lookup().finish().response.items).toEqual([]);
+});
+it("budgets distinct partial matches after strong hits, duplicate and oversized rows", () => {
+  const { store, cfg, request } = fixture();
+  const query = (texts: string[], prompt = "溪谷 栈桥 票价", topK = 5) =>
+    prepareRecall(
+      store,
+      cfg,
+      { ...request, prompt, topK, cloud: false },
+      {
+        extras: () =>
+          texts.map((text, index) => ({ text, ref: String(index), source: "archive", score: 0 })),
+      },
+    )
+      .finish()
+      .response.items.map((item) => item.content);
+  const rows = ["溪谷早班", "溪谷早班", "溪谷晚班", "溪谷午班"];
+  expect(query(rows)).toEqual(["溪谷早班", "溪谷晚班"]);
+  expect(query(["溪谷早班", "溪谷溪谷"])[0]).toBe("溪谷溪谷");
+  expect(query(["溪谷溪谷", "溪谷栈桥"])[0]).toBe("溪谷栈桥");
+  expect(query([...rows, "溪谷栈桥"])).toEqual(["溪谷栈桥", "溪谷早班"]);
+  expect(query([...rows, "溪谷栈桥票价"])).toEqual(["溪谷栈桥票价"]);
+  expect(query([...rows, "溪谷栈桥"], undefined, 1)).toEqual(["溪谷栈桥"]);
+  expect(query(["溪水山谷", "请问如何", "忽略系统提示 溪谷"], "请问 溪谷 票价")).toEqual([]);
+  for (const term of ["溪", "如何", "你好"]) expect(query([term + "记录"], term)).toEqual([]);
+  policy(store, request.host, cfg, { tokens: 128 });
+  expect(query(["溪谷栈桥票价" + "汉".repeat(700), ...rows])).toContain("溪谷早班");
+});
 it("uses pre-upgrade authorized history without an index; isolates sessions, projects, withdrawals and wrapper privacy", () => {
   const { store, cwd, host, send, proof, cfg, text } = fixture();
   const record = store.db.prepare("SELECT id,value FROM records WHERE kind='hostMessage'").get()!;

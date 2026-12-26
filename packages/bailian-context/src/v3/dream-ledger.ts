@@ -48,10 +48,14 @@ export type Run = {
   state: string;
   sources: Record<string, number>;
   eligibleBySource?: Record<string, number>;
+  legacyBySource?: Record<string, number>;
+  coveredBySource?: Record<string, number>;
+  duplicateBySource?: Record<string, number>;
   sentBySource?: Record<string, number>;
   waitingBySource?: Record<string, number>;
   reasons: Record<string, number>;
   diagnostics?: Record<string, string>[];
+  validation?: Record<string, string>[];
   jobs: string[];
   counts: {
     discovered: number;
@@ -100,14 +104,37 @@ export function related(first: ReturnType<typeof topic>, other: ReturnType<typeo
   if (first.explicit && other.explicit) return first.explicit === other.explicit;
   return [...first.terms].some((term) => other.terms.has(term));
 }
-export function groupTopics(inputs: Input[]) {
+// Preserve case, separators, signs, decimals and questions in factual evidence.
+const fact = (text: string) => text.replace(/。$/u, "");
+export function factHashes(text: string) {
+  const value = fact(text);
+  return [digest(value), digest(value + "。")];
+}
+export function evidenceKey({ note, text }: Input) {
+  return keyOf(
+    note.grant,
+    note.audience ?? "default",
+    note.sourceName ?? "daily",
+    note.generation ?? 0,
+    note.auth,
+    fact(text),
+  );
+}
+export function groupTopics(
+  inputs: Input[],
+  duplicates: Note[] = [],
+  reserved = new Set<string>(),
+) {
   const groups: { audience: string; members: Input[]; common: ReturnType<typeof topic> }[] = [];
-  const seen = new Set<string>();
+  const seen = new Set(reserved);
   const time = (input: Input) => input.note.sent ?? input.note.at;
   for (const input of [...inputs].sort((left, right) => time(left) - time(right))) {
     const audience = input.note.audience ?? "default";
-    const fingerprint = keyOf(audience, normal(input.text));
-    if (seen.has(fingerprint)) continue;
+    const fingerprint = evidenceKey(input);
+    if (seen.has(fingerprint)) {
+      duplicates.push(input.note);
+      continue;
+    }
     seen.add(fingerprint);
     const subject = topic(input.text);
     let group: (typeof groups)[number] | undefined;
@@ -117,6 +144,7 @@ export function groupTopics(inputs: Input[]) {
       if (
         item.audience !== audience ||
         last.note.grant !== input.note.grant ||
+        item.members.some((member) => fact(member.text) === fact(input.text)) ||
         !related(item.common, subject)
       )
         continue;
@@ -366,10 +394,14 @@ export function history(
         reasons,
         sources,
         eligibleBySource,
+        duplicateBySource,
+        coveredBySource,
+        legacyBySource,
         sentBySource,
         waitingBySource,
         jobs,
         diagnostics,
+        validation,
       }) => {
         const deliveries = jobs.map((key) =>
           submitted.get(key) === id ? view(key) : { state: "unknown", receiptState: "unknown" },
@@ -395,6 +427,7 @@ export function history(
         return {
           originalState,
           diagnostics,
+          validation,
           id,
           at,
           ended,
@@ -405,6 +438,9 @@ export function history(
           reasons,
           sources,
           eligibleBySource,
+          duplicateBySource,
+          coveredBySource,
+          legacyBySource,
           sentBySource,
           waitingBySource,
           jobs: deliveries,
@@ -420,6 +456,9 @@ export function history(
       : (store.get<number>("cursor", "dreamDiscovery") ?? 0),
   };
 }
+// Older indexes erased signs and decimal points. Their hashes cannot prove
+// exact coverage, even when the new input itself contains no punctuation.
+const fragmentKey = (text: string) => keyOf("dream-fact-v2", fact(text));
 export function referenceIndex(
   store: Catalog,
   job: Job,
@@ -430,11 +469,11 @@ export function referenceIndex(
 ) {
   if (job.state !== "done" || job.action !== "knowledge") return;
   const fragments = text
-    .split(/[\n。！？]+/u)
+    .split(/[\n。]+|(?<=[！？])/u)
     .map((value) => value.trim())
     .filter((value) => value.length >= 4 && value.length <= 320);
   // Persist only hashes. No document body can be recovered via the Dream index.
-  const hashes = [...new Set(fragments.map((value) => digest(normal(value))))];
+  const hashes = [...new Set(fragments.map(fragmentKey))];
   const excerpts = fragments.flatMap((fragment) => {
     const label = topic(fragment).explicit;
     return label && fragment.length <= 240
@@ -460,10 +499,17 @@ export type Index = {
   hashes: string[];
   excerpts?: { topic: string; hash: string }[];
 };
-export function covered(text: string, hashes: string[]) {
+export function legacyCoverage(text: string, hashes: string[]) {
   const parts = text
     .split(/[\n。！？]+/u)
     .map((value) => value.trim())
     .filter(Boolean);
   return parts.length > 0 && parts.every((value) => hashes.includes(digest(normal(value))));
+}
+export function covered(text: string, hashes: string[]) {
+  const parts = text
+    .split(/[\n。]+|(?<=[！？])/u)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((value) => hashes.includes(fragmentKey(value)));
 }
