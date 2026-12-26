@@ -1,8 +1,11 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "fs";
+import { execFile, execFileSync } from "child_process";
+import { createServer } from "http";
 import { homedir } from "os";
 import { join } from "path";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { parse as parseToml } from "smol-toml";
 import claudeCode from "../src/commands/config/agent/writers/claude-code.ts";
 import qwenCode from "../src/commands/config/agent/writers/qwen-code.ts";
 import opencode from "../src/commands/config/agent/writers/opencode.ts";
@@ -527,46 +530,62 @@ describe("config agent writers", () => {
     }
   });
 
-  test("codex 写入 config.toml 与 auth.json（官方 env_key 结构，合并保留）", () => {
+  test("codex 使用 provider 专属凭据且保留全局登录与存储配置", () => {
     // 预置 config.toml 无关顶层键与另一个 provider，验证非破坏性合并
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(
       join(home, ".codex", "config.toml"),
       [
         'approval_policy = "on-request"',
+        'cli_auth_credentials_store = "ephemeral"',
         "",
         "[model_providers.other]",
         'name = "other"',
         'base_url = "https://other.example.com/v1"',
         "",
+        "[model_providers.bailian-cli]",
+        'env_key = "OPENAI_API_KEY"',
+        "",
       ].join("\n"),
     );
-    // 预置 auth.json 无关键，验证合并保留
-    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ EXISTING: "keep" }));
+    // Existing ChatGPT login state must remain untouched.
+    const existingAuth = { auth_mode: "chatgpt", tokens: { access_token: "existing" } };
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify(existingAuth));
 
     const summary = codex.write({
       baseUrl: OAI_URL,
       apiKey: "sk-x",
       model: "qwen3-coder-plus",
     });
-    // 默认路径无警告
-    expect(summary.warnings).toBeUndefined();
+    expect(summary.warnings?.some((warning) => warning.includes("0.118.0"))).toBe(true);
     const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
     expect(toml).toContain('model_provider = "bailian-cli"');
     expect(toml).toContain('model = "qwen3-coder-plus"');
     expect(toml).toContain("[model_providers.bailian-cli]");
     expect(toml).toContain(`base_url = "${OAI_URL}"`);
-    expect(toml).toContain('env_key = "OPENAI_API_KEY"');
+    expect(toml).not.toContain('env_key = "OPENAI_API_KEY"');
     // 未传 --wire-api 时默认 responses（新版 Codex 已不支持 chat）
     expect(toml).toContain('wire_api = "responses"');
-    expect(toml).toContain("requires_openai_auth = true");
+    expect(toml).not.toContain("requires_openai_auth");
     // 合并：保留用户已有的无关配置
     expect(toml).toContain('approval_policy = "on-request"');
+    expect(toml).toContain('cli_auth_credentials_store = "ephemeral"');
     expect(toml).toContain("[model_providers.other]");
 
-    const auth = readJsonAt(".codex", "auth.json");
-    expect(auth.OPENAI_API_KEY).toBe("sk-x");
-    expect(auth.EXISTING).toBe("keep");
+    expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
+    const credentialPath = summary.paths.find((path) => path.includes("bailian-cli-auth-") && path.endsWith(".json"));
+    expect(credentialPath).toBeDefined();
+    expect(JSON.parse(readFileSync(credentialPath!, "utf8"))).toEqual({ api_key: "sk-x" });
+    const codexConfig = parseToml(toml) as {
+      model_providers: Record<string, { auth: { command: string; args: string[] } }>;
+    };
+    const authCommand = codexConfig.model_providers["bailian-cli"].auth;
+    expect(authCommand.command).toBe("node");
+    expect(authCommand.args).toEqual([
+      summary.paths.find((path) => path.endsWith("bailian-cli-provider-auth.mjs")),
+      credentialPath,
+    ]);
+    expect(execFileSync(authCommand.command, authCommand.args, { encoding: "utf8" })).toBe("sk-x");
 
     // --wire-api chat：仅旧版 Codex <= 0.80.0 可用，附带警告
     const summary2 = codex.write({
@@ -580,6 +599,134 @@ describe("config agent writers", () => {
     expect(toml2).toContain('wire_api = "chat"');
     expect(toml2).toContain('model = "glm-5"');
   });
+
+  test("codex 的 provider 凭据不依赖 keyring 存储", () => {
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), 'cli_auth_credentials_store = "keyring"\n');
+    const existingAuth = { auth_mode: "chatgpt", tokens: { access_token: "existing" } };
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify(existingAuth));
+
+    codex.write({ baseUrl: OAI_URL, apiKey: "sk-keyring-test", model: "qwen3-coder-plus" });
+
+    const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
+    expect(toml).toContain('cli_auth_credentials_store = "keyring"');
+    expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
+    const config = parseToml(toml) as {
+      model_providers: Record<string, { auth: { command: string; args: string[] } }>;
+    };
+    const auth = config.model_providers["bailian-cli"].auth;
+    expect(execFileSync(auth.command, auth.args, { encoding: "utf8" })).toBe("sk-keyring-test");
+  });
+
+  // Opt in with an absolute path to a Codex binary supporting provider auth.command.
+  for (const store of ["file", "ephemeral", "keyring"]) {
+    test.skipIf(!process.env.CODEX_TEST_BIN)(
+      `codex sends the provider key with ${store} storage`,
+      async () => {
+        const dir = join(home, ".codex");
+        mkdirSync(dir, { recursive: true });
+        const temp = join(home, "tmp");
+        mkdirSync(temp, { recursive: true });
+        const login = JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            id_token: "eyJhbGciOiJub25lIn0.e30.",
+            access_token: "existing",
+            refresh_token: "existing-refresh",
+          },
+        });
+        writeFileSync(join(dir, "auth.json"), login);
+        writeFileSync(join(dir, "config.toml"), `cli_auth_credentials_store = "${store}"\n`);
+        const requests: (string | undefined)[] = [];
+        const server = createServer((req, res) => {
+          if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
+            res.writeHead(200, { "Content-Type": "application/json" }).end('{"models":[]}');
+            return;
+          }
+          if (req.method === "POST" && req.url === "/v1/responses") {
+            requests.push(req.headers.authorization);
+            const message = {
+              id: "msg_test",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "ok" }],
+            };
+            res.writeHead(200, { "Content-Type": "text/event-stream" });
+            for (const event of [
+              { type: "response.created", response: { id: "resp_test" } },
+              { type: "response.output_item.done", output_index: 0, item: message },
+              { type: "response.completed", response: { id: "resp_test", output: [message] } },
+            ]) {
+              res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+            }
+            res.end();
+            return;
+          }
+          res.writeHead(404).end();
+        });
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject).listen(0, "127.0.0.1", resolve);
+        });
+        try {
+          const address = server.address();
+          if (!address || typeof address === "string") throw new Error("Missing test server port");
+          const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+          codex.write({
+            baseUrl,
+            apiKey: "sk-provider-test",
+            model: "qwen3-coder-plus",
+          });
+          expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain(baseUrl);
+          await new Promise<void>((resolve, reject) => {
+            execFile(
+              process.env.CODEX_TEST_BIN!,
+              [
+                "exec",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "-c",
+                "analytics.enabled=false",
+                "-c",
+                "check_for_update_on_startup=false",
+                "--disable",
+                "shell_snapshot",
+                "--disable",
+                "plugins",
+                "hello",
+              ],
+              {
+                cwd: home,
+                timeout: 15000,
+                env: {
+                  PATH: process.env.PATH,
+                  SystemRoot: process.env.SystemRoot,
+                  HOME: home,
+                  USERPROFILE: home,
+                  TMP: temp,
+                  TEMP: temp,
+                  TMPDIR: temp,
+                  CODEX_HOME: dir,
+                  // Keep background plugin discovery offline and out of the temporary home.
+                  GIT_ALLOW_PROTOCOL: "file",
+                  OPENAI_API_KEY: "sk-unrelated-test",
+                },
+              },
+              (error, _out, stderr) => {
+                if (error) reject(new Error(stderr || error.message));
+                else resolve();
+              },
+            ).stdin?.end();
+          });
+          expect(requests).toEqual(["Bearer sk-provider-test"]);
+          expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe(login);
+        } finally {
+          server.closeAllConnections();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+      },
+      20000,
+    );
+  }
 
   test("已存在的配置文件会被备份为 .bak.<epoch>", () => {
     mkdirSync(join(home, ".openclaw"), { recursive: true });
