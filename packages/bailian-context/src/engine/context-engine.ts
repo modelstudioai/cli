@@ -179,6 +179,7 @@ export class ContextEngine {
   projectRecall?: (
     request: import("../v3/recall.ts").Request,
   ) => Promise<{ block?: string; response: QueryResponse }>;
+  dreamReceipt?: (traceId: string, ref: string, event: string) => { recorded: string };
   managedProject?: string;
   requiresProject?: (host: string) => boolean;
   queryAllowed?: (host: string | undefined, text: string) => boolean;

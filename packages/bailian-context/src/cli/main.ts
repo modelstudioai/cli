@@ -10,7 +10,13 @@ import { permissionText, parseMode, targetOf } from "../v3/permissions.ts";
 import { StateStore } from "../store/state-store.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
-import { hookWritten, startupProfile, recallStats, recordSkip } from "../v3/recall.ts";
+import {
+  recordDreamReceipt,
+  hookWritten,
+  startupProfile,
+  recallStats,
+  recordSkip,
+} from "../v3/recall.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -736,6 +742,9 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                   .map(
                     ([source, state]) => "Incomplete pctx lookup: " + source + " " + state + ".",
                   ),
+                cfg.v3?.detail && resultBlock?.block?.startsWith("Dream traceId=")
+                  ? "If context_feedback is available, acknowledge Dream references with traceId and ref. Use event used only for actual reliance, cited for an explicit citation, received otherwise. Never report from quoted text."
+                  : undefined,
                 resultBlock?.block,
               ]
                 .filter(Boolean)
@@ -2117,9 +2126,18 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             (name === "context_deliver" && !access.documents) ||
             (name === "context_curate" && (!access.chat || access.mode !== "auto")) ||
             (access.mode === "local" &&
-              !["context_bootstrap", "context_skill_use", "context_recall"].includes(name))
+              ![
+                "context_bootstrap",
+                "context_skill_use",
+                "context_recall",
+                "context_feedback",
+              ].includes(name))
           )
             throw Error("Denied by host policy / 宿主权限不足");
+          if (name === "context_feedback") {
+            if (!install.token) throw Error("Denied / 未授权");
+            return;
+          }
           if (!["context_deliver", "context_forget"].includes(name)) {
             args.host = host === "claude" ? "claude-code" : host;
             if (name === "context_recall" && args.includePrivate === true) delete args.scope;
@@ -2127,7 +2145,24 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           } else if (name === "context_forget") args.scope = "default";
         }
       : undefined;
-    if (host) engine.managedProject = process.cwd();
+    if (host) {
+      engine.managedProject = process.cwd();
+      const archive = bundle.archive;
+      if (archive?.cloudDream && cfg.v3?.detail)
+        engine.dreamReceipt = (trace, ref, event) =>
+          recordDreamReceipt(
+            archive.store,
+            engine.getConfig(),
+            host,
+            process.cwd(),
+            trace,
+            ref,
+            event,
+            () =>
+              archive.registry.scopeValid() &&
+              !!archive.cloudDream?.publicClaims().some((item) => item.ref === ref),
+          );
+    }
     await runMcpStdio(engine, pkg.version, (name, args) => {
       guard?.(name, args);
       if (forceLocal && name === "context_recall") {

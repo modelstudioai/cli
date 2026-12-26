@@ -686,7 +686,9 @@ export function receive(
       // treat a cited pointer as proof of adoption.
       if (
         role === "assistant" &&
-        stream === "event" &&
+        (stream === "event" ||
+          (host === "codex" && stream === "log" && session.logUser === turnId)) &&
+        !!turnId &&
         canRecall &&
         cfg.v3?.detail &&
         session.prompt &&
@@ -706,6 +708,8 @@ export function receive(
           );
           if (
             event?.returned &&
+            event.written &&
+            event.channel === "automatic" &&
             event.ref === ref &&
             event.host === host &&
             event.project === project

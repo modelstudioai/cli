@@ -1925,7 +1925,7 @@ async function recallDetails() {
           const blocked = counts.filtered === undefined || counts.invalid === undefined ? undefined : counts.filtered - counts.invalid;
           line(labels[key]+" · "+state(info.status[key])+" · "+(counts.requested?"已调用适配器":row.cloud==="cache"?"复用结果":"未见请求")+" · 原始 "+number(counts.raw)+" · 权限或来源未核实 "+number(blocked)+" · 时效或内容无效 "+number(counts.invalid)+" · 库内截断 "+number(counts.truncated)+" · 入围 "+number(counts.accepted));
         }
-        line("最终有效性过滤 "+number(info.invalid)+" · 重复 "+number(info.duplicate)+" · 会话去重 "+number(info.reused)+" · 排序或预算截断 "+number(info.truncated)+" · 返回 "+sources(info.returned)+" · 已确认注入 "+number(info.injected));
+        line("最终有效性过滤 "+number(info.invalid)+" · 重复 "+number(info.duplicate)+" · 会话去重 "+number(info.reused)+" · 排序或预算截断 "+number(info.truncated)+" · 返回 "+sources(info.returned)+" · Dream 写出 "+number(info.written)+" · 确认注入 "+number(info.injected)+" · 引用 "+number(info.cited)+" · Agent 自报采纳 "+number(info.agentUsed)+" · 人工确认采纳 "+number(info.used));
       }
       target.append(details);
     }
@@ -1984,7 +1984,7 @@ async function reviewConsole(box){
  for(const row of history.items){
  const detail=document.createElement("details");
  detail.innerHTML="<summary>"+esc(new Date(row.at).toLocaleString())+"　"+esc(policyName(row.state==="pending"?"polling":row.state))+" · "+row.counts.eligible+" 条合格</summary><p>来源　"+esc(terms(row.sources))+"</p><p>原因　"+esc(terms(row.reasons))+"</p><p>模型 "+row.counts.model+" 次 · 参考 "+row.counts.references+" 条 · 关联 "+row.counts.linked+" 条</p><small>结束时　"+esc(policyName(row.originalState==="pending"?"polling":row.originalState))+" · 任务 / 回执　"+esc(row.jobs.map(job=>[job.state,job.receiptState].map(value=>policyName(value==="pending"?"polling":value)).join(" / ")).join("、")||"无")+"</small>";
- if(row.eligibleBySource) detail.insertAdjacentHTML("beforeend","<p>主题 "+row.counts.topics+" · 可用　"+esc(terms(row.eligibleBySource))+" · 送模原文　"+esc(terms(row.sentBySource))+" · 待补证　"+esc(terms(row.waitingBySource))+"</p>");
+ if(row.eligibleBySource) detail.insertAdjacentHTML("beforeend","<p>主题 "+row.counts.topics+(row.counts.jointRequests?" · 跨渠道归纳请求 "+row.counts.jointRequests:"")+" · 可用　"+esc(terms(row.eligibleBySource))+" · 送模原文　"+esc(terms(row.sentBySource))+" · 待补证　"+esc(terms(row.waitingBySource))+"</p>");
  runs.append(detail);
  }
  }catch{box.textContent="当前身份无法读取归纳与审核记录。";}
@@ -2212,7 +2212,7 @@ function hostPanel() {
         panel.innerHTML="<h4>召回效果 · 最近 "+stats.total+" 次（最多 500 次）</h4><p>自动 "+stats.automatic+" · 主动 "+(stats.total-stats.automatic)+" · 跳过 "+(stats.total-stats.searched)+" · 实际检索 "+stats.searched+" · 本地命中 "+stats.local+"/"+stats.searched+" · 云检索 "+stats.cloud+" · 缓存 "+stats.cached+" · 无返回 "+stats.empty+"</p><p>Hook 返回约 "+stats.tokens+" token · 宿主实际注入和引用未知。启动画像及物理请求见用量。</p><details><summary>最近 20 次召回</summary>"+stats.recent.map(row=>"<p>"+esc(new Date(row.at).toLocaleString())+" · "+(row.channel==="automatic"?"自动":"主动")+" · "+esc(reasons[row.reason]||"未知")+" · 候选 "+row.candidates+" · 本地 "+row.local+" · 云端 "+esc(({none:"未查",cache:"复用",denied:"无权",requested:"查询",partial:"部分可用",unavailable:"未就绪",privacy:"隐私或无安全主题",error:"异常",timeout:"超时"})[row.cloud]||"未知")+(row.cached?" · 缓存":"")+" · 返回 "+row.returned+" 条 · "+row.tokens+" token</p>").join("")+"</details>";
         if(stats.dream){
           const d=stats.dream,usage=document.createElement("p");
-          usage.textContent="Dream 累计按结论计次 · 命中 "+d.matched+"（含云端 "+d.cloud+"） · 返回 "+d.returned+"（含 Hook "+d.hook+"） · 已确认注入 "+d.injected+" · 引用 "+d.cited+" · 采纳 "+d.used+"。后三项仅统计明确回执，未反馈的使用情况未知。";
+          usage.textContent="Dream 累计按结论计次 · 命中 "+d.matched+"（含云端 "+d.cloud+"） · 返回 "+d.returned+"（含自动召回 "+d.hook+"） · Hook 写出 "+d.written+" · 确认注入 "+d.injected+" · 引用 "+d.cited+" · Agent 回执 "+d.received+"（自报引用 "+d.agentCited+"，自报采纳 "+d.agentUsed+"） · 人工确认采纳 "+d.used+"。各项独立计数，未反馈的使用情况未知。";
           panel.append(usage);
         }
         target.append(panel);

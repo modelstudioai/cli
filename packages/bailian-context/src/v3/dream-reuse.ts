@@ -74,6 +74,12 @@ export type Exposure = {
   channel: "automatic" | "active";
   cloud: boolean;
   returned: boolean;
+  written?: boolean;
+  receiptGrant?: string;
+  until?: number;
+  received?: boolean;
+  agentCited?: boolean;
+  agentUsed?: boolean;
   injected?: boolean;
   cited?: boolean;
   used?: boolean;
@@ -85,7 +91,11 @@ export function dreamStats(store: Catalog, host?: string) {
     cloud: rows.filter((e) => e.cloud).length,
     returned: rows.filter((e) => e.returned).length,
     hook: rows.filter((e) => e.returned && e.channel === "automatic").length,
-    injected: rows.filter((e) => e.injected).length,
+    written: rows.filter((e) => e.written).length,
+    received: rows.filter((e) => e.received).length,
+    agentCited: rows.filter((e) => e.agentCited).length,
+    agentUsed: rows.filter((e) => e.agentUsed).length,
+    injected: rows.filter((e) => e.injected || (e.channel === "automatic" && e.received)).length,
     cited: rows.filter((e) => e.cited).length,
     used: rows.filter((e) => e.used).length,
   };

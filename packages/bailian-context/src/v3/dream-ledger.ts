@@ -61,6 +61,7 @@ export type Run = {
     discovered: number;
     eligible: number;
     topics: number;
+    jointRequests?: number;
     references: number;
     linked: number;
     model: number;
@@ -92,9 +93,10 @@ const words = (text: string) => {
   }
   return result;
 };
+const topicPrefix =
+  /^(?:【([^】]{1,60})】|\[([^\]]{1,60})\]|(?:项目|话题)[：:]([^，。；\s]{1,50}))/u;
 export function topic(text: string) {
-  const explicit =
-    /^(?:【([^】]{1,60})】|\[([^\]]{1,60})\]|(?:项目|话题)[：:]([^，。；\s]{1,50}))/u.exec(text);
+  const explicit = topicPrefix.exec(text);
   return {
     explicit: explicit ? normal(explicit[1] ?? explicit[2] ?? explicit[3]) : undefined,
     terms: words(text),
@@ -120,10 +122,38 @@ export function evidenceKey({ note, text }: Input) {
     fact(text),
   );
 }
+// A joint batch must have one shared topic across all members. A chain of
+// pairwise matches or proximity in time is not a cross-channel topic.
+function jointTopic(items: Input[], cache: Map<Input, Set<string>>) {
+  const labels = items.map(({ text }) => {
+    const tagged = topicPrefix.exec(text);
+    return tagged && (tagged[1] ?? tagged[2] ?? tagged[3]).normalize("NFKC").trim().toLowerCase();
+  });
+  if (labels.every(Boolean)) return new Set(labels).size === 1;
+  if (new Set(labels.filter(Boolean)).size > 1) return false;
+  const phrases = items.map((item) => {
+    const hit = cache.get(item);
+    if (hit) return hit;
+    const { text } = item;
+    const normalized = text.normalize("NFKC").toLowerCase();
+    const terms = words(text);
+    const keys = new Set([...terms].filter((term) => /^[a-z][a-z0-9_-]{4,}$/u.test(term)));
+    for (const match of normalized.matchAll(/(?=([\p{Script=Han}]{4}))/gu)) {
+      const phrase = match[1];
+      if ([0, 1, 2].every((i) => terms.has(phrase.slice(i, i + 2)))) keys.add(phrase);
+    }
+    cache.set(item, keys);
+    return keys;
+  });
+  const common = [...phrases[0]].filter((term) => phrases.every((set) => set.has(term)));
+  // One generic English word (e.g. "please") is too weak on its own.
+  return common.length >= 2 || common.some((term) => /[\p{Script=Han}0-9]/u.test(term));
+}
 export function groupTopics(
   inputs: Input[],
   duplicates: Note[] = [],
   reserved = new Set<string>(),
+  canJoin?: (note: Note) => boolean,
 ) {
   const groups: { audience: string; members: Input[]; common: ReturnType<typeof topic> }[] = [];
   const seen = new Set(reserved);
@@ -174,6 +204,40 @@ export function groupTopics(
         explicit: group.common.explicit ?? subject.explicit,
         terms: new Set([...group.common.terms].filter((term) => subject.terms.has(term))),
       };
+    }
+  }
+  if (canJoin) {
+    // Keep local groups intact and never bridge two unrelated chats or projects.
+    const eligible = new Map<Note, boolean>();
+    const cache = new Map<Input, Set<string>>();
+    const permitted = ({ note }: Input) => {
+      if (!eligible.has(note)) eligible.set(note, canJoin(note));
+      return eligible.get(note);
+    };
+    for (let i = 0; i < groups.length; i++) {
+      const a = groups[i];
+      if (!a.members.every(permitted)) continue;
+      for (let j = i + 1; j < groups.length; j++) {
+        const b = groups[j];
+        if (
+          a.audience === b.audience ||
+          a.members[0].note.grant !== b.members[0].note.grant ||
+          a.members[0].note.journal === b.members[0].note.journal ||
+          a.members.length + b.members.length > 8 ||
+          !b.members.every(permitted)
+        )
+          continue;
+        const combined = [...a.members, ...b.members];
+        if (
+          !jointTopic(combined, cache) ||
+          new Set(combined.map(({ text }) => normal(text.replace(topicPrefix, "")))).size !==
+            combined.length
+        )
+          continue;
+        a.members = combined.sort((x, y) => time(x) - time(y));
+        groups.splice(j, 1);
+        break;
+      }
     }
   }
   const queues = new Map<string, Input[][]>();

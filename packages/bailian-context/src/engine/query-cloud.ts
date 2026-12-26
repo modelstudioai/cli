@@ -27,6 +27,12 @@ export type SearchDiagnostics = {
   truncated?: number;
   reused?: number;
   returned?: Record<string, number>;
+  written?: number;
+  received?: number;
+  cited?: number;
+  agentCited?: number;
+  agentUsed?: number;
+  used?: number;
   injected?: number;
 };
 

@@ -3793,6 +3793,8 @@ it("counts returned references once and keeps observed citations separate from u
   const ref = response.items[0].id;
   expect(block).toContain(ref);
   expect(dreamStats(store)).toMatchObject({ hook: 1, returned: 1, injected: 0, cited: 0, used: 0 });
+  const { hookWritten } = await import("../src/v3/recall.ts");
+  hookWritten(store, "qoder", response.traceId, response.items.length);
   event("Stop", { last_assistant_message: "采用双栏 [" + ref + "]", turn_id: "t3" });
   expect(dreamStats(store)).toMatchObject({ cited: 1, used: 0 });
   vi.spyOn(process, "cwd").mockReturnValue(home);
@@ -3832,4 +3834,237 @@ it("checks the remote file, matches one conclusion and invalidates a cached audi
   expect(remote.valid()).toBe(true);
   store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
   expect(remote.valid()).toBe(false);
+});
+
+it.each([false, true])(
+  "combines group and Codex originals for a shared topic, withdrawal in flight %s",
+  async (revoke) => {
+    const { b, host, row, state, home, sent, flags } = await setupDws();
+    applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+    const store = b.archive!.store,
+      cloud = b.archive!.cloudDream!;
+    store.put("hostInstall", "codex", { home, dir: home, token: "fixture" });
+    const event = (name: string, data: object = {}) =>
+      receive(
+        store,
+        state.loadConfig(),
+        "codex",
+        "fixture",
+        name,
+        { cwd: home, session_id: "island", hook_event_name: name, ...data },
+        home,
+        true,
+      );
+    event("SessionStart");
+    const title = "【海岛手册】";
+    await host.ingestMessages([
+      {
+        ...row,
+        id: "group-public",
+        text: title + "岛上经常没有信号，乘客断网也得能看行程和路线图。",
+      },
+      {
+        ...row,
+        id: "direct-private",
+        bucketId: "private",
+        chatKind: "private",
+        text: title + "单独沟通的路线安排",
+      },
+    ]);
+    event("UserPromptSubmit", {
+      prompt: title + "离线包保留正文和地图。视频太大，留封面和原文链接就好。",
+      turn_id: "a",
+    });
+    const withdraw = () => {
+      const group = store
+        .all<import("../src/v3/dream-ledger.ts").Note>("dreamNote")
+        .find((n) => n.sourceName === "dingtalk.group")!;
+      store.put("privacyRecord", group.parents!.at(-1)!, { result: "private" });
+    };
+    flags.synthesis = () => {
+      if (revoke) withdraw();
+      return dreamResponse("海岛手册离线时可查行程和地图，视频仅保留链接");
+    };
+    const before = sent.length;
+    await b.dream.run();
+    const calls = sent.slice(before).filter((r) => r.path.endsWith("completions"));
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).toContain("断网");
+    expect(JSON.stringify(calls)).toContain("离线包");
+    expect(JSON.stringify(calls)).not.toContain("单独沟通");
+    if (revoke) {
+      expect(cloud.publicClaims()).toHaveLength(0);
+      expect(store.all("dreamOutput")).toHaveLength(0);
+      expect(sent.slice(before).some((r) => r.path.endsWith("job/create"))).toBe(false);
+      await b.pluginHost.stopAll();
+      return;
+    }
+    expect(cloud.publicClaims()).toHaveLength(1);
+    expect(cloud.history(true).items[0].counts.jointRequests).toBe(1);
+    expect(cloud.reuseInventory()[0].jointClaims).toBe(1);
+    const notes = store.all<import("../src/v3/dream-ledger.ts").Note>("dreamNote");
+    expect(
+      notes
+        .filter((n) => n.state === "submitted")
+        .map((n) => n.sourceName)
+        .sort((a, b) => String(a).localeCompare(String(b))),
+    ).toEqual(["agents.codex", "dingtalk.group"]);
+    withdraw();
+    expect(cloud.publicClaims()).toHaveLength(0);
+    await b.pluginHost.stopAll();
+  },
+);
+it("requires positive proof and one shared topic, never time, copies or chained matches", async () => {
+  const { groupTopics } = await import("../src/v3/dream-ledger.ts");
+  const group = (a: string, b: string, allowed = true, grant = "g") =>
+    groupTopics(
+      [a, b].map((text, i) => ({
+        text,
+        note: {
+          journal: i ? "agent" : "dws",
+          at: i,
+          grant: i ? grant : "g",
+          key: String(i),
+          segment: String(i),
+          hash: String(i),
+          audience: String(i),
+          state: "waiting" as const,
+        },
+      })),
+      [],
+      new Set(),
+      () => allowed,
+    ).length;
+  expect(group("海岛手册新增地图", "海岛手册支持离线")).toBe(1);
+  expect(group("【不同】海岛手册新增地图", "【另一个】海岛手册支持离线")).toBe(2);
+  expect(group("发布要求检查", "发布要求复核")).toBe(2);
+  expect(group("please check your mail", "please export inventory")).toBe(2);
+  expect(group("【C++】内存安全", "【C#】内存安全")).toBe(2);
+  expect(group("【海岛】断网", "【海岛】断网。")).toBe(2);
+  expect(group("【海岛】断网", "【海岛】地图", false)).toBe(2);
+  expect(group("【海岛】断网", "【海岛】地图", true, "other")).toBe(2);
+});
+
+it("links a written Hook to bound MCP receipts without converting agent reports into verified use", async () => {
+  const { store, home, query } = await reusableDream();
+  const { dreamStats } = await import("../src/v3/dream-reuse.ts");
+  const { recallStats } = await import("../src/v3/recall.ts");
+  const child = (args: string[], data: unknown, cwd = home) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        import.meta.resolve("tsx"),
+        fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)),
+        ...args,
+        "--home",
+        home,
+        "--local",
+      ],
+      { cwd, input: JSON.stringify(data) + "\n", encoding: "utf8", timeout: 8000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout);
+  };
+  const call = (args: object, host = "qoder", cwd = home) =>
+    child(
+      ["mcp-stdio", "--host", host, "--binding", "fixture"],
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "context_feedback", arguments: args },
+      },
+      cwd,
+    );
+  const result = child(
+    ["hook", "agent", "--host", "qoder", "--binding", "fixture", "--event", "UserPromptSubmit"],
+    {
+      cwd: home,
+      session_id: "reuse-session",
+      hook_event_name: "UserPromptSubmit",
+      prompt: "青桃项目采用什么布局？",
+      turn_id: "receipt",
+    },
+  );
+  const block = result.hookSpecificOutput.additionalContext;
+  const traceId = block.match(/Dream traceId=([a-f0-9-]{36})/u)?.[1],
+    ref = block.match(/pctx-ref-[a-f0-9]{64}/u)?.[0];
+  expect(traceId).toBeTruthy();
+  expect(ref).toBeTruthy();
+  expect(dreamStats(store)).toMatchObject({
+    hook: 1,
+    written: 1,
+    received: 0,
+    injected: 0,
+    cited: 0,
+    used: 0,
+  });
+  const receipt = { traceId, ref, event: "used" };
+  for (const denied of [
+    call(receipt, "codex"),
+    call(receipt, "qoder", dirname(home)),
+    call({ ...receipt, text: "untrusted" }),
+    call({ ...receipt, ref: "pctx-ref-" + "0".repeat(64) }),
+  ])
+    expect(denied.error).toBeDefined();
+  expect(dreamStats(store).received).toBe(0);
+  for (const event of ["received", "used", "used", "cited"])
+    expect(call({ ...receipt, event }).error).toBeUndefined();
+  expect(dreamStats(store)).toMatchObject({
+    written: 1,
+    received: 1,
+    injected: 1,
+    cited: 0,
+    agentCited: 1,
+    agentUsed: 1,
+    used: 0,
+  });
+  const stats = recallStats(store, "qoder");
+  expect(stats.recent[0].diagnostics).toMatchObject({ written: 1, injected: 1, agentUsed: 1 });
+  expect(JSON.stringify(stats)).not.toContain(ref);
+  const active = await query("codex");
+  expect(
+    call({ traceId: active.response.traceId, ref, event: "used" }, "codex").error,
+  ).toBeUndefined();
+  expect(dreamStats(store)).toMatchObject({
+    written: 1,
+    received: 2,
+    injected: 1,
+    agentUsed: 2,
+    used: 0,
+  });
+  store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
+  expect(call(receipt).error).toBeDefined();
+});
+
+it("rejects missing writes, stale turns and expired or revoked feedback", async () => {
+  const { store, event, runtime, state, home, cloud } = await reusableDream();
+  const { hookWritten, recordDreamReceipt } = await import("../src/v3/recall.ts");
+  const { dreamStats } = await import("../src/v3/dream-reuse.ts");
+  const ask = event("UserPromptSubmit", { prompt: "青桃项目采用什么布局？", turn_id: "first" });
+  const { response } = await runtime.engine.projectRecall!({ ...ask!.request!, cloud: false });
+  const ref = response.items[0].id;
+  const report = () =>
+    recordDreamReceipt(
+      store,
+      state.loadConfig(),
+      "qoder",
+      home,
+      response.traceId,
+      ref,
+      "used",
+      () => !!cloud.publicClaims().length,
+    );
+  expect(report).toThrow();
+  hookWritten(store, "qoder", response.traceId, 1);
+  event("Stop", { turn_id: "other", last_assistant_message: "[" + ref + "]" });
+  expect(dreamStats(store).cited).toBe(0);
+  const now = store.now();
+  const clock = vi.spyOn(store, "now").mockReturnValue(now + 3600001);
+  expect(report).toThrow();
+  clock.mockRestore();
+  store.put("hostGeneration", "qoder", "next");
+  expect(report).toThrow();
+  expect(dreamStats(store).received).toBe(0);
 });
