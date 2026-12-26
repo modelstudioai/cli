@@ -1,5 +1,5 @@
 import { homedir } from "os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import {
   accessSync,
   closeSync,
@@ -32,11 +32,27 @@ function parseCodexVersion(value: string): CodexVersion | undefined {
   };
 }
 
+function isWithin(directory: string, file: string): boolean {
+  const path = relative(directory, file);
+  return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
+}
+
+function projectRoots(cwd: string): string[] {
+  const roots = [cwd];
+  let directory = cwd;
+  while (true) {
+    if (existsSync(join(directory, ".git")) || existsSync(join(directory, "package.json"))) {
+      roots.push(directory);
+    }
+    const parent = dirname(directory);
+    if (parent === directory) return roots;
+    directory = parent;
+  }
+}
+
 function installedCodexVersion(): CodexVersion | undefined {
   const windows = process.platform === "win32";
-  const extensions = windows
-    ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";")
-    : [""];
+  const extensions = windows ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";") : [""];
   for (const entry of (process.env.PATH ?? "").split(delimiter)) {
     const directory = windows ? entry.replace(/^"|"$/g, "") : entry;
     const absolute = isAbsolute(directory);
@@ -54,9 +70,27 @@ function installedCodexVersion(): CodexVersion | undefined {
       // match as unknown rather than executing it or skipping ahead to another.
       if (!absolute) return undefined;
       try {
+        // Check both the PATH entry and its target: either can be project-controlled.
+        const cwd = process.cwd();
+        const executable = realpathSync(candidate);
+        const canonicalCwd = realpathSync(cwd);
+        const lexicalRoots = projectRoots(cwd);
+        const canonicalRoots = projectRoots(canonicalCwd);
+        const roots = [...lexicalRoots, ...canonicalRoots];
+        if (
+          roots.some(
+            (projectRoot) => isWithin(projectRoot, candidate) || isWithin(projectRoot, executable),
+          )
+        ) {
+          return undefined;
+        }
         if (windows && /\.cmd$/i.test(extension)) {
           const shim = readFileSync(candidate, "utf8");
-          if (!/(?:%dp0%|%~dp0)[\\/]?node_modules[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js/i.test(shim)) {
+          if (
+            !/(?:%dp0%|%~dp0)[\\/]?node_modules[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js/i.test(
+              shim,
+            )
+          ) {
             return undefined;
           }
           const packagePath = join(searchDir, "node_modules", "@openai", "codex", "package.json");
@@ -69,11 +103,6 @@ function installedCodexVersion(): CodexVersion | undefined {
             : undefined;
         }
         if (windows && !/\.exe$/i.test(extension)) return undefined;
-        const executable = realpathSync(candidate);
-        const cwd = realpathSync(process.cwd());
-        if (windows ? dirname(executable).toLowerCase() === cwd.toLowerCase() : dirname(executable) === cwd) {
-          return undefined;
-        }
         const output = execFileSync(executable, ["--version"], {
           encoding: "utf8",
           timeout: 3000,
@@ -129,9 +158,11 @@ export default {
       if (version && !supportsProviderAuth(version)) {
         throw new Error(
           localize?.({
-            "en-US": "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
+            "en-US":
+              "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
             "zh-CN": "provider 鉴权需要 Codex >= 0.118.0。请先升级 Codex 再配置此 provider。",
-          }) ?? "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
+          }) ??
+            "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
         );
       }
     }
@@ -151,7 +182,8 @@ export default {
           localize?.({
             "en-US": `Cannot read Codex config at ${configPath}. Fix the file before configuring the provider.`,
             "zh-CN": `无法读取 Codex 配置 ${configPath}。请修复该文件后重试。`,
-          }) ?? `Cannot read Codex config at ${configPath}. Fix the file before configuring the provider.`,
+          }) ??
+            `Cannot read Codex config at ${configPath}. Fix the file before configuring the provider.`,
         );
       }
     }
@@ -166,9 +198,12 @@ export default {
     if (wireApi === "chat") {
       warnings.push(
         localize?.({
-          "en-US": "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
-          "zh-CN": "chat 协议需要 Codex <= 0.80.0。该 provider 的密钥保存在 config.toml，请妥善保护此文件。",
-        }) ?? "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
+          "en-US":
+            "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
+          "zh-CN":
+            "chat 协议需要 Codex <= 0.80.0。该 provider 的密钥保存在 config.toml，请妥善保护此文件。",
+        }) ??
+          "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
       );
     }
 
@@ -187,7 +222,11 @@ export default {
     }
     const providers = providersValue as Record<string, unknown>;
     const existingValue = providers[PROVIDER_KEY] ?? {};
-    if (typeof existingValue !== "object" || existingValue === null || Array.isArray(existingValue)) {
+    if (
+      typeof existingValue !== "object" ||
+      existingValue === null ||
+      Array.isArray(existingValue)
+    ) {
       throw new Error(
         localize?.({
           "en-US": "Codex model_providers.bailian-cli must be a table.",
@@ -215,9 +254,12 @@ export default {
       provider.auth = { command: "node", args: [authCommandPath, credentialPath] };
       warnings.push(
         localize?.({
-          "en-US": "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
-          "zh-CN": "provider 鉴权需要 Codex >= 0.118.0 且 PATH 中可找到 Node.js。鉴权失败时请检查 Node.js 并重新运行 bl config agent --agent codex。",
-        }) ?? "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
+          "en-US":
+            "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
+          "zh-CN":
+            "provider 鉴权需要 Codex >= 0.118.0 且 PATH 中可找到 Node.js。鉴权失败时请检查 Node.js 并重新运行 bl config agent --agent codex。",
+        }) ??
+          "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
       );
     }
     providers[PROVIDER_KEY] = provider;

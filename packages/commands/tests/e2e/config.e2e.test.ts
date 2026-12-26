@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
+import { parse as parseToml } from "smol-toml";
 import { describe, expect, test } from "vite-plus/test";
 import { parseStdoutJson, runCommandHelp, runCommandE2e, runCommandInProcess } from "./helpers.ts";
 import { CONFIG_ROUTES } from "./topic-routes.ts";
@@ -870,11 +871,16 @@ describe("e2e: config", () => {
       expect(JSON.parse(readFileSync(join(home, ".codex", "auth.json"), "utf8"))).toEqual(
         existingAuth,
       );
-      const credentials = JSON.parse(
-        readFileSync(join(home, ".codex", "bailian-cli-auth.json"), "utf8"),
-      );
-      expect(credentials.api_key).toBe("sk-codex-placeholder");
-      expect(existsSync(join(home, ".codex", "codex-auth.mjs"))).toBe(true);
+      const config = parseToml(toml) as {
+        model_providers: Record<string, { auth: { command: string; args: [string, string] } }>;
+      };
+      const { command, args } = config.model_providers["bailian-cli"].auth;
+      const [helper, credential] = args;
+      expect(command).toBe("node");
+      expect(helper).toBe(join(home, ".codex", "bailian-cli-provider-auth.mjs"));
+      expect(existsSync(helper)).toBe(true);
+      expect(dirname(credential)).toBe(join(home, ".codex"));
+      expect(JSON.parse(readFileSync(credential, "utf8")).api_key).toBe("sk-codex-placeholder");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
