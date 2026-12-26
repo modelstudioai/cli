@@ -38,12 +38,12 @@ function inferCloudKbChunkScope(
   if (docName.startsWith(PRIVATE_KB_DOC_PREFIX) || /^\[private\]/i.test(docName)) {
     return "private";
   }
-  if (meta["scope"] === "private") {
+  if (meta["scope"] !== undefined && meta["scope"] !== "default") {
     return "private";
   }
   if (
     Array.isArray(meta["tags"]) &&
-    meta["tags"].some((tag) => /^(?:scope:)?private$/i.test(String(tag)))
+    meta["tags"].some((tag) => /^(?:scope:)?(?:private|secret)$/i.test(String(tag)))
   ) {
     return "private";
   }
@@ -107,6 +107,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     query: string,
     scopes: readonly Scope[],
     topK: number,
+    counts?: import("../../engine/query-cloud.ts").SearchCounts,
   ): Promise<RetrievalCandidate[]> {
     const cfg = this.getConfig();
     const workspaceId = this.getWorkspaceId();
@@ -124,6 +125,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     };
 
     const url = knowledgeSearchEndpoint(workspaceId);
+    if (counts) counts.requested = true;
     const resp = await this.transport.requestJson<KnowledgeSearchResponse>({
       url,
       meter: { kind: "knowledge", operation: "search" },
@@ -151,7 +153,8 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       knownScopeByDocId.set(rec.docId, rec.scope);
     }
 
-    return nodes
+    if (counts && Array.isArray(dataObj.data?.nodes ?? dataObj.nodes)) counts.raw = nodes.length;
+    const results = nodes
       .map((n, idx) => {
         const meta = n.metadata ?? {};
         const text = n.text ?? "";
@@ -170,6 +173,9 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
           origin: "bailian_rag" as const,
           kind: "chunk" as const,
           scope: itemScope,
+          valid_from: typeof meta.valid_from === "string" ? meta.valid_from : undefined,
+          valid_until: typeof meta.valid_until === "string" ? meta.valid_until : undefined,
+          superseded_by: typeof meta.superseded_by === "string" ? meta.superseded_by : undefined,
           title: docName,
           summary: text.length > 120 ? `${text.slice(0, 120)}...` : text,
           fullContent: text,
@@ -177,8 +183,12 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
           source: `bailian:kb:${docId}`,
         };
       })
-      .filter((item) => cloudEligibleScopes.includes(item.scope))
-      .slice(0, topK);
+      .filter((item) => cloudEligibleScopes.includes(item.scope));
+    if (counts && counts.raw !== undefined) {
+      counts.filtered = nodes.length - results.length;
+      counts.truncated = Math.max(0, results.length - topK);
+    }
+    return results.slice(0, topK);
   }
 
   async uploadFileToDataCenter(options: {

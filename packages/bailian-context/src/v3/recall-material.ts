@@ -14,6 +14,8 @@ type Material = {
   hash: string;
   version: string;
   grant: string;
+  owner?: string;
+  parents?: string[];
 };
 function grant(
   store: Catalog,
@@ -93,6 +95,11 @@ export function recordMaterial(
     hash,
     version,
     grant: stamp,
+    owner: host,
+    parents: [
+      ...pathScopes(store, agentSource(host), path),
+      scopeId(store, agentSource(host), host, path),
+    ],
   });
 }
 export function readMaterials(
@@ -100,6 +107,7 @@ export function readMaterials(
   engine: ContextEngine,
   host: string,
   cwd: string,
+  publicOnly = false,
 ): Item[] {
   const root = realpathSync(engine.mdStore.paths.home),
     path = realpathSync(cwd);
@@ -107,7 +115,13 @@ export function readMaterials(
   for (const entry of store.all<Material>("projectMaterial")) {
     try {
       const { id, kind, hash, file } = entry;
-      if (entry.grant !== grant(store, engine, host, path, kind, id, hash)) continue;
+      if (kind === "daily" && publicOnly) continue;
+      const bound = entry.grant === grant(store, engine, host, path, kind, id, hash);
+      if (!bound && !["wiki", "skill"].includes(kind)) continue;
+      if (entry.owner && entry.parents) {
+        const source = access(store, agentSource(entry.owner), entry.parents);
+        if (!source.collect || source.private) continue;
+      }
       const absolute = join(root, file);
       if (
         !/^(?:daily\/[\d-]+|(?:digest\/wiki|skills)\/[a-f\d-]+)\.md$/u.test(file) ||
@@ -119,6 +133,7 @@ export function readMaterials(
         meta = doc.frontmatter;
       if (
         doc.scope !== "default" ||
+        (kind !== "daily" && !engine.currentDocument(doc)) ||
         doc.kind !== kind ||
         meta.superseded_by ||
         (meta.valid_from && !(Date.parse(meta.valid_from) <= store.now())) ||
@@ -143,7 +158,27 @@ export function readMaterials(
         if (doc.id !== id || digest(doc.raw) !== entry.version) continue;
         if (digest(text) !== hash) text = text.replace(/^# [^\n]+\n\n/u, "");
       }
-      if (digest(text) !== hash) continue;
+      if (
+        digest(text) !== hash ||
+        excludedFromArchive(text, engine.getConfig()) ||
+        store.containsDwsCopy(text)
+      )
+        continue;
+      if (kind !== "daily") {
+        const originalHost = meta.source?.match(/^agent:([\w.-]+)$/u)?.[1];
+        if (originalHost && !access(store, agentSource(originalHost)).collect) continue;
+        const local = kind === "wiki" ? "wiki" : "daily";
+        const record = keyOf(store.scope, local, keyOf(text), hash, []);
+        const rule = access(store, local, [record]);
+        const decision = store.get<{ result: string }>("privacyRecord", record);
+        if (
+          !rule.collect ||
+          rule.private ||
+          (decision && decision.result !== "ordinary") ||
+          (!bound && !decision && !entry.owner && !/^agent:[\w.-]+$/u.test(meta.source ?? ""))
+        )
+          continue;
+      }
       results.push({ ref: "pctx-ref-" + keyOf(entry), source: kind, text, score: 0 });
     } catch {
       continue;

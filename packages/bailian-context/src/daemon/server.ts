@@ -1,4 +1,6 @@
+import { options as searchSettings } from "../plugins/dingtalk-dws/search.ts";
 import { queryCloud } from "../engine/query-cloud.ts";
+import { recentRecall } from "../v3/recall.ts";
 import { records, scopesForReview, settings as sourceSettings } from "../v3/source-policy.ts";
 import { preferences } from "./preferences.ts";
 import { historyReader } from "./history.ts";
@@ -82,6 +84,7 @@ export interface DaemonExtensions {
     skipDoctor?: boolean,
     since?: string,
   ) => Promise<unknown>;
+  pluginsSearch?: (key: unknown, enabled: unknown) => Promise<unknown>;
   pluginsMode?: (id: string, mode: unknown) => Promise<unknown>;
   setupStatus?: () => Promise<unknown>;
   permissions?: () => Promise<unknown>;
@@ -410,11 +413,11 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
         )
         .sort((left, right) => right.mtimeMs - left.mtimeMs);
       const hits = term
-        ? engine.index
-            .search(term, { allowedScopes: ["default", "private"], topK: 50 })
-            .map((hit) => hit.doc)
+        ? engine.index.search(term, { allowedScopes: ["default"], topK: 50 }).map((hit) => hit.doc)
         : [];
-      const docs = [...new Map([...direct, ...hits].map((doc) => [doc.id, doc])).values()];
+      const docs = [...new Map([...direct, ...hits].map((doc) => [doc.id, doc])).values()].filter(
+        (doc) => doc.scope === "default" && engine.currentDocument(doc),
+      );
       sendJson(res, 200, {
         documents: docs.slice(0, 50).map((doc) => ({
           id: doc.id,
@@ -544,6 +547,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       sendJson(res, 200, {
         ...(prefs as object),
         ...view,
+        documentSearch: searchSettings(engine.getConfig().plugins["dingtalk-dws"]?.config),
         pluginMode:
           engine.getConfig().plugins["dingtalk-dws"]?.config.mode === "poll" ? "poll" : "live",
         hosts: !!extensions.hostPolicy,
@@ -551,6 +555,12 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
     if (method === "POST" && pathname === "/v1/hosts") {
+      const input = await readJsonBody(req);
+      const history = z
+        .strictObject({
+          history: z.enum(["codex", "claude", "cursor", "qoder", "antigravity", "general"]),
+        })
+        .safeParse(input);
       const body = z
         .strictObject({
           host: z.enum(["codex", "claude", "cursor", "qoder", "antigravity"]),
@@ -569,10 +579,9 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
             inherit: z.literal(true).optional(),
           }),
         })
-        .safeParse(await readJsonBody(req));
+        .safeParse(input);
       const identity = engine.getConfig().v3;
       if (
-        !body.success ||
         !authToken ||
         !extensions?.hostPolicy ||
         identity?.mode !== "shadow" ||
@@ -580,6 +589,24 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
         identity.principal !== "local"
       )
         throw new ContextError("SCOPE_DENIED", "宿主接口未就绪", 403);
+      if (history.success) {
+        const archive = extensions.archive;
+        const host = history.data.history;
+        if (!archive || !identity.detail)
+          throw new ContextError("SCOPE_DENIED", "Detail unavailable / 无权查看明细", 403);
+        const recent = archive.store.atomic(() => {
+          if (
+            !archive.registry.scopeValid() ||
+            !archive.options.access?.().detail ||
+            (host !== "general" && !archive.store.get("hostInstall", host))
+          )
+            throw new ContextError("SCOPE_DENIED", "Detail unavailable / 无权查看明细", 403);
+          return recentRecall(archive.store, host);
+        });
+        sendJson(res, 200, { recent });
+        return;
+      }
+      if (!body.success) throw new ContextError("SCOPE_DENIED", "宿主接口未就绪", 403);
       const result = extensions.hostPolicy(
         body.data.host,
         body.data.flags,
@@ -684,10 +711,16 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
 
     if (method === "POST" && pathname === "/v1/query") {
       const body = await readJsonBody(req);
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
       const data = await engine.query({
+        signal: controller.signal,
+        dingtalk: !!authToken && body.dingtalk !== false,
         cloud: queryCloud(body),
+        dingtalkAI: body.dingtalkAI === true,
+        includePrivate: body.includePrivate === true,
         query: typeof body["query"] === "string" ? body["query"] : "",
-        mode: typeof body["mode"] === "string" ? (body["mode"] as QueryMode) : "memories",
+        mode: typeof body["mode"] === "string" ? (body["mode"] as QueryMode) : "hybrid",
         scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
         host: typeof body["host"] === "string" ? body["host"] : undefined,
         topK: typeof body["topK"] === "number" ? body["topK"] : undefined,
@@ -1022,6 +1055,16 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
 
+    if (
+      method === "POST" &&
+      pathname === "/v1/plugins/dingtalk-dws/search" &&
+      authToken &&
+      extensions?.pluginsSearch
+    ) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await extensions.pluginsSearch(body.key, body.enabled));
+      return;
+    }
     if (
       method === "POST" &&
       pathname === "/v1/plugins/dingtalk-dws/mode" &&

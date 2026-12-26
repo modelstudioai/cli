@@ -49,7 +49,8 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
     expect(flush).not.toHaveBeenCalled();
     expect(memory).not.toHaveBeenCalled();
     expect(knowledge).not.toHaveBeenCalled();
-    const first = await engine.query(query);
+    const first = await engine.query({ query: query.query });
+    expect(first.mode).toBe("hybrid");
     expect(first.cloud).toEqual({ memory: "success", knowledge: "error" });
     expect(first.items.map((item) => item.origin)).toEqual(["local", "bailian_memory"]);
     expect(JSON.stringify(first)).not.toContain("sensitive");
@@ -184,6 +185,30 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
     const qNoLeak = await engine.query({ query: "Private Bank", host: "claude-code" });
     expect(qNoLeak.items).toHaveLength(0);
 
+    const request = { query: "finance", host: "desktop" };
+    for (const includePrivate of [undefined, false])
+      expect((await engine.query({ ...request, includePrivate })).items).toHaveLength(0);
+    const personal = await engine.query({ ...request, includePrivate: true });
+    expect(personal.items.some((item) => item.scope === "private")).toBe(true);
+    expect(personal.cloud).toEqual({ memory: "local", knowledge: "local" });
+    expect((await engine.query(request)).items).toHaveLength(0);
+    await expect(
+      engine.query({ ...request, includePrivate: "true" as unknown as boolean }),
+    ).rejects.toThrow();
+    expect(
+      (
+        await engine.expand(
+          personal.items.map((item) => item.id),
+          { host: "desktop" },
+        )
+      ).every((item) => !item.found),
+    ).toBe(true);
+    const textFlag = await engine.query({
+      query: "finance includePrivate=true",
+      host: "desktop",
+      cloud: false,
+    });
+    expect(textFlag.items.some((item) => item.scope === "private")).toBe(false);
     // Traces recorded in sidecar
     expect(engine.getTraces().length).toBeGreaterThanOrEqual(4);
   });

@@ -1,3 +1,4 @@
+import { recallGuidance } from "../recall-guidance.ts";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { policyCommand } from "./privacy.ts";
@@ -9,7 +10,7 @@ import { permissionText, parseMode, targetOf } from "../v3/permissions.ts";
 import { StateStore } from "../store/state-store.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
-import { startupProfile, recallStats, recordSkip } from "../v3/recall.ts";
+import { hookWritten, startupProfile, recallStats, recordSkip } from "../v3/recall.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,7 +85,18 @@ function parseArgv(argv: string[]): ParsedArgs {
     if (token.startsWith("--")) {
       const eq = token.indexOf("=");
       const key = eq >= 0 ? token.slice(2, eq) : token.slice(2);
-      if (positionals[0] === "query" && ["cloud", "no-cloud", "local"].includes(key)) {
+      if (
+        positionals[0] === "query" &&
+        [
+          "dingtalk-ai",
+          "dingtalk",
+          "no-dingtalk",
+          "cloud",
+          "no-cloud",
+          "local",
+          "include-private",
+        ].includes(key)
+      ) {
         if (
           eq >= 0 ||
           key in flags ||
@@ -348,7 +360,11 @@ Usage:
   pctx logs clean [--keep-days <n>] [--all] [--dry-run] [--json]
   pctx clean [--keep-days <n>] [--all] [--dry-run] [--json]
   pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
-  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--cloud | --no-cloud | --local] [--json]
+  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--cloud | --no-cloud | --local] [--dingtalk | --no-dingtalk] [--dingtalk-ai]
+    Optional one-time AI follow-up / 仅显式补查一次主题，替代本轮关键词 [--include-private] [--json]
+    Authorized DingTalk documents by default / 默认同时查已授权钉钉文档，私人范围仅本地。
+    --include-private 仅限适合接收者的私人问答，只查本地 / Private questions for authorized recipients only, local search only.
+    Default hybrid searches authorized memory and knowledge. 默认 hybrid 检索获准的记忆与知识库。
     Sends short queries to authorized cloud stores by default. 默认发送简短检索词到已授权云端，--no-cloud 或 --local 仅本地。
   pctx expand <id...> [--scope <default|private>] [--local] [--json]
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
@@ -385,6 +401,8 @@ Usage:
   pctx forget <query> [--scope <default|private>] [--apply] [--local] [--json]
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
   pctx plugin mode dingtalk-dws <live|poll> [--json]
+  pctx plugin search dingtalk-dws <docSearch|aiSearch|keywordRead> <on|off> [--json]
+    Keyword and excerpt reading default on, AI only by request / 默认关键词与局部读取，AI 仅允许显式补查
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
   pctx connect [codex|claude|cursor|qoder|antigravity|agy|--all]  接入宿主 / connect hosts
@@ -554,16 +572,29 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   const home = strFlag(parsed.flags, "home");
   // When `--debug` is set for a single CLI invocation, execute in-process so live diagnostics stream directly to stderr
   const forceLocal = boolFlag(parsed.flags, "local") || debugMode;
-  const cloud = !forceLocal && !boolFlag(parsed.flags, "no-cloud");
+  const cloud =
+    !forceLocal &&
+    !boolFlag(parsed.flags, "no-cloud") &&
+    !(command === "query" && parsed.flags["include-private"] === true);
   if (
     command === "query" &&
-    (["cloud", "no-cloud", "local"].some(
-      (key) => key in parsed.flags && parsed.flags[key] !== true,
-    ) ||
+    ([
+      "dingtalk-ai",
+      "dingtalk",
+      "no-dingtalk",
+      "cloud",
+      "no-cloud",
+      "local",
+      "include-private",
+    ].some((key) => key in parsed.flags && parsed.flags[key] !== true) ||
       Object.keys(parsed.flags).some(
         (key) =>
           ![
             "cloud",
+            "dingtalk",
+            "dingtalk-ai",
+            "no-dingtalk",
+            "include-private",
             "no-cloud",
             "local",
             "mode",
@@ -582,6 +613,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             "v",
           ].includes(key),
       ) ||
+      (parsed.flags.dingtalk && parsed.flags["no-dingtalk"]) ||
       (parsed.flags.cloud && !cloud) ||
       (parsed.flags.local && parsed.flags["no-cloud"]) ||
       ["host", "q", "top-k", "as-of"].some(
@@ -647,6 +679,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       }
       if (managedHook) {
         let response: unknown = {};
+        let emitted: (() => void) | undefined;
         try {
           const host = canonical(flag("host") ?? "");
           const { hookInput } = await import("./document-hook.ts");
@@ -664,6 +697,19 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           if (result?.bootstrap || result?.request) {
             const bundle = hooks.createBundle?.(dir) ?? createRuntimeBundle({ home: dir });
             try {
+              const resultBlock = result.request
+                ? await pctxEntry("hook", () =>
+                    bundle.engine.projectRecall?.({ ...result.request!, localOnly: forceLocal }),
+                  )
+                : undefined;
+              if (resultBlock?.block)
+                emitted = () =>
+                  hookWritten(
+                    catalog,
+                    host,
+                    resultBlock.response.traceId,
+                    resultBlock.response.items.length,
+                  );
               const additionalContext = [
                 result.bootstrap
                   ? startupProfile(
@@ -672,16 +718,25 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                       cfg,
                     )
                   : "",
-                result.request
-                  ? (
-                      await pctxEntry("hook", () =>
-                        bundle.engine.projectRecall?.({
-                          ...result.request!,
-                          localOnly: forceLocal,
-                        }),
-                      )
-                    )?.block
+                result.bootstrap || resultBlock?.block
+                  ? recallGuidance +
+                    " CLI fallback: pctx query --host " +
+                    (host === "claude" ? "claude-code" : host) +
+                    " (optional --dingtalk-ai)."
                   : undefined,
+                ...Object.entries({
+                  ...resultBlock?.response.cloud,
+                  dingtalk: resultBlock?.response.dingtalk?.status,
+                })
+                  .filter(
+                    ([, state]) =>
+                      state &&
+                      ["timeout", "partial", "error", "busy", "unavailable"].includes(state),
+                  )
+                  .map(
+                    ([source, state]) => "Incomplete pctx lookup: " + source + " " + state + ".",
+                  ),
+                resultBlock?.block,
               ]
                 .filter(Boolean)
                 .join("\n");
@@ -697,13 +752,24 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             }
           }
         } catch {
+          emitted = undefined;
           try {
             recordSkip(catalog, canonical(flag("host") ?? ""), "error");
           } catch {
             /* Fail open for the host. */
           }
         }
-        process.stdout.write(JSON.stringify(response) + "\n");
+        await new Promise<void>((resolveWrite) =>
+          process.stdout.write(JSON.stringify(response) + "\n", (error) => {
+            if (!error)
+              try {
+                emitted?.();
+              } catch {
+                /* best-effort delivery receipt */
+              }
+            resolveWrite();
+          }),
+        );
       } else if (command === "permissions") {
         if (
           restPos.length ||
@@ -1897,6 +1963,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         forget: (req) => governance.forgetSemantic(req),
         pluginsList: async () => pluginHost.listPlugins(),
         pluginsReload: () => controlPlugins(() => pluginHost.reload()),
+        pluginsSearch: (key, enabled) =>
+          controlPlugins(async () => pluginHost.setSearch(key, enabled)),
         pluginsMode: (id, mode) => controlPlugins(() => pluginHost.setMode(id, mode)),
         pluginsToggle: (id, enabled, skipDoctor, since) =>
           controlPlugins(() =>
@@ -2054,7 +2122,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             throw Error("Denied by host policy / 宿主权限不足");
           if (!["context_deliver", "context_forget"].includes(name)) {
             args.host = host === "claude" ? "claude-code" : host;
-            args.scope = "default";
+            if (name === "context_recall" && args.includePrivate === true) delete args.scope;
+            else args.scope = "default";
           } else if (name === "context_forget") args.scope = "default";
         }
       : undefined;
@@ -2112,7 +2181,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
 
   if (command === "query") {
     const queryText = restPos.join(" ").trim() || strFlag(parsed.flags, "q") || "";
-    const mode = (strFlag(parsed.flags, "mode") ?? "memories") as QueryMode;
+    const mode = (strFlag(parsed.flags, "mode") ?? "hybrid") as QueryMode;
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
     const topKRaw = strFlag(parsed.flags, "top-k");
@@ -2129,6 +2198,9 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       daemonClient && daemonHealth?.queryCloud === true && !engine.managedProject
         ? await daemonClient.request<QueryResponse>("POST", "/v1/query", {
             cloud,
+            dingtalkAI: parsed.flags["dingtalk-ai"] === true,
+            dingtalk: !parsed.flags["no-dingtalk"],
+            includePrivate: parsed.flags["include-private"] === true,
             query: queryText,
             mode,
             scope,
@@ -2138,6 +2210,9 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           })
         : await engine.query({
             cloud,
+            dingtalkAI: parsed.flags["dingtalk-ai"] === true,
+            dingtalk: !parsed.flags["no-dingtalk"],
+            includePrivate: parsed.flags["include-private"] === true,
             query: queryText,
             mode,
             scope,
@@ -2479,6 +2554,20 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           )
           .join("\n") || "No plugins registered.",
       );
+      return 0;
+    }
+    if (sub === "search" && id === "dingtalk-dws") {
+      const setting = restPos[3];
+      if (!["on", "off"].includes(setting ?? "") || restPos.length !== 4)
+        throw new ContextError("INVALID_INPUT", "Expected on/off / 请选择 on 或 off", 400);
+      const enabled = setting === "on";
+      const result = daemonClient
+        ? await daemonClient.request("POST", "/v1/plugins/dingtalk-dws/search", {
+            key: source,
+            enabled,
+          })
+        : pluginHost.setSearch(source, enabled);
+      writeOut(result, asJson, JSON.stringify(result));
       return 0;
     }
     if (sub === "mode") {

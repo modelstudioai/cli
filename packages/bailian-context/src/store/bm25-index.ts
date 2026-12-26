@@ -181,10 +181,14 @@ export class LocalMemoryIndex {
       topK?: number;
       asOf?: string;
       kinds?: readonly string[];
+      onMatches?: (count: number) => void;
     },
   ): LocalSearchHit[] {
     const qTokens = tokenizeText(query);
-    if (qTokens.length === 0 || this.docsByKey.size === 0) return [];
+    if (qTokens.length === 0 || this.docsByKey.size === 0) {
+      options.onMatches?.(0);
+      return [];
+    }
 
     const uniqueQueryTerms = [...new Set(qTokens)];
     const N = this.docsByKey.size;
@@ -220,6 +224,7 @@ export class LocalMemoryIndex {
     }
 
     hits.sort((a, bHit) => bHit.score - a.score);
+    options.onMatches?.(hits.length);
     return hits.slice(0, options.topK ?? 10);
   }
 

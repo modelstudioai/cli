@@ -1,3 +1,5 @@
+import { lookup } from "./plugins/dingtalk-dws/search.ts";
+import { keyOf, digest } from "./v3/store.ts";
 import {
   BailianKnowledgeAdapter,
   BailianMemoryAdapter,
@@ -10,7 +12,7 @@ import {
 } from "./adapters/bailian/index.ts";
 import { HeuristicLlmProvider, type LlmProvider } from "./adapters/llm/index.ts";
 import { LocalContext } from "./v3/local-context.ts";
-import { prepareRecall } from "./v3/recall.ts";
+import { prepareRecall, report } from "./v3/recall.ts";
 import { recordMaterial, readMaterials } from "./v3/recall-material.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
 import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
@@ -266,8 +268,26 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
   if (archive && writable)
     engine.bindMaterial = (...args) => recordMaterial(archive.store, engine, ...args);
   if (archive) {
+    engine.publicClaims = () =>
+      archive.registry.scopeValid()
+        ? engine.recallRead(() => archive.cloudDream?.publicClaims() ?? [])
+        : [];
+    engine.documentAllowed = (doc) => {
+      if (!archive.registry.scopeValid() || archive.store.containsDwsCopy(doc.body)) return false;
+      const text = doc.body.trim().replace(/^# [^\n]+\n\n/u, "");
+      const source = doc.kind === "wiki" ? "wiki" : "daily";
+      const record = keyOf(archive.store.scope, source, keyOf(text), digest(text), []);
+      const limits = access(archive.store, source, [record]);
+      const finding = archive.store.get<{ result: string }>("privacyRecord", record);
+      if (!limits.collect || limits.private || (finding && finding.result !== "ordinary"))
+        return false;
+      return doc.kind !== "daily" || doc.scope === "private";
+    };
+    engine.installedHost = (host) => !!archive.store.get("hostInstall", host);
     engine.requiresProject = (host) =>
       !!archive.store.get("hostInstall", host) || !!archive.store.get("legacyDenied", host);
+    engine.documents = (term, supplement, allowed, budget, signal, titlesOnly) =>
+      lookup(engine, archive, term, supplement, allowed, budget, signal, titlesOnly);
     engine.queryAllowed = (host, text) => {
       const config = engine.getConfig();
       if (
@@ -291,6 +311,39 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     };
   }
   if (archive && writable)
+    engine.onQueryStats = (tier, returned, diagnostics) => {
+      try {
+        if (!archive.registry.scopeValid() || !engine.getConfig().v3?.detail) return;
+        const states = Object.values(diagnostics.status ?? {});
+        report(archive.store, "general", {
+          at: archive.store.now(),
+          channel: "active",
+          searched: true,
+          reason: returned ? "hit" : "no_match",
+          candidates: diagnostics.local?.local ?? 0,
+          local: diagnostics.local?.local ?? 0,
+          cloud:
+            tier === "T0"
+              ? "cache"
+              : states.includes("success")
+                ? states.every((state) => state === "success")
+                  ? "requested"
+                  : "partial"
+                : states.includes("timeout")
+                  ? "timeout"
+                  : states.includes("error")
+                    ? "error"
+                    : (states[0] ?? "none"),
+          cached: tier === "T0",
+          tokens: 0,
+          returned,
+          diagnostics,
+        });
+      } catch {
+        // A diagnostics write must not turn a completed query into a failure.
+      }
+    };
+  if (archive && writable)
     engine.projectRecall = async (request) => {
       const live = () => engine.getConfig();
       const config = live();
@@ -300,9 +353,36 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
           prepareRecall(archive.store, config, request, {
             read: (work) => engine.recallRead(work),
             live,
-            extras: (project, proofs) => [
-              ...(archive.cloudDream?.projectReferences(request.host, project, proofs) ?? []),
-              ...readMaterials(archive.store, engine, request.host, request.cwd),
+            documents: engine.documents,
+            extras: (project, _proofs, matches) => [
+              ...(request.publicOnly
+                ? (archive.cloudDream?.publicClaims(matches) ?? [])
+                : (archive.cloudDream?.projectReferences(request.host, project, matches) ?? [])),
+              ...(!request.session &&
+              request.includePrivate === true &&
+              config.scopes.profiles[request.host]?.includes("private")
+                ? engine.index
+                    .listAll()
+                    .filter(
+                      (doc) =>
+                        doc.scope === "private" &&
+                        doc.kind !== "daily" &&
+                        engine.currentDocument(doc),
+                    )
+                    .map((doc) => ({
+                      text: doc.body,
+                      source: "private",
+                      score: 0,
+                      ref: "pctx-ref-" + keyOf(doc.id, doc.raw),
+                    }))
+                : []),
+              ...readMaterials(
+                archive.store,
+                engine,
+                request.host,
+                request.cwd,
+                request.publicOnly,
+              ),
               ...(engine.localContext?.active() ?? [])
                 .filter(
                   (row) =>

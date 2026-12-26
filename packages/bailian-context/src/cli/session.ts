@@ -35,6 +35,10 @@ type Data = Record<string, unknown>;
 type Session = {
   proposal?: { object: string; grant: string; at: number };
   initialPrompt?: string;
+  agyInput?: string;
+  agyClosed?: boolean;
+  agyQuestionHash?: string;
+  agySequence?: number;
   cwd: string;
   file?: string;
   offset?: number;
@@ -504,6 +508,53 @@ function tail(
     closeSync(handle);
   }
 }
+// Only a question envelope has a user body. Never treat the subject, payload,
+// reply command, or agent instructions as query text or as proof of identity.
+function agyQuestion(raw: unknown) {
+  if (typeof raw !== "string" || raw.length > 64000) return;
+  const text = raw.trim();
+  if (
+    !text ||
+    /^(?:system|developer|assistant|tool|系统|开发者|助手)\s*[:：]|^<|^\[Agent mail\.|^# AGENTS\.md|^You are working inside Orca/iu.test(
+      text,
+    )
+  )
+    return;
+  if (!text.startsWith("────")) return text;
+  const lines = text.split(/\r?\n/u);
+  if (
+    !/^──── From: ORCA_SESSION_ID:[a-f0-9-]{36} .+ \(question\) ────$/iu.test(lines[0]) ||
+    !lines[1]?.startsWith("Subject: ") ||
+    !lines.at(-1)?.startsWith("[Agent mail. Status ") ||
+    lines.at(-2) !== "" ||
+    !/^─+$/u.test(lines.at(-3) ?? "") ||
+    !/^\[Reply: orca orchestration reply --id msg_[a-z0-9]+ --from orca_session_id:[a-f0-9-]{36} --body '\.\.\.'\]$/iu.test(
+      lines.at(-4) ?? "",
+    )
+  )
+    return;
+  const payload = lines.at(-5);
+  if (!payload?.startsWith("[Payload: ") || !payload.endsWith("]")) return;
+  try {
+    if (!JSON.parse(payload.slice(10, -1))?.botRequest?.kind?.startsWith("question:")) return;
+  } catch {
+    return;
+  }
+  const body = lines.slice(2, -5).join("\n").trim();
+  if (
+    !body ||
+    /^(?:────|\[|<|#|Subject:|system:|assistant:|developer:|tool:|系统[:：]|orca orchestration)/imu.test(
+      body,
+    )
+  )
+    return;
+  return body;
+}
+function asksForKnowledge(text: string) {
+  return /[?？]|怎么|如何|为什么|哪些|什么|是否|有没有|请问|查找|查询|帮我查|回忆|之前|上次|报错|失败|\b(?:what|when|why|how|where|who|which|find|recall|error|failed)\b/iu.test(
+    text,
+  );
+}
 export function receive(
   store: Catalog,
   cfg: PctxConfig,
@@ -798,10 +849,17 @@ export function receive(
     } else {
       const cursor = host === "cursor",
         agy = host === "antigravity";
+      const raw = agy ? input.lastUserInput : undefined;
+      const question = agyQuestion(raw);
+      const envelope = typeof raw === "string" && raw.trimStart().startsWith("────");
+      if (agy && event === "Stop" && input.fullyIdle !== false && session.agyInput === keyOf(raw))
+        session.agyClosed = true;
       const prompt = agy
-        ? ["PreInvocation", "Stop"].includes(event) &&
-          keyOf(input.lastUserInput) !== session.initialPrompt
-          ? input.lastUserInput
+        ? ((start && !prior) || event === "PreInvocation") &&
+          question &&
+          (asksForKnowledge(question) ||
+            (!start && !envelope && session.initialPrompt !== keyOf(raw)))
+          ? question
           : undefined
         : event === (cursor ? "beforeSubmitPrompt" : "UserPromptSubmit")
           ? input.prompt
@@ -821,18 +879,44 @@ export function receive(
         typeof reply === "string" &&
         !input.error;
       if (typeof prompt === "string" && !citedBlock(input)) {
-        const marker = keyOf(turn, prompt);
+        const sameInput = agy && session.agyInput === keyOf(raw);
+        const newTurn =
+          agy &&
+          event === "PreInvocation" &&
+          (session.agyClosed ||
+            (typeof turn === "string" &&
+              session.generation !== undefined &&
+              session.generation !== turn));
+        if (agy && sameInput && !newTurn && typeof turn === "string" && !session.generation)
+          session.generation = turn;
+        const marker = agy
+          ? sameInput && !newTurn && session.prompt
+            ? session.prompt
+            : keyOf(key, raw, (session.agySequence ?? 0) + 1)
+          : keyOf(turn, prompt);
         if (marker !== session.prompt) {
+          const repeat = agy && session.agyQuestionHash === keyOf(prompt);
+          if (agy) {
+            session.agyQuestionHash = keyOf(prompt);
+            session.agyInput = keyOf(raw);
+            session.agyClosed = false;
+            session.agySequence = (session.agySequence ?? 0) + 1;
+          }
           session.turn = keyOf(id, turn, marker);
           session.generation = typeof turn === "string" ? turn : undefined;
           session.answered = false;
           session.prompt = marker;
-          if (canRecall && event !== "Stop") {
-            request = { host, cwd, session: key, parents, prompt, marker };
+          if (
+            canRecall &&
+            event !== "Stop" &&
+            (!agy || asksForKnowledge(prompt) || /^[a-z][\w.-]*\s+[\p{L}]{2,8}$/iu.test(prompt))
+          ) {
+            request = { host, cwd, session: key, parents, prompt, marker, repeat };
             if (!deferRecall)
               recall = prepareRecall(store, cfg, { ...request, marker: undefined }).finish().block;
           }
-          save("user", prompt, marker, "event", session.generation);
+          if (!agy || (!envelope && !start))
+            save("user", prompt, marker, "event", session.generation);
           delete session.proposal;
         }
       }

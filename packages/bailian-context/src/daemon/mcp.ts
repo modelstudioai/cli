@@ -1,3 +1,4 @@
+import { recallGuidance } from "../recall-guidance.ts";
 import { queryCloud } from "../engine/query-cloud.ts";
 import { createInterface } from "node:readline";
 import { pctxEntry } from "../v3/meter.ts";
@@ -47,18 +48,36 @@ export const MCP_TOOLS = [
   {
     name: "context_recall",
     description:
-      "Active recall sends a short safe query to authorized cloud stores by default. Set cloud=false for local only. Never submit a transcript. Short facts return directly; skills and long notes return compact previews + IDs.",
+      recallGuidance +
+      " Hybrid sends safe terms to authorized memory and knowledge by default. Use cloud=false for local only. Never submit transcripts. If history is essential and automatic recall is insufficient, consider one rephrased lookup within the same permissions. 默认双库检索，依赖历史且自动结果不足时可在原权限内改写补查一次。",
     inputSchema: {
       type: "object",
       required: ["query"],
       properties: {
         query: { type: "string" },
+        dingtalkAI: {
+          type: "boolean",
+          default: false,
+          description:
+            "One explicit AI document follow-up instead of keyword search / 仅在信息不足时显式补查一次钉钉主题",
+        },
+        dingtalk: {
+          type: "boolean",
+          default: true,
+          description: "Authorized DingTalk documents / 已授权钉钉文档，离线和私人查询禁用",
+        },
+        includePrivate: {
+          type: "boolean",
+          default: false,
+          description:
+            "Only for private questions and appropriate recipients. Local only / 私人问答且接收者合适时才开启，仅本地。",
+        },
         cloud: {
           type: "boolean",
           default: true,
           description: "Send query to authorized cloud stores / 发送检索词至已授权云端",
         },
-        mode: { type: "string", enum: ["memories", "chunks", "hybrid"], default: "memories" },
+        mode: { type: "string", enum: ["memories", "chunks", "hybrid"], default: "hybrid" },
         scope: { type: "string", enum: ["default", "private"] },
         host: { type: "string" },
         topK: { type: "number" },
@@ -244,8 +263,11 @@ async function dispatchMcpTool(
     case "context_recall":
       return engine.query({
         cloud: queryCloud(args),
+        dingtalkAI: args.dingtalkAI === true,
+        dingtalk: args.dingtalk !== false,
+        includePrivate: args.includePrivate === true,
         query: typeof args["query"] === "string" ? args["query"] : "",
-        mode: typeof args["mode"] === "string" ? (args["mode"] as QueryMode) : "memories",
+        mode: typeof args["mode"] === "string" ? (args["mode"] as QueryMode) : "hybrid",
         scope,
         host,
         topK: typeof args["topK"] === "number" ? args["topK"] : undefined,

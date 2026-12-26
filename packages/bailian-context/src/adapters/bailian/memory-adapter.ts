@@ -67,6 +67,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     query: string,
     scopes: readonly Scope[],
     topK: number,
+    counts?: import("../../engine/query-cloud.ts").SearchCounts,
   ): Promise<RetrievalCandidate[]> {
     const cfg = this.getConfig();
     const workspaceId = this.getWorkspaceId();
@@ -93,6 +94,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     };
 
     const url = memoryEndpoint(workspaceId, memorySearchPath());
+    if (counts) counts.requested = true;
     const resp = await this.transport.requestJson<MemorySearchResponse>({
       url,
       meter: { kind: "memory", operation: "search" },
@@ -101,9 +103,21 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     });
 
     const nodes = resp.memory_nodes ?? [];
-    return nodes
+    if (counts && Array.isArray(resp.memory_nodes)) counts.raw = nodes.length;
+    const results = nodes
+      .filter(
+        (node) =>
+          node.meta_data?.scope === undefined ||
+          node.meta_data.scope === "default" ||
+          node.meta_data.scope === "private",
+      )
       .map((node) => this.nodeToCandidate(node))
       .filter((item) => cloudEligibleScopes.includes(item.scope));
+    if (counts && counts.raw !== undefined) {
+      counts.filtered = nodes.length - results.length;
+      counts.truncated = 0;
+    }
+    return results;
   }
 
   async extractChat(rows: StandardMessage[], scope: Scope, source: string, account: string) {
@@ -274,7 +288,14 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
 
     const meta = node.meta_data ?? {};
     const parsedScope = ScopeSchema.safeParse(meta["scope"]);
-    const scope: Scope = parsedScope.success ? parsedScope.data : "default";
+    const scope: Scope =
+      (meta.scope !== undefined && !parsedScope.success) ||
+      (Array.isArray(meta.tags) &&
+        meta.tags.some((tag) => /^(?:scope:)?(?:private|secret)$/iu.test(String(tag))))
+        ? "private"
+        : parsedScope.success
+          ? parsedScope.data
+          : "default";
     if (scope === "private" && !cfg.bailian.syncPrivate) {
       return undefined;
     }
@@ -337,7 +358,13 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
   private nodeToCandidate(node: MemoryNode): RetrievalCandidate {
     const meta = node.meta_data ?? {};
     const parsedScope = ScopeSchema.safeParse(meta["scope"]);
-    const scope: Scope = parsedScope.success ? parsedScope.data : "default";
+    const scope: Scope =
+      Array.isArray(meta.tags) &&
+      meta.tags.some((tag) => /^(?:scope:)?(?:private|secret)$/iu.test(String(tag)))
+        ? "private"
+        : parsedScope.success
+          ? parsedScope.data
+          : "default";
     const isSkill = node.memory_type === "skill";
     const summary =
       typeof meta["summary"] === "string"

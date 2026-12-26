@@ -84,6 +84,15 @@ try {
   // Search mode permits MCP, while the host override keeps retrieval local.
   run(["permissions", "--mode", "search", "--json"]);
   const { token } = JSON.parse(all("hostInstall")[0].value);
+  const listed = run(["mcp-stdio", "--host", "codex", "--binding", token], {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/list",
+    params: {},
+  });
+  const recall = listed.result.tools.find((tool) => tool.name === "context_recall");
+  assert.ok(recall.description.includes("titles and links only"));
+  assert.equal(recall.inputSchema.properties.dingtalkAI.default, false);
   const response = run(["mcp-stdio", "--host", "codex", "--binding", token], {
     jsonrpc: "2.0",
     id: 1,
@@ -130,7 +139,7 @@ try {
       : agy
         ? output.injectSteps?.[0]?.systemMessage.systemMessage
         : output.hookSpecificOutput?.additionalContext;
-    assert.ok(content?.includes(text), host);
+    assert.ok(content?.includes(text) && content.includes("titles and links only"), host);
     run(["permissions", "--host", host, "--recall", "off", "--json"]);
     assert.deepEqual(invoke(submit, prompts[1]), {});
   }
@@ -165,6 +174,19 @@ try {
         .waitFor();
       await page.getByText("处理记录", { exact: true }).first().click();
       await page.getByText("检索痕迹", { exact: true }).first().click();
+      const diagnostics = page.locator("#recall-details");
+      await diagnostics.locator("summary").first().waitFor();
+      assert.match(await diagnostics.textContent(), /本地原始命中/);
+      assert.doesNotMatch(await diagnostics.textContent(), /Atlas|pctx-ref-|导出/);
+      assert.equal(
+        (
+          await fetch(url + "/v1/hosts", {
+            method: "POST",
+            body: JSON.stringify({ history: "codex" }),
+          })
+        ).status,
+        401,
+      );
       const cloud = page.locator("#query-cloud");
       assert.ok(await cloud.isDisabled());
       await page.locator("#query-mode").selectOption("hybrid");
@@ -172,6 +194,7 @@ try {
       await page.locator("#q-input").fill("AEM");
       for (const enabled of [false, true]) {
         await cloud.setChecked(enabled);
+        if (enabled) await page.locator("#query-ai").check();
         if (enabled) page.once("dialog", (dialog) => dialog.accept());
         const response = page.waitForResponse(url + "/v1/query");
         await page.locator("#q-run").click();
@@ -180,13 +203,35 @@ try {
           query: "AEM",
           mode: "hybrid",
           cloud: enabled,
+          dingtalkAI: enabled,
+          dingtalk: true,
+          includePrivate: false,
         });
         assert.equal(result.status(), 200);
       }
+      await page.locator("#query-private").check();
+      assert.ok(await cloud.isDisabled());
+      const privateRead = page.waitForResponse(url + "/v1/query");
+      await page.locator("#q-run").click();
+      const privateResponse = await privateRead;
+      assert.deepEqual(privateResponse.request().postDataJSON(), {
+        query: "AEM",
+        mode: "hybrid",
+        cloud: false,
+        dingtalkAI: false,
+        dingtalk: true,
+        includePrivate: true,
+      });
+      assert.equal(privateResponse.status(), 200);
+      await page.locator("#recall-host").selectOption("general");
+      await diagnostics.locator("summary").first().waitFor();
+      assert.match(await diagnostics.textContent(), /主动/);
+      assert.doesNotMatch(await diagnostics.textContent(), /AEM/);
       await page.getByText("设置", { exact: true }).first().click();
       await page.getByText("来源与插件", { exact: true }).first().click();
       const select = page.locator("#host-recall");
       await select.waitFor();
+      assert.equal(await page.locator("#document-search input").count(), 3);
       assert.equal(await select.inputValue(), "local");
       const description = await page.locator("#host-access").innerText();
       assert.ok(description.includes("召回效果"));

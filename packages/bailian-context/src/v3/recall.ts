@@ -1,5 +1,6 @@
 import { dreamStats, type Exposure } from "./dream-reuse.ts";
 import { cloudState, queryCloud, type QueryCloud } from "../engine/query-cloud.ts";
+import { searchDiagnostics, type SearchDiagnostics } from "../engine/query-cloud.ts";
 import { Catalog, keyOf, id, digest } from "./store.ts";
 import { Registry, type Evidence } from "./registry.ts";
 import { access, agentSource, readPolicy, pathScopes, scopeId } from "./source-policy.ts";
@@ -73,6 +74,12 @@ type Message = {
   at?: number;
 };
 export type Request = {
+  repeat?: boolean;
+  dingtalkAI?: boolean;
+  dingtalk?: boolean;
+  signal?: AbortSignal;
+  includePrivate?: boolean;
+  publicOnly?: boolean;
   host: string;
   cwd: string;
   prompt: string;
@@ -86,6 +93,10 @@ export type Request = {
 };
 export type Item = { ref: string; text: string; source: string; score: number };
 type Detail = {
+  hookOutput?: number;
+  sessionTag?: string;
+  diagnostics?: SearchDiagnostics;
+  trace?: string;
   at: number;
   channel: "automatic" | "active";
   reason: string;
@@ -97,6 +108,23 @@ type Detail = {
   tokens: number;
   returned: number;
 };
+export function recentRecall(store: Catalog, host: string) {
+  const rows = (store.get<Detail[]>("recallStats", keyOf(host)) ?? []).slice(0, 20);
+  const confirmations = new Map<string, number>();
+  if (rows.some((row) => row.trace)) {
+    for (const entry of store.db
+      .prepare(
+        "SELECT json_extract(value,'$.trace') AS trace, count(*) AS total FROM records WHERE kind='dreamExposure' AND json_extract(value,'$.host')=? AND json_extract(value,'$.channel')='automatic' AND json_extract(value,'$.returned')=1 AND json_extract(value,'$.injected')=1 GROUP BY trace",
+      )
+      .iterate(host))
+      confirmations.set(String(entry.trace), Number(entry.total));
+  }
+  return rows.map(({ trace, ...row }) => {
+    const count = trace && confirmations.get(trace);
+    if (count && row.channel === "automatic" && row.diagnostics) row.diagnostics.injected = count;
+    return row;
+  });
+}
 export function recallStats(store: Catalog, host: string) {
   const rows = store.get<Detail[]>("recallStats", keyOf(host)) ?? [];
   return {
@@ -110,10 +138,10 @@ export function recallStats(store: Catalog, host: string) {
     cached: rows.filter((row) => row.cached).length,
     empty: rows.filter((row) => row.searched && !row.returned).length,
     tokens: rows.reduce((sum, row) => sum + row.tokens, 0),
-    recent: rows.slice(0, 20),
+    recent: recentRecall(store, host),
   };
 }
-function report(store: Catalog, host: string, row: Detail) {
+export function report(store: Catalog, host: string, row: Detail) {
   store.atomic(() => {
     store.db
       .prepare(
@@ -131,6 +159,17 @@ function report(store: Catalog, host: string, row: Detail) {
     );
     if (row.channel === "automatic")
       logRecall(store, "automatic_local", !!row.returned, row.reason, row.cached);
+  });
+}
+export function hookWritten(store: Catalog, host: string, trace: string, count: number) {
+  store.atomic(() => {
+    const key = keyOf(host);
+    const rows = store.get<Detail[]>("recallStats", key) ?? [];
+    const entry = rows.find((row) => row.trace === trace && row.channel === "automatic");
+    if (entry) {
+      entry.hookOutput = count;
+      store.put("recallStats", key, rows);
+    }
   });
 }
 export function recordSkip(store: Catalog, host: string, reason: string) {
@@ -192,6 +231,37 @@ const noise =
   /^(?:什么|怎么|如何|帮我|请问|这个|之前|上次|我们|一下|please|this|that|with|from|what|does|have|should|could|would|the|for|and)$/u;
 const greeting =
   /^(?:hi|hello|hey|ok|thanks|thank you|你好|您好|谢谢|好的|收到|明白|早上好|下午好|晚上好|辛苦了|再见|在吗|谢谢你)[\s\p{P}]*$/iu;
+// Strip conversational frames before building bigrams. Keep verbs in names
+// (做市商, 请求链路) and keep the original prompt for all privacy checks.
+function topical(text: string) {
+  return text
+    .replace(
+      /(?:你们?|您|大家)(?:知不知道|知道|了解|清楚|还记得)|我想(?:知道|了解)|请问|麻烦你|帮我|请帮我|能不能|可不可以|能否|介绍一下|给我|一下/gu,
+      " ",
+    )
+    .replace(
+      /(?:怎么(?:样)?|怎样|如何)(?:去|来)?(?:进行|开展|做(?!市|法|好))?|有什么|有哪些|什么|哪些|有没有/gu,
+      " ",
+    )
+    .replace(/(?:吗|呢|吧|呀|啊|嘛)(?=[\s\p{P}]|$)/gu, " ")
+    .trim();
+}
+
+// Among matching verified conclusions, prefer concrete procedures over
+// questions and generic recaps. Keep this smaller than one literal match.
+export function specificity(text: string) {
+  const values = new Set(text.match(/\d+(?:\.\d+)?/gu));
+  return (
+    (0.9 * values.size) / (values.size + 5) -
+    (/[?？]|(?:尚未|无法)(?:确认|验证)/u.test(text) ? 0.3 : 0)
+  );
+}
+// One concept contributes one literal match even when both forms occur.
+const loadTest = /压力测试|压测/gu;
+export function localKeywords(text: string) {
+  return topical(text).replace(loadTest, " 压测 压力测试 ");
+}
+
 function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
   const prompt = automatic ? userQuestion(raw) : originalTurn(raw).trim();
   if (!prompt) return { reason: "no_question" };
@@ -204,17 +274,18 @@ function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
     return { reason: "privacy" };
   if (greeting.test(prompt)) return { reason: "inapplicable" };
   const sample = prompt.length > 4096 ? prompt.slice(-2048) + " " + prompt.slice(0, 2048) : prompt;
+  const keywords = topical(sample).replace(loadTest, " 压测 ");
   const terms = [
     ...new Set([
-      ...topics(sample.slice(-1024)),
-      ...topics(sample),
-      ...tokenizeText(sample).filter((word) => /^[a-z][a-z0-9]{2,39}$/u.test(word)),
+      ...topics(keywords.slice(-1024)),
+      ...topics(keywords),
+      ...tokenizeText(keywords).filter((word) => /^[a-z][a-z0-9]{2,39}$/u.test(word)),
     ]),
   ]
     .filter((term) => !noise.test(term))
     .slice(0, 100);
-  if (!terms.length && automatic && /\p{L}/u.test(prompt))
-    terms.push(prompt.slice(0, 48).toLowerCase());
+  if (!terms.length && automatic && /\p{L}/u.test(keywords))
+    terms.push(keywords.slice(0, 48).toLowerCase());
   if (!terms.length) return { reason: "inapplicable" };
   const intent = /报错|错误|异常|复现|失败|error|failed|exception/iu.test(sample)
     ? "error"
@@ -227,7 +298,7 @@ function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
 }
 // Grammatical fillers are optional. Topic words are drawn from the question,
 // never from a product dictionary, local hits or a previous turn.
-function hookTerms(prompt: string) {
+function hookTerms(prompt: string, clean = true) {
   const lines = prompt
     .replace(/\x60{3}[\s\S]*?\x60{3}/gu, "\n")
     .split(/\r?\n|[。！；!;]|(?<=[?？])/u)
@@ -252,7 +323,7 @@ function hookTerms(prompt: string) {
   )
     return "";
   const tokens =
-    question
+    (clean ? topical(question) : question)
       .replace(
         /(?:有什么|有哪些|有多少|请问|能不能|可不可以|能否|请帮我|帮我|麻烦你|给我|查一下|找一下|回忆一下|介绍一下|总结一下|解释一下|说一下|看看|一下|之前|上次|我们|关于|^请(?!求)|具体|到底|这个|那个|什么|怎么|怎样|如何|哪些|为什么|有没有|是多少|是|的|了|吗|呢|吧|呀|嘛|啊|和|与|以及|，|、)/gu,
         " ",
@@ -296,12 +367,22 @@ function render(items: Item[]) {
 export type Cloud = {
   resolve?: (refs: string[]) => Item[];
   version: string;
-  search: (term: string, mode: QueryMode, status: QueryCloud) => Promise<Item[]>;
+  search: (
+    term: string,
+    mode: QueryMode,
+    status: QueryCloud,
+    diagnostics?: SearchDiagnostics,
+  ) => Promise<Item[]>;
   valid: () => boolean;
 };
 type Supplies = {
+  documents?: import("../engine/context-engine.ts").ContextEngine["documents"];
   read?: <T>(work: () => T) => T;
-  extras?: (project: string, proofs: ReadonlySet<string>) => Item[];
+  extras?: (
+    project: string,
+    proofs: ReadonlySet<string>,
+    matches: (text: string) => boolean,
+  ) => Item[];
   cloud?: (
     proofs: Map<string, string>,
     project: string,
@@ -354,6 +435,8 @@ export function prepareRecall(
     keyOf(
       store.scope,
       project,
+      req.publicOnly,
+      active && req.includePrivate === true,
       host,
       supply.live?.() ?? cfg,
       store.get("hostInstall", host),
@@ -397,16 +480,48 @@ export function prepareRecall(
   const revision = store.get("hostGeneration", host);
   const rules = readPolicy(store);
   const candidates: Item[] = [];
+  const diagnostics = searchDiagnostics();
+  diagnostics.includePrivate = active && req.includePrivate === true;
+  const countsBySource = (items: Item[]) => {
+    const counts: Record<string, number> = {};
+    for (const item of items) {
+      const source = [
+        "agent",
+        "dws",
+        "dingtalk",
+        "wiki",
+        "daily",
+        "skill",
+        "dream",
+        "profile",
+        "interest",
+        "focus",
+        "memory",
+        "knowledge",
+      ].includes(item.source)
+        ? item.source
+        : "other";
+      counts[source] = (counts[source] ?? 0) + 1;
+    }
+    return counts;
+  };
+  let recentTopic: { at: number; words: string[] } | undefined;
+  const matchesTerm = (body: string, term: string) =>
+    body.includes(term) || (term === "压测" && body.includes("压力测试"));
+  const relevant = (text: string) =>
+    !!citation || terms.some((term) => matchesTerm(text.toLowerCase(), term));
   let privateTurn = false;
   let extrasHash: string | undefined;
   let ranked = false;
   function collect() {
+    let inspected = 0;
     const rows = store.db
       .prepare(
         "SELECT id,value FROM records WHERE kind='hostMessage' AND json_extract(value,'$.project')=? AND json_extract(value,'$.host')=? AND json_extract(value,'$.role')='user'",
       )
       .iterate(project, host);
     for (const record of rows) {
+      inspected++;
       if (Date.now() - start >= limits.localMs) {
         detail.reason = "timeout";
         return;
@@ -472,6 +587,27 @@ export function prepareRecall(
       if (grant.sync && registry.check(proof.source, ["read"]).rights.includes("publish"))
         parentsForCloud.add(proof.key);
       if (!evidenceText(row.text, cfg)) continue;
+      // Only break ties among literal local matches. Never turn history into
+      // a query, a new candidate, or a cloud/cache key containing cleartext.
+      if (
+        session &&
+        req.marker &&
+        row.version !== req.marker &&
+        row.at &&
+        keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision) === session &&
+        row.at > store.now() - ttl &&
+        row.at > (recentTopic?.at ?? 0) &&
+        terms.length <= 2 &&
+        safeQuery(row.text, cfg) &&
+        !store.get("recallEcho", keyOf(session, row.text.trim()))
+      ) {
+        recentTopic = {
+          at: row.at,
+          words: topics(topical(row.text))
+            .filter((word) => !noise.test(word) && !terms.includes(word))
+            .slice(0, 12),
+        };
+      }
       if (parentsForCloud.has(proof.key)) publishable.set(proof.key, row.text);
       if (
         row.text.trim() === input.prompt ||
@@ -491,11 +627,12 @@ export function prepareRecall(
         score: 0,
       });
     }
+    diagnostics.unverifiedHistory = inspected - originals.size;
   }
   function rank() {
     if (ranked || detail.reason) return;
     ranked = true;
-    const extras = supply.extras?.(project, new Set(proofs.keys())) ?? [];
+    const extras = supply.extras?.(project, new Set(proofs.keys()), relevant) ?? [];
     extrasHash = keyOf(extras);
     for (const item of extras)
       if (
@@ -510,7 +647,20 @@ export function prepareRecall(
       detail.local = local.length;
       return;
     }
-    const cache = keyOf("keyword-v2", version, terms, candidates);
+    const context = privateTurn ? undefined : recentTopic?.words;
+    const procedural = /怎么|怎样|如何|方案|步骤|方法|流程|\b(?:how|procedure|steps)\b/iu.test(
+      input.prompt ?? "",
+    );
+    const cache = keyOf(
+      "keyword-v6",
+      procedural,
+      active,
+      diagnostics.includePrivate,
+      version,
+      terms,
+      candidates,
+      context,
+    );
     const stored = store.get<{ until: number; ranks: [number, number][] }>("recallRanks", cache);
     if (stored && stored.until > store.now()) {
       detail.cached = true;
@@ -535,26 +685,37 @@ export function prepareRecall(
           mtimeMs: 0,
         })),
       );
-      for (const hit of indexer.search(terms.join(" "), {
+      const hits = indexer.search(localKeywords(terms.join(" ")), {
         allowedScopes: ["default"],
         topK: candidates.length,
-      })) {
+      });
+      diagnostics.localRaw = countsBySource(hits.map((hit) => candidates[Number(hit.doc.id)]));
+      for (const hit of hits) {
         const index = Number(hit.doc.id),
           item = candidates[index];
         const body = item.text.toLowerCase();
         // The index also scores individual Han characters. Require a literal keyword.
-        const matches = terms.filter((term) => body.includes(term));
+        const matches = terms.filter((term) => matchesTerm(body, term));
         if (matches.length)
           ranks.push([
             index,
-            matches.reduce((sum, term) => sum + (/^[a-z]/u.test(term) ? 3 : 1), 0) +
-              hit.score / (1 + hit.score),
+            (item.source === "dream" && (terms.length === 1 || matches.length > 1 || procedural)
+              ? 1 + specificity(item.text)
+              : 0) +
+              matches.reduce((sum, term) => sum + (/^[a-z]/u.test(term) ? 3 : 1), 0) +
+              (context?.length
+                ? (context.some((word) => body.includes(word)) ? 0.5 : 0) +
+                  (0.5 * hit.score) / (1 + hit.score)
+                : hit.score / (1 + hit.score)),
           ]);
       }
       ranks.sort((left, right) => right[1] - left[1]);
       for (const [index, score] of ranks) local.push({ ...candidates[index], score });
       store.put("recallRanks", cache, { until: store.now() + ttl, ranks });
     }
+    if (diagnostics.localRaw)
+      diagnostics.localFiltered =
+        Object.values(diagnostics.localRaw).reduce((sum, count) => sum + count, 0) - local.length;
     if (Date.now() - start >= limits.localMs) {
       local.length = 0;
       detail.reason = "timeout";
@@ -568,7 +729,7 @@ export function prepareRecall(
   else {
     detail.searched = true;
     try {
-      collect();
+      if (!req.publicOnly) collect();
       if (strategy !== "parallel") rank();
     } catch {
       detail.reason = "error";
@@ -576,6 +737,8 @@ export function prepareRecall(
     }
   }
   const term = active ? req.prompt : hookTerms(input.prompt ?? "");
+  const originalTerm = active ? term : hookTerms(input.prompt ?? "", false);
+  let allowDocuments = false;
   let cloud: Cloud | undefined;
   if (!detail.reason && !citation && strategy !== "local") {
     if (!rights.sync || cfg.controls?.daily === "local" || permission.mode === "local")
@@ -583,6 +746,8 @@ export function prepareRecall(
     else if (
       privateTurn ||
       !term ||
+      (!active &&
+        (!originalTerm || !safeQuery(originalTerm, cfg) || store.containsDwsCopy(originalTerm))) ||
       !safeQuery(term, cfg) ||
       store.containsDwsCopy(term) ||
       (session &&
@@ -593,6 +758,7 @@ export function prepareRecall(
       detail.cloud = "privacy";
     else {
       try {
+        allowDocuments = req.dingtalk !== false && !req.includePrivate;
         Object.assign(status, cloudState(mode, "unavailable"));
         cloud = supply.cloud?.(publishable, project, parentsForCloud);
         if (!cloud) detail.cloud = "unavailable";
@@ -635,6 +801,7 @@ export function prepareRecall(
         return false;
       }
     });
+  let documents: Awaited<ReturnType<NonNullable<Supplies["documents"]>>> | undefined;
   function finish(remote: Item[] = []) {
     return supply.read ? supply.read(() => complete(remote)) : complete(remote);
   }
@@ -645,39 +812,94 @@ export function prepareRecall(
       if (
         !detail.reason &&
         (!valid() ||
-          extrasHash !== keyOf(supply.extras?.(project, new Set(proofs.keys())) ?? []) ||
+          extrasHash !== keyOf(supply.extras?.(project, new Set(proofs.keys()), relevant) ?? []) ||
           (remote.length && !cloud?.valid()))
       )
         detail.reason = "denied";
       if (!detail.reason) {
+        diagnostics.local = countsBySource(local);
+        diagnostics.invalid =
+          diagnostics.duplicate =
+          diagnostics.truncated =
+          diagnostics.reused =
+            0;
         const matched = [...local, ...remote].sort((left, right) => right.score - left.score);
+        if (documents?.valid()) {
+          const hits = documents.items.sort((left, right) => right.score - left.score).slice(0, 2);
+          for (const [position, hit] of hits.entries()) {
+            const duplicate = matched.findIndex(
+              (prior) => prior.ref === hit.id || prior.text.split(/\s+/u).includes(hit.source!),
+            );
+            if (duplicate >= 0) matched.splice(duplicate, 1);
+            const rank = Math.min(
+              matched.length,
+              hit.score > 1
+                ? 1
+                : hit.score > 0.5
+                  ? 3
+                  : documents.stats.round === "ai"
+                    ? 4 + position
+                    : 5,
+            );
+            matched.splice(rank, 0, {
+              ref: hit.id,
+              text: hit.title + " · " + hit.content,
+              source: "dingtalk",
+              score: ((matched[rank - 1]?.score ?? hit.score) + (matched[rank]?.score ?? 0)) / 2,
+            });
+          }
+        }
         // A single bigram scores [1,2). Allow two independent accounts of a
         // topic, but spend less on partial matches as literal coverage rises.
         let partialSlots = 2;
-        for (const item of matched) {
-          if (items.length >= Math.min(req.topK ?? limits.results, limits.results)) break;
+        for (const [position, item] of matched.entries()) {
+          if (items.length >= Math.min(req.topK ?? limits.results, limits.results)) {
+            diagnostics.truncated += matched.length - position;
+            break;
+          }
           const fromCloud = remote.includes(item);
-          const partial = !citation && terms.length > 1 && item.score < 2 && !fromCloud;
-          if (partial && !partialSlots) continue;
-          if (
-            items.some((prior) => prior.text === item.text || prior.ref === item.ref) ||
-            !evidenceText(item.text, cfg)
-          )
+          const partial =
+            item.source !== "dingtalk" &&
+            !citation &&
+            terms.length > 1 &&
+            item.score < 2 &&
+            !fromCloud;
+          if (partial && !partialSlots) {
+            diagnostics.truncated++;
             continue;
+          }
+          if (items.some((prior) => prior.text === item.text || prior.ref === item.ref)) {
+            diagnostics.duplicate++;
+            continue;
+          }
+          if (item.source !== "dingtalk" && !evidenceText(item.text, cfg)) {
+            diagnostics.invalid++;
+            continue;
+          }
           const seen = keyOf(version, session, item.ref, digest(item.text));
-          if (session && (store.get<number>("recallSeen", seen) ?? 0) > store.now()) {
+          if (
+            session &&
+            !req.repeat &&
+            (store.get<number>("recallSeen", seen) ?? 0) > store.now()
+          ) {
+            diagnostics.reused++;
             detail.reason = "reuse";
             continue;
           }
           if (estimateTokens(render([...items, item])) > limits.tokens) {
+            diagnostics.truncated++;
             detail.reason = "limit";
             continue;
           }
           items.push(item);
+          if (item.source === "dingtalk") {
+            documents!.stats.returned++;
+            continue;
+          }
           if (partial) partialSlots--;
           else if (!fromCloud && terms.length > 1) {
             const body = item.text.toLowerCase();
-            const coverage = terms.filter((term) => body.includes(term)).length;
+            const coverage = terms.filter((term) => matchesTerm(body, term)).length;
             partialSlots = Math.min(partialSlots, Math.max(0, 3 - coverage));
           }
           if (fromCloud) store.put("recallCited", keyOf(version, item.ref), store.now() + ttl);
@@ -702,12 +924,20 @@ export function prepareRecall(
       }
       const traceId = id();
       if (cfg.v3?.detail && detail.reason !== "denied") {
+        if (session) {
+          detail.trace = traceId;
+          detail.sessionTag = keyOf("recall-session", session).slice(0, 12);
+        }
+        diagnostics.status = strategy === "local" ? cloudState(mode, "local") : { ...status };
+        diagnostics.returned = countsBySource(items);
+        detail.diagnostics = diagnostics;
         const refs = new Set(
           candidates.filter((item) => item.source === "dream").map((item) => item.ref),
         );
         const seen = new Set<string>();
         for (const item of [...local, ...remote]) {
           if (!refs.has(item.ref) || seen.has(item.ref)) continue;
+          detail.trace = traceId;
           seen.add(item.ref);
           if (session && req.marker && items.some((r) => r.ref === item.ref))
             store.put("dreamTurn", keyOf(session, req.marker, item.ref), {
@@ -735,24 +965,28 @@ export function prepareRecall(
         tier: active && cloud ? "T2" : detail.cached ? "T0" : remote.length ? "T2" : "T1",
         cloud: detail.reason === "denied" ? cloudState(mode, "denied") : status,
         mode,
-        scopes: ["default"],
+        scopes: diagnostics.includePrivate ? ["default", "private"] : ["default"],
         latencyMs: Date.now() - start,
         approxTokens: estimateTokens(block),
-        items: items.map((item) => ({
-          id: item.ref,
-          origin:
-            item.source === "memory"
-              ? "bailian_memory"
-              : item.source === "knowledge"
-                ? "bailian_rag"
-                : "local",
-          kind: "observation",
-          scope: "default",
-          title: item.source,
-          content: item.text,
-          score: item.score,
-          expandable: false,
-        })),
+        items: items.map((item) =>
+          item.source === "dingtalk"
+            ? { ...documents!.items.find((hit) => hit.id === item.ref)!, score: item.score }
+            : {
+                id: item.ref,
+                origin:
+                  item.source === "memory"
+                    ? "bailian_memory"
+                    : item.source === "knowledge"
+                      ? "bailian_rag"
+                      : "local",
+                kind: "observation",
+                scope: item.source === "private" ? "private" : "default",
+                title: item.source,
+                content: item.text,
+                score: item.score,
+                expandable: false,
+              },
+        ),
       };
       return { block: block || undefined, response };
     });
@@ -760,14 +994,40 @@ export function prepareRecall(
   return {
     finish,
     async execute() {
-      if (!cloud) return finish();
+      const pending = allowDocuments
+        ? supply.documents?.(
+            term,
+            active && req.dingtalkAI === true,
+            valid,
+            active ? 6500 : 2800,
+            req.signal,
+            !active,
+          )
+        : undefined;
+      async function done(remote: Item[] = []) {
+        const output = (documents = await pending);
+        if (output) diagnostics.dingtalk = output.stats;
+        const result = finish(remote);
+        if (output && detail.reason !== "denied") result.response.dingtalk = output.stats;
+        return result;
+      }
+      if (!cloud) return done();
       if (citation) {
         Object.assign(status, cloudState(mode, "local"));
-        return finish(cloud.resolve?.([citation]) ?? []);
+        return done(cloud.resolve?.([citation]) ?? []);
       }
       // Active callers may join a live identical search, but only hooks may
       // consume a completed result. The version includes the full authorized audience.
-      const key = keyOf(version, term, mode, cloud.version, req.topK);
+      const key = keyOf(
+        active,
+        active && req.dingtalkAI === true,
+        diagnostics.includePrivate,
+        version,
+        term,
+        mode,
+        cloud.version,
+        req.topK,
+      );
       const automaticCache = keyOf("hook", key);
       const owner = id(),
         deadline = Date.now() + limits.cloudMs;
@@ -796,7 +1056,7 @@ export function prepareRecall(
             detail.cached = true;
             detail.cloud = "cache";
             Object.assign(status, lease.status);
-            return finish(cloud.resolve?.(lease.refs) ?? []);
+            return done(cloud.resolve?.(lease.refs) ?? []);
           }
           if (lease.owner !== owner) {
             follower = lease.owner;
@@ -807,7 +1067,7 @@ export function prepareRecall(
           }
           detail.cloud = "requested";
           let timer: ReturnType<typeof setTimeout> | undefined;
-          const pending = cloud.search(term, mode, status);
+          const pending = cloud.search(term, mode, status, diagnostics);
           if (strategy === "parallel") rank();
           const hits = await Promise.race([
             pending,
@@ -832,7 +1092,11 @@ export function prepareRecall(
                   : states.includes("denied")
                     ? "denied"
                     : "unavailable";
-          if (cloud.resolve)
+          if (
+            cloud.resolve &&
+            cloud.resolve(hits.map((hit) => hit.ref)).length ===
+              new Set(hits.map((hit) => hit.ref)).size
+          )
             store.atomic(() => {
               if (store.get<Lease>("recallFlight", key)?.owner !== owner) return;
               store.drop("recallFlight", key);
@@ -841,9 +1105,9 @@ export function prepareRecall(
               if (reusable)
                 store.put("recallFlight", automaticCache, { ...result, until: store.now() + ttl });
             });
-          return finish(hits);
+          return done(hits);
         }
-        const failure = Date.now() >= deadline ? "timeout" : "denied";
+        const failure = detail.cloud === "timeout" || Date.now() >= deadline ? "timeout" : "denied";
         detail.cloud = failure;
         Object.assign(status, cloudState(mode, failure));
       } catch {
@@ -855,7 +1119,7 @@ export function prepareRecall(
             store.drop("recallFlight", key);
         });
       }
-      return finish();
+      return done();
     },
   };
 }

@@ -1,4 +1,4 @@
-import {legacyHome} from "./legacy-home.ts";
+import { legacyHome } from "./legacy-home.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -330,15 +330,15 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     expect(sessionAddReq?.["categoryType"]).toBe("SESSION_FILE");
     expect("parser" in (sessionAddReq ?? {})).toBe(false);
 
-    // 3. `desktop` host (allowedScopes=["default", "private"]) recalls both default & private cloud items
+    // 3. `desktop` host (allowedScopes=["default", "private"]) only recalls public cloud items even with sync enabled
     const desktopQuery = await bundle.engine.query({
       query: "compensation planning gateway",
       mode: "hybrid",
       host: "desktop",
     });
     const desktopIds = desktopQuery.items.map((i) => i.id);
-    expect(desktopIds).toContain("node_private_1");
-    expect(desktopIds.some((id) => id.startsWith("rag:doc_priv_1"))).toBe(true);
+    expect(desktopIds).not.toContain("node_private_1");
+    expect(desktopIds.some((id) => id.startsWith("rag:doc_priv_1"))).toBe(false);
 
     // 4. `claude-code` host (allowedScopes=["default"]) STILL cannot see private cloud memories or [private] KB chunks!
     const codingQuery = await bundle.engine.query({

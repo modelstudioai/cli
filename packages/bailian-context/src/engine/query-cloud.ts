@@ -3,8 +3,42 @@ import { ContextError, type QueryMode } from "../shared/index.ts";
 export type CloudState = "local" | "denied" | "unavailable" | "success" | "timeout" | "error";
 export type QueryCloud = Partial<Record<"memory" | "knowledge", CloudState>>;
 
+// Request-local counters. Missing values mean the stage wasn't observed.
+export type SearchCounts = {
+  requested?: boolean;
+  raw?: number;
+  filtered?: number;
+  invalid?: number;
+  truncated?: number;
+  accepted?: number;
+};
+export type SearchDiagnostics = {
+  dingtalk?: import("../plugins/dingtalk-dws/search.ts").DwsStats;
+  includePrivate?: boolean;
+  status?: QueryCloud;
+  memory: SearchCounts;
+  knowledge: SearchCounts;
+  local?: Record<string, number>;
+  localRaw?: Record<string, number>;
+  localFiltered?: number;
+  unverifiedHistory?: number;
+  invalid?: number;
+  duplicate?: number;
+  truncated?: number;
+  reused?: number;
+  returned?: Record<string, number>;
+  injected?: number;
+};
+
+export function searchDiagnostics(): SearchDiagnostics {
+  return { memory: {}, knowledge: {} };
+}
+
 export function queryCloud({
+  dingtalkAI,
+  dingtalk,
   cloud,
+  includePrivate,
   localOnly,
   mode,
   scope,
@@ -12,7 +46,10 @@ export function queryCloud({
   asOf,
   host,
 }: {
+  dingtalkAI?: unknown;
+  dingtalk?: unknown;
   cloud?: unknown;
+  includePrivate?: unknown;
   localOnly?: unknown;
   mode?: unknown;
   scope?: unknown;
@@ -21,6 +58,10 @@ export function queryCloud({
   host?: unknown;
 }) {
   if (
+    (dingtalkAI !== undefined && typeof dingtalkAI !== "boolean") ||
+    (dingtalk !== undefined && typeof dingtalk !== "boolean") ||
+    (includePrivate !== undefined && typeof includePrivate !== "boolean") ||
+    (scope === "private" && includePrivate !== true) ||
     (cloud !== undefined && typeof cloud !== "boolean") ||
     (localOnly !== undefined && typeof localOnly !== "boolean") ||
     (cloud === true && localOnly === true) ||
@@ -31,7 +72,7 @@ export function queryCloud({
     (mode !== undefined && mode !== "memories" && mode !== "chunks" && mode !== "hybrid")
   )
     throw new ContextError("INVALID_INPUT", "Invalid query options / 查询参数无效或冲突", 400);
-  return cloud !== false && !localOnly;
+  return includePrivate !== true && cloud !== false && !localOnly;
 }
 
 export function cloudState(mode: QueryMode, state: CloudState): QueryCloud {

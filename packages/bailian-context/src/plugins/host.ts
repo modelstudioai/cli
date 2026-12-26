@@ -1,3 +1,4 @@
+import { options as searchSettings, switches } from "./dingtalk-dws/search.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Archive } from "../v3/runtime.ts";
 import { type DwsInput, type GroupReference, messageBody } from "../v3/dws-cloud.ts";
@@ -267,6 +268,20 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     return this.listPlugins().find((p) => p.id === id)!;
   }
 
+  setSearch(key: unknown, enabled: unknown) {
+    const cfg = this.engine.getConfig(),
+      entry = cfg.plugins["dingtalk-dws"];
+    if (
+      entry?.source !== "builtin:dingtalk-dws" ||
+      typeof key !== "string" ||
+      !switches.some((option) => option === key) ||
+      typeof enabled !== "boolean"
+    )
+      throw new ContextError("INVALID_INPUT", "Invalid search setting / 无效检索选项", 400);
+    entry.config[key] = enabled;
+    this.engine.stateStore.saveConfig(cfg);
+    return searchSettings(entry.config);
+  }
   async setMode(id: string, mode: unknown): Promise<PluginStatusSummary> {
     const cfg = this.engine.getConfig();
     const entry = cfg.plugins[id];

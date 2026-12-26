@@ -1,7 +1,7 @@
 import { isBiTemporalValid, type Scope } from "../shared/index.ts";
 import type { TtlLruCache } from "./lru-cache.ts";
 
-export type RetrievalOrigin = "local" | "bailian_memory" | "bailian_rag";
+export type RetrievalOrigin = "dingtalk" | "local" | "bailian_memory" | "bailian_rag";
 
 export interface RetrievalCandidate {
   id: string;
@@ -119,6 +119,17 @@ export function cropCandidatesForLlm(
       outlinks: item.outlinks?.length ? item.outlinks : undefined,
     };
 
+    // Never materialize private or derived text in an expansion cache.
+    if (item.scope === "private" || (item.origin === "local" && item.id.startsWith("pctx-ref-")))
+      return {
+        ...base,
+        source: undefined,
+        relPath: undefined,
+        inlinks: undefined,
+        outlinks: undefined,
+        expandable: false,
+        content: item.fullContent.trim(),
+      };
     if (item.kind === "skill") {
       expandCache.set(item.id, {
         id: item.id,

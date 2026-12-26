@@ -133,9 +133,20 @@ ${style}</style>
   </section>
   <section id="tab-traces" class="panel">
     <div class="card">
+      <div class="row"><strong>检索诊断</strong>
+        <select id="recall-host" aria-label="检索来源">
+          <option value="codex">Codex</option><option value="antigravity">Antigravity</option>
+          <option value="claude">Claude Code</option><option value="cursor">Cursor</option>
+          <option value="qoder">Qoder</option><option value="general">通用主动查询</option>
+        </select><button id="recall-refresh">刷新诊断</button>
+      </div>
+      <p>每个来源最多保留 500 次，展示最近 20 次。本地仅统计授权索引。云端按返回节点计，核验后可拆分成多条。注入仅统计明确回执。</p>
+      <div id="recall-details"></div>
+    </div>
+    <div class="card">
       <div class="row">
         <input id="q-input" type="text" placeholder="输入测试查询，观察 Tier 0/1/2 命中与裁剪..." />
-        <select id="query-mode" aria-label="检索策略"><option value="local">本机索引</option><option value="memories">记忆 · 可能联网</option><option value="chunks">知识 · 可能联网</option><option value="hybrid">混合 · 可能联网</option></select><label><input type="checkbox" id="query-cloud" checked disabled> 云端检索（发送检索词）</label><button class="btn primary" id="q-run">调试检索</button>
+        <select id="query-mode" aria-label="检索策略"><option value="local">本机索引</option><option value="memories">记忆 · 可能联网</option><option value="chunks">知识 · 可能联网</option><option value="hybrid">混合 · 可能联网</option></select><label><input type="checkbox" id="query-cloud" checked disabled> 云端检索（发送检索词）</label><label><input type="checkbox" id="query-dingtalk" checked disabled>钉钉文档</label><label><input type="checkbox" id="query-ai" disabled>仅本次 AI 主题补查</label><label><input type="checkbox" id="query-private">包含私人知识（仅本地，本次有效）</label><button class="btn primary" id="q-run">调试检索</button>
       </div>
       <pre id="q-result" style="display:none;margin-top:10px;"></pre>
     </div>
@@ -144,7 +155,7 @@ ${style}</style>
   <section id="tab-plugins" class="panel">
     <div class="row" style="margin-bottom:10px;">
       <span>启用或重载来源可能开始采集</span>
-      <button class="btn" id="plugin-mode"></button><button class="btn" id="reload-plugins">重新加载插件</button>
+      <div id="document-search"></div><button class="btn" id="plugin-mode"></button><button class="btn" id="reload-plugins">重新加载插件</button>
     </div>
     <div id="plugin-list">Loading...</div>
   </section>
@@ -318,19 +329,20 @@ document.getElementById("reload-plugins").onclick = async () => {
   if(!(await apiFetch("/v1/plugins/reload", { method: "POST" })).ok)return alert("重载失败");
   await refreshPlugins();
 };
-document.getElementById("query-mode").onchange=()=>{byId("query-cloud").disabled=byId("query-mode").value==="local";};
+document.getElementById("query-private").onchange=document.getElementById("query-mode").onchange=()=>{byId("query-cloud").onchange=()=>{byId("query-dingtalk").disabled=!byId("query-cloud").checked||byId("query-cloud").disabled;byId("query-ai").disabled=byId("query-dingtalk").disabled||!byId("query-dingtalk").checked;};byId("query-dingtalk").onchange=byId("query-cloud").onchange;byId("query-cloud").disabled=byId("query-private").checked||byId("query-mode").value==="local";byId("query-cloud").onchange();};
 document.getElementById("q-run").onclick = async () => {
   const q = document.getElementById("q-input").value.trim();
   if(!q)return;
   const mode=byId("query-mode").value;
-  const cloud=mode!=="local"&&byId("query-cloud").checked;
-  if(cloud&&!confirm("检索可能将查询词发送到百炼，继续？"))return;
+  const includePrivate=byId("query-private").checked;
+  const cloud=!includePrivate&&mode!=="local"&&byId("query-cloud").checked;
+  if(cloud&&!confirm("检索可能将查询词发送到百炼及所选钉钉来源，继续？"))return;
   const box=byId("q-result");box.style.display="block";
   try{
-    const result=mode==="local"?await postLocal("local-search",{query:q}):await postLocal("query",{query:q,mode,cloud});
-    box.textContent=mode==="local"?result.documents.map(item=>kindName(item.kind)+" · "+item.title).join("\\n")||"未找到本机文档":JSON.stringify(result,null,2);
-    if(mode!=="local")refreshHistory();
-  }catch{box.textContent="检索失败，请核对参数和权限。"}
+    const result=await postLocal("query",{query:q,mode:mode==="local"?"hybrid":mode,cloud,dingtalkAI:!byId("query-ai").disabled&&byId("query-ai").checked,dingtalk:byId("query-dingtalk").checked,includePrivate});
+    box.textContent=JSON.stringify(result,null,2);
+    refreshHistory();
+  }catch{box.textContent="检索失败，请核对参数和权限。"}finally{byId("query-ai").checked=false;byId("query-private").checked=false;byId("query-private").onchange();}
 
 };
 function fmtBytes(b){

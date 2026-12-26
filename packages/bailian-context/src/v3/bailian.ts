@@ -484,7 +484,17 @@ export function manualBridge(
         const refs = archive.store
           .all<Reference>("ref")
           .filter((r) => r.remote === remoteId && r.kind === kind);
-        if (refs.some((r) => archive.store.get("taskOrigin", r.key))) return false;
+        // Derived knowledge is reconstructed claim by claim. Never return a cloud
+        // document with its embedded evidence markers through general search.
+        if (
+          refs.some(
+            (ref) =>
+              archive.store.get("taskOrigin", ref.key) ||
+              archive.store.get("dreamOrigin", ref.source) ||
+              archive.store.get("hostOrigin", ref.source),
+          )
+        )
+          return false;
         if (refs.length)
           return refs.some(
             (ref) =>
@@ -568,8 +578,13 @@ export function manualBridge(
               continue;
             const parent = store.get<{ evidence: string }>("hostOrigin", ref.source);
             if (store.get("dreamOrigin", ref.source)) {
-              if (project && parents) {
-                const items = cloud.projectClaims(ref, host, project, parents);
+              if (
+                project &&
+                parents &&
+                ref.kind === "knowledge" &&
+                store.get("dreamOutput", ref.key)
+              ) {
+                const items = cloud.projectClaims(ref);
                 if (items.length) rows.set(keyOf(ref.kind, ref.remote), items);
               }
               continue;
@@ -609,13 +624,98 @@ export function manualBridge(
           }
           return rows;
         }
+        // A verified manual slice, a derived native fact and an approved skill
+        // can travel without project history. Never fall back to a raw chat hit.
+        const checks: (() => boolean)[] = [];
+        const publicHit = async (hit: import("../engine/rrf.ts").RetrievalCandidate) => {
+          const memoryHit = hit.origin === "bailian_memory";
+          const remote = memoryHit ? hit.id : hit.source?.replace(/^bailian:kb:/u, "");
+          const refs = store
+            .all<Reference>("ref")
+            .filter(
+              (ref) => ref.kind === (memoryHit ? "memory" : "knowledge") && ref.remote === remote,
+            );
+          const ref = refs[0];
+          if (
+            refs.length !== 1 ||
+            !ref ||
+            ref.target !== target ||
+            !ref.evidence.length ||
+            store.get("dreamOrigin", ref.source)
+          )
+            return [];
+          const skill = hit.kind === "skill";
+          const slot = keyOf(ref.key, ref.remote);
+          const approval = store.get<{ version: string }>("nativeApproval", slot)?.version;
+          if (
+            skill &&
+            (!memoryHit ||
+              !approval ||
+              (await archive.native?.approvedSkill(ref.remote))?.content !== hit.fullContent)
+          )
+            return [];
+          const text = hit.fullContent.replace(/\s*pctx-ref-[a-f0-9]{24}\s*$/u, "").trim();
+          const valid = () => {
+            try {
+              if (
+                !text ||
+                unsafeText(text, engine.getConfig()) ||
+                store.containsDwsCopy(text) ||
+                !archive.gateway?.visible(ref) ||
+                keyOf(store.get("ref", slot)) !== keyOf(ref)
+              )
+                return false;
+              if (skill)
+                return (
+                  !!approval &&
+                  store.get<{ version: string }>("nativeApproval", slot)?.version === approval
+                );
+              const source = store.require<Source>("source", ref.source);
+              if (
+                source.origin !== "manual" ||
+                store.get("hostOrigin", ref.source) ||
+                store.get("originalBinding", ref.source)
+              )
+                return false;
+              const proofs = ref.evidence.map((key) => {
+                const proof = store.require<Evidence>("evidence", key);
+                const revision = archive.registry.verify(proof, ["read", "query", "search"]);
+                if (revision.version !== ref.version || revision.source !== ref.source)
+                  throw denied();
+                return proof;
+              });
+              if (memoryHit)
+                return !!store.get("nativeSend", ref.key) && !!archive.native?.allows(ref.key);
+              return (
+                store.get("manualKnowledge", keyOf(ref.source, ref.version, target)) === ref.key &&
+                proofs.some((proof) => proof.hash === digest(text))
+              );
+            } catch {
+              return false;
+            }
+          };
+          if (!valid()) return [];
+          checks.push(valid);
+          return [
+            {
+              ref: "pctx-ref-" + keyOf(ref, digest(text)),
+              text,
+              score: 2,
+              source: skill ? "skill" : ref.kind,
+            },
+          ];
+        };
         const rows = eligible();
         // Receipts govern which hits can be returned, not whether a search is authorized.
         const version = keyOf(identity, [...rows]);
         const valid = () =>
           current() &&
           archive.registry.scopeValid() &&
-          engine.recallRead(() => keyOf(keyOf(apiKey(), target), [...eligible()]) === version);
+          engine.recallRead(
+            () =>
+              checks.every((check) => check()) &&
+              keyOf(keyOf(apiKey(), target), [...eligible()]) === version,
+          );
         return {
           version,
           valid,
@@ -626,7 +726,7 @@ export function manualBridge(
               .map((item) =>
                 item.source === "dream" ? { ...item, score: 2, source: "knowledge" } : item,
               ),
-          search: (term, queryMode, status) =>
+          search: (term, queryMode, status, diagnostics) =>
             recallLimit.run({ until: Date.now() + permission.limits.cloudMs, valid }, async () => {
               const timeout = Math.max(1, permission.limits.cloudMs - 10);
               const batches = await Promise.all([
@@ -634,7 +734,13 @@ export function manualBridge(
                   status,
                   "memory",
                   queryMode !== "chunks" && memory.libraryId && memory.userId && memory.obsProjectId
-                    ? () => mem.searchMemory(term, ["default"], permission.limits.results)
+                    ? () =>
+                        mem.searchMemory(
+                          term,
+                          ["default"],
+                          permission.limits.results,
+                          diagnostics?.memory,
+                        )
                     : undefined,
                   timeout,
                 ),
@@ -642,28 +748,70 @@ export function manualBridge(
                   status,
                   "knowledge",
                   queryMode !== "memories" && knowledge.indexId && knowledge.agentId
-                    ? () => kb.searchKnowledge(term, ["default"], permission.limits.results)
+                    ? () =>
+                        kb.searchKnowledge(
+                          term,
+                          ["default"],
+                          permission.limits.results,
+                          diagnostics?.knowledge,
+                        )
                     : undefined,
                   timeout,
                 ),
               ]);
 
-              return batches.flat().flatMap((hit) => {
-                if (
-                  hit.scope !== "default" ||
-                  hit.superseded_by ||
-                  hit.valid_until ||
-                  (hit.valid_from && !(Date.parse(hit.valid_from) <= store.now()))
+              return (
+                await Promise.all(
+                  batches.map(async (batch, index) => {
+                    const kind = index === 0 ? "memory" : "knowledge";
+                    const counts = diagnostics?.[kind];
+                    let rejected = 0;
+                    let invalid = 0;
+                    const results = (
+                      await Promise.all(
+                        batch.map(async (hit) => {
+                          if (
+                            hit.scope !== "default" ||
+                            hit.superseded_by ||
+                            hit.valid_until ||
+                            (hit.valid_from && !(Date.parse(hit.valid_from) <= store.now()))
+                          ) {
+                            rejected++;
+                            if (hit.scope === "default") invalid++;
+                            return [];
+                          }
+                          const item =
+                            hit.origin === "bailian_memory"
+                              ? rows.get(keyOf("memory", hit.id))
+                              : rows.get(
+                                  keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")),
+                                );
+                          const verified = !hit.fullContent
+                            ? []
+                            : !item || hit.kind === "skill"
+                              ? await publicHit(hit)
+                              : item[0]?.source === "dream"
+                                ? cloudMatches(item, hit.fullContent)
+                                : item.filter((entry) => hit.fullContent.includes(entry.text));
+                          if (!verified.length) {
+                            rejected++;
+                            if (item) invalid++;
+                          }
+                          return verified;
+                        }),
+                      )
+                    ).flat();
+                    if (counts && status[kind] === "success") {
+                      if (counts.filtered !== undefined) {
+                        counts.filtered += rejected;
+                        counts.invalid = invalid;
+                      }
+                      counts.accepted = results.length;
+                    }
+                    return results;
+                  }),
                 )
-                  return [];
-                const item =
-                  hit.origin === "bailian_memory"
-                    ? rows.get(keyOf("memory", hit.id))
-                    : rows.get(keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")));
-                if (!item || !hit.fullContent) return [];
-                if (item[0]?.source === "dream") return cloudMatches(item, hit.fullContent);
-                return item.filter((i) => hit.fullContent.includes(i.text));
-              });
+              ).flat();
             }),
         };
       };
@@ -698,13 +846,18 @@ export function manualBridge(
             !!apiKey() &&
             mem.isConfigured() &&
             !!memory.libraryId,
-          searchMemory: async (q, scopes, k) => {
+          searchMemory: async (q, scopes, k, counts) => {
             if (!scopes.includes("default") || unsafeText(q, engine.getConfig())) return [];
-            const hits = await mem.searchMemory(q, ["default"], k);
+            const hits = await mem.searchMemory(q, ["default"], k, counts);
             const selected = [];
             for (const hit of hits) {
               if (hit.kind !== "skill") {
-                if (visible(hit)) selected.push(hit);
+                if (
+                  visible(hit) &&
+                  !unsafeText(hit.fullContent, engine.getConfig()) &&
+                  !archive.store.containsDwsCopy(hit.fullContent)
+                )
+                  selected.push(hit);
                 continue;
               }
               if (hit.scope !== "default") continue;
@@ -741,9 +894,15 @@ export function manualBridge(
             !!apiKey() &&
             kb.isConfigured() &&
             !!knowledge.indexId,
-          searchKnowledge: async (q, scopes, k) =>
+          searchKnowledge: async (q, scopes, k, counts) =>
             scopes.includes("default") && !unsafeText(q, engine.getConfig())
-              ? (await kb.searchKnowledge(q, ["default"], k)).filter(visible)
+              ? (await kb.searchKnowledge(q, ["default"], k, counts)).filter(
+                  (hit) =>
+                    visible(hit) &&
+                    !unsafeText(hit.fullContent, engine.getConfig()) &&
+                    !archive.store.containsDwsCopy(hit.fullContent) &&
+                    !hit.fullContent.includes("pctx-ref-"),
+                )
               : [],
         },
       });

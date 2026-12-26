@@ -1143,9 +1143,11 @@ it("Dream only sends fresh curated default notes to Plus, with one KB job across
     id: "rag:k1:0",
     source: "bailian:kb:k1",
   } as const;
-  expect(b.engine.allowCloudHit!(hit)).toBe(true);
+  expect(b.engine.allowCloudHit!(hit)).toBe(false);
+  expect(b.archive!.cloudDream!.publicClaims().length).toBeGreaterThan(0);
   writeFileSync(join(b.engine.mdStore.paths.home, file.relPath), "changed");
   expect(b.engine.allowCloudHit!(hit)).toBe(false);
+  expect(b.archive!.cloudDream!.publicClaims()).toEqual([]);
 });
 it.each(["denied", "conflict", "disabled", "inflight", "edited"] as const)(
   "Dream fails closed for %s, never writes an unverified result",
@@ -1224,7 +1226,12 @@ it("keeps private, untrusted, secret and local-only material off the network eve
   await b.engine.curate({ text: '{"refresh_token":"fixture"}' });
   await b.engine.curate({ text: "marked\n> scope: private" });
   await b.engine.curate({ text: "普通日记，仅限本地" });
-  await b.engine.query({ query: "private phrase", scope: "private", mode: "hybrid" });
+  await b.engine.query({
+    query: "private phrase",
+    scope: "private",
+    includePrivate: true,
+    mode: "hybrid",
+  });
   await b.engine.query({ query: "password: synthetic", mode: "hybrid" });
   writeFileSync(file, "---\nscope: 'private'\n---\nbody");
   await expect(cli(["plan", file, "--allow-model"], b)).rejects.toThrow();
@@ -1251,7 +1258,13 @@ it.each([true, false])(
     await expect(engine.curate({ text: "unknown host", host: "unregistered" })).rejects.toThrow();
     const get = async (host: string) =>
       (await engine.expand(["daily-" + first.relPath.slice(6, 16) + ".private"], { host }))[0];
-    expect((await get("cli"))?.found).toBe(true);
+    expect((await get("cli"))?.found).toBe(false);
+    const privateQuery = await engine.query({
+      query: "private-fixture",
+      includePrivate: true,
+      host: "cli",
+    });
+    expect(privateQuery.items.some((item) => item.scope === "private")).toBe(true);
     for (const host of ["codex", "unregistered"]) expect((await get(host))?.found).toBe(false);
     expect(sent).toHaveLength(0);
   },
@@ -2765,6 +2778,23 @@ it("08/11/12 derives separate DWS topics only from granted active original messa
   const calls = sent.slice(count);
   expect(calls.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(1);
   expect(JSON.stringify(calls)).toContain("导出格式已确定");
+  const derived = b.archive!.cloudDream!.publicClaims();
+  expect(derived.length).toBeGreaterThan(0);
+  expect(JSON.stringify(derived)).not.toMatch(/两人|转引|导出格式已确定|全部团队/u);
+  expect(store.all("dreamShare")).toEqual([]);
+  store.put("hostInstall", "antigravity", { token: "fixture", home: b.engine.mdStore.paths.home });
+  const recall = () =>
+    b.engine.query({ query: derived[0].text.slice(0, 6), host: "antigravity", cloud: false });
+  expect((await recall()).items.some((item) => item.id === derived[0].ref)).toBe(true);
+  const note = store
+    .all<{ sourceName: string; parents: string[] }>("dreamNote")
+    .find((row) => row.sourceName === "dingtalk.group")!;
+  const finding = note.parents.at(-1)!;
+  store.put("privacyRecord", finding, {
+    ...store.require<object>("privacyRecord", finding),
+    result: "private",
+  });
+  expect((await recall()).items).toEqual([]);
   expect(JSON.stringify(calls)).not.toMatch(/两人|转引|简洁|add-async|systemone|synthetic-name/u);
   expect(b.archive!.cloudDream!.history(true).items[0]).toMatchObject({
     counts: { eligible: 2, topics: 1 },
@@ -3061,9 +3091,11 @@ it("11/12 supplies only a related reference fragment and revokes the dependent r
     id: "rag:k1:0",
     source: "bailian:kb:k1",
   } as const;
-  expect(b.engine.allowCloudHit!(hit)).toBe(true);
+  expect(b.engine.allowCloudHit!(hit)).toBe(false);
+  expect(b.archive!.cloudDream!.publicClaims().length).toBeGreaterThan(0);
   settings(store, cfg, { source: "agents.codex", options: { dream: "off" } }, 1);
   expect(b.engine.allowCloudHit!(hit)).toBe(false);
+  expect(b.archive!.cloudDream!.publicClaims()).toEqual([]);
 });
 it("12 keeps independent authorized evidence after a duplicate origin is disabled", async () => {
   const { b, cfg, sent } = await setupCloudDream();
@@ -3684,7 +3716,7 @@ async function reusableDream() {
   flags.synthesis = () => dreamResponse("青桃项目采用固定双栏", "紫荆项目需要独立核对");
   await runtime.dream.run();
   const entries = cloud.reuseInventory();
-  expect(entries).toMatchObject([{ state: "verified", count: 2 }]);
+  expect(entries).toMatchObject([{ state: "verified", count: 2, sourcesReusable: true }]);
   const job = entries[0].job;
   const query = (host: string, cwd = home) =>
     runtime.engine.projectRecall!({ host, cwd, prompt: "青桃", cloud: false });
@@ -3706,23 +3738,47 @@ it("restores only exact historic citation maps and never resubmits", async () =>
   store.put("dreamClaims", job, ["未经核实的新结论"]);
   expect(cloud.reuseInventory()[0].state).toBe("blocked");
 });
-it("shares only derived claims with an explicit destination and rechecks withdrawal", async () => {
-  const { cloud, store, job, query, home } = await reusableDream();
+it("shares verified conclusions across destinations and rechecks withdrawal", async () => {
+  const { cloud, store, job, query, home, runtime } = await reusableDream();
+  const receipt = store.all<{ key: string; remote: string }>("ref").find((ref) => ref.key === job)!;
+  expect(
+    runtime.engine.allowCloudHit!({
+      origin: "bailian_rag",
+      scope: "default",
+      id: "rag:fixture:0",
+      source: "bailian:kb:" + receipt.remote,
+    }),
+  ).toBe(false);
   expect((await query("qoder")).response.items[0]?.title).toBe("dream");
+  expect((await runtime.engine.query({ query: "青桃", cloud: false })).items[0]?.content).toBe(
+    "青桃项目采用固定双栏",
+  );
   const args = [job, "codex", home];
-  expect((await query("codex")).response.items).toHaveLength(0);
+  expect((await query("codex")).response.items).toHaveLength(1);
+  for (const recipient of ["self", "group", "delegated", "other", "unknown"]) {
+    const forged = {
+      host: "codex",
+      cwd: home,
+      prompt: "青桃",
+      cloud: false,
+      recipient,
+      verified: true,
+    };
+    expect((await runtime.engine.projectRecall!(forged)).response.items).toHaveLength(1);
+  }
   cloud.manageReuse("share", args);
   expect((await query("codex")).response.items.map((x) => x.content)).toEqual([
     "青桃项目采用固定双栏",
   ]);
-  expect((await query("codex", dirname(home))).response.items).toHaveLength(0);
+  expect((await query("codex", dirname(home))).response.items).toHaveLength(1);
   cloud.manageReuse("unshare", args);
-  expect((await query("codex")).response.items).toHaveLength(0);
+  expect((await query("codex")).response.items).toHaveLength(1);
   cloud.manageReuse("share", args);
   store.put("hostGeneration", "codex", "new");
-  expect((await query("codex")).response.items).toHaveLength(0);
+  expect((await query("codex")).response.items).toHaveLength(1);
   cloud.manageReuse("share", args);
   store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
+  expect(cloud.reuseInventory()[0].sourcesReusable).toBe(false);
   expect((await query("codex")).response.items).toHaveLength(0);
   expect((await query("qoder")).response.items).toHaveLength(0);
 });
@@ -3773,5 +3829,7 @@ it("checks the remote file, matches one conclusion and invalidates a cached audi
   expect(found.map((i) => i.source)).toEqual(["knowledge", "knowledge"]);
   expect(remote.resolve!([found[1].ref])).toEqual([found[1]]);
   cloud.manageReuse("unshare", args);
+  expect(remote.valid()).toBe(true);
+  store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
   expect(remote.valid()).toBe(false);
 });

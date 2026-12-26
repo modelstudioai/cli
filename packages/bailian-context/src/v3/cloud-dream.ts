@@ -502,19 +502,27 @@ export class CloudDream {
       return;
     }
   }
-  projectReferences(host: string, project: string, proofs: ReadonlySet<string>) {
+  publicClaims(matches?: (text: string) => boolean) {
+    if (!this.policy()) return [];
+    return this.store.all<Reference>("ref").flatMap((ref) => {
+      if (
+        ref.kind !== "knowledge" ||
+        (matches && !this.store.get<string[]>("dreamClaims", ref.key)?.some(matches))
+      )
+        return [];
+      return this.projectClaims(ref);
+    });
+  }
+  projectReferences(host: string, project: string, matches?: (text: string) => boolean) {
     const grant = this.policy()?.grant;
     const results: import("./recall.ts").Item[] = [];
     if (!grant) return results;
     const cfg = this.engine.getConfig();
-    const allowed = new Set<string>();
+
     for (const note of this.store.all<Note>("dreamNote")) {
       if (note.grant !== grant || !note.evidence || note.confirmation || note.state === "excluded")
         continue;
-      if (note.journal === "agent" && note.host === host && proofs.has(note.evidence)) {
-        allowed.add(note.key);
-        continue;
-      }
+
       if (note.journal !== "dws" || !note.audience) continue;
       const proof = this.store.get<Evidence>("evidence", note.evidence);
       if (!proof) continue;
@@ -531,17 +539,13 @@ export class CloudDream {
         this.archive.registry.verify(proof, ["read", "retain", "summary", "query"]);
         const text = this.read(note);
         if (!text || proof.hash !== digest(text)) continue;
-        allowed.add(note.key);
+
         results.push({ text, source: "dws", ref: "pctx-ref-" + proof.key, score: 0 });
       } catch {
         continue;
       }
     }
-    for (const ref of this.store.all<Reference>("ref")) {
-      const origin = this.store.get<Origin>("dreamOrigin", ref.source);
-      if (origin?.notes.some((n) => allowed.has(n)) || (origin && this.shared(ref, host, project)))
-        results.push(...this.projectClaims(ref, host, project, proofs, allowed));
-    }
+    results.push(...this.publicClaims(matches));
     return results;
   }
   readMarker?: (marker: string, remote: string) => Promise<string[]>;
@@ -552,7 +556,26 @@ export class CloudDream {
       ref.kind !== "knowledge" ||
       ref.target !== this.target ||
       !origin.notes.length ||
-      origin.documents?.length ||
+      (origin.documents?.length &&
+        !origin.documents.every((job) =>
+          this.index().some((entry) => {
+            if (entry.job !== job || !entry.parents?.length) return false;
+            const grant = access(store, entry.source, entry.parents, entry.sent);
+            return (
+              grant.sync &&
+              !grant.private &&
+              grant.generation === entry.generation &&
+              entry.parents.some(
+                (parent) =>
+                  store.get<{ result: string }>("privacyRecord", parent)?.result === "ordinary",
+              ) &&
+              entry.parents.every((parent) => {
+                const verdict = store.get<{ result: string }>("privacyRecord", parent);
+                return !verdict || verdict.result === "ordinary";
+              })
+            );
+          }),
+        )) ||
       origin.grant !== this.policy()?.grant ||
       deliveryView(this.archive.registry, ref.key, this.target).state !== "done" ||
       keyOf(store.get("ref", keyOf(ref.key, ref.remote))) !== keyOf(ref)
@@ -598,52 +621,43 @@ export class CloudDream {
       store.get("hostRevision", host),
     );
   }
-  private shared(ref: Reference, host: string, project: string) {
-    const saved = this.store.get<string>("dreamShare", keyOf(ref.key, host, project));
-    return !!saved && saved === this.shareStamp(ref, host, project);
+  private reusableNote(note: Note) {
+    const finding = note.parents?.at(-1);
+    if (!note.evidence && /^daily\/\d{4}-\d{2}-\d{2}\.md$/u.test(note.journal)) {
+      const decision = finding && this.store.get<{ result: string }>("privacyRecord", finding);
+      return (
+        !!finding &&
+        !note.confirmation &&
+        note.state !== "excluded" &&
+        !!decision &&
+        decision.result === "ordinary" &&
+        !!this.read(note)
+      );
+    }
+    if (
+      !note.evidence ||
+      !finding ||
+      note.confirmation ||
+      note.state === "excluded" ||
+      (note.journal !== "agent" && note.journal !== "dws") ||
+      this.store.get<{ result: string }>("privacyRecord", finding)?.result !== "ordinary" ||
+      !this.read(note)
+    )
+      return false;
+    this.archive.registry.verify(this.store.require<Evidence>("evidence", note.evidence), [
+      "read",
+      "retain",
+      note.journal === "agent" ? "publish" : "summary",
+    ]);
+    return true;
   }
-  projectClaims(
-    ref: Reference,
-    host: string,
-    project: string,
-    proofs: ReadonlySet<string>,
-    allowed?: ReadonlySet<string>,
-  ) {
+  projectClaims(ref: Reference) {
     try {
       const origin = this.store.get<Origin>("dreamOrigin", ref.source);
-      if (!origin || !project || ref.kind !== "knowledge") return [];
-      const shared = this.shared(ref, host, project);
       if (
-        !origin.notes.every((id) => {
+        !origin?.notes.every((id) => {
           const note = this.store.require<Note>("dreamNote", id);
-          if (
-            !note.evidence ||
-            note.confirmation ||
-            note.state === "excluded" ||
-            note.grant !== origin.grant
-          )
-            return false;
-          if (shared) {
-            const finding = note.parents?.at(-1);
-            if (
-              !finding ||
-              this.store.get<{ result: string }>("privacyRecord", finding)?.result !== "ordinary"
-            )
-              return false;
-            if (note.journal !== "agent" && note.journal !== "dws") return false;
-            this.archive.registry.verify(this.store.require<Evidence>("evidence", note.evidence), [
-              "read",
-              "retain",
-              note.journal === "agent" ? "publish" : "summary",
-            ]);
-            return true;
-          }
-          return note.journal === "agent"
-            ? note.host === host &&
-                proofs.has(note.evidence) &&
-                this.store.get<{ project: string }>("hostMessage", note.segment)?.project ===
-                  project
-            : !!allowed?.has(id);
+          return note.grant === origin.grant && this.reusableNote(note);
         })
       )
         return [];
@@ -666,9 +680,15 @@ export class CloudDream {
       const output = this.store.get<DreamOutput>("dreamOutput", ref.key);
       if (!output || ref.target !== this.target || ref.kind !== "knowledge") continue;
       let state = "blocked";
+      let sourcesReusable = false;
       try {
         this.verified(ref);
         state = "verified";
+        const origin = this.store.require<Origin>("dreamOrigin", ref.source);
+        sourcesReusable = origin.notes.every((key) => {
+          const note = this.store.require<Note>("dreamNote", key);
+          return note.grant === origin.grant && this.reusableNote(note);
+        });
       } catch (e) {
         if (
           e instanceof Error &&
@@ -687,6 +707,7 @@ export class CloudDream {
       entries.push({
         job: ref.key,
         state,
+        sourcesReusable,
         sources,
         count: this.store.get<string[]>("dreamClaims", ref.key)?.length ?? 0,
       });
@@ -786,7 +807,7 @@ export class CloudDream {
         throw invalid();
       this.verified(ref);
       store.put("dreamShare", key, this.shareStamp(ref, host, project));
-      if (!this.projectClaims(ref, host, project, new Set()).length) throw invalid();
+      if (!this.projectClaims(ref).length) throw invalid();
       return { shared: true };
     });
   }

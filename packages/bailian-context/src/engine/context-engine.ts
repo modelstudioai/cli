@@ -1,5 +1,8 @@
+import { mergeDocuments, type lookup } from "../plugins/dingtalk-dws/search.ts";
+import { credentialRisk, unsafeText } from "../v3/privacy.ts";
 import { queryCloud, cloudState, searchLeg, type QueryCloud } from "./query-cloud.ts";
-import { safeQuery } from "../v3/recall.ts";
+import { localKeywords, safeQuery, specificity } from "../v3/recall.ts";
+import { searchDiagnostics, type SearchCounts, type SearchDiagnostics } from "./query-cloud.ts";
 import { archiveRestriction, excludedFromArchive } from "../v3/privacy.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -48,6 +51,7 @@ export interface CloudSearchProvider {
     query: string,
     scopes: readonly Scope[],
     topK: number,
+    counts?: SearchCounts,
   ): Promise<RetrievalCandidate[]>;
   exportSkill?(nodeId: string): Promise<StashedFullItem | undefined>;
 }
@@ -58,6 +62,7 @@ export interface CloudKnowledgeProvider {
     query: string,
     scopes: readonly Scope[],
     topK: number,
+    counts?: SearchCounts,
   ): Promise<RetrievalCandidate[]>;
 }
 
@@ -83,6 +88,10 @@ export interface ProfileResponse {
 }
 
 export interface QueryRequest {
+  dingtalkAI?: boolean;
+  dingtalk?: boolean;
+  signal?: AbortSignal;
+  includePrivate?: boolean;
   cloud?: boolean;
   localOnly?: boolean;
   query: string;
@@ -94,6 +103,7 @@ export interface QueryRequest {
 }
 
 export interface QueryResponse {
+  dingtalk?: SearchDiagnostics["dingtalk"];
   cloud?: QueryCloud;
   traceId: string;
   tier: "T0" | "T1" | "T2";
@@ -152,6 +162,19 @@ export interface ContextEngineDeps {
 }
 
 export class ContextEngine {
+  documents?: (
+    term: string,
+    supplement: boolean,
+    allowed: () => boolean,
+    budget: number,
+    signal?: AbortSignal,
+    titlesOnly?: boolean,
+  ) => ReturnType<typeof lookup>;
+  onQueryStats?: (
+    tier: QueryResponse["tier"],
+    returned: number,
+    diagnostics: SearchDiagnostics,
+  ) => void;
   localContext?: import("../v3/local-context.ts").LocalContext;
   projectRecall?: (
     request: import("../v3/recall.ts").Request,
@@ -184,6 +207,9 @@ export class ContextEngine {
     self?: boolean,
     host?: string,
   ) => Promise<void>;
+  documentAllowed?: (doc: LocalMemoryDocument) => boolean;
+  installedHost?: (host: string) => boolean;
+  publicClaims?: () => import("../v3/recall.ts").Item[];
   allowCloudHit?: (item: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) => boolean;
   recordCacheHit?: (kind: "memory" | "knowledge") => void;
 
@@ -309,7 +335,9 @@ export class ContextEngine {
   ): Promise<ProfileResponse> {
     const start = Date.now();
     const cfg = this.getConfig();
-    const scopes = resolveAllowedScopes(cfg, options.host, options.scope);
+    const scopes = resolveAllowedScopes(cfg, options.host, options.scope).filter(
+      (scope) => scope === "default",
+    );
 
     if (!options.localOnly && this.dirtyFlusher) {
       await this.dirtyFlusher.flushDirtyWithTimeout(scopes, 2000).catch((err: unknown) => {
@@ -334,7 +362,9 @@ export class ContextEngine {
       ? []
       : [...new Set([...this.mdStore.readInterests().topics, ...values("interest")])];
 
-    const allDocs = this.index.listAll().filter((d) => isScopeAllowed(scopes, d.scope));
+    const allDocs = this.index
+      .listAll()
+      .filter((doc) => isScopeAllowed(scopes, doc.scope) && this.currentDocument(doc));
     const skills = allDocs
       .filter((d) => d.kind === "skill" && !d.frontmatter.valid_until)
       .map((d) => ({
@@ -386,28 +416,41 @@ export class ContextEngine {
 
   async query(req: QueryRequest): Promise<QueryResponse> {
     const start = Date.now();
-    const requested = queryCloud(req);
+
     const queryText = typeof req.query === "string" ? req.query.trim() : "";
     if (!queryText) {
       throw new ContextError("INVALID_INPUT", "Query string must not be empty.", 400);
     }
 
     const cfg = this.getConfig();
-    const scopes = resolveAllowedScopes(cfg, req.host, req.scope);
-    const mode: QueryMode = req.mode ?? "memories";
+    const scopes = resolveAllowedScopes(cfg, req.host, req.scope).filter(
+      (scope) => scope === "default" || req.includePrivate === true,
+    );
+    const requested = queryCloud(req);
+    const mode: QueryMode = req.mode ?? "hybrid";
     const host =
       req.host === "claude-code" ? "claude" : req.host === "agy" ? "antigravity" : req.host;
     if (
       host &&
       this.requiresProject?.(host) &&
-      (!this.managedProject || !this.projectRecall || !scopes.includes("default"))
+      (!this.projectRecall || !this.installedHost?.(host) || !scopes.includes("default"))
     )
       throw new ContextError("SCOPE_DENIED", "Project binding required / 需要项目绑定", 403);
-    if (this.projectRecall && this.managedProject && host && scopes.includes("default")) {
+    if (
+      this.projectRecall &&
+      host &&
+      (this.managedProject || this.requiresProject?.(host)) &&
+      scopes.includes("default")
+    ) {
       return (
         await this.projectRecall({
           host,
-          cwd: this.managedProject,
+          cwd: this.managedProject ?? this.mdStore.paths.home,
+          dingtalkAI: req.dingtalkAI,
+          dingtalk: req.dingtalk,
+          signal: req.signal,
+          publicOnly: !this.managedProject,
+          includePrivate: req.includePrivate === true && scopes.includes("private"),
           prompt: queryText,
           cloud: requested,
           mode,
@@ -416,6 +459,30 @@ export class ContextEngine {
       ).response;
     }
     const topK = req.topK ?? cfg.retrieval.defaultTopK;
+    const diagnostics = searchDiagnostics();
+    diagnostics.includePrivate = req.includePrivate === true;
+    const observe = async (base: QueryResponse) => {
+      const docs = await pending;
+      const response = mergeDocuments(base, docs, topK, diagnostics, cfg.retrieval.rrfK);
+      if (docs) response.latencyMs = Date.now() - start;
+      if (cfg.v3?.detail && JSON.stringify(cfg) === JSON.stringify(this.getConfig())) {
+        diagnostics.status = response.cloud;
+        diagnostics.returned = {};
+        for (const item of response.items) {
+          const source =
+            item.origin === "dingtalk"
+              ? "dingtalk"
+              : item.origin === "bailian_memory"
+                ? "memory"
+                : item.origin === "bailian_rag"
+                  ? "knowledge"
+                  : "local";
+          diagnostics.returned[source] = (diagnostics.returned[source] ?? 0) + 1;
+        }
+        this.onQueryStats?.(response.tier, response.items.length, diagnostics);
+      }
+      return response;
+    };
 
     const allowed =
       requested &&
@@ -423,6 +490,19 @@ export class ContextEngine {
       scopes.includes("default") &&
       safeQuery(queryText, cfg) &&
       (this.queryAllowed?.(host, queryText) ?? true);
+
+    const pending =
+      allowed && req.dingtalk !== false && !req.asOf
+        ? this.documents?.(
+            queryText,
+            req.dingtalkAI === true,
+            () =>
+              JSON.stringify(cfg) === JSON.stringify(this.getConfig()) &&
+              this.queryAllowed?.(host, queryText) === true,
+            6500,
+            req.signal,
+          )
+        : undefined;
     const memReady =
       allowed &&
       mode !== "chunks" &&
@@ -458,9 +538,13 @@ export class ContextEngine {
     )
       throw new ContextError("SCOPE_DENIED", "Query permissions changed / 查询权限已变化", 403);
 
+    const claims =
+      scopes.includes("default") && mode !== "memories" ? (this.publicClaims?.() ?? []) : [];
     // Tier 0: Exact/normalized in-memory LRU cache
     const cacheKey = sha256Text(
       JSON.stringify({
+        claims,
+        includePrivate: req.includePrivate === true,
         q: queryText.toLowerCase(),
         host: req.host,
         identity: cfg.v3 && [cfg.v3.tenant, cfg.v3.principal, cfg.v3.epoch, cfg.v3.automation],
@@ -474,7 +558,13 @@ export class ContextEngine {
       }),
     );
     const cached = !memReady && !kbReady && this.queryCache.get(cacheKey);
-    if (cached) {
+    if (
+      cached &&
+      cached.items.every((item) => {
+        const doc = this.index.getById(item.id);
+        return doc && this.currentDocument(doc) && doc.scope === item.scope;
+      })
+    ) {
       const traceId = randomUUID();
       const response: QueryResponse = {
         ...cached,
@@ -489,28 +579,56 @@ export class ContextEngine {
         host: req.host,
         scopes,
         mode,
-        query: this.allowCloudHit ? undefined : queryText,
+        query:
+          this.allowCloudHit || response.scopes.includes("private") || !safeQuery(queryText, cfg)
+            ? undefined
+            : queryText,
         tier: "T0",
         hitCount: response.items.length,
         sources: [...new Set(response.items.map((i) => i.origin))],
         latencyMs: response.latencyMs,
         approxTokens: response.approxTokens,
       });
-      return response;
+      return observe(response);
     }
 
     // Tier 1: Local BM25 search
-    const localRawHits = this.index.search(queryText, {
+    const localRawHits = this.index.search(localKeywords(queryText), {
+      onMatches: (count) => {
+        diagnostics.localRaw = { local: count };
+      },
       allowedScopes: scopes,
       topK: Math.max(topK * 2, 10),
       asOf: req.asOf,
     });
-    const localCandidates: RetrievalCandidate[] = localRawHits.map((hit) =>
-      this.localDocToCandidate(hit.doc, hit.score, hit.inlinks, hit.outlinks),
-    );
+    const localCandidates: RetrievalCandidate[] = localRawHits
+      .filter((hit) => this.currentDocument(hit.doc))
+      .map((hit) => this.localDocToCandidate(hit.doc, hit.score, hit.inlinks, hit.outlinks));
 
+    const terms =
+      localKeywords(queryText)
+        .toLowerCase()
+        .match(/[\p{L}\d_-]{2,}/gu) ?? [];
+    const matching = claims
+      .filter((item) => terms.some((word) => item.text.toLowerCase().includes(word)))
+      .sort((left, right) => specificity(right.text) - specificity(left.text));
+    localCandidates.unshift(
+      ...matching.map((item): RetrievalCandidate => ({
+        id: item.ref,
+        origin: "local",
+        kind: "observation",
+        scope: "default",
+        title: "dream",
+        summary: item.text,
+        fullContent: item.text,
+        score: 2,
+      })),
+    );
+    diagnostics.local = { local: localCandidates.length, dream: matching.length };
+    const localTrim = (diagnostics.localRaw?.local ?? localRawHits.length) - localRawHits.length;
     if (!memReady && !kbReady) {
       const sliced = localCandidates.slice(0, topK);
+      diagnostics.truncated = localTrim + localCandidates.length - sliced.length;
       const compact = cropCandidatesForLlm(
         sliced,
         this.expandCache,
@@ -528,9 +646,9 @@ export class ContextEngine {
         approxTokens,
         latencyMs: Date.now() - start,
       };
-      this.queryCache.set(cacheKey, response);
+      if (!req.includePrivate) this.queryCache.set(cacheKey, response);
       this.recordRetrievalSidecars(response, queryText, req.host);
-      return response;
+      return observe(response);
     }
 
     // Tier 2: Multi-source parallel retrieval + algorithm RRF fusion (0 LLM)
@@ -544,14 +662,22 @@ export class ContextEngine {
       searchLeg(
         status,
         "memory",
-        memReady ? () => this.cloudMemory!.searchMemory(queryText, cloudScopes, topK) : undefined,
+        memReady
+          ? () => this.cloudMemory!.searchMemory(queryText, cloudScopes, topK, diagnostics.memory)
+          : undefined,
         5000,
       ),
       searchLeg(
         status,
         "knowledge",
         kbReady
-          ? () => this.cloudKnowledge!.searchKnowledge(queryText, cloudScopes, topK)
+          ? () =>
+              this.cloudKnowledge!.searchKnowledge(
+                queryText,
+                cloudScopes,
+                topK,
+                diagnostics.knowledge,
+              )
           : undefined,
         5000,
       ),
@@ -572,20 +698,50 @@ export class ContextEngine {
       Object.assign(status, cloudState(mode, "denied"));
       lists.length = 0;
     } else {
-      for (const batch of batches)
-        lists.push(
-          batch.filter(
-            (hit) =>
-              cloudScopes.includes(hit.scope) &&
-              !hit.superseded_by &&
-              !hit.valid_until &&
-              (!hit.valid_from || Date.parse(hit.valid_from) <= Date.now()) &&
-              (!this.allowCloudHit || hit.source === "pctx-v3:approved" || this.allowCloudHit(hit)),
-          ),
-        );
+      if (claims.length && JSON.stringify(claims) !== JSON.stringify(this.publicClaims?.()))
+        lists.length = 0;
+      for (const list of lists) {
+        for (const candidate of list) {
+          if (candidate.id.startsWith("pctx-ref-")) continue;
+          const doc = this.index.getById(candidate.id);
+          if (!doc || !this.currentDocument(doc) || doc.body !== candidate.fullContent) {
+            lists.length = 0;
+            break;
+          }
+        }
+      }
+      for (const [index, batch] of batches.entries()) {
+        let invalid = 0;
+        const selected = batch.filter((hit) => {
+          if (!cloudScopes.includes(hit.scope)) return false;
+          if (
+            hit.superseded_by ||
+            hit.valid_until ||
+            (hit.valid_from && !(Date.parse(hit.valid_from) <= Date.now()))
+          ) {
+            invalid++;
+            return false;
+          }
+          return (
+            !this.allowCloudHit || hit.source === "pctx-v3:approved" || this.allowCloudHit(hit)
+          );
+        });
+        lists.push(selected);
+        const kind = index === 0 ? "memory" : "knowledge";
+        const counts = diagnostics[kind];
+        if (status[kind] === "success") {
+          counts.accepted = selected.length;
+          if (counts.raw !== undefined && counts.truncated !== undefined) {
+            counts.filtered = counts.raw - counts.truncated - selected.length;
+            counts.invalid = invalid;
+          }
+        }
+      }
     }
     const seen = new Set<string>();
-    const fused = filterBiTemporalCandidates(rrfFuse(lists, cfg.retrieval.rrfK), req.asOf)
+    const ranked = rrfFuse(lists, cfg.retrieval.rrfK);
+    const valid = filterBiTemporalCandidates(ranked, req.asOf);
+    const fused = valid
       .filter((item) => {
         const key = item.fullContent.trim();
         if (seen.has(key)) return false;
@@ -593,6 +749,10 @@ export class ContextEngine {
         return true;
       })
       .slice(0, topK);
+    diagnostics.invalid = ranked.length - valid.length;
+    diagnostics.duplicate =
+      lists.reduce((sum, list) => sum + list.length, 0) - ranked.length + valid.length - seen.size;
+    diagnostics.truncated = localTrim + seen.size - fused.length;
     const compact = cropCandidatesForLlm(
       fused,
       this.expandCache,
@@ -612,7 +772,7 @@ export class ContextEngine {
     };
 
     this.recordRetrievalSidecars(response, queryText, req.host);
-    return response;
+    return observe(response);
   }
 
   async expand(
@@ -621,7 +781,9 @@ export class ContextEngine {
   ): Promise<ExpandResultItem[]> {
     const start = Date.now();
     const cfg = this.getConfig();
-    const scopes = resolveAllowedScopes(cfg, options.host, options.scope);
+    const scopes = resolveAllowedScopes(cfg, options.host, options.scope).filter(
+      (scope) => scope === "default",
+    );
     const results: ExpandResultItem[] = [];
 
     for (const id of ids) {
@@ -630,7 +792,9 @@ export class ContextEngine {
       if (
         stashed &&
         isScopeAllowed(scopes, stashed.scope) &&
-        (stashed.origin === "local" || !this.allowCloudHit || this.allowCloudHit(stashed))
+        (stashed.origin === "local"
+          ? !cfg.v3
+          : !this.allowCloudHit || (stashed.kind !== "skill" && this.allowCloudHit(stashed)))
       ) {
         results.push({
           id,
@@ -648,7 +812,7 @@ export class ContextEngine {
 
       // 2. Local Markdown store lookup
       const localDoc = this.index.getById(id);
-      if (localDoc && isScopeAllowed(scopes, localDoc.scope)) {
+      if (localDoc && this.currentDocument(localDoc) && isScopeAllowed(scopes, localDoc.scope)) {
         const links = this.index.getLinks(localDoc.relPath);
         results.push({
           id: localDoc.id,
@@ -658,14 +822,18 @@ export class ContextEngine {
           content: localDoc.body,
           source: localDoc.frontmatter.source,
           relPath: localDoc.relPath,
-          inlinks: links.inlinks,
-          outlinks: links.outlinks,
+          inlinks: this.publicLinks(links.inlinks),
+          outlinks: this.publicLinks(links.outlinks),
         });
         continue;
       }
 
+      if (localDoc || id.startsWith("pctx-ref-")) {
+        results.push({ id, found: false });
+        continue;
+      }
       // 3. External URI pointer via pluggable Source Plugin (e.g. dingtalk://...)
-      if (id.includes("://") && this.pointerResolver) {
+      if (id.includes("://") && this.pointerResolver && !cfg.v3) {
         const resolved = await this.pointerResolver.resolvePointer(id);
         if (resolved) {
           if (resolved.unavailable) {
@@ -761,8 +929,21 @@ export class ContextEngine {
     options: { host?: string; scope?: Scope; depth?: number } = {},
   ): { root?: TraverseNode; neighbors: TraverseNode[] } {
     const cfg = this.getConfig();
-    const scopes = resolveAllowedScopes(cfg, options.host, options.scope);
-    return this.index.traverse(pathOrId, scopes, options.depth ?? 1);
+    const scopes = resolveAllowedScopes(cfg, options.host, options.scope).filter(
+      (scope) => scope === "default",
+    );
+    const graph = this.index.traverse(pathOrId, scopes, options.depth ?? 1);
+    const readable = (id: string) => {
+      const doc = this.index.getById(id);
+      return !!doc && doc.scope === "default" && this.currentDocument(doc);
+    };
+    if (!graph.root || !readable(graph.root.id)) return { neighbors: [] };
+    graph.neighbors = graph.neighbors.filter((node) => readable(node.id));
+    for (const node of [graph.root, ...graph.neighbors]) {
+      node.inlinks = node.inlinks.filter(readable);
+      node.outlinks = node.outlinks.filter(readable);
+    }
+    return graph;
   }
 
   async curate(req: CurateRequest): Promise<CurateResponse> {
@@ -931,6 +1112,33 @@ export class ContextEngine {
     return this.sidecar.readStats();
   }
 
+  private publicLinks(links: string[]) {
+    return links.filter((id) => {
+      const doc = this.index.getById(id);
+      return doc?.scope === "default" && this.currentDocument(doc);
+    });
+  }
+  currentDocument(doc: LocalMemoryDocument) {
+    if (!this.getConfig().v3) return true;
+    try {
+      const live = this.mdStore.loadDocument(doc.absPath);
+      return (
+        live.raw === doc.raw &&
+        (!this.documentAllowed || this.documentAllowed(doc)) &&
+        !live.frontmatter.superseded_by &&
+        !live.frontmatter.valid_until &&
+        (!live.frontmatter.valid_from || Date.parse(live.frontmatter.valid_from) <= Date.now()) &&
+        !credentialRisk(doc.raw) &&
+        (doc.scope === "private" ||
+          (!unsafeText(doc.body, this.getConfig()) &&
+            !credentialRisk(doc.title) &&
+            !unsafeText([doc.title, doc.summary].join("\n"), this.getConfig()) &&
+            !doc.frontmatter.tags?.some((tag) => /^(private|secret)$/iu.test(tag))))
+      );
+    } catch {
+      return false;
+    }
+  }
   private localDocToCandidate(
     doc: LocalMemoryDocument,
     score: number,
@@ -951,8 +1159,8 @@ export class ContextEngine {
       superseded_by: doc.frontmatter.superseded_by,
       source: doc.frontmatter.source,
       relPath: doc.relPath,
-      inlinks,
-      outlinks,
+      inlinks: this.publicLinks(inlinks),
+      outlinks: this.publicLinks(outlinks),
       skillName: doc.frontmatter.skill_name,
       skillDescription: doc.frontmatter.skill_description,
       skillTags: doc.frontmatter.skill_tags,
@@ -967,7 +1175,12 @@ export class ContextEngine {
       host,
       scopes: response.scopes,
       mode: response.mode,
-      query: this.allowCloudHit ? undefined : queryText,
+      query:
+        this.allowCloudHit ||
+        response.scopes.includes("private") ||
+        !safeQuery(queryText, this.getConfig())
+          ? undefined
+          : queryText,
       tier: response.tier,
       hitCount: response.items.length,
       sources: [...new Set(response.items.map((i) => i.origin))],

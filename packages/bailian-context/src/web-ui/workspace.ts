@@ -1891,6 +1891,48 @@ function skillPanel() {
     }
   };
 }
+async function recallDetails() {
+  const target = byId("recall-details"), select = byId("recall-host");
+  const host = select.value, token = revision;
+  target.textContent = "读取中…";
+  select.onchange = byId("recall-refresh").onclick = recallDetails;
+  try {
+    const data = await postLocal("hosts", {history:host});
+    if (select.value !== host || token !== revision) return;
+    const rows = data.recent;
+    if (!rows) throw Error();
+    target.textContent = rows.length ? "" : "暂无记录";
+    const number = value => Number.isSafeInteger(value) ? value : "未知";
+    const labels = {agent:"宿主",dingtalk:"在线钉钉文档",dws:"钉钉",wiki:"知识",daily:"日记",skill:"技能",profile:"画像",interest:"兴趣",focus:"关注",dream:"归纳",local:"本机",memory:"记忆库",knowledge:"知识库",other:"其他"};
+    const sources = counts => counts ? Object.entries(counts).map(([key,value]) => (labels[key] || "其他")+" "+number(value)).join("、") || "0" : "未知";
+    const state = key => ({success:"成功",local:"仅本地",denied:"受限",unavailable:"未就绪",error:"异常",timeout:"超时",privacy:"隐私或无安全主题",cache:"复用",requested:"查询",partial:"部分成功",none:"未查"})[key] || "未知";
+    for (const row of rows) {
+      const details = document.createElement("details"), title = document.createElement("summary");
+      const info = row.diagnostics;
+      const reason = ({denied:"无权",privacy:"隐私",no_match:"无匹配",no_candidates:"无候选",no_authorized_candidates:"无授权候选",timeout:"超时",error:"异常",reuse:"已返回过",limit:"预算上限",inapplicable:"不适用",no_question:"无问题"})[row.reason];
+      title.textContent = new Date(row.at).toLocaleString()+" · "+(row.channel==="automatic"?"自动":"主动")+" · "+(reason || (row.searched?"检索":"跳过"))+" · 云端 "+state(row.cloud)+(row.cached?" · 含缓存":"")+" · 返回 "+number(row.returned);
+      details.append(title);
+      const line = text => { const entry = document.createElement("p"); entry.textContent = text; details.append(entry); };
+      if(row.channel==="automatic")line((row.sessionTag?"会话 "+row.sessionTag+" · ":"")+"检索尝试 "+(row.searched?"是":"否")+" · Hook 已输出 "+number(row.hookOutput)+" 条（宿主接收与采纳需另核验）");
+      if (!info) line("未记录分阶段数据 · 命中、过滤、重复、截断及注入未知");
+      else {
+        if(info.dingtalk)line("钉钉文档 "+(info.dingtalk.round==="ai"?"AI 补查":"关键词 · AI 未请求")+" "+JSON.stringify(info.dingtalk));
+        line(info.includePrivate===undefined?"知识范围未知":info.includePrivate?"包含私人知识 · 仅本地":"仅公开知识");
+        line("项目历史未通过权限或有效性核验 "+number(info.unverifiedHistory)+" · 本地原始命中 "+sources(info.localRaw)+" · 关键词过滤 "+number(info.localFiltered)+" · 本地入围 "+sources(info.local));
+        for (const key of ["memory","knowledge"]) {
+          if (!info.status?.[key]) continue;
+          const counts = info[key];
+          const blocked = counts.filtered === undefined || counts.invalid === undefined ? undefined : counts.filtered - counts.invalid;
+          line(labels[key]+" · "+state(info.status[key])+" · "+(counts.requested?"已调用适配器":row.cloud==="cache"?"复用结果":"未见请求")+" · 原始 "+number(counts.raw)+" · 权限或来源未核实 "+number(blocked)+" · 时效或内容无效 "+number(counts.invalid)+" · 库内截断 "+number(counts.truncated)+" · 入围 "+number(counts.accepted));
+        }
+        line("最终有效性过滤 "+number(info.invalid)+" · 重复 "+number(info.duplicate)+" · 会话去重 "+number(info.reused)+" · 排序或预算截断 "+number(info.truncated)+" · 返回 "+sources(info.returned)+" · 已确认注入 "+number(info.injected));
+      }
+      target.append(details);
+    }
+  } catch {
+    if (select.value === host && token === revision) target.textContent = "无明细权限、未接入或暂时无法读取";
+  }
+}
 async function postLocal(path, body) {
   const response = await apiFetch("/v1/" + path, {
     method: "POST",
@@ -2065,6 +2107,16 @@ box.insertAdjacentHTML("beforeend",'<details><summary>自定义敏感词 · 已�
   }catch{box.textContent="当前后台未提供策略或授权已变化。";}
 }
 function hostPanel() {
+  const panel=byId("document-search");panel.replaceChildren();
+  if(permState.documentSearch)for(const [key,title] of Object.entries({docSearch:"文档关键词搜索",aiSearch:"允许单次 AI 主题补查（默认不请求）",keywordRead:"按需读取局部正文"})){
+    const label=document.createElement("label"),toggle=document.createElement("input");
+    toggle.type="checkbox";toggle.checked=permState.documentSearch[key]===true;
+    toggle.onchange=async()=>{toggle.disabled=true;try{
+      if(!byId("discard").disabled)throw Error();
+      permState.documentSearch=await postLocal("plugins/dingtalk-dws/search",{key,enabled:toggle.checked});
+    }catch{toggle.checked=!toggle.checked;alert("设置未保存，请处理草稿或重新载入")}finally{toggle.disabled=false}};
+    label.append(toggle,title);panel.append(label);
+  }
   const mode = permState.pluginMode;
   byId("plugin-mode").textContent = mode === "live" ? "实时采集 · 切为轮询" : "轮询采集 · 切为实时";
   byId("plugin-mode").onclick = async () => {
@@ -2432,6 +2484,7 @@ async function go(target, section = 0, keep = false, context = {}) {
         show("history");
       }
       await timeline(token);
+      if (page === 2 && part === 7) recallDetails();
     } else if (page === 1) {
       byId("extra").innerHTML =
         '<div class="card"><div class="row"><strong>本机 · ' +

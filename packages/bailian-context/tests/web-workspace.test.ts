@@ -15,6 +15,49 @@ import { inspectSetupStatus } from "../src/adapters/bailian/cloud-init.ts";
 import { pctxWriter } from "../src/v3/usage.ts";
 import { formatDateYmd } from "../src/shared/index.ts";
 
+it("keeps diagnostic history behind the host and live detail guards", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pctx-history-"));
+  const bundle = createRuntimeBundle({ home });
+  const archive = bundle.archive!;
+  const daemon = await startDaemonServer({
+    engine: bundle.engine,
+    port: 0,
+    watchFiles: false,
+    authToken: "fixture",
+    version: "test",
+    extensions: {
+      archive,
+      hostPolicy: () => {
+        throw Error("unexpected policy operation");
+      },
+    },
+  });
+  try {
+    const read = (body: object) =>
+      fetch(daemon.url + "/v1/hosts", {
+        method: "POST",
+        headers: { "x-pctx-token": "fixture", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await read({ history: "codex" })).status).toBe(403);
+    expect((await read({ history: "general", flags: {} })).status).toBe(403);
+    await bundle.engine.query({ query: "SyntheticPrivateTopic", cloud: false });
+    const response = await read({ history: "general" });
+    expect(response.status).toBe(200);
+    const data = await response.text();
+    expect(data).toContain("diagnostics");
+    expect(data).not.toMatch(/SyntheticPrivateTopic|fixture|traceId/);
+    const cfg = bundle.engine.stateStore.loadConfig();
+    cfg.v3!.detail = false;
+    bundle.engine.stateStore.saveConfig(cfg);
+    expect((await read({ history: "general" })).status).toBe(403);
+  } finally {
+    await daemon.stop();
+    archive.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it("pages retained days without losing tied records, rejects stale drafts and preserves newer configuration fields", async () => {
   const home = mkdtempSync(join(tmpdir(), "pctx-workspace-"));
   const seed = createRuntimeBundle({ home });

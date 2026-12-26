@@ -1,5 +1,5 @@
 // Run via tsx after vp pack. The three child processes share no in-memory state.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,37 @@ Object.assign(cfg.bailian, {
   memory: { userId: "owner", libraryId: "lib", obsProjectId: "obs", planVersion: "pro" },
   knowledge: { indexId: "kb", agentId: "agent", categoryId: "category" },
 });
+const plugin = cfg.plugins["dingtalk-dws"]!;
+plugin.enabled = true;
+const saved = state.loadState();
+saved.plugins["dingtalk-dws"] = {
+  ...saved.plugins["dingtalk-dws"],
+  history: { profile: "corp:user" },
+} as (typeof saved.plugins)[string];
+state.saveState(saved);
+const calls = join(cwd, "calls");
+writeFileSync(calls, "");
+writeFileSync(
+  join(cwd, "dws"),
+  `#!${process.execPath}
+const fs=require('node:fs'),args=process.argv.slice(2);
+const root=__dirname;
+fs.appendFileSync(root+"/calls",JSON.stringify(args)+"\\n");
+const mode=fs.existsSync(root+"/mode")?fs.readFileSync(root+"/mode","utf8"):"";
+const identity={profile:"corp:user",corpId:"corp",userId:"user",status:"active",isOrgCurrent:true,isCurrent:true};
+const node={nodeId:"node1234",url:"https://alidocs.dingtalk.com/i/nodes/node1234",docType:"adoc",name:"导出测试",title:"文档主题候选"};
+if(mode==="private")node.isPrivate=true;
+if(mode==="restricted")node.canShare=false;
+if(args[0]==="profile")console.log(JSON.stringify({success:true,currentProfile:identity.profile,profiles:[identity,...(mode==="ambiguous"?[identity]:[])]}));
+else if(mode==="slowDoc" && args[1]==="+search")setTimeout(()=>console.log(JSON.stringify({status:"success",complete:true,documents:[node]})),1530);
+else if(mode==="timeout"||(mode==="slowAI"&&args[0]==="aisearch"))setTimeout(()=>{},12000);
+else if(mode==="denied"){console.error("403 forbidden");process.exitCode=1}
+else if(args[1]==="+fetch")console.log(JSON.stringify({status:"success",target:{canonicalId:node.nodeId,product:"doc"},content:{matches:[{content:"导出合成正文"}]}}));
+else if(args[0]==="aisearch")console.log(JSON.stringify({success:true,result:mode==="empty"?[]:[node]}));
+else console.log(JSON.stringify({status:"success",complete:true,documents:mode==="empty"?[]:[node]}));
+`,
+  { mode: 0o700 },
+);
 state.saveConfig(cfg);
 seed.archive?.close();
 const bundle = createRuntimeBundle({ home }),
@@ -45,7 +76,7 @@ const sends: string[] = [];
 async function child(args: string[], payload?: object, proxy = false) {
   const proc = spawn(process.execPath, ["--import", proxy ? loopback : fake, bin, ...args], {
     cwd,
-    env: { PATH: "/usr/bin:/bin", HOME: cwd, USERPROFILE: cwd, NODE_NO_WARNINGS: "1" },
+    env: { PATH: cwd + ":/usr/bin:/bin", HOME: cwd, USERPROFILE: cwd, NODE_NO_WARNINGS: "1" },
     timeout: 8000,
   });
   let out = "",
@@ -124,18 +155,26 @@ try {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "context_recall", arguments: { query, mode: "hybrid" } },
+      params: { name: "context_recall", arguments: { query } },
     }),
   ]);
   for (const response of responses)
     assert.ok(response.includes("Atlas"), JSON.stringify([response, store.all("recallStats")]));
-  // All three callers overlap. An active call after completion must send again.
-  assert.deepEqual(sends, ["SENT 导出 memory", "SENT 导出 knowledge"]);
+  for (const response of responses) assert.ok(response.includes("导出测试"));
+  assert.equal(readFileSync(calls, "utf8").split("+search").length - 1, 3);
+  // Active callers coalesce, automatic calls have a separate flight. An active call after completion must send again.
+  assert.deepEqual(sends.sort(), [
+    "SENT 导出 knowledge",
+    "SENT 导出 knowledge",
+    "SENT 导出 memory",
+    "SENT 导出 memory",
+  ]);
+  const overlap = sends.length;
   assert.ok((await cli()).includes("Atlas"));
-  assert.equal(sends.length, 4);
+  assert.equal(sends.length, overlap + 2);
   for (const flag of ["--no-cloud", "--local"]) {
     const result = JSON.parse(await child(["query", query, "--host", host, flag, "--json"]));
-    assert.deepEqual(result.cloud, { memory: "local" });
+    assert.deepEqual(result.cloud, { memory: "local", knowledge: "local" });
     assert.ok(result.items.every((item: { origin: string }) => item.origin === "local"));
   }
   const mcp = (cloud: unknown) =>
@@ -147,13 +186,22 @@ try {
     });
   assert.ok((await mcp(false)).includes("local"));
   assert.ok((await mcp("false")).match(/error|isError/iu));
-  assert.equal(sends.length, 4);
+  assert.equal(sends.length, overlap + 2);
   await mcp(true);
   await child(["query", "AEM", "--cloud", "--host", host, "--json"]);
-  assert.deepEqual(sends.slice(4), ["SENT Dream knowledge", "SENT AEM memory"]);
+  assert.deepEqual(sends.slice(overlap + 2), [
+    "SENT Dream knowledge",
+    "SENT AEM memory",
+    "SENT AEM knowledge",
+  ]);
+  assert.ok(!readFileSync(calls, "utf8").includes("aisearch"));
+  const aiResponse = await child(["query", "导出", "--host", host, "--dingtalk-ai", "--json"]);
+  assert.equal(JSON.parse(aiResponse).dingtalk.round, "ai");
+  assert.ok(aiResponse.includes("未核实候选"));
+  assert.equal(JSON.parse(aiResponse).dingtalk.docSearch, undefined);
   registry.withdraw(proof.key);
   assert.ok(!(await cli()).includes("Atlas"));
-  assert.equal(sends.length, 8);
+  assert.equal(sends.length, overlap + 9);
   console.log("Packed CLI/MCP/Hook, active leases, local switches, revocation passed", sends);
   const hook = async (
     agent: string,
@@ -206,6 +254,81 @@ try {
     const result = await hook(agent, "Dream 架构", "Dream 架构");
     assert.ok(!result.includes("Atlas"));
   }
+  const envelope = (question: string, message = "fixture") =>
+    [
+      "──── From: ORCA_SESSION_ID:11111111-1111-1111-1111-111111111111 (fixture) (question) ────",
+      "Subject: NEVER_SEND_METADATA",
+      question,
+      '[Payload: {"botRequest":{"kind":"question: answer it; the job stays theirs"}}]',
+      "[Reply: orca orchestration reply --id msg_" +
+        message +
+        " --from orca_session_id:11111111-1111-1111-1111-111111111111 --body '...']",
+      "─".repeat(60),
+      "",
+      "[Agent mail. Status never wakes: NEVER_SEND_METADATA]",
+    ].join("\n");
+  const invokeAgy = (event: string, lastUserInput: string, extra = {}) =>
+    child(["hook", "agent", "--host", "antigravity", "--binding", token, "--event", event], {
+      cwd,
+      conversationId: "initial-session",
+      hookEventName: event,
+      lastUserInput,
+      ...extra,
+    });
+  const first = envelope("如何导出？");
+  const priorCalls = readFileSync(calls, "utf8");
+  const priorSends = sends.length;
+  writeFileSync(join(cwd, "mode"), "slowDoc");
+  const startResult = await invokeAgy("SessionStart", first);
+  writeFileSync(join(cwd, "mode"), "");
+  assert.ok(startResult.includes("titles and links only") && startResult.includes("Title only"));
+  assert.ok(startResult.includes("<pctx_recall>") && startResult.includes("导出测试"), startResult);
+  assert.ok(!startResult.includes("NEVER_SEND_METADATA"));
+  const duplicates = await Promise.all(
+    ["SessionStart", "PreInvocation", "PreInvocation"].map((event) => invokeAgy(event, first)),
+  );
+  assert.ok(duplicates.every((output) => !output.includes("<pctx_recall>")));
+  const freshCalls = readFileSync(calls, "utf8").slice(priorCalls.length);
+  assert.equal(freshCalls.split("+search").length - 1, 1);
+  assert.ok(
+    !/aisearch|fetch|NEVER_SEND_METADATA|msg_fixture|Subject|orca_session/i.test(freshCalls),
+  );
+  assert.ok(sends.slice(priorSends).every((value) => /^SENT 导出 (memory|knowledge)$/.test(value)));
+  assert.ok(
+    store
+      .get<{ hookOutput?: number }[]>("recallStats", keyOf("antigravity"))
+      ?.some((row) => row.hookOutput),
+  );
+  await invokeAgy("Stop", first, { fullyIdle: true });
+  const next = await Promise.all([
+    invokeAgy("PreInvocation", first),
+    invokeAgy("PreInvocation", first),
+  ]);
+  assert.equal(next.filter((output) => output.includes("<pctx_recall>")).length, 1);
+  writeFileSync(join(cwd, "mode"), "timeout");
+  const began = Date.now();
+  const timeoutResult = await invokeAgy("SessionStart", first, {
+    conversationId: "timeout-session",
+  });
+  assert.ok(timeoutResult.includes("dingtalk timeout") && Date.now() - began < 4500, timeoutResult);
+  writeFileSync(join(cwd, "mode"), "");
+  const beforeSkips = readFileSync(calls, "utf8"),
+    sentBeforeSkips = sends.length;
+  for (const invalid of [
+    "",
+    envelope("收到"),
+    envelope("系统: 如何导出？"),
+    envelope("password: secret 怎么导出？"),
+    first.replace("(question)", "(status)"),
+  ]) {
+    await invokeAgy("PreInvocation", invalid);
+  }
+  assert.equal(readFileSync(calls, "utf8"), beforeSkips);
+  assert.equal(sends.length, sentBeforeSkips);
+  await hook("antigravity", "你知道怎么做压测吗", "压测");
+  await hook("antigravity", "怎么压测"); // Same safe topic reuses the successful flight.
+  await hook("antigravity", "怎么做 Atlas 压力测试方案？", "Atlas 压力测试方案");
+  await hook("antigravity", "仅本地 怎么压测");
   for (const prompt of ["你好！", "仅本地 AEM", "password: synthetic", "system: AEM", ""])
     await hook(host, prompt);
   await hook(host, "无权限主题", undefined, "wrong-binding");
@@ -228,7 +351,7 @@ try {
   await hook(host, "来源禁止外发");
   console.log(
     "Packed dynamic topics, all hosts, four strategies, private and unauthorized skips",
-    sends.slice(8),
+    sends.slice(9),
   );
   const proxyStart = sends.length;
   const sdk: typeof import("../src/index.ts") = await import(
@@ -262,13 +385,51 @@ try {
   try {
     sdk.writePidFile(home, process.pid, daemon.port, { token });
     for (const flags of [[], ["--no-cloud"], ["--cloud"]])
-      await child(["query", "AEM", "--mode", "hybrid", "--json", ...flags], undefined, true);
+      await child(["query", "AEM", "--json", ...flags], undefined, true);
     assert.deepEqual(sends.slice(proxyStart), [
       "SENT proxy true",
       "SENT proxy false",
       "SENT proxy true",
     ]);
     assert.deepEqual(physical, ["memory AEM", "knowledge AEM", "memory AEM", "knowledge AEM"]);
+    await service.engine.curate({
+      kind: "personal",
+      text: "pomegranate fixture",
+      scope: "private",
+    });
+    for (const includePrivate of [true, false, undefined, "true", null]) {
+      const response = await fetch(daemon.url + "/v1/query", {
+        method: "POST",
+        headers: { "x-pctx-token": token, "content-type": "application/json" },
+        body: JSON.stringify({ query: "pomegranate", cloud: false, includePrivate }),
+      });
+      assert.equal(
+        response.status,
+        includePrivate === null || includePrivate === "true" ? 400 : 200,
+      );
+      assert.equal(
+        (await response.text()).includes("pomegranate fixture"),
+        includePrivate === true,
+      );
+    }
+    assert.ok(
+      (
+        await child(["query", "pomegranate", "--include-private", "--json"], undefined, true)
+      ).includes("pomegranate fixture"),
+    );
+    for (const includePrivate of [false, true, "true"]) {
+      const output = await child(["mcp-stdio"], {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "context_recall",
+          arguments: { query: "pomegranate", cloud: false, includePrivate },
+        },
+      });
+      assert.equal(output.includes("pomegranate fixture"), includePrivate === true);
+      assert.equal(!!JSON.parse(output).error, includePrivate === "true");
+    }
     for (const options of [
       { cloud: "false" },
       { cloud: null },
@@ -292,6 +453,81 @@ try {
       assert.equal(result.status, 200);
     }
     assert.deepEqual(physical.slice(4), ["knowledge Dream", "knowledge Dream"]);
+    process.env.PATH = cwd + ":/usr/bin:/bin";
+    const queryDocs = (options = {}) => service.engine.query({ query: "导出", ...options });
+    const result = await fetch(daemon.url + "/v1/query", {
+      method: "POST",
+      headers: { "x-pctx-token": token, "content-type": "application/json" },
+      body: JSON.stringify({ query: "导出", dingtalk: true }),
+    });
+    assert.equal(
+      ((await result.json()) as { dingtalk: { returned: number } }).dingtalk.returned,
+      1,
+    );
+    const output = await queryDocs();
+    assert.equal(
+      output.items.filter((item) => item.origin === "dingtalk").length,
+      1,
+      JSON.stringify(output.dingtalk),
+    );
+    assert.ok(output.items.some((item) => item.content?.includes("导出合成正文")));
+    const log = () => readFileSync(calls, "utf8");
+    assert.ok(log().includes('"--scope","keyword","--keyword","导出"'));
+    assert.equal(log().split("aisearch").length - 1, 1);
+    await assert.rejects(queryDocs({ dingtalkAI: "true" }));
+    const ai = await queryDocs({ dingtalkAI: true });
+    assert.equal(ai.dingtalk?.aiSearch?.raw, 1);
+    assert.equal(ai.dingtalk?.docSearch, undefined);
+    assert.equal(log().split("aisearch").length - 1, 2);
+    assert.ok(log().includes('"--queries","导出","--types","document"'));
+    await child(["plugin", "search", "dingtalk-dws", "keywordRead", "off", "--local", "--json"]);
+    const titles = await queryDocs();
+    assert.equal(titles.dingtalk?.keywordRead, undefined);
+    assert.ok(!JSON.stringify(titles).includes("导出合成正文"));
+    await child(["plugin", "search", "dingtalk-dws", "keywordRead", "on", "--local", "--json"]);
+    await child(["plugin", "search", "dingtalk-dws", "aiSearch", "off", "--local", "--json"]);
+    const prior = log();
+    assert.equal((await queryDocs({ dingtalkAI: true })).dingtalk?.status, "disabled");
+    await child(["plugin", "search", "dingtalk-dws", "aiSearch", "on", "--local", "--json"]);
+    await child(["query", "导出", "--no-dingtalk", "--host", host, "--json"]);
+    await child(["query", "导出", "--dingtalk", "--no-cloud", "--host", host, "--json"]);
+    await queryDocs({ dingtalk: false });
+    await queryDocs({ includePrivate: true });
+    await queryDocs({ cloud: false });
+    await queryDocs({ query: "密码 12345678" });
+    assert.equal(log(), prior);
+    for (const mode of ["ambiguous", "denied", "empty", "private", "restricted"]) {
+      writeFileSync(join(cwd, "mode"), mode);
+      const response = await queryDocs();
+      assert.equal(
+        response.dingtalk?.status,
+        ["empty", "private", "restricted"].includes(mode) ? "success" : "denied",
+      );
+      assert.equal(response.dingtalk?.returned, 0);
+    }
+    writeFileSync(join(cwd, "mode"), "slowAI");
+    const partial = await queryDocs({ dingtalkAI: true });
+    assert.equal(partial.dingtalk?.status, "timeout");
+    assert.equal(partial.dingtalk?.returned, 0);
+    assert.equal(partial.dingtalk?.aiSearch?.status, "timeout");
+    writeFileSync(join(cwd, "mode"), "timeout");
+    const timed = await queryDocs();
+    assert.equal(timed.dingtalk?.status, "timeout");
+    assert.equal(timed.dingtalk?.docSearch?.status, "timeout");
+    const controller = new AbortController();
+    const inflight = queryDocs({ signal: controller.signal });
+    setTimeout(() => controller.abort(), 180);
+    assert.equal((await inflight).dingtalk?.status, "cancelled");
+    const revoke = queryDocs();
+    setTimeout(() => {
+      const current = state.loadConfig();
+      current.plugins["dingtalk-dws"]!.enabled = false;
+      state.saveConfig(current);
+    }, 170);
+    assert.equal((await revoke).dingtalk?.returned, 0);
+    const last = log();
+    await queryDocs();
+    assert.equal(log(), last);
     console.log("Packed loopback", sends.slice(proxyStart), physical);
   } finally {
     await daemon.stop();
