@@ -32,6 +32,7 @@ import {
   checkContent,
   checkProjectRoot,
   entrySelector,
+  installedSource,
   installTargets,
   otherSourcePaths,
   present,
@@ -41,6 +42,7 @@ import {
   targetForEntry,
   validName,
   type Selection,
+  type SkillSource,
   type Target,
 } from "./targets.ts";
 
@@ -55,7 +57,7 @@ export function withSkillMutation<T>(
 }
 export function useTargetRecords(flags: Selection) {
   return !!(
-    skillSource(flags) === "cloud" ||
+    skillSource(flags) === "store" ||
     flags.scope ||
     flags.agent ||
     flags.skillVersion ||
@@ -74,6 +76,12 @@ interface Result {
   code: string;
   status: "succeeded" | "noop" | "failed";
   reason: string;
+  message?: string;
+  locked_version?: string | null;
+  target_version?: string | null;
+  diff?:
+    | ReturnType<typeof fileDiff>
+    | { available: false; download_required: true; content_path?: string };
   agent?: string | null;
   scope?: string;
   installed_path?: string;
@@ -119,7 +127,7 @@ export async function runSkillLifecycle(
   const requested = selectedNames(flags);
   const results: Result[] = [];
   let firstError: Error | undefined;
-  function failure(id: string, error: unknown, target?: Target) {
+  function failure(id: string, error: unknown, target?: Target, installedPath?: string) {
     const caught = error instanceof Error ? error : new Error(String(error));
     firstError ??= caught;
     const api = caught instanceof BailianError ? caught.api : undefined;
@@ -133,11 +141,12 @@ export async function runSkillLifecycle(
       request_id: api?.requestId,
       http_status: api?.httpStatus,
       ...(target && { agent: target.agent, scope: target.scope }),
+      ...(installedPath && { installed_path: installedPath }),
     });
   }
   let index: Promise<SkillsIndex> | undefined;
   const ossIndex = () =>
-    (index ??= (staged?.ossIndex() ?? fetchSkillsIndex()).then((value) =>
+    (index ??= (flags.ossBatch?.index() ?? staged?.ossIndex() ?? fetchSkillsIndex()).then((value) =>
       observeRegistry(ctx, value),
     ));
   const revisions = staged?.revisions ?? new Map<string, Promise<Revision>>();
@@ -146,13 +155,13 @@ export async function runSkillLifecycle(
   const scratch: string[] = [];
   async function processSkill(
     id: string,
-    source: "cloud" | "oss",
+    source: SkillSource,
     targets: Destination[],
     pinned?: string,
   ) {
     if (!targets.length)
       throw new BailianError("NOT_INSTALLED: No matching target / 没有匹配的安装目标");
-    const location = source === "cloud" ? ctx.client.baseUrl : getSkillRegistryBaseUrl();
+    const location = source === "store" ? ctx.client.baseUrl : getSkillRegistryBaseUrl();
     let revision: Revision | undefined;
     let artifact: Awaited<ReturnType<typeof unpackRevision>> | undefined;
     const known = targets[0]!.entry;
@@ -161,7 +170,7 @@ export async function runSkillLifecycle(
         throw new BailianError(
           "SOURCE_MISMATCH: Select the original gateway or registry / 请切换至原安装来源",
         );
-      if (source === "cloud") {
+      if (source === "store") {
         const versionKey = JSON.stringify([id, pinned]);
         const pending = revisions.get(versionKey) ?? cloudRevision(ctx, id, pinned);
         revisions.set(versionKey, pending);
@@ -199,13 +208,13 @@ export async function runSkillLifecycle(
         if (
           record?.contentHash &&
           existsSync(cached) &&
-          (source === "cloud" || revision?.oss?.contentHash)
+          (source === "store" || revision?.oss?.contentHash)
         ) {
           checkContent(cached, record);
           const meta = validateSkillDir(cached, id);
           packages.set(revisionKey, {
             root: cached,
-            name: source === "cloud" ? meta.name : id,
+            name: source === "store" ? meta.name : id,
             hash: record.contentHash,
           });
           return packages.get(revisionKey)!;
@@ -217,32 +226,51 @@ export async function runSkillLifecycle(
       return packages.get(revisionKey)!;
     }
     // A legacy canonical directory backs all its symlinks. Validate them before changing it.
+    const sharedLinks = new Set<Destination>();
     if (known && !known.installedPath && targets.some((dest) => !dest.link)) {
       for (const dest of targets) {
         const name = dest.entry!.canonicalName ?? dest.key!;
-        verifyDestination(join(dest.target.root, name), name, dest);
+        const path = join(dest.target.root, name);
+        try {
+          verifyDestination(path, name, dest);
+          // --diff uses the per-target lifecycle. Compare and replace the backing
+          // directory once, keeping its verified symlinks attached to it.
+          if (
+            action === "update" &&
+            dest.link &&
+            lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
+          )
+            sharedLinks.add(dest);
+        } catch (error) {
+          if (action !== "update") throw error;
+          failure(id, error, dest.target, path);
+          return;
+        }
       }
     }
     for (const dest of targets) {
+      if (sharedLinks.has(dest)) continue;
+      let installedPath: string | undefined;
       try {
         let name = dest.entry?.canonicalName ?? (dest.entry ? dest.key! : id);
         if (!validName(name)) throw new BailianError("Invalid installation name / 安装名无效");
         // New cloud installs learn the canonical directory name from the verified archive.
-        if (!dest.entry && source === "cloud" && (!ctx.settings.dryRun || staged)) {
+        if (!dest.entry && source === "store" && (!ctx.settings.dryRun || staged)) {
           artifact = await loadPackage();
           name = artifact.name;
         }
         const path = join(dest.target.root, name);
+        if (action === "update") installedPath = path;
         const targetKey =
           dest.key ?? `target:${cacheKey(dest.target.scope, dest.target.root, name)}`;
         const owned =
           dest.entry ??
           (Object.hasOwn(lock.skills, targetKey) ? lock.skills[targetKey] : undefined);
-        const nameKnown = source !== "cloud" || !!owned || !!artifact;
+        const nameKnown = source !== "store" || !!owned || !!artifact;
         if (
           (nameKnown && reservedPaths.has(resolve(path))) ||
-          (owned && (owned.sourceType === "openapi" ? "cloud" : "oss") !== source) ||
-          (owned?.remoteId && source === "cloud" && owned.remoteId !== id) ||
+          (owned && installedSource(owned) !== source) ||
+          (owned?.remoteId && source === "store" && owned.remoteId !== id) ||
           (action !== "remove" && owned?.sourceLocation && owned.sourceLocation !== location)
         )
           throw new BailianError(`SOURCE_CONFLICT: ${path}`);
@@ -259,7 +287,7 @@ export async function runSkillLifecycle(
         const unchanged =
           !!owned &&
           existsSync(join(path, "SKILL.md")) &&
-          (source === "cloud"
+          (source === "store"
             ? owned.installedVersion === revision?.version
             : !!revision?.oss?.contentHash && owned.contentHash === revision.oss.contentHash);
         const current =
@@ -269,7 +297,7 @@ export async function runSkillLifecycle(
             artifact = await loadPackage();
           staged.inspect(id, artifact?.root ?? path, ctx.settings.dryRun);
         }
-        let diff;
+        let diff: Result["diff"];
         if (flags.diff && revision) {
           const next = cachedPackage(revisionKey);
           if (!current && !ctx.settings.dryRun) artifact = await loadPackage();
@@ -302,9 +330,9 @@ export async function runSkillLifecycle(
             // Keep the established install path if a newer manifest renames itself.
             saveCache(revisionKey, artifact.root);
             nextEntry = {
-              sourceType: source === "cloud" ? "openapi" : "oss",
+              sourceType: source === "store" ? "openapi" : "oss",
               sourceLocation: location,
-              remoteId: source === "cloud" ? id : revision.oss?.remoteId,
+              remoteId: source === "store" ? id : revision.oss?.remoteId,
               canonicalName: name,
               installedVersion: revision.version,
               pinnedVersion: pinned,
@@ -316,7 +344,9 @@ export async function runSkillLifecycle(
               agent: dest.target.agent ?? undefined,
               scope: dest.target.scope,
               projectRoot: dest.target.scope === "project" ? process.cwd() : undefined,
-              installedPath: path,
+              ...(action === "update" && !dest.link && owned && !owned.installedPath
+                ? { links: lock.skills[targetKey]?.links }
+                : { installedPath: path }),
             };
           }
           const commit = () => {
@@ -345,15 +375,25 @@ export async function runSkillLifecycle(
           }
           releaseCache(owned?.cacheKey, lock);
         }
-        results.push({
+        const result: Result = {
           code: id,
           status: current ? "noop" : "succeeded",
           reason,
           ...details,
           ...(diff && { diff }),
-        });
+        };
+        if (!dest.link) {
+          for (const { target } of sharedLinks)
+            results.push({
+              ...result,
+              agent: target.agent,
+              target_root: target.root,
+              installed_path: join(target.root, name),
+            });
+        }
+        results.push(result);
       } catch (error) {
-        failure(id, error, dest.target);
+        failure(id, error, dest.target, installedPath);
         if (dest.link) break;
       }
     }
@@ -363,12 +403,12 @@ export async function runSkillLifecycle(
     if (action === "add") {
       const source = skillSource(flags);
       const ids = requested === "all" ? Object.keys((await ossIndex()).skills) : requested;
-      const targets = installTargets(flags);
+      const targets = installTargets(flags, ctx.settings);
       for (const id of ids) {
         try {
           const existing = Object.entries(lock.skills).filter(
             ([key, entry]) =>
-              (entry.sourceType === "openapi" ? "cloud" : "oss") === source &&
+              installedSource(entry) === source &&
               entrySelector(key, entry) === id &&
               (!entry.projectRoot || entry.projectRoot === process.cwd()),
           );
@@ -389,12 +429,10 @@ export async function runSkillLifecycle(
       for (const [key, entry] of entries) {
         const id = entrySelector(key, entry);
         try {
-          await processSkill(
-            id,
-            entry.sourceType === "openapi" ? "cloud" : "oss",
-            destinations(key, entry, flags),
-            entry.pinnedVersion,
-          );
+          const targets = destinations(key, entry, flags);
+          // Legacy OSS records store their agents in links, not on the entry.
+          if (action === "update" && requested === "all" && !targets.length) continue;
+          await processSkill(id, installedSource(entry), targets, entry.pinnedVersion);
         } catch (error) {
           failure(id, error);
         }

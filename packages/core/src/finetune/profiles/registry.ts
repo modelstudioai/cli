@@ -19,6 +19,8 @@ import { dpoProfile } from "./dpo.ts";
 import { dpoLoraProfile } from "./dpo-lora.ts";
 import { cptProfile } from "./cpt.ts";
 import { pgOpdProfile } from "./pg-opd.ts";
+import { qwenAudioTtsProfile } from "./audio-tts.ts";
+import { isQwenAudioTtsModel } from "../audio-tts.ts";
 
 const PROFILES: TrainingProfile[] = [
   sftProfile,
@@ -46,6 +48,15 @@ export function getProfile(clientTrainingType: string): TrainingProfile {
 /** All registered CLI training-type names (for help text / whitelisting). */
 export function listTrainingTypes(): string[] {
   return PROFILES.map((p) => p.clientTrainingType);
+}
+
+/**
+ * Profile router for `finetune audio create`: Qwen-Audio-TTS models run
+ * full-parameter `sft` via the dedicated (unregistered) profile; every other
+ * audio model (CosyVoice family) keeps the `sft-lora` profile.
+ */
+export function resolveProfileForAudioModel(model: string): TrainingProfile {
+  return isQwenAudioTtsModel(model) ? qwenAudioTtsProfile : getProfile("sft-lora");
 }
 
 export type { TrainingProfile } from "./types.ts";

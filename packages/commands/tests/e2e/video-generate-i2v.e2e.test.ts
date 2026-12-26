@@ -9,9 +9,16 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { VIDEO_ROUTES } from "./topic-routes.ts";
+
+const EMPTY_MODEL_ENV = {
+  DASHSCOPE_API_KEY: "",
+  DASHSCOPE_BASE_URL: "",
+  BAILIAN_WORKSPACE_ID: "",
+};
 
 /**
  * Video generate (i2v)：help / 分组不依赖密钥；长任务需视频 E2E + DashScope。
@@ -26,6 +33,131 @@ describe("e2e: video generate (i2v)", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/generate|--prompt|--image|model/i);
+  });
+
+  test("Token Plan HappyWan i2v Profile without legacy flags keeps happywan", async () => {
+    const configDir = makeE2eOutputDir("video-i2v-token-plan-happywan-preset");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_video_model: "wan3.0-video",
+          default_image_to_video_model: "happywan",
+        },
+      }),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "generate",
+        "--config",
+        "token-plan",
+        "--image",
+        "https://example.com/placeholder.png",
+        "--prompt",
+        "Synthetic fixture",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      {
+        ...EMPTY_MODEL_ENV,
+        BAILIAN_CONFIG_DIR: configDir,
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      request: { model: "happywan" },
+    });
+  });
+
+  test("Token Plan HappyWan i2v Profile with --seed keeps wan3.0-video without --model", async () => {
+    const configDir = makeE2eOutputDir("video-i2v-token-plan-happywan-seed");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_video_model: "wan3.0-video",
+          default_image_to_video_model: "happywan",
+        },
+      }),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "generate",
+        "--config",
+        "token-plan",
+        "--image",
+        "https://example.com/placeholder.png",
+        "--prompt",
+        "Synthetic fixture",
+        "--seed",
+        "42",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      {
+        ...EMPTY_MODEL_ENV,
+        BAILIAN_CONFIG_DIR: configDir,
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { model?: string; parameters?: { seed?: number } };
+    }>(stdout);
+    expect(data.request?.model).toBe("wan3.0-video");
+    expect(data.request?.parameters?.seed).toBe(42);
+  });
+
+  test("Token Plan custom i2v Profile with --seed keeps the configured model", async () => {
+    const configDir = makeE2eOutputDir("video-i2v-token-plan-custom-seed");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_video_model: "wan3.0-video",
+          default_image_to_video_model: "happyhorse-1.1-i2v",
+        },
+      }),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "generate",
+        "--config",
+        "token-plan",
+        "--image",
+        "https://example.com/placeholder.png",
+        "--prompt",
+        "Synthetic fixture",
+        "--seed",
+        "42",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      {
+        ...EMPTY_MODEL_ENV,
+        BAILIAN_CONFIG_DIR: configDir,
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { model?: string; parameters?: { seed?: number } };
+    }>(stdout);
+    expect(data.request?.model).toBe("happyhorse-1.1-i2v");
+    expect(data.request?.parameters?.seed).toBe(42);
   });
 
   test("Token Plan 使用独立的图生视频默认模型", async () => {

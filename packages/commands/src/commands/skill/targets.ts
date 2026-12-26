@@ -4,24 +4,31 @@ import {
   BailianError,
   computeDirContentHash,
   detectInstalledAgents,
+  formatCommand,
   getSkillsDir,
   installationRoots,
   isSafeSkillName,
   parseSkillNames,
   readSkillLock,
+  type AgentTarget,
+  type CommandContext,
   type SkillLockEntry,
   type SkillLockFile,
+  type SkillsIndex,
   type FlagsDef,
   type LocalizedText,
 } from "bailian-cli-core";
 
 export const sourceFlag = {
   type: "string",
-  choices: ["oss", "cloud"],
-  valueHint: "<oss|cloud>",
+  choices: ["oss", "store"],
+  choiceAliases: { cloud: "store" },
+  valueHint: "<oss|store>",
   description: {
-    "en-US": "Skill catalog. Use oss for the public registry or cloud for the workspace OpenAPI.",
-    "zh-CN": "Skill 目录。oss 表示公开 Registry，cloud 表示工作空间 OpenAPI。",
+    "en-US":
+      "Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only.",
+    "zh-CN":
+      "store 通过北京工作空间专属地址访问 Skill OpenAPI，oss 使用公开 OSS 目录。国际站仅支持 oss。",
   },
 } as const;
 export const selectorFlags = {
@@ -37,8 +44,8 @@ export const selectorFlags = {
     type: "string",
     valueHint: "<code,...>",
     description: {
-      "en-US": "Cloud OpenAPI skill codes returned by skill search, separated by commas",
-      "zh-CN": "skill search 返回的云端 OpenAPI Skill 编码，多个编码用逗号分隔",
+      "en-US": "Skill codes returned by skill search --source store, separated by commas",
+      "zh-CN": "skill search --source store 返回的 Skill 编码，多个编码用逗号分隔",
     },
   },
 } as const satisfies FlagsDef;
@@ -59,31 +66,43 @@ export const targetFlags = {
   },
 } as const satisfies FlagsDef;
 
+export type SkillSource = (typeof sourceFlag.choices)[number];
+
 export interface Selection {
   workspaceId?: string;
+  type?: string;
   agent?: string;
   scope?: "user" | "project";
-  source?: "oss" | "cloud";
+  source?: SkillSource;
   name?: string;
   code?: string;
   all?: boolean;
   skillVersion?: string;
   withMcp?: boolean;
   diff?: boolean;
+  // A bulk update can include both canonical OSS installs and per-agent copies.
+  ossBatch?: { keys: ReadonlySet<string>; index: () => Promise<SkillsIndex> };
 }
-export function skillSource(flags: Selection) {
-  if (flags.all || flags.name !== undefined) return "oss";
-  if (flags.code !== undefined) return "cloud";
-  return flags.source ?? "cloud";
+export function installedSource(entry: SkillLockEntry): SkillSource {
+  return entry.sourceType === "openapi" ? "store" : "oss";
+}
+// List and update span both catalogs unless a selector names one of them.
+export function combinesSources(flags: Selection) {
+  return flags.source === undefined && flags.name === undefined && flags.code === undefined;
+}
+export function skillSource(flags: Selection): SkillSource {
+  if (flags.name !== undefined) return "oss";
+  if (flags.code !== undefined) return "store";
+  return flags.source ?? (flags.all ? "oss" : "store");
 }
 export function needsCloud(flags: Selection) {
-  return skillSource(flags) === "cloud";
+  return skillSource(flags) === "store";
 }
 // A missing directory can still belong to another source and be restored by its next update.
-export function otherSourcePaths(source: "cloud" | "oss", lock: SkillLockFile) {
+export function otherSourcePaths(source: SkillSource, lock: SkillLockFile) {
   const paths = new Set<string>();
   for (const [key, entry] of Object.entries(lock.skills)) {
-    if ((entry.sourceType === "openapi" ? "cloud" : "oss") === source) continue;
+    if (installedSource(entry) === source) continue;
     paths.add(resolve(entry.installedPath ?? join(getSkillsDir(), entry.canonicalName ?? key)));
     for (const link of entry.links ?? []) paths.add(resolve(link));
   }
@@ -110,12 +129,17 @@ export function validateSelection(
       "zh-CN": "请在 --name 与 --code 中选择一个。",
     };
   }
+  if (action === "add" && flags.all && flags.source === "store")
+    return {
+      "en-US": "--all installs public OSS skills. Use --source oss or omit --source.",
+      "zh-CN": "--all 安装公开 OSS Skill。请使用 --source oss 或省略 --source。",
+    };
   if (flags.source && flags.source !== skillSource(flags))
     return {
       "en-US":
-        "--name and --all use OSS. --code uses the cloud OpenAPI. Set --source accordingly or omit it.",
+        "--name uses OSS (--source oss). --code uses the Skill OpenAPI (--source store). Use the matching source or omit --source.",
       "zh-CN":
-        "--name 和 --all 使用 OSS，--code 使用云端 OpenAPI。请省略 --source 或选择对应来源。",
+        "--name 对应 --source oss，--code 对应 --source store。请选择对应来源或省略 --source。",
     };
   const selector = flags.name ?? flags.code;
   if (selector !== undefined) {
@@ -167,16 +191,34 @@ export function entrySelector(key: string, entry: SkillLockEntry) {
 export function selectedEntries(flags: Selection, lock = readSkillLock()) {
   const names = selectedNames(flags);
   return Object.entries(lock.skills).filter(([key, entry]) => {
+    if (flags.ossBatch && !flags.ossBatch.keys.has(key)) return false;
     if ((entry.scope ?? "user") !== (flags.scope ?? "user")) return false;
     if (entry.scope === "project" && entry.projectRoot !== process.cwd()) return false;
-    if ((entry.sourceType === "openapi" ? "cloud" : "oss") !== skillSource(flags)) return false;
+    if (installedSource(entry) !== skillSource(flags)) return false;
     if (flags.agent && flags.agent !== "all" && entry.installedPath && entry.agent !== flags.agent)
       return false;
     return names === "all" || names.includes(entrySelector(key, entry));
   });
 }
 export type Target = { root: string; agent: string | null; scope: "user" | "project" };
-export function installTargets(flags: Selection): Target[] {
+type FanoutContext = Pick<CommandContext, "output" | "settings" | "identity">;
+/**
+ * Agents that may receive a link to a canonical install. With `skill_fanout` disabled
+ * this is empty: skills stay under ~/.bailian/skills and no agent directory is touched.
+ */
+export function fanoutAgents(ctx: FanoutContext): AgentTarget[] {
+  if (ctx.settings.skillFanout !== false) return detectInstalledAgents();
+  ctx.output.warning({
+    code: "SKILL_FANOUT_DISABLED",
+    message: {
+      "en-US": `skill_fanout is off: skills are installed under ${getSkillsDir()} only and are not linked into any agent. Re-enable with ${formatCommand(ctx.identity, "config set --key skill_fanout --value true")}.`,
+      "zh-CN": `skill_fanout 已关闭：Skill 只安装到 ${getSkillsDir()}，不会链接到任何 Agent。可运行 ${formatCommand(ctx.identity, "config set --key skill_fanout --value true")} 重新开启。`,
+    },
+    details: { config_key: "skill_fanout" },
+  });
+  return [];
+}
+export function installTargets(flags: Selection, settings: CommandContext["settings"]): Target[] {
   const scope = flags.scope ?? "user";
   const agents = new Set(detectInstalledAgents().map((target) => target.id));
   const targets: Target[] = [];
@@ -185,7 +227,8 @@ export function installTargets(flags: Selection): Target[] {
     const selected =
       flags.agent && flags.agent !== "all"
         ? target.agent === flags.agent
-        : agents.has(target.agent) || (scope === "project" && existsSync(dirname(root)));
+        : (scope === "project" && existsSync(dirname(root))) ||
+          (settings.skillFanout !== false && agents.has(target.agent));
     if (selected) targets.push({ root, ...target });
   }
   if (targets.length === 0 && (!flags.agent || flags.agent === "all")) {

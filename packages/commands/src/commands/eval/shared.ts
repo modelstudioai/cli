@@ -3,7 +3,7 @@ import yaml from "yaml";
 import {
   BailianError,
   ExitCode,
-  defineCommand,
+  defineWorkspaceConsoleCommand,
   readTextFromPathOrStdin,
   unwrapConsoleResponse,
   type Client,
@@ -15,7 +15,6 @@ import {
 } from "bailian-cli-core";
 import { consoleReadTargetPreview } from "../shared/console-read.ts";
 import { parseCommaList } from "../shared/params.ts";
-import { resolveConsoleWorkspaceAgent } from "../shared/workspace.ts";
 
 // ── Console APIs ─────────────────────────────────────────────────────────────
 const EVAL_PREFIX = "zeldaEasy.broadscope-eval.";
@@ -72,7 +71,6 @@ export const BENCHMARK_LIST_API = `${EVAL_PREFIX}benchmarkService.listBenchmarks
 export const PREDICT_CONFIG_API = `${EVAL_PREFIX}modelPredictRpcService.getMultiModelPredictConfig`;
 export const FOUNDATION_MODELS_API = `${PLATFORM_PREFIX}modelCenter.listFoundationModels`;
 export const DEPLOYED_MODELS_API = `${PLATFORM_PREFIX}modelInstance.listDeployedModel.m_efm`;
-export const OSS_POLICY_API = "zeldaEasy.bmp.ossRpcService.getOssPostPolicy";
 
 // ── Scenario mapping (CLI --scenario ↔ evalScenario ↔ datasetGroupType) ──────
 export const EVAL_SCENARIOS = {
@@ -876,24 +874,20 @@ type EvalCommandSpec<F extends FlagsDef> = Omit<
 >;
 
 export function defineEvalCommand<F extends FlagsDef>(spec: EvalCommandSpec<F>): Command<F> {
-  return defineCommand({
+  return defineWorkspaceConsoleCommand({
     ...spec,
-    auth: "console",
     defaultOutput: "json",
     defaultOutputOverridesProfile: true,
     notes: [...(spec.notes ?? []), JSON_NOTE, WORKSPACE_NOTE],
-    async run(ctx) {
-      let client = ctx.client;
-      if (!ctx.settings.dryRun) {
-        const switchAgent = await resolveConsoleWorkspaceAgent(ctx);
-        if (switchAgent !== undefined) client = client.withConsoleSwitchAgent(switchAgent);
-      }
-      await spec.run({ ...ctx, client });
-    },
   });
 }
 
-export { uploadToOss, limitFileName, type OssUploadResult } from "../../shared/oss-upload.ts";
+export {
+  OSS_POLICY_API,
+  uploadToOss,
+  limitFileName,
+  type OssUploadResult,
+} from "../../shared/oss-upload.ts";
 
 export function fileExtensionOf(filePath: string): string {
   return extname(filePath).toLowerCase();

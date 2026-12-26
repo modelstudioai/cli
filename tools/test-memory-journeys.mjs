@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import spawn from "cross-spawn";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -31,7 +31,7 @@ const suites = [
   {
     layer: "cli",
     path: "packages/commands/tests/e2e/memory/journeys",
-    ids: ["J1", "J2", "J3", "J4", "J5"],
+    ids: ["J1", "J2", "J3", "J4", "J5", "J9", "J10", "J11", "J12"],
   },
   { layer: "plugin", path: "packages/bailian-memo-dsh/tests/journeys", ids: ["J6", "J7", "J8"] },
 ].filter((suite) => layer === "all" || layer === suite.layer);
@@ -43,8 +43,8 @@ for (const suite of suites) {
     continue;
   }
   const outputFile = join(reportDirectory, `${suite.layer}.json`);
-  const run = spawnSync(
-    process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+  const run = spawn.sync(
+    "pnpm",
     [
       "exec",
       "vp",

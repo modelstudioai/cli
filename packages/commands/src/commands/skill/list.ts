@@ -8,11 +8,15 @@ import {
   installationRoots,
   readCatalogInstalls,
   readSkillLock,
+  type CommandContext,
+  type SkillLockFile,
   type SkillStatus,
   type SkillStatusRow,
 } from "bailian-cli-core";
 import { cloudCatalog } from "./packages.ts";
 import {
+  combinesSources,
+  entrySelector,
   needsCloud,
   selectedEntries,
   selectedNames,
@@ -22,10 +26,74 @@ import {
   targetFlags,
   validateSelection,
   validName,
+  type Selection,
+  type SkillSource,
 } from "./targets.ts";
 import { formatTable } from "bailian-cli-runtime";
 
 const statuses: SkillStatus[] = ["installed", "outdated", "not-installed", "missing", "untracked"];
+const sourceOrder = { store: 0, local: 1, oss: 2 };
+interface Item {
+  name: string;
+  code?: string;
+  version?: string | null;
+  hash?: string;
+  description?: string;
+  publishedAt?: string;
+}
+
+// Cloud IDs and OSS names occupy separate namespaces, even when an OSS package has a remoteId.
+async function listCatalog(
+  ctx: Pick<CommandContext, "client" | "localize" | "settings"> & { flags: Selection },
+  source: SkillSource,
+  lock: SkillLockFile,
+  combined: boolean,
+) {
+  const registry = source === "oss" ? getSkillRegistryBaseUrl() : ctx.client.baseUrl;
+  const items = new Map<string, Item>();
+  for (const [key, entry] of selectedEntries({ ...ctx.flags, source }, lock)) {
+    if (
+      source === "store" &&
+      entry.sourceLocation &&
+      entry.sourceLocation.replace(/\/+$/, "") !== registry.replace(/\/+$/, "")
+    )
+      continue;
+    items.set(entrySelector(key, entry), {
+      name: entry.canonicalName ?? key,
+      code: entry.remoteId,
+      description: entry.description,
+      publishedAt: entry.publishedAt,
+    });
+  }
+  let updatedAt: string | undefined;
+  if (source === "oss") {
+    const index = observeRegistry(ctx, await fetchSkillsIndex());
+    updatedAt = index.updatedAt;
+    for (const [name, entry] of Object.entries(index.skills)) {
+      items.set(name, {
+        name,
+        code: entry.remoteId,
+        version: entry.version,
+        hash: entry.contentHash,
+        description: entry.description,
+        publishedAt: entry.publishedAt,
+      });
+    }
+  } else {
+    for (const [id, remote] of await cloudCatalog(ctx)) {
+      items.set(id, {
+        name: items.get(id)?.name ?? id,
+        version: remote.latest_version,
+        description: remote.display_description,
+      });
+    }
+  }
+  const local = readCatalogInstalls(registry, source === "store" ? "openapi" : "oss", lock, {
+    includeUntracked: !combined,
+  });
+  return { source, registry, items, local, updatedAt };
+}
+
 export default defineSkillCommand({
   description: {
     "en-US": "List registry skills and local installations by agent, scope and status",
@@ -35,7 +103,7 @@ export default defineSkillCommand({
   requiresApiKey: needsCloud,
   defaultOutput: "json",
   usageArgs:
-    "[--name <name,...> | --code <code,...> | --source oss|cloud] [--agent <agent|all>] [--scope user|project] [--status <s,...>]",
+    "[--name <name,...> | --code <code,...> | --source oss|store] [--agent <agent|all>] [--scope user|project] [--status <s,...>]",
   flags: {
     ...WORKSPACE_FLAG,
     source: sourceFlag,
@@ -52,12 +120,26 @@ export default defineSkillCommand({
   },
   exampleArgs: [
     "",
+    "--status installed,outdated --output text",
+    "--source store",
     "--source oss --status not-installed",
     "--name spark-video",
     "--code skill_example",
     "--agent cursor --scope project --status installed,outdated",
   ],
   notes: [
+    {
+      "en-US":
+        "In Beijing, list combines store and oss results by default. Same-name skills keep separate rows and installation states. Untracked paths appear once as local. Use --source store or --code for OpenAPI only, or --source oss or --name for OSS only.",
+      "zh-CN":
+        "北京站默认合并 store 与 oss 目录，同名 Skill 按来源分行显示安装状态。未跟踪的本地路径只列一次，标记为 local。用 --source store 或 --code 只查 Skill OpenAPI，用 --source oss 或 --name 只查 OSS。",
+    },
+    {
+      "en-US":
+        "In Beijing, --workspace-id selects the Skill API workspace even when a public DashScope URL is configured. International sites default to the public OSS registry.",
+      "zh-CN":
+        "北京站优先使用 --workspace-id 指定的工作空间，即使已配置 DashScope 公共地址。国际站默认查询公开 OSS Registry。",
+    },
     {
       "en-US":
         "States: installed, outdated, not-installed, missing (tracked path absent), untracked (local files without a lock record).",
@@ -78,11 +160,15 @@ export default defineSkillCommand({
   },
   async run(ctx) {
     const flags = ctx.flags;
-    const source = skillSource(flags);
+    // The international fallback has already set source to oss before authentication.
+    const combined = combinesSources(flags);
+    const sources: SkillSource[] = combined ? ["store", "oss"] : [skillSource(flags)];
     const selected = selectedNames(flags);
     const scope = flags.scope ?? "user";
     const lock = readSkillLock();
-    const records = selectedEntries(flags, lock);
+    const catalogs = await Promise.all(
+      sources.map((source) => listCatalog(ctx, source, lock, combined)),
+    );
     const wanted = new Set(flags.status?.split(",").map((status) => status.trim()));
     const roots = [...installationRoots()].filter(
       ([, target]) =>
@@ -92,124 +178,114 @@ export default defineSkillCommand({
     const skills: Array<
       SkillStatusRow & {
         skill_code: string;
-        source: string;
+        source: SkillSource | "local";
         install_state: SkillStatus;
         agent: string | null;
         scope: string;
         installed_path: string | null;
+        locked_version: string | null;
         latest_version: string | null;
       }
     > = [];
-    let updatedAt: string | undefined;
-    const type = source === "cloud" ? "openapi" : "oss";
-    const local = readCatalogInstalls(ctx.client.baseUrl, type, lock);
-    type Item = {
-      name: string;
-      code?: string;
-      version?: string | null;
-      hash?: string;
-      description?: string;
-      publishedAt?: string;
-    };
-    const items = new Map<string, Item>();
-    for (const [key, entry] of records) {
-      if (type === "openapi" && entry.sourceLocation && entry.sourceLocation !== ctx.client.baseUrl)
-        continue;
-      const name = entry.canonicalName ?? key;
-      items.set(source === "oss" ? name : (entry.remoteId ?? name), {
-        name,
-        code: entry.remoteId,
-        description: entry.description,
-        publishedAt: entry.publishedAt,
-      });
-    }
-    if (source === "oss") {
-      const index = observeRegistry(ctx, await fetchSkillsIndex());
-      updatedAt = index.updatedAt;
-      for (const [name, entry] of Object.entries(index.skills)) {
-        items.set(name, {
-          name,
-          code: entry.remoteId,
-          version: entry.version,
-          hash: entry.contentHash,
-          description: entry.description,
-          publishedAt: entry.publishedAt,
-        });
-      }
-    } else {
-      for (const [id, remote] of await cloudCatalog(ctx)) {
-        items.set(id, {
-          name: items.get(id)?.name ?? id,
-          version: remote.latest_version,
-          description: remote.display_description,
-        });
-      }
-    }
-    const names = new Set([...items.values()].map((item) => item.name));
-    for (const [root] of roots) {
-      if (!existsSync(root)) continue;
-      for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (
-          !(entry.isDirectory() || entry.isSymbolicLink()) ||
-          !validName(entry.name) ||
-          names.has(entry.name)
-        )
-          continue;
-        const path = join(root, entry.name);
-        if (!local.claimedPaths.has(path) && existsSync(join(path, "SKILL.md")))
-          items.set(entry.name, { name: entry.name });
-      }
-    }
-    for (const [key, item] of items) {
-      if (selected !== "all" && !selected.includes(key)) continue;
-      const id = item.code ?? key;
-      const version = item.version ?? null;
-      const locations = local
-        .inspect(id, version, item.name, item.hash)
-        .installations.filter(
-          (row) =>
-            row.scope === scope &&
-            (!flags.agent || flags.agent === "all" || row.agent === flags.agent),
-        );
-      const rows = locations.length
-        ? locations
-        : [
-            {
-              agent: flags.agent && flags.agent !== "all" ? flags.agent : null,
-              scope,
-              installed_path: null,
-              locked_version: null,
-              install_state: "not-installed" as const,
-            },
-          ];
-      for (const row of rows) {
-        const status = row.install_state;
-        if (!wanted.size || wanted.has(status))
-          skills.push({
-            name: item.name,
-            skill_code: id,
-            source,
-            description: item.description,
-            publishedAt: item.publishedAt,
-            latest_version: version,
-            ...row,
-            install_state: status,
-            status,
+    // Both snapshots include paths claimed by every lock record, including other workspaces.
+    const primary = catalogs[0]!;
+    const seenPaths = new Set(primary.local.claimedPaths);
+    for (const { source, items, local } of catalogs) {
+      for (const [key, item] of items) {
+        if (selected !== "all" && !selected.includes(key)) continue;
+        const id = item.code ?? key;
+        const version = item.version ?? null;
+        const locations = local
+          .inspect(id, version, item.name, item.hash)
+          .installations.filter((row) => {
+            if (
+              row.scope !== scope ||
+              (flags.agent && flags.agent !== "all" && row.agent !== flags.agent)
+            )
+              return false;
+            if (row.install_state !== "untracked") return true;
+            if (seenPaths.has(row.installed_path)) return false;
+            seenPaths.add(row.installed_path);
+            return true;
           });
+        const rows = locations.length
+          ? locations
+          : [
+              {
+                agent: flags.agent && flags.agent !== "all" ? flags.agent : null,
+                scope,
+                installed_path: null,
+                locked_version: null,
+                install_state: "not-installed" as const,
+              },
+            ];
+        for (const row of rows) {
+          const status = row.install_state;
+          if (!wanted.size || wanted.has(status))
+            skills.push({
+              name: item.name,
+              skill_code: id,
+              source,
+              description: item.description,
+              publishedAt: item.publishedAt,
+              latest_version: version,
+              ...row,
+              install_state: status,
+              status,
+            });
+        }
       }
     }
-    skills.sort((left, right) => left.name.localeCompare(right.name));
+    // Scan for unclaimed paths once, including names shared by both catalogs.
+    if (!wanted.size || wanted.has("untracked")) {
+      for (const [root, target] of roots) {
+        if (!existsSync(root)) continue;
+        for (const entry of readdirSync(root, { withFileTypes: true })) {
+          const name = entry.name;
+          if (
+            !(entry.isDirectory() || entry.isSymbolicLink()) ||
+            !validName(name) ||
+            (selected !== "all" && !selected.includes(name))
+          )
+            continue;
+          const path = join(root, name);
+          if (seenPaths.has(path) || !existsSync(join(path, "SKILL.md"))) continue;
+          skills.push({
+            name,
+            skill_code: name,
+            source: combined ? "local" : primary.source,
+            ...target,
+            installed_path: path,
+            locked_version: null,
+            latest_version: null,
+            install_state: "untracked",
+            status: "untracked",
+          });
+        }
+      }
+    }
+    skills.sort(
+      (left, right) =>
+        left.name.localeCompare(right.name) || sourceOrder[left.source] - sourceOrder[right.source],
+    );
+    const updatedAt = catalogs.find((catalog) => catalog.source === "oss")?.updatedAt;
     ctx.output.result(
       {
-        registry: source === "oss" ? getSkillRegistryBaseUrl() : ctx.client.baseUrl,
+        registry: primary.registry,
+        ...(combined && {
+          registries: Object.fromEntries(
+            catalogs.map(({ source, registry }) => [source, registry]),
+          ),
+        }),
         ...(updatedAt && { updatedAt }),
         skills,
       },
       {
         text: formatTable(
-          ["NAME", "STATUS", "AGENT", "SCOPE", "VERSION", "PATH"],
+          ["NAME", "SOURCE", "STATUS", "AGENT", "SCOPE", "VERSION", "PATH"],
           skills.map((row) => [
             row.name,
+            row.source,
             row.status,
             row.agent ?? "-",
             row.scope,

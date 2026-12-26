@@ -29,19 +29,38 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `openapi` — 阿里云 OpenAPI 签名域,用 AccessKey ID/Secret 调用 Token Plan 等 OpenAPI
 - `none` — 本地命令、登录/配置类命令、无需 credential 的命令
 
-同一命令同时支持公开来源和鉴权来源时，可通过 `requiresApiKey(flags)` 声明何时解析 API Key。例如 Skill 的 OSS Registry 可匿名读取，云端目录使用当前 Profile 的百炼 API Key。`skill get/add/update/remove` 的 `--name` 选择公开 OSS Registry，`--code` 选择云端 OpenAPI。移除按所选来源筛选本地记录，可离线执行。`skill list` 默认查询云端，`--source oss` 列出公开目录。`skill add --all` 从 OSS 安装，`skill update --all` 匿名更新已安装的 OSS Skill。不带选择器的 `skill update` 默认走云端。OSS 安装检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key；无 MCP 依赖的包可匿名安装。
+同一命令同时支持公开来源和鉴权来源时，先确定来源，再通过 `requiresApiKey` 声明是否需要 API Key。Skill 命令遵循以下规则。
+
+- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 默认只使用云端目录。Skill OpenAPI 使用百炼 API Key 和北京工作空间专属地址，工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > Profile 的 `workspace_id` 解析。未指定 ID 时可复用已配置的工作空间专属地址。只配置了公共 DashScope 地址时提示补充工作空间 ID。保留自定义代理地址。
+- 国内站的 `skill update` 和 `skill update --all` 先更新所选范围内已安装的云端 Skill，再更新 OSS Skill。所选范围内只有 OSS 安装记录时，无需 API Key。
+- `skill list` 和 `skill update` 指定 `--name` 或 `--source oss` 时只访问 OSS，无需 API Key，包括 `skill update --name all`。指定 `--code` 或 `--source store` 时只访问 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
+- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
+- `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装。
+- 国内站安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。国际站 `skill add --name` 和 `skill add --all` 跳过 MCP 自动配置并发出警告，继续安装 OSS Skill。显式指定 `--with-mcp false` 时不发出此警告。
+
+### MCP 端点与鉴权
+
+- MCP 服务管理（`list/get/activate/deactivate/connect/create/update/delete`）和 `mcp tool search/list/call` 使用百炼普通 API Key。工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > 生效 Profile 的 `workspace_id` 解析，优先于国内站官方模型地址。未指定 ID 时可复用北京工作空间专属地址，公共地址需补充 ID。保留自定义代理。
+- 命中国际站官方模型地址，或未显式配置模型地址且生效 Profile 的站点或地域为国际站时，上述命令在自动建 Key 或发起业务请求前返回 `USAGE`。不得自动回退到北京。
+- `mcp tools` 和 `mcp call` 走 MCP 协议。国内站沿用模型地址，保留自定义上游，国际站须显式指定 `--url`。该端点会收到 API Key。`mcp disconnect` 仅操作本地注册，可离线执行。
 
 ### 可选 console 副凭证
 
 `auth: "apiKey"` 的命令可用 `optionalConsole: true` 声明 best-effort console 副凭证(例:`cmodel import` 提交前用 console 目录预检基础模型)。runtime 在注入 apiCred 后尽力 `resolveConsole`;解析失败静默跳过,**不得**让 apiKey 主流程失败。此类命令的 help 会额外展示 console 域 flag(`--console-region` / `--console-site` / `--console-switch-agent`),命令捕获 `client.console` 的 AUTH 错误后降级并 warning。纯 console 请求仍必须声明 `auth: "console"`。
 
+### 一次命令内的凭证与工作空间
+
+- `authStage` 对必需和可选 Console 共用 `consoleDependencies`，按选定的控制面 Profile 确定站点、地域、凭证来源及续期方式。预发配置不可用时不回退到线上 Console。入口只做本地解析，真正发请求时才获取所需凭证。
+- `commandCredential` 仅用于同一次命令、同一目标的凭证准备。并发调用共享一次尝试，最终失败后串行探测和批量处理复用原错误，不重新开始重试。下一条命令可按冷却规则重试。成功后仍由凭证提供方检查有效期。不得缓存业务响应、单条业务错误或 UID 查询结果来决定是否重试。
+- 需要按空间切换 Console 身份的命令统一使用 `defineWorkspaceConsoleCommand`。非预览执行先检查适用地域，再解析空间，轮询和后续请求复用派生 Client。单纯用工作空间 ID 过滤数据的接口（例如 `usage stats`）不走身份切换。`workspace list` 也不依赖此步骤，避免重复查询。
+
 ### 多凭证并存
 
 `~/.bailian/config.json` 可同时保存 `api_key`、`access_token` 与 `access_key_*`。登录任一种方式不得删除另一种:
 
-- `bl auth login --api-key ...` 先通过只读 `GET /models` 校验 Key，校验成功后才原子写入 `api_key` 与实际匹配的 `base_url`。公共 DashScope 站点使用 `/api/v1/models?page_no=1&page_size=1`，`*.maas.aliyuncs.com`（Workspace 与 Token Plan）使用 `/compatible-mode/v1/models`。显式 `--base-url` 只校验该站点，不自动改写；未显式指定时，普通 `sk-*` / `sk-ws-*` 按“当前 Profile 已保存的同类站点 → 基于 `workspace_id` 构造的各地域 Workspace 专属站点 → 公共地域”顺序选择首个成功结果，`sk-sp-*` 并行探测国内站与新加坡 Token Plan，其他格式同时尝试两类候选。所有候选失败时选择最有诊断价值的原始错误透传：无 HTTP status 的网络、超时或响应解析错误优先，其次为 HTTP 429/5xx，最后为其他 HTTP 错误；同级保持候选顺序。HTTP status、API code、request ID 与服务端 message 保持不变，不重新分类为 `AUTH`。任一失败都不落盘、不激活 Profile
+- `bl auth login --api-key ...` 先确定目标 Profile，再通过只读 `GET /models` 校验 Key，校验成功后才原子写入 `api_key` 与命中的地址。工作空间地址按 Key 和空间保存，其他地址写入 `base_url`。公共 DashScope 站点使用 `/api/v1/models?page_no=1&page_size=1`，`*.maas.aliyuncs.com`（Workspace 与 Token Plan）使用 `/compatible-mode/v1/models`。显式 `--base-url` 只校验该站点，不自动改写；未显式指定时，普通 `sk-*` / `sk-ws-*` 优先采用目标 Profile 已保存的同类自定义站点或解析到的工作空间地址，随后按公共地域顺序选择首个成功结果，`sk-sp-*` 并行探测国内站与新加坡 Token Plan，其他格式同时尝试两类候选。所有候选失败时选择最有诊断价值的原始错误透传：无 HTTP status 的网络、超时或响应解析错误优先，其次为 HTTP 429/5xx，最后为其他 HTTP 错误；同级保持候选顺序。HTTP status、API code、request ID 与服务端 message 保持不变，不重新分类为 `AUTH`。任一失败都不落盘、不激活 Profile
 - 未显式传 `--config` 时，`sk-sp-*` 自动写入并激活 `token-plan`；普通 `sk-*` / `sk-ws-*` 仅在当前为 `token-plan` 时改写并激活 `default`，否则保留当前 Profile；其他格式不自动切换。显式 `--config` 始终优先。`sk-sp-*` 无论写入哪个 Profile 都会携带 Token Plan 的预设默认模型，并在保留已有项的基础上补齐 `api_key_capabilities`，不自动删除任何已有能力。登录仍不得删除其他鉴权域的凭证
-- `bl auth login --console` 更新 `access_token` 以及回调携带的 console 作用域字段；若所选 Profile 没有模型 API Key，会要求控制台页面创建并回传一个普通 API Key 与 Base URL 一并保存。该回调结果不重复执行 `/models` 校验，且不会创建或配置 Token Plan
+- `bl auth login --console` 更新 `access_token` 以及回调携带的 console 作用域字段；浏览器只负责回传 Console 登录态。兼容旧回调中携带的普通 Key。缺 Key 的推理命令通过 core 的 `ensureModelApiKey` 按需创建，不由浏览器建 Key，也不创建或配置 Token Plan
 - 线上 `bl auth login --open-api` **不带** AK/SK：打开控制台 `/aksk-guide` 浏览器引导（不等浏览器回传、不启本地 callback；SecretKey 不会经页面回传）。URL 与粘贴命令必须在等待打开器之前打印（顺序规则与 `login-console.ts`「先注册回调再打开」一致），并且这条等待**由引导自己选择上限**：`openInBrowser(url, { timeoutMs: 5000 })`——Linux `xdg-open` 在部分桌面会挂到浏览器退出，不设上限就会占住终端、用户无法粘贴后续命令。被上限杀掉归类为「未确认」（`isOpenPathTimeout`），文案不得说成失败，也不得宣称「已打开」；结果文案不得与警告重复同一句「请手动打开上方地址」；exit 仍为 0。支持 `--no-browser` 只打印 URL，以及 `--console-site` 选择国内/国际站。粘贴命令**无条件回显**引导页实际使用的 `--console-site`（含显式 `domestic`）与按 `recoveryConfigName` 解析出的 `--config`，使粘贴回来等价于「引导页站点 + 目标 Profile」
 - `shared/local-server.ts` 的 `openPath` / `openInBrowser`：**等待上限是 opt-in，默认不设 `timeout`**。这条是硬约束，不要改成全局默认——`config/ui.ts` 的 `/api/agent/open`、`/api/asset/open` 把 reject 映射成 HTTP 400，`config ui` 启动与 `login-console.ts` 把 reject 说成「无法打开默认浏览器」；给它们加默认上限会把「已经打开但慢」误报成失败。要上限的调用方显式传 `timeoutMs`，并**必须**用 `isOpenPathTimeout(error)` 分支出「未确认」。上限生效靠的是到点 `SIGTERM` 杀掉子进程：`child.unref()` 单独不够，`execFile` 的 stdout/stderr 管道句柄仍会 ref 住事件循环（实测仍等满）
 - `bl auth login --open-api --access-key-id … --access-key-secret …`：调用 OpenAPI 生成 CLI `access_token`，通过目标 Console 网关的只读 `loginInfo` 校验后，才一并写入 `access_key_id` / `access_key_secret` / `access_token` 和实际 `console_region` / `console_site`；失败不覆盖原凭证、不激活 Profile。一次成功登录同时产生 `openapi` 与 `console` 域凭证。`--console-site` 在 guide 与带 AK/SK 落盘路径均可用，且落盘路径必须尊重它：`resolveCLIAccessTokenTarget` / `generateCLIAccessToken` / `validateConsoleAccessToken` 三跳都要用同一个由 `flags.consoleSite || settings.consoleSite || "domestic"` 解析出的站点（`generateCLIAccessToken` 内部会重算 target，漏一跳就回到旧值）。`region × site` 在 `console/gateway.ts` 是二维合法表，无需联动改 region
@@ -71,6 +90,10 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 ### Console 浏览器回调与人工导入
 
+- 正式浏览器回调缺少站点或地域时，使用本次登录目标补齐。`loginInfo` 只补充账号 UID，遥测开关和查询结果都不改变保存的站点或地域。
+- `--console` 和 `--oauth` 登录按目标站点取 `loginInfo` 的 `data.DataV2.data.data.aliyun`，仅在业务 `loginStatus=ALIYUN_LOGINED` 时使用已验证的账号 ID。ID 按字符串保存，优先有效 `parentUid`。身份采集遵守遥测开关。只有正式浏览器回调需要额外请求，其余入口复用已有校验响应。账号字段缺失时，原登录验证规则继续生效。
+- 账号 UID 绑定到对应环境的配置文件、Profile、Console 目标与凭证。自然过期或同一 OAuth 会话续期仍可沿用。退出对应登录或更换凭证移除旧归属。存量补录仅读取当前保存的 Console token 或 OAuth 缓存 token，无可用会话时继续按设备归因。API Key 鉴权命令统一按设备归因，模型 Key 或 Base URL 变更独立于 Console UID 绑定。
+
 - 浏览器回调只监听 `127.0.0.1`，校验随机 `state`，只对本次控制台 Origin 返回 CORS 头；仅可信 Origin 明确请求 PNA 时返回 `Access-Control-Allow-Private-Network: true`。错误响应也必须可被可信页面读取，不能返回通配 Origin。
 - 登录地址始终输出；`--no-browser` 只禁止自动打开浏览器，仍等待本机回调。必须在打开浏览器前注册完成事件，浏览器启动失败或挂起不阻止回调完成。无 token 的回调不能视为成功；15 分钟未收到凭证返回 `TIMEOUT`，保存失败返回错误，保存期间客户端断开也必须完成清理。
 - `--console --token-stdin` 与 `--no-browser` 互斥，必须显式指定 `--console-region`；只接受非 TTY stdin 的单个原始 token（最多 64 KiB），拒绝空输入、JSON、Bearer 前缀及多 token 输入。此分支不启动浏览器或回调服务，经目标网关 `loginInfo` 验证成功才保存 token/site/region 并激活指定 Profile；保留其他凭证，失败和 dry-run 不写入、不激活，dry-run 不读取 stdin。
@@ -85,21 +108,28 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `aliyun_oauth` 仅保存端点、client_id/scope、会话引用、域激活状态及到期元数据；OAuth AT 不覆盖旧的 Console `access_token`。凭据存于配置目录下独立的 `oauth/<session_ref>.json` 明文文件，绑定会话引用，不写入主配置。Unix 校验目录 `0700` 和文件 `0600` 及所有者，Windows 校验私有 ACL；拒绝非普通文件及链接，使用同目录唯一临时文件、fsync 和原子替换。旧加密会话不迁移，需要重新登录。
 - 同一个异步 OpenAPI provider 负责 OAuth AT/RT→STS，Console 换票与 OpenAPI 签名前复用。优先级保持 flag > 百炼 env > 所选 file（静态或 OAuth）> 阿里云 env；临时来源不落盘。`describe/stored` 只读元数据，不读取凭据文件；静态 dry-run 不调用 OAuth，框架更新/遥测仍遵循原设置。
 - `/v1/exchange` 接受完整的 PascalCase 或 camelCase STS 字段，不跨两套字段拼接。两种格式均校验非空字符串凭据及未来到期时间，不输出原始响应体。
-- RT 刷新开始前保存 pending 状态；新 RT 必须安全持久化后才能继续 STS/业务请求。刷新结果不确定时不重放旧 RT；没有返回新 RT 时保留旧值。会话锁跨进程协调，配置写入使用文件锁、唯一临时文件与原子替换。
-- 会话文件绑定端点/client/scope/**site** 指纹（`oauthConfigurationFingerprint` 含 `console_site ?? "domestic"`），公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；存量 beta 会话因指纹加入 site 一次性失效需重登（CHANGELOG 已注明）。Console 缓存按 gateway/region/site/switchAgent 隔离。Console token 仍保持原业务请求成功后才保存的规则。
-- `workspace init` 是 OpenAPI 与 Console 混合命令，以 `auth: "openapi"` 校验主凭据，两类调用均经过同一个 Client；纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
+- RT 刷新开始前保存 pending 状态。运行时将 Ctrl+C 传给本次刷新，确认请求尚未发出时撤销 pending。网络中断或超时后，本次命令不重复提交同一 RT。下次命令在会话锁内重读最新凭证，优先使用其他进程已写入的新会话，仍只有旧 RT 时允许再试。服务端明确返回 `invalid_grant` 后停用被拒的 RT，保留原始错误并提示重新登录。
+- 新 RT 必须安全持久化后才能继续 STS/业务请求，保存失败时在同一会话锁内用同一响应再写一次。若原子替换已完成，不得覆盖已写入的新 RT。刷新成功但没有返回新 RT 时保留旧值。会话锁跨进程协调，配置写入使用文件锁、唯一临时文件与原子替换。读取遇到原子替换时，重新打开并校验最新文件后再读取。
+- 会话文件绑定端点/client/scope/**site** 指纹（`oauthConfigurationFingerprint` 含 `console_site ?? "domestic"`），公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；存量 beta 会话因指纹加入 site 一次性失效需重登（CHANGELOG 已注明）。同一 OAuth 会话在相同 gateway、region、site 下复用一个 Console Token。`switchAgent` 仅选择本次请求的业务空间，兑换锁、冷却和失效记录也跨空间共享。旧缓存中存在多个不同 Token 时重新兑换一次，成功后只保存新 Token。
+- `workspace init` 声明 `auth: "openapi"` 和高风险计费操作，执行需 `--yes`，`--dry-run` 可离线预览。Zelda 调用和 BailianControl 签名请求共用 `ctx.client`，绑定同一组 OpenAPI 凭证。执行前先校验 BailianControl 路由，OAuth 配置缺少 `bailiancontrol_host` 时在任何写操作前退出。显式 AK/SK 可带 STS Token。绑定 OpenAPI 身份的调用保留已有的独立 Console 登录。当前没有 Console 登录时，使用已保存的 OpenAPI 凭据成功换票后保存 Token，OAuth 在安全存储写入成功后恢复 Console 登录。显式传入的临时凭据不落盘。高风险 OpenAPI 命令禁止仅传 `--security-token` 时回退到其他凭证。兑换 Console Token 时需要可写的配置目录。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
 - 完整退出或 `--aliyun` 撤销 RT 并删除安全缓存；部分 `--console`/`--open-api` 仅停用对应域。删除有 OAuth 会话的 Profile 前必须先退出 OAuth，避免遗留无法撤销的安全缓存。重新登录替换本地引用，不把本地替换描述为服务端旧授权已撤销。
 
 ### Console token 签发与刷新
 
 - `packages/core/src/client/console-session.ts` 集中管理 Console 凭证、换票、重试、并发协调及落盘；`Client.console()` 委托给该内部模块，对外调用方式不变。
 - `resolveCLIAccessTokenTarget()` 优先采用有效 `consoleRegion`；地域缺省时识别国内/新加坡 DashScope 和对应 `*.maas.aliyuncs.com` 域名（含 Token Plan、Workspace）。未知或不支持的地域报错，不静默回退北京；`consoleSite` 与地域独立，不能把新加坡自动等同国际站。
-- `Client.console()` 收到 `NotLogined` 后，以本次实际 Console credential 的 region/site/switchAgent 签发并重试一次。只有原请求重试成功才保存新 token，并更新 Client 内存凭证；失败保留磁盘旧 token。
-- Console token 为空时，authStage 先通过统一 AK/SK 链校验凭证是否可用；首次 `Client.console()` 调用时换票，并直接执行原请求。token 失效时也复用该 AK/SK 链与签发接口；每次请求至多换票一次，新 token 再次失效不循环刷新。有效 token 不要求额外提供 AK/SK。
-- 同一 Client 的并发请求共享在途换票，但每个业务请求独立执行和报错；任一业务请求成功后才更新 Client 凭证，符合落盘条件时只保存一次。旧 token 的失效响应晚到时，直接用该 Client 已刷新的 token 重试，不重复签发。换票失败或所有等待请求结束后清理在途状态，后续调用可重新尝试；不同 Client（包括 `withConsoleSwitchAgent()` 创建的实例）不共享换票状态。
-- 新增自动获取 token，以及使用环境变量凭证的刷新，只更新 Client 内存；不保存 AK/SK、STS 或 token。已有本地 token 使用本地 config AK/SK 刷新时，保留“原请求重试成功才保存 token”的规则。
-- `auth status` / AuthStore 快照仅展示当前凭证，不换票、不在线验证、不增加“可换票”等推断状态。静态 dry-run 不换票；需要 Console 只读请求的 prepare/dry-run 按原规则鉴权。模型 API Key 链、登录/退出、根帮助与配置 UI 不随此次换票接入改写。
-- `refreshAccessToken()` 独立调用时默认用只读 `loginInfo` 验证；调用方提供 `validateToken` 时由其完成验证，允许持久化时在回调成功后落盘。Client 的共享换票使用 `persist: false`，由各业务请求验证，并在符合条件的首次成功后保存。未传入已解析凭证且当前 Profile 缺少 AK/SK 时返回 `null`，不跨 Profile 借用凭证。
+- 登录 OAuth 时保留可用的独立 Console Token、目标和 UID。登录 Console 时保留 OAuth 的可用状态。业务请求、建 Key 和 `auth status` 均优先使用可用的 Console Token。缺失、过期或已被拒绝时使用同一套兑换规则。保留显式凭据的优先级，在当前 Profile 内优先使用可用的 OAuth，OAuth 不可用时再用静态 AK/SK。无需匹配旧 Token 的签发账号，也不要求用户确认。需要指定账号时请显式选择 Profile。
+- bl 内置命令只要必须使用普通 API Key 就统一尝试自动建 Key，无需登记命令名单。可选 Key、本地操作、命令扩展包和 MCP 自定义接收地址不触发创建。已有 Key 直接使用。缺 Key 时，命令通过 `requiresModelWorkspace` 声明是否必须指定空间，runtime 合并命令自有的 `--workspace-id`、环境变量和 Profile 配置，统一交给 `ensureModelApiKey`。预发、静态 dry-run、Token Plan 和自定义服务地址不自动创建。
+- 指定空间时，手动登录、内置推理命令、自动建 Key 和 Console 查询共用 `resolveConsoleWorkspace`，只调 `listMyWorkSpaces`，按 `total` 翻页。建 Key 按目标空间的 `tenantId` 选择身份。实时推理使用目标空间返回的 `endpoint` 确定推理地址，校验官方域名和地域，不按空间 ID 拼域名。列表格式异常或空间无法唯一匹配时直接报错。使用独立地址的服务不依赖推理地址的有效性。
+- 只有普通 API Key 时使用公共默认地址，专属模型需要用户指定 `--base-url`。显式保存的地址（含公共地址）从自动建 Key 的首次推理起跨命令生效，命令行与环境变量可临时覆盖。只有登录时自动探测得到的公共地址可随空间切换。缺少来源标记时按用户显式配置处理。自动探测时，若空间地址校验失败而公共地址通过，当前 Key 在该空间继续用通过校验的公共地址。切换空间后再解析，地址缓存按 Profile、Key 和空间隔离。
+- Batch 已有 Key 时跳过实时空间解析，沿用 Batch 的选址和地域限制。需要专属地址的静态预览优先使用指定地址或缓存，有空间 ID 但无可用地址时使用 `https://workspace-pending.invalid` 占位，不联网查询。
+- 自动建 Key 时只为本次创建设置 `switchAgent`，不改默认身份。校验目标空间及官方端点后，向 `createApiKey4AgentV4` 发送 `Data.reqDTO`，核对响应中的 `workspace_id` 后保存。未指定空间的普通调用沿用当前 Console 空间。
+- 查询工作空间和创建 Key 时复用有效的 OAuth Console Token，仅切换空间不会触发重新兑换。自动续期或 UID 查询失败均不阻止保存 Key。单次命令开始后，若用户改动所选 Profile 的凭据或目标，停止本轮兑换或自动建 Key。等待锁、发出建 Key 请求和写回结果时均检查，避免使用另一个账号的 Key。自动建 Key 期间若用户手动配置了 Key，保留用户配置并停止本次调用。只有同一目标下由并发命令自动创建、来源记录与 Key 匹配时才复用。
+- 同一 Client 共享在途换票。跨进程在同一把兑换锁内回读、按需签发和保存，只复用签名身份、目标作用域一致且未被拒绝或过期的 Token。显式 `--console-switch-agent` 不修改 Profile 默认值。同一套静态 AK/SK 并发更新默认 Token 时，代理换票独立完成，不复用或覆盖新签发的默认 Token。环境变量和 flag 提供的临时签名凭证换得的 Token 不落盘。
+- 新 Token 在业务请求前保存，自动兑换通过标准错误流提示。OAuth 退出或切换导致保存中止时，停止本次命令，不提示已保存。账号 UID 依照遥测开关单独查询，失败不影响业务。收到结构化 `NotLogined`（包括 HTTP 401/403）时记录本次被拒的 Token。显式声明 `readOnly` 的调用可使用同一 OAuth 会话换票后重试一次。免费额度的模型检索、额度查询及其轮询可声明只读。用完即停的设置及其轮询禁止自动重放。其他请求在下次命令准备凭证，不重放原请求。
+- 兑换超时、断连或限流时最多补发一次。服务端要求等待超过命令超时时间时直接冷却。补发仍因上述原因失败时，按同一兑换范围冷却至少 5 分钟。只重试远端兑换，配置写入失败不会触发再次签发。
+- `auth status` / AuthStore 快照仅展示当前凭证，不换票、不在线验证、不增加“可换票”等推断状态。静态 dry-run 不换票；需要 Console 只读请求的 prepare/dry-run 按原规则鉴权。登录/退出、根帮助与配置 UI 不随此次换票接入改写。
+- `refreshAccessToken()` 独立调用时默认用只读 `loginInfo` 验证；调用方提供 `validateToken` 时由其完成验证，允许持久化时在回调成功后落盘。Client 的共享换票由 `ConsoleSession` 单独管理。未传入已解析凭证且当前 Profile 缺少 AK/SK 时返回 `null`，不跨 Profile 借用凭证。
 - `auth generate-access-token` 只签发并输出，不做 Console 验证、不持久化；首次登录的校验直接走 `callConsoleGateway`，不得递归进入刷新流程。
 
 ### 例外:agent 命令的分层鉴权与 SDK 凭证内存注入
@@ -184,7 +214,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 ### D. 用户面文档
 
 - [ ] `README.md` / `README.zh.md` "Authentication" 段落
-- [ ] 各 `skills/<skill>/reference/` 通过 `pnpm run sync:skill-assets` 重建
+- [ ] 各 `skills/<skill>/references/commands/` 通过 `pnpm run sync:skill-assets` 重建
 
 ### E. 测试
 
@@ -229,4 +259,4 @@ pnpm -F bailian-cli exec tsx src/main.ts usage stats --dry-run --output json --w
 - ✗ token mask 显示完整 token,日志泄漏
 - ✗ `auth: "console"` 命令误用 `apiKey` 域,config 只有 API key 时会把 `sk-...` 发到网关
 - ✗ 新增 core resolver hint 时写死产品命令,导致 `kscli` 等入口提示错误
-- ✗ Windows 上用 `cmd /c start` 打开带 `&` 的 URL 时没把整段目标括起来。`auth login --console` 的 `needapikey=true` 会被 cmd 当成下一条命令,浏览器只拿到控制台会话。打开参数走 `packages/commands/src/commands/shared/local-server.ts` 的 `buildOpenInvocation`（dsh 插件里有一份同步实现）
+- ✗ Windows 上用 `cmd /c start` 打开带 `&` 的 URL 时没把整段目标括起来，浏览器会丢失后续参数。打开参数走 `packages/commands/src/commands/shared/local-server.ts` 的 `buildOpenInvocation`（dsh 插件里有一份同步实现）

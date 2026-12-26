@@ -1,4 +1,5 @@
 import { ONLINE_BATCH_DASHSCOPE_ORIGIN, workspaceMaaSOrigin } from "../config/control-plane.ts";
+import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { UsageError } from "../errors/base.ts";
 
 // API path builders — return the path only; the Client prepends the
@@ -18,12 +19,7 @@ import { UsageError } from "../errors/base.ts";
  * it is spelled out exactly once here.
  */
 function workspaceEndpoint(workspaceId: string, path: string): string {
-  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
-    throw new UsageError(
-      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
-    );
-  }
-  return `${workspaceMaaSOrigin(workspaceId, "cn-beijing")}${path}`;
+  return `${workspaceMaaSBaseUrl(workspaceId)}${path}`;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -137,7 +133,11 @@ export function image2ImagePath(): string {
   return "/api/v1/services/aigc/image2image/image-synthesis";
 }
 
-// ---- Video Generation (DashScope) ----
+// ---- Music and Video Generation (DashScope) ----
+export function musicGeneratePath(): string {
+  return "/api/v1/services/aigc/music-generation/music-synthesis";
+}
+
 export function videoGeneratePath(): string {
   return "/api/v1/services/aigc/video-generation/video-synthesis";
 }
@@ -173,6 +173,24 @@ export function appCompletionPath(appId: string): string {
 
 export function memoryEndpoint(workspaceId: string, path: string): string {
   return workspaceEndpoint(workspaceId, path);
+}
+
+export function memoryLibraryPath(id?: string): string {
+  const path = "/api/v2/apps/memory/libraries";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryProjectPath(id?: string): string {
+  const path = "/api/v2/apps/memory/memory_projects";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryEntitiesPath(): string {
+  return "/api/v2/apps/memory/entities";
+}
+
+export function memoryEntityPath(): string {
+  return "/api/v2/apps/memory/entity";
 }
 
 export function memoryAddAsyncPath(): string {
@@ -242,6 +260,11 @@ export function userProfileValuesPath(schemaId: string): string {
 // ---- Workspace-scoped MaaS endpoints (cn-beijing by default) ----
 
 export function workspaceMaaSBaseUrl(workspaceId: string, region = "cn-beijing"): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
+    throw new UsageError(
+      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
+    );
+  }
   return workspaceMaaSOrigin(workspaceId, region);
 }
 
@@ -379,27 +402,39 @@ export function finetuneCheckpointsPath(jobId: string): string {
   return `/api/v1/fine-tunes/${encodeURIComponent(jobId)}/checkpoints`;
 }
 
-// ---- Custom Model Import (public DashScope host only) ----
+// ---- Custom Model Import (public DashScope host, region-aware host) ----
 
 /**
- * Absolute base endpoint for OSS custom-model import jobs.
+ * OSS custom-model import jobs are served by the PUBLIC DashScope host with the
+ * underscore path `/api/v1/custom_models/import` in BOTH regions; only the host
+ * differs by region:
  *
- * This API family is deployed only on the public DashScope host — workspace
- * hosts (https://<workspace>.cn-beijing.maas.aliyuncs.com) return HTTP 404 for
- * it, even though they serve other /api/v1 routes. Workspace API keys are
- * accepted by the public host, so callers keep using the resolved credential.
- * Under BAILIAN_PRE, Client rewrites the origin to pre-dashscope.
+ * - cn-beijing: `https://dashscope.aliyuncs.com`
+ * - Singapore:  `https://dashscope-intl.aliyuncs.com`
+ *
+ * Live probing (2026-12) confirmed the underscore path exists on the public intl
+ * host (HTTP 401 with a dummy key), while the hyphen spelling
+ * `/api/v1/custom-models/import` — the form documented for the per-workspace MaaS
+ * host — answers HTTP 404 on both the public intl host and the workspace host
+ * (`https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com`). The CLI therefore
+ * uses the public host + underscore path. The public host accepts workspace API
+ * keys, so no workspace ID is needed. `modelBaseUrl` only selects the host; the
+ * request credential is unchanged. Under BAILIAN_PRE, Client rewrites both public
+ * hosts to pre-dashscope.
  */
-const CUSTOM_MODEL_IMPORT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/custom_models/import";
+const CUSTOM_MODEL_IMPORT_PATH = "/api/v1/custom_models/import";
 
-/** Create (POST) and list (GET) endpoint. */
-export function customModelImportEndpoint(): string {
-  return CUSTOM_MODEL_IMPORT_ENDPOINT;
+/** Create (POST) and list (GET) endpoint; the host follows the model baseUrl region. */
+export function customModelImportEndpoint(modelBaseUrl?: string): string {
+  const host = isSingaporeModelEndpoint(modelBaseUrl)
+    ? "https://dashscope-intl.aliyuncs.com"
+    : "https://dashscope.aliyuncs.com";
+  return `${host}${CUSTOM_MODEL_IMPORT_PATH}`;
 }
 
-/** Single-import-job get (GET) / delete (DELETE) endpoint. */
-export function customModelImportJobEndpoint(jobId: string): string {
-  return `${CUSTOM_MODEL_IMPORT_ENDPOINT}/${encodeURIComponent(jobId)}`;
+/** Single-import-job get (GET) / delete (DELETE) endpoint, region-aware. */
+export function customModelImportJobEndpoint(jobId: string, modelBaseUrl?: string): string {
+  return `${customModelImportEndpoint(modelBaseUrl)}/${encodeURIComponent(jobId)}`;
 }
 
 /** GET /api/v1/fine-tunes/{job_id}/export/{checkpoint} */

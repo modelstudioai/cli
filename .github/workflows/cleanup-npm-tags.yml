@@ -32,8 +32,12 @@ on:
         description: "bailian-kb-dsh"
         type: boolean
         default: true
+      bailian_memo_dsh:
+        description: "bailian-memo-dsh"
+        type: boolean
+        default: false
       tags:
-        description: "Tags to remove (spaces, commas or newlines). latest is protected."
+        description: "待清理标签，空格或逗号分隔。例 prepared-2.23.0 prepared-2.24.0。普通渠道需维护模式，禁止删除 latest。"
         type: string
         required: true
       dry_run:
@@ -44,12 +48,54 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: cleanup-npm-tags
-  cancel-in-progress: false
+env:
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
 
 jobs:
+  admit:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - name: Check for active releases before joining the writer queue
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$RELEASE_ENTRY" == manual || "$RELEASE_ENTRY" == maintenance ]] || exit 1
+          # Deleted workflows can return 404. Check repository runs, including retired
+          # writers, and refuse cleanup if the snapshot is incomplete or too large.
+          for status in queued pending requested waiting in_progress; do
+            # GitHub can move this very run out of queued before total_count catches up.
+            # Retry only a count mismatch, never an observed writer or a failed request.
+            for attempt in 1 2 3 4 5; do
+              snapshot=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" |
+                jq -ers 'if length != 1 then error("Expected one runs response") else .[0] end |
+                  if (.workflow_runs | type != "array") or
+                     (.total_count | type != "number" or . < 0 or . > 100 or . != floor) or
+                     (.workflow_runs | length > 100) or
+                     any(.workflow_runs[]; (.workflow_id | type != "number") or (.path | type != "string"))
+                  then error("Invalid or oversized runs response")
+                  elif any(.workflow_runs[];
+                    .workflow_id == 449307195 or .workflow_id == 449307198 or
+                    (.path | split("@")[0] | IN(".github/workflows/publish.yml", ".github/workflows/prepare-release.yml"))
+                  ) then error("Active release workflow")
+                  elif .total_count == (.workflow_runs | length) then "ready"
+                  else "count=\(.total_count) returned=\(.workflow_runs | length)" end')
+              if [[ "$snapshot" == ready ]]; then break; fi
+              echo "Inconsistent $status snapshot ($attempt/5): $snapshot" >&2
+              if [[ "$attempt" == 5 ]]; then exit 1; fi
+              sleep 5
+            done
+          done
   cleanup:
+    needs: admit
+    concurrency:
+      group: ${{ !inputs.dry_run && 'release-prepared-writers' || github.run_id }}
+      # Do not replace a pending Publish if it arrived during admission.
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -57,12 +103,19 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
+      - name: Require current main and a completed release before deleting tags
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: node --input-type=module -e 'import { checkManualWindow } from "./tools/release/migration/repository-ledger.mjs"; checkManualWindow("cleanup")'
       - name: Install npm with OIDC dist-tag support
+        if: inputs.dry_run == false
         run: npm install --global npm@11.21.0
       - name: Clean selected tags
         env:
@@ -73,6 +126,7 @@ jobs:
           CLEANUP_KSCLI: ${{ inputs.knowledge_studio_cli }}
           CLEANUP_PCTX: ${{ inputs.bailian_context }}
           CLEANUP_DSH: ${{ inputs.bailian_kb_dsh }}
+          CLEANUP_MEMO_DSH: ${{ inputs.bailian_memo_dsh }}
           CLEANUP_TAGS: ${{ inputs.tags }}
           CLEANUP_DRY_RUN: ${{ inputs.dry_run }}
         run: node tools/release/cleanup-npm-tags.mjs

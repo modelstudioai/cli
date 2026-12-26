@@ -23,7 +23,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 
 ## Features
 
-- **Model generation** — Full-modality generation across text, image, video, and speech, with editing and reference-based generation
+- **Model generation** — Full-modality generation across text, image, video, music, and speech, with editing and reference-based generation
 - **Embeddings & rerank** — Create text / multimodal vectors (`bl embedding create`) and score candidate documents (`bl rerank`)
 - **Asset understanding** — Parse and ask questions about images, documents, audio, and long videos
 - **App orchestration** — Call Managed Agents, agents, and workflows published on Aliyun Model Studio, wired to knowledge bases, memory, web search, and MCP tools; create, update, publish, copy, and delete agents/workflows, and edit workflow canvases from the CLI
@@ -49,7 +49,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 A complete **2-minute, 16:9 cinematic short film** — produced end-to-end from a single natural-language sentence, with **zero manual editing**. This showcase demonstrates how an AI Agent can compose a multi-step creative pipeline by orchestrating three primitives:
 
 - **[Qwen Code](https://github.com/QwenLM/qwen-code)** — the agentic coding model that interprets the user's intent and drives the workflow
-- **[Aliyun Model Studio CLI](https://github.com/modelstudioai/cli/)** — invokes **HappyHorse 1.1**, Aliyun Model Studio's text-/image-/reference-to-video generation model
+- **[Aliyun Model Studio CLI](https://github.com/modelstudioai/cli/)** — invokes **HappyWan**, Aliyun Model Studio's text-/image-/reference-to-video generation model
 - **[spark-video Skill](https://github.com/JohnKeating1997/spark-video)** — handles scene decomposition, storyboarding, shot continuity, and final stitching
 
 ### The single prompt
@@ -130,6 +130,20 @@ Once installed, just describe your task to your AI Agent — no need to assemble
 
 > More examples and scenarios: [Aliyun Model Studio CLI Site](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
+### Generate music
+
+Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) in [Model Service Management](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage) and use a Beijing workspace API key and dedicated endpoint. You can specify the endpoint with `--base-url`. By default the CLI waits and saves an MP3. Use `--lyrics` for custom lyrics. Reference and editing commands require audio. Repeat `--audio` for up to three authorized MP3/WAV files in order.
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "Quiet instrumental music" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "Create a new piece with the rhythm of audio 1"
+bl music edit --audio ./demo.wav --prompt "Rearrange audio 1 for piano and strings"
+```
+
+Query the same task in the same workspace until it finishes. Resubmitting creates another billable task. Download links expire after 24 hours.
+
 ### Try a knowledge base
 
 With a valid API key and workspace, preview initialization first:
@@ -176,6 +190,49 @@ Evaluation sets are created with `dataset create --schema eval-<format>` (Consol
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` imports an existing file into a knowledge base; `doc list --details` shows per-file processing settings. Media support includes parser options, streaming uploads, and media references in search/chunk output. Chat JSON separates the final answer from phases, tools, docs, usage, and raw events; quiet mode hides progress and informational messages while preserving the final result, including every JSON field. See the [command guide](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md).
 
+## Model usage, billing and free quota
+
+Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota uses the Console session. Pass `--workspace-id` to narrow usage and billing to one workspace. By default they cover all visible workspaces.
+
+```sh
+bl usage overview --days 7
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
+bl benefit free-tier --quota-status all --page 1 --page-size 20
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+The three list commands default to page 1 with 20 rows per page. Model usage supports up to 50 rows per page and billing details up to 20. Later pages may require multiple requests. Keep dates, filters, sort order and page size unchanged when paging. Free quota is filtered and sorted before pagination. Use `--all` instead of pagination flags to return all matching quotas. JSON includes the current page in `items` and indicates whether another page exists in `pagination.hasMore`.
+
+Billing exports use the same filters and sort order as `billing details` and include every matching row. Omit pagination flags. The command waits and saves the file in the current directory by default. Use `--output-file` to pick a new path. Existing files are never overwritten. To submit only, use `--async` in place of `--output-file`. List recent tasks with `bl billing export list`. Check status with `bl billing export get --task-id <id>` or add `--output-file ./billing.xlsx` to resume the download.
+
+Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
+
+The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
+
+## Stability review
+
+Console login is required (`bl auth login --oauth` or `bl auth login --console`). `monitor summary` runs the whole read-only stability review in one command: totals, failing models, per-model cause classification, evidence and prioritized todos.
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` stops after the first layer; `standard` (default) adds the per-model error mix, peak day/hour and cross checks (alert coverage, log/delivery switches, instantaneous rate limits); `deep` adds failure-log samples and request bodies where the platform kept them. `--model`, `--api-key-id`, `--channel` and `--source` narrow every read. Defaults: 30 days (max 31), top 5 failing models, `+08:00` peak alignment, 4 parallel reads.
+
+Giving `--sample` without `--depth` promotes the run to `deep` (a warning says so, and `analysis.depthPromoted` records it); combining `--sample` with an explicit `quick`/`standard` is a usage error. `--sample 0` keeps the extra deep evidence but skips log sampling.
+
+Times use the machine's local timezone, the same convention as the other `monitor`/`log` commands: naive `--start-time`/`--end-time` values are local, and the period plus peak day/hour carry that same local offset, so they line up with the call times printed in logs. Pass an explicit offset (or `Z`) to pin an absolute window. `--start-time` overrides `--days` and says so with a warning. `--api-key-id` narrows monitor reads and both log samplers; `--channel`/`--source` narrow monitor and audit reads (the inference-log API has no such fields, which the report lists as an evidence gap). `--concurrent` bounds every parallel stage; log sampling stays serialized to avoid gateway flow control.
+
+The command never writes: quota increases, alert rules and log/delivery switches only appear as recommendations. Missing data is reported as `unknown` with a reason code, never as zero. Audit logs reach back at most 168 hours; hourly 429 series locate the relative peak and may be undersampled; rate-limit pressure is an instantaneous 5-minute value. Use `--fail-on warning|alert` to exit non-zero after the report is printed, for scheduled checks.
+
+`--out` archives the same JSON document (also in text mode) and never overwrites an existing file. Request/response bodies are included only when the platform retained them; review the file before sharing.
+
 ## ParseX
 
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:
@@ -187,7 +244,7 @@ bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <par
 bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
 ```
 
-Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. Inputs are accessible HTTP(S) URLs; extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
+Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. `--file-url` accepts HTTP(S) URLs and local paths. Local uploads use Console OSS and require Console access (`bl auth login --oauth`). Extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
 
 ## Batch Inference
 
@@ -205,7 +262,7 @@ bl text chat --batch --model qwen-plus --message "Hello" --timeout 3600
 
 `text chat --batch` sends one synchronous request and waits for its response; it does not create an asynchronous task ID. Use `--message` or `--messages-file`, which contains one request's conversation context, not independent file requests. The total request timeout defaults to 300 seconds (`--timeout`: 60–3600 seconds). Timeout/Ctrl-C/disconnection do not guarantee server cancellation.
 
-Synchronous Batch Chat is non-streaming; explicit realtime/international/Token Plan endpoints are rejected. An explicit realtime profile requires `--base-url https://batch.dashscope.aliyuncs.com`. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
+Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL` and the Profile URL. Use `--base-url` for a Batch endpoint or proxy. Realtime `--base-url`, international endpoints and Token Plan are unsupported. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
 
 ## Authentication
 
@@ -246,7 +303,9 @@ Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<sessi
 
 ### Console Browser Login (Compatible)
 
-Console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
+A Profile can hold an API key, a Console login and OAuth together. Signing in with OAuth preserves a usable Console token. Console requests reuse that token first. If it is missing or known to be invalid, the CLI tries OAuth and then a saved AccessKey pair.
+
+Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first built-in command that requires an ordinary API key creates and saves an ordinary API key through the Console gateway when the selected Profile lacks a key and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -272,21 +331,39 @@ Input must be one raw token (up to 64 KiB), not JSON or `Bearer ...`; interactiv
 
 ### API Key
 
-MCP management and cloud Skill commands use the configured workspace ID to build the Beijing workspace endpoint. Set it once with `bl config set workspace_id <id>`, or use `BAILIAN_WORKSPACE_ID` or `--workspace-id`. An explicit model base URL (flag, environment or profile) takes precedence.
+Built-in commands use an existing API key first. If a required ordinary API key is missing, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key to that Profile and reports the change. Switching workspaces keeps the existing key, so check that it can access the target workspace.
+
+For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI uses the current Console workspace unless the command requires a dedicated endpoint, in which case it prompts for a workspace first. A dry run never creates a key.
+
+**China (Beijing).** Cloud Skill commands, MCP server management (including `bl mcp connect`) and all `bl mcp tool` subcommands use a Beijing workspace endpoint. The CLI checks `--workspace-id`, then `BAILIAN_WORKSPACE_ID`, then the effective Profile’s `workspace_id`. Set it once with `bl config set workspace_id <id>`. The selected ID takes precedence over official China model URLs. Without an ID, configure a dedicated Beijing workspace URL. A public DashScope URL alone is insufficient. Custom proxy URLs are preserved.
 
 Search the cloud Skill catalog with a Bailian API key, for example `bl skill search --keyword pdf --type official`. Pass a returned `skill_code` to `bl skill get --code <skill_code>` to see the latest version and local installation paths. Omit `--type` to include private skills in your workspace. `skill get` also reads MCP server codes from the latest package’s `mcp-config.json` by default. Use `--with-mcp false` to skip the package download.
 
 Install a search result with `bl skill add --code <skill_code> --agent cursor --scope project`. Add `--skill-version 1.0` to pin a version. `bl skill list --scope project` shows installation paths and states. Preview updates with `bl skill update --code <skill_code> --scope project --diff --dry-run` and omit `--dry-run` to apply. `bl skill remove --code <skill_code> --agent cursor --scope project` removes that local installation offline.
 
-When targeting a skill with `get`, `add`, `update` or `remove`, use either `--code` with its cloud OpenAPI code or `--name` with its public OSS registry name. For example, `bl skill add --name spark-video` installs one OSS skill. `bl skill add --all` installs the entire public OSS registry. Browse that registry with `bl skill list --source oss`.
+In China, `bl skill list` combines results from the Skill OpenAPI (`store`) and the public OSS registry (`oss`) by default. `bl skill search` defaults to the cloud.
 
-Skill commands check unpinned installations from the selected source and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. Run `bl skill update` to update installed cloud skills, or `bl skill update --all` to update installed OSS skills. `bl skill update --name all` remains an alias for `bl skill update --all`.
+`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key for the Beijing workspace. If only OSS skills are installed in that scope, no key is needed.
 
-Installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. To install only the Skill, pass `--with-mcp false`.
+To limit `list` or `update` to one source, use `--source store` or `--code <skill_code>` for the cloud, and `--source oss` or `--name <name>` for OSS. `bl skill update --name all` updates only installed OSS skills.
+
+**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search`, `bl skill update` and `bl skill update --all` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
+
+`bl skill list` shows separate rows for same-name skills from different sources and tracks installation status by agent. The default JSON output identifies each catalog row by `source` (`store` or `oss`). The combined list reports each untracked directory once as `local`. It keeps `registry` for the cloud URL and adds `registries.store` and `registries.oss` for both URLs. When present, `updatedAt` is the OSS index timestamp. Use `bl skill list --status installed,outdated --output text` for a table with a `SOURCE` column.
+
+On any site, browse OSS with `bl skill list --source oss` or `bl skill search --source oss --keyword video`. Pass the OSS name to `get`, `add`, `update` or `remove` with `--name`. For example, `bl skill add --name spark-video` installs one OSS skill. `bl skill add --all` installs the entire public OSS registry.
+
+Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
+
+In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
+
+By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
+
+**MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.
 
-Search for tools with a natural-language query, for example `bl mcp tool search --query "look up an order" --limit 5`. Recommendations can trigger OneKey activation. For a known server, use `bl mcp tool list --server <code>` to read its tools and input schemas through OpenAPI. Listing tools can also trigger OneKey activation. Both commands support a local `--dry-run` preview. To inspect tools through an MCP session, use `bl mcp tools --server <code>` with an optional `--url <endpoint>`.
+Search for tools with a natural-language query, for example `bl mcp tool search --query "look up an order" --limit 5`. Recommendations can trigger OneKey activation. For a known server, use `bl mcp tool list --server <code>` to read its tools and input schemas through OpenAPI. Listing tools can also trigger OneKey activation. Both commands support a local `--dry-run` preview. To inspect tools through an MCP session, use `bl mcp tools --server <code>`.
 
 To call a tool through OpenAPI, run `bl mcp tool call --server <code> --tool getOrder --arg orderId=A123`. Use `--dry-run` to preview the arguments. Calling a tool may activate a OneKey service. To call through an MCP session, use `bl mcp call --target <code>.getOrder --arg orderId=A123`. Both commands apply `--json` first, then repeated `--arg` values, and finally `--query` as text.
 
@@ -299,6 +376,8 @@ To use an existing ordinary API key or a Token Plan subscription key, run the sa
 ```bash
 bl auth login --api-key <API_KEY>
 ```
+
+Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 
 Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key), or a Token Plan key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview).
 
@@ -346,7 +425,7 @@ Config file location: `~/.bailian/config.json`
 bl update
 ```
 
-Upgrades the CLI to the latest version and refreshes the installed Agent Skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
+`bl update` upgrades the CLI to the latest version and refreshes only installed OSS skills. In China, run `bl skill update` to include cloud skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
 
 ## Contributing
 
@@ -358,7 +437,7 @@ Scan the QR code to join the Aliyun Model Studio CLI DingTalk user group for usa
 
 ## Links
 
-Memory documentation (Chinese): [capability matrix](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [command guide](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md).
+Use `bl memory library` and `bl memory rule` to manage application memory, and `bl memory entity` to look up users. Memory documentation (Chinese): [capability matrix](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [command guide](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md).
 
 | Resource                     | URL                                                                                                 |
 | :--------------------------- | :-------------------------------------------------------------------------------------------------- |

@@ -22,7 +22,7 @@ _专为 AI Agent 打造，每个命令均可作为结构化工具调用。_
 
 ## 功能特性
 
-- **模型生成** — 文本、图像、视频、语音全模态生成，支持编辑与参考生成
+- **模型生成** — 文本、图像、视频、音乐、语音生成，支持编辑与参考生成
 - **向量与重排序** — 创建文本/多模态向量（`bl embedding create`）与候选文档打分排序（`bl rerank`）
 - **素材理解** — 图像、文档、音频、长视频的解析与问答
 - **应用编排** — 调用百炼已发布的 Managed Agent、智能体和工作流，接入知识库、记忆库、联网搜索与 MCP 工具；并可在命令行创建/更新/发布/复制/删除智能体与工作流、编辑工作流画布
@@ -48,7 +48,7 @@ _专为 AI Agent 打造，每个命令均可作为结构化工具调用。_
 一部完整的 **2 分钟、16:9 电影感短片** —— 由一句自然语言端到端生成，**全程零手动剪辑**。这个示例展示了 AI Agent 如何把三个基础能力编排成一条多步创作流水线：
 
 - **[Qwen Code](https://github.com/QwenLM/qwen-code)** —— Agentic coding 模型，解析用户意图、驱动整个工作流
-- **[阿里云百炼 CLI](https://github.com/modelstudioai/cli/)** —— 调用 **HappyHorse 1.1**，百炼的文生/图生/参考生视频模型
+- **[阿里云百炼 CLI](https://github.com/modelstudioai/cli/)** —— 调用 **HappyWan**，百炼的文生/图生/参考生视频模型
 - **[spark-video Skill](https://github.com/JohnKeating1997/spark-video)** —— 负责场景拆分、分镜设计、镜头连贯性和最终拼接
 
 ### 唯一的提示词
@@ -129,6 +129,20 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 > 更多案例与使用场景：[阿里云百炼 CLI 官方主页](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
+### 音乐生成
+
+在[模型开通管理](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage)单独开通 [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) 后，使用北京业务空间的 API Key 和专属域名。可用 `--base-url` 指定该域名。默认等待并保存 MP3。使用 `--lyrics` 自填歌词。参考创作和编辑都需要提供音频，可按顺序重复传入 `--audio`，最多三条已获授权的 MP3/WAV。
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "安静的纯音乐" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "参考音频1的节奏创作一首新曲"
+bl music edit --audio ./demo.wav --prompt "把音频1改编为钢琴与弦乐合奏"
+```
+
+提交后使用同一业务空间查询。任务未完成时重复查询即可，重新提交会创建新的计费任务。下载链接有效期为 24 小时。
+
 ### 体验知识库
 
 准备有效的 API Key 和工作空间后，先预览初始化计划：
@@ -175,6 +189,49 @@ bl eval ranking list --dimension-ids <id,id> --output json
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` 将历史文件导入已有库；`doc list --details` 查看文件级处理参数。支持音视频 parser、流式上传，以及检索/切片中的媒体来源展示。问答 JSON 将最终 answer 与 phases/tools/docs/usage/events 分开保存，quiet 只隐藏进度和过程提示，保留最终结果及完整 JSON 字段。参阅 [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md)。
 
+## 模型用量、费用账单和免费额度
+
+使用 `bl auth login --oauth` 登录。用量和账单通过 OpenAPI 查询，免费额度使用 Console 会话。用量和账单默认查询全部可见业务空间，指定单个空间请传 `--workspace-id`。
+
+```sh
+bl usage overview --days 7
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
+bl benefit free-tier --quota-status all --page 1 --page-size 20
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+这三条列表命令默认查询第 1 页，每页 20 条。模型用量每页最多 50 条，账单明细最多 20 条。查询较远的页面可能需要多次请求。翻页时保持时间范围、筛选、排序和每页条数不变。免费额度先筛选和排序，再分页。查询全部匹配结果时用 `--all` 代替分页参数。JSON 的 `items` 返回当前页，`pagination.hasMore` 表示是否还有下一页。
+
+账单导出沿用 `billing details` 的筛选和排序，导出全部匹配行，不传分页参数。默认等待并保存到当前目录，可用 `--output-file` 指定新文件，已有文件不会被覆盖。只提交任务时用 `--async` 代替 `--output-file`。用 `bl billing export list` 查看最近任务，用 `bl billing export get --task-id <id>` 查询状态，加 `--output-file ./billing.xlsx` 可继续下载。
+
+用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
+
+兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
+
+## 稳定性全局研判
+
+需要 Console 登录（`bl auth login --oauth` 或 `bl auth login --console`）。`monitor summary` 用一条只读命令跑完整条研判链路：总量、失败模型、逐模型根因定性、证据与分级待办。
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` 只跑首层；`standard`（默认）加逐模型错误码构成、峰值日/峰值时段与交叉核对（告警覆盖、日志/投递开关、瞬时限流余量）；`deep` 再加失败日志采样，并在平台保留时回捞请求正文。`--model`、`--api-key-id`、`--channel`、`--source` 会收窄每一次取数。默认近 30 天（上限 31）、下钻失败模型前 5 个、峰值按 `+08:00` 对齐、4 路并行只读。
+
+只给 `--sample` 不给 `--depth` 时自动按 `deep` 执行（会发 warning 说明，报告里 `analysis.depthPromoted` 记录）；`--sample` 与显式 `quick`/`standard` 同用会报用法错误。`--sample 0` 保留 deep 的补充证据，只跳过日志采样。
+
+时间与其他 `monitor`/`log` 命令同口径，使用机器本地时区：不带偏移的 `--start-time`/`--end-time` 按本地时间解释，时间范围与峰值日/峰值时段都标出同一本地偏移，与日志里打印的调用时间对得上。需要绝对窗口时显式带偏移（或 `Z`）。`--start-time` 覆盖 `--days`，并发 warning 说明。`--api-key-id` 会同时收窄监控读取与两类日志采样；`--channel`/`--source` 收窄监控与审计读取（推理日志接口无这两个字段，报告会在证据缺口里说明）。`--concurrent` 约束所有并行阶段；日志采样固定串行以避开网关限流。
+
+命令全程不写云资源：提额、建告警、开日志/投递只写进建议。缺数按 `unknown` + 原因码报告，不补零。审计日志最多回溯 168 小时；小时级 429 只用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。定时巡检可用 `--fail-on warning|alert`：先输出报告，再以非零码退出。
+
+`--out` 归档同一份 JSON 文档（text 模式亦然），且不覆盖已存在的文件。请求/响应正文仅在平台保留时包含，分享前请先检查文件内容。
+
 ## ParseX
 
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：
@@ -186,7 +243,7 @@ bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <par
 bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
 ```
 
-需要普通 API Key 和已获 ParseX 访问权限的业务空间。提交立即返回 `data.biz_id`，`result --follow` 等待完成。`schema.json` 为 JSON Schema 对象，例如 `{"type":"object","properties":{"title":{"type":"string"}}}`。输入使用可访问的 HTTP(S) URL；抽取还可复用保留期内的文档解析任务。处理配置、结果分片、OSS 凭证、dry-run 和轮询约定见 [ParseX 命令指南](docs/parsex.md)。
+需要普通 API Key 和已获 ParseX 访问权限的业务空间。提交立即返回 `data.biz_id`，`result --follow` 等待完成。`schema.json` 为 JSON Schema 对象，例如 `{"type":"object","properties":{"title":{"type":"string"}}}`。`--file-url` 支持 HTTP(S) 地址和本地路径。本地文件上传到控制台 OSS，需控制台登录（`bl auth login --oauth`）。抽取还可复用保留期内的文档解析任务。处理配置、结果分片、OSS 凭证、dry-run 和轮询约定见 [ParseX 命令指南](docs/parsex.md)。
 
 ## 批量推理
 
@@ -204,7 +261,7 @@ bl text chat --batch --model qwen-plus --message "你好" --timeout 3600
 
 `text chat --batch` 发送单次同步请求并等待响应，不创建异步任务 ID。使用 `--message` 或 `--messages-file`；后者表示同一请求的对话上下文，不表示文件中的独立请求。请求总超时默认为 300 秒（`--timeout`：60–3600 秒）。超时、Ctrl-C、断线不保证服务端已取消执行。
 
-同步 Batch Chat 强制非流式；拒绝显式实时/国际站/Token Plan 端点。显式实时 Profile 需指定 `--base-url https://batch.dashscope.aliyuncs.com`。Batch 可用范围和限制取决于服务与模型。dry-run 不调用业务 API、不写产物或目录，框架更新检查/遥测遵循其配置。
+同步 Batch Chat 强制非流式。`--batch` 优先于 `DASHSCOPE_BASE_URL` 和 Profile 中的地址。使用 Batch 地址或代理时可显式传入 `--base-url`。不支持显式指定实时地址、国际站或 Token Plan。Batch 可用范围和限制取决于服务与模型。dry-run 不调用业务 API、不写产物或目录，框架更新检查/遥测遵循其配置。
 
 ## 认证方式
 
@@ -245,7 +302,9 @@ BAILIAN_PRE=1 bl auth status
 
 ### 控制台浏览器登录（兼容）
 
-控制台能力命令（模型列表、应用列表、工作空间、用量查询、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
+同一个 Profile 可以同时保存 API Key、Console 登录态和 OAuth。登录 OAuth 会保留可用的 Console Token。调用控制台时优先复用该 Token，缺失或已知失效时优先用可用的 OAuth 兑换，再尝试静态 AK/SK。
+
+控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，Profile 缺少 Key 且已保存 OAuth 会话、Console 登录态或长期 AK/SK 时，首次执行必须使用普通 API Key 的内置命令会通过控制台网关创建并保存普通 API Key。已有 Key 和显式连接参数优先。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
 ```bash
 bl auth login --console
@@ -271,21 +330,39 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 ### API Key
 
-MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京地域的专属域名。可用 `bl config set workspace_id <id>` 配置一次，也可通过 `BAILIAN_WORKSPACE_ID` 或 `--workspace-id` 指定。若已通过参数、环境变量或 Profile 设置模型 Base URL，则优先使用该地址。
+内置命令优先使用已有的 API Key。命令必须使用普通 API Key 且缺少 Key 时，CLI 可用当前 Profile 的 Console 登录态、OAuth 或静态 AK/SK 自动创建普通 API Key，保存到该 Profile 并提示。切换工作空间不会自动替换已有的 Key，跨空间使用时请确认 Key 有权访问目标空间。
+
+自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时使用当前 Console 空间，要求专属端点的命令会先提示配置空间。`--dry-run` 不会建 Key。
+
+**国内站（北京）** 的云端 Skill 命令、MCP 服务管理命令（含 `bl mcp connect`）和 `bl mcp tool` 的所有子命令使用北京工作空间专属地址。CLI 依次读取 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和生效 Profile 的 `workspace_id`。可用 `bl config set workspace_id <id>` 配置一次。工作空间 ID 优先于国内站官方模型地址。未指定 ID 时，可用已配置的北京工作空间专属地址。若只配置了 DashScope 公共地址，还需提供工作空间 ID。自定义代理地址保持不变。
 
 使用百炼 API Key 查询云端 Skill，例如 `bl skill search --keyword pdf --type official`。用结果中的 `skill_code` 执行 `bl skill get --code <skill_code>`，可查看最新版本及本地安装路径。省略 `--type` 会同时检索官方 Skill 和当前工作空间的私有 Skill。`skill get` 默认读取最新版本包中 `mcp-config.json` 声明的 MCP 服务编码。只需元数据时，加 `--with-mcp false` 可跳过下载。
 
 用 `bl skill add --code <skill_code> --agent cursor --scope project` 安装搜索到的 Skill。加 `--skill-version 1.0` 可固定版本。`bl skill list --scope project` 显示安装位置和状态。`bl skill update --code <skill_code> --scope project --diff --dry-run` 预览更新，去掉 `--dry-run` 后应用。`bl skill remove --code <skill_code> --agent cursor --scope project` 只移除该 Agent 的本地安装，可离线执行。
 
-对指定 Skill 执行 `get`、`add`、`update`、`remove` 时，使用 `--code` 传入云端 OpenAPI 编码，或用 `--name` 传入公开 OSS Registry 名称，二者互斥。例如，`bl skill add --name spark-video` 安装一个公开 Skill，`bl skill add --all` 安装公开 OSS Registry 中的全部 Skill。用 `bl skill list --source oss` 查看公开目录。
+国内站的 `bl skill list` 默认合并 Skill OpenAPI（`store`）和公开 OSS Registry（`oss`）的查询结果。`bl skill search` 默认搜索云端目录。
 
-运行 Skill 命令时，CLI 会检查当前来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时；卸载时只读有效缓存。运行 `bl skill update` 更新已安装的云端 Skill，或用 `bl skill update --all` 更新已安装的 OSS Skill。原有写法 `bl skill update --name all` 与 `bl skill update --all` 等效。
+`bl skill update` 和 `bl skill update --all` 都会更新所选范围内已安装的 Skill，先更新云端 Skill，再更新 OSS Skill。更新云端 Skill 需要北京工作空间的 API Key。所选范围内只安装了 OSS Skill 时，无需 API Key。
 
-安装时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。仅安装 Skill 可加 `--with-mcp false`。
+要限定 `list` 或 `update` 的来源，可用 `--source store` 或 `--code <skill_code>` 选择云端，用 `--source oss` 或 `--name <name>` 选择 OSS。`bl skill update --name all` 只更新已安装的 OSS Skill。
+
+**国际站** 暂不支持 Skill OpenAPI。`bl skill list`、`bl skill search`、`bl skill update` 和 `bl skill update --all` 默认只使用公开 OSS Registry，无需 API Key。指定 `--source store`、`--type private` 或用 `--code` 访问云端时，CLI 会报错并提示如何使用 OSS。仍可用 `bl skill remove --code <skill_code>` 离线卸载。
+
+`bl skill list` 按来源分行列出同名 Skill，分别显示各 Agent 的安装状态。默认输出 JSON，目录记录的 `source` 为 `store` 或 `oss`。合并列表中，没有安装记录的本地目录标记为 `local`，每个路径只列一次。`registry` 保留云端地址，新增的 `registries.store` 和 `registries.oss` 分别给出两个目录的地址。`updatedAt` 如有返回，表示 OSS 索引的更新时间。用 `bl skill list --status installed,outdated --output text` 可在表格的 `SOURCE` 列查看来源。
+
+各站点均可用 `bl skill list --source oss` 浏览公开目录，或用 `bl skill search --source oss --keyword video` 搜索。执行 `get`、`add`、`update` 或 `remove` 时，用 `--name` 传入 OSS 中的 Skill 名称。例如，`bl skill add --name spark-video` 安装一个公开 Skill，`bl skill add --all` 安装公开 OSS Registry 中的全部 Skill。
+
+运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
+
+国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
+
+默认情况下，`bl skill init`、`bl skill add` 和 `bl skill update` 会把 Skill 安装到 `~/.bailian/skills`，并链接到检测到的每个编程 Agent。如果只想保留在 `~/.bailian/skills`，执行 `bl config set --key skill_fanout --value false`；显式指定 `--agent <id>` 时仍会安装到该 Agent。
+
+**MCP 路由** 取决于模型地址和 Profile。若使用国际站官方模型地址，或未配置模型地址且 Profile 属于国际站，MCP 管理命令和 `bl mcp tool` 子命令会在发送请求前报错。在这两种情况下，`bl mcp tools` 和 `bl mcp call` 须通过 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。国内站这两个命令默认使用模型 Base URL。
 
 使用百炼普通 API Key 即可列出已启用的 MCP 服务（`bl mcp list`）、查看服务详情和工具（`bl mcp get --server <code>`），以及管理自定义服务（`bl mcp create`、`update`、`delete`）。可用 `--dry-run` 预览变更。删除自定义服务须执行 `bl mcp delete --server <code> --yes`。
 
-可用自然语言查找工具，例如 `bl mcp tool search --query "查询订单" --limit 5`。推荐请求可能触发 OneKey 服务开通。已知服务编码时，可用 `bl mcp tool list --server <code>` 通过 OpenAPI 查看工具和入参定义。查询工具也可能触发 OneKey 服务开通。两个命令都支持用 `--dry-run` 在本地预览。要通过真实 MCP 会话查看工具，可用 `bl mcp tools --server <code>`，也可用 `--url <endpoint>` 指定端点。
+可用自然语言查找工具，例如 `bl mcp tool search --query "查询订单" --limit 5`。推荐请求可能触发 OneKey 服务开通。已知服务编码时，可用 `bl mcp tool list --server <code>` 通过 OpenAPI 查看工具和入参定义。查询工具也可能触发 OneKey 服务开通。两个命令都支持用 `--dry-run` 在本地预览。要通过真实 MCP 会话查看工具，可用 `bl mcp tools --server <code>`。
 
 通过 OpenAPI 调用工具可用 `bl mcp tool call --server <code> --tool getOrder --arg orderId=A123`。用 `--dry-run` 可预览参数。调用工具可能触发 OneKey 服务开通。通过 MCP 会话调用同一工具可用 `bl mcp call --target <code>.getOrder --arg orderId=A123`。两个命令都先取 `--json`，再按顺序应用 `--arg`，最后用 `--query` 的文本覆盖同名参数。
 
@@ -298,6 +375,8 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 ```bash
 bl auth login --api-key <API_KEY>
 ```
+
+托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` 查询单个 Session 的累计用量。也可以通过 `BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 指定工作空间。其他地域的 AgentStudio 端点或自定义网关可通过 `--base-url` 指定，工作空间域名须与所选工作空间 ID 一致。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 
 普通 Key 前往 [DashScope 控制台](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key) 获取，Token Plan Key 前往 [订阅详情](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview) 获取。
 
@@ -345,7 +424,7 @@ bl config set --key language --value zh-CN
 bl update
 ```
 
-升级 CLI 至最新版本，并同步更新已安装的 Agent Skills。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
+`bl update` 将 CLI 升级至最新版本，升级时只同步已安装的 OSS Skill。国内站如需同时更新云端 Skill，可运行 `bl skill update`。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
 
 ## 参与贡献
 
@@ -357,7 +436,7 @@ bl update
 
 ## 相关链接
 
-Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
+用 `bl memory library` 和 `bl memory rule` 管理应用记忆库与抽取规则，用 `bl memory entity` 定位用户。Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
 
 | 资源                       | 地址                                                                                                |
 | :------------------------- | :-------------------------------------------------------------------------------------------------- |

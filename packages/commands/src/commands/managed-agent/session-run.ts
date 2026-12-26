@@ -58,8 +58,8 @@ const SESSION_RUN_FLAGS = {
     type: "string",
     valueHint: "<names>",
     description: {
-      "en-US": "Override memory stores with comma-separated YAML keys",
-      "zh-CN": "使用逗号分隔的 YAML key 覆盖 Memory Store",
+      "en-US": "Override memory bindings with comma-separated YAML keys for builtin Memory Stores",
+      "zh-CN": "用逗号分隔的内置记忆 YAML key 覆盖记忆挂载",
     },
   },
   title: {
@@ -101,6 +101,10 @@ export default defineCommand({
       "zh-CN": '--prompt "你好"',
     },
     {
+      "en-US": '--agent assistant --resource @memory-library.json --prompt "Recall my preferences"',
+      "zh-CN": '--agent assistant --resource @memory-library.json --prompt "回顾我的偏好"',
+    },
+    {
       "en-US": '--agent assistant --prompt "summarize this repo"',
       "zh-CN": '--agent assistant --prompt "总结这个代码仓库"',
     },
@@ -116,14 +120,15 @@ export default defineCommand({
   ],
   async validate(flags) {
     parseEnvironmentVariables(flags.environment_variables);
-    await readSessionResources(flags.resource);
+    await readSessionResources(flags.resource, parseMemoryStores(flags.memoryStores));
   },
   async run(ctx) {
     const { settings, flags } = ctx;
 
     const file = flags.file ?? "agents.yaml";
     const environmentVariables = parseEnvironmentVariables(flags.environment_variables);
-    const resources = await readSessionResources(flags.resource);
+    const memoryStores = parseMemoryStores(flags.memoryStores);
+    const resources = await readSessionResources(flags.resource, memoryStores);
 
     const runOptions = {
       agent: flags.agent,
@@ -131,7 +136,7 @@ export default defineCommand({
       environment: flags.environment,
       environmentVariables,
       vault: flags.vault,
-      memoryStores: parseMemoryStores(flags.memoryStores),
+      memoryStores,
       resources,
       title: flags.title,
     };

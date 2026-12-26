@@ -55,6 +55,13 @@ export interface ResolvedDataset {
    */
   recordCount?: number;
   /**
+   * Aggregated WAV duration estimate across local tokens (TTS ZIP validation
+   * `stats.audioSeconds`, header-based). Undefined when no token is a local
+   * TTS ZIP, in dry-run (validation skipped), or when headers could not be
+   * parsed. Used for the qwen-audio-tts cost estimate / notice.
+   */
+  audioSeconds?: number;
+  /**
    * OSS mounts in input order. The data is not on disk, so it is neither
    * validated nor uploaded, and it does not count towards `recordCount`.
    */
@@ -110,6 +117,7 @@ export async function analyzeDatasetTokens(
   const localPaths: string[] = [];
   let firstSize: number | undefined;
   let recordCount: number | undefined;
+  let audioSeconds: number | undefined;
   // A file-id token has no local file to count, so the total sample count is
   // only knowable when every token is a local path. Once any file-id is seen,
   // flip to unknown and stop accumulating to avoid an undercount that could
@@ -193,6 +201,11 @@ export async function analyzeDatasetTokens(
     if (typeof tokenRecords === "number") {
       recordCount = (recordCount ?? 0) + tokenRecords;
     }
+    // Same aggregation for the TTS WAV duration estimate (header-based).
+    const tokenAudioSeconds = result.stats.audioSeconds;
+    if (typeof tokenAudioSeconds === "number") {
+      audioSeconds = (audioSeconds ?? 0) + tokenAudioSeconds;
+    }
     if (firstSize === undefined) firstSize = statSync(token).size;
   }
 
@@ -201,6 +214,7 @@ export async function analyzeDatasetTokens(
     localPaths,
     firstSize,
     recordCount: recordCountKnown ? recordCount : undefined,
+    audioSeconds,
     ossMounts,
   };
 }

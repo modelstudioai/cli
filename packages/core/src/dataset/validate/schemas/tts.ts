@@ -14,6 +14,37 @@ import { makeIssue } from "../common.ts";
 import type { ValidationIssue } from "../types.ts";
 import type { RecordSchemaSpec } from "./types.ts";
 
+function inspectOptionalString(
+  record: Record<string, unknown>,
+  field: string,
+  lineNo: number,
+): ValidationIssue[] {
+  if (!(field in record)) return [];
+  const value = record[field];
+  if (value === undefined) return [];
+  if (typeof value !== "string") {
+    return [
+      makeIssue(
+        "error",
+        `INVALID_${field.toUpperCase()}`,
+        `"${field}" must be a string when present (got ${value === null ? "null" : typeof value}).`,
+        { line: lineNo, path: field },
+      ),
+    ];
+  }
+  if (value.trim().length === 0) {
+    return [
+      makeIssue(
+        "error",
+        `EMPTY_${field.toUpperCase()}`,
+        `"${field}" must not be empty / whitespace-only when present.`,
+        { line: lineNo, path: field },
+      ),
+    ];
+  }
+  return [];
+}
+
 function inspectTTSRecord(record: Record<string, unknown>, lineNo: number): ValidationIssue[] {
   const out: ValidationIssue[] = [];
 
@@ -102,6 +133,14 @@ function inspectTTSRecord(record: Record<string, unknown>, lineNo: number): Vali
       );
     }
   }
+
+  // --- optional Qwen-Audio-TTS fields (speaker / tts_instruction / language).
+  // Record-level checks only; cross-record rules (speaker all-or-none,
+  // speakers.jsonl consistency) live in the ZIP validator, which sees every
+  // record while the JSONL deep check samples.
+  out.push(...inspectOptionalString(record, "speaker", lineNo));
+  out.push(...inspectOptionalString(record, "tts_instruction", lineNo));
+  out.push(...inspectOptionalString(record, "language", lineNo));
 
   return out;
 }

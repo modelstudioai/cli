@@ -1,4 +1,10 @@
-import { BailianError, ExitCode, mapApiError, resolveRecoveryConfigName } from "bailian-cli-core";
+import {
+  BailianError,
+  CredentialError,
+  ExitCode,
+  mapApiError,
+  resolveRecoveryConfigName,
+} from "bailian-cli-core";
 import { expect, test, vi } from "vite-plus/test";
 import { errorHint, handleError, normalizeError } from "../src/error-handler.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
@@ -105,6 +111,19 @@ test("model-auth guidance uses the invocation binary and does not leak into cons
     "Run kscli auth login --oauth",
   );
   expect(JSON.parse(await render(consoleError))).toEqual(consoleError.toJSON());
+});
+
+test("OAuth recovery checks the login command path and pins the selected profile", async () => {
+  const error = new CredentialError("missing-aliyun-session", "Missing OAuth session");
+  const payload = JSON.parse(
+    await render(error, "json", {
+      commandPrefix: "bl",
+      hasCommand: (path) => path === "auth login",
+      configName: "prod",
+    }),
+  );
+  expect(payload.error.hint).toContain("bl auth login --oauth --config prod");
+  expect(await render(error, "json", { hasCommand: kscliHasCommand })).not.toContain("auth login");
 });
 
 test("free-tier hint appends for AllocationQuota.FreeTierOnly when product supports usage", async () => {
@@ -303,4 +322,16 @@ test("setRecoveryConfigName retargets free-tier and missing-api-key hints to def
   expect(authHint).toContain("bl auth login --api-key <your-key> --config default");
   expect(authHint).toContain("bl auth status --config default");
   expect(authHint).not.toContain("--config prod");
+});
+
+test("Dash key rejection preserves the service error and suggests configuring a valid key", async () => {
+  const rejected = mapApiError(401, { code: "InvalidApiKey", message: "Rejected by Dash" });
+  const payload = JSON.parse(
+    await render(rejected, "json", { commandPrefix: "bl", configName: "selected" }),
+  );
+  expect(payload.error).toMatchObject({
+    code: ExitCode.GENERAL,
+    message: "Rejected by Dash",
+    hint: expect.stringContaining("bl auth login --api-key <your-key> --config selected"),
+  });
 });

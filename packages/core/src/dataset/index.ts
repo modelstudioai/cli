@@ -13,6 +13,7 @@ export {
   resolveDatasetMaxBytes,
   parseDatasetSchemaFlag,
   formatIssue,
+  sumZipWavAudioSeconds,
   validateEvalDataset,
   inspectEvalRecord,
   EVAL_DATASET_SCHEMAS,
@@ -32,4 +33,5 @@ export type {
   ValidationIssue,
   ValidationSeverity,
   ValidationStats,
+  ZipWavAudioSummary,
 } from "./validate/index.ts";

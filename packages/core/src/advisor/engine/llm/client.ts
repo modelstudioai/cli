@@ -23,6 +23,8 @@ export interface LLMClientOptions {
   /** Default model for chat/chatJson calls. */
   defaultModel?: string;
   timeoutMs?: number;
+  /** Output token budget per call; thinking-mode reasoning also consumes it. */
+  maxTokens?: number;
   /** When true, requests include enable_thinking and reasoning_content is captured. */
   enableThinking?: boolean;
   /**
@@ -64,6 +66,7 @@ export function createLLMClient(options: LLMClientOptions): LLMClient {
     apiKey,
     defaultModel = DEFAULT_LLM_MODEL,
     timeoutMs = 60_000,
+    maxTokens = 4096,
     enableThinking,
     thinkingStages,
     thinkingLog,
@@ -150,7 +153,7 @@ export function createLLMClient(options: LLMClientOptions): LLMClient {
         messages: messages.map(toWireMessage),
         ...(tools ? { tools } : {}),
         temperature: opts.temperature ?? 0,
-        max_tokens: opts.maxTokens ?? 4096,
+        max_tokens: opts.maxTokens ?? maxTokens,
         stream: true,
         enable_thinking: true,
       },
@@ -265,7 +268,7 @@ export function createLLMClient(options: LLMClientOptions): LLMClient {
           model: opts?.model ?? defaultModel,
           messages,
           temperature: opts?.temperature ?? 0,
-          max_tokens: opts?.maxTokens ?? 4096,
+          max_tokens: opts?.maxTokens ?? maxTokens,
         },
         { ...opts },
       );
@@ -305,7 +308,7 @@ export function createLLMClient(options: LLMClientOptions): LLMClient {
           messages: messages.map(toWireMessage),
           tools,
           temperature: 0,
-          max_tokens: 4096,
+          max_tokens: maxTokens,
         },
         { ...opts, stage: opts?.stage ?? "agent" },
       );

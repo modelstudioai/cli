@@ -29,6 +29,7 @@ import {
   SECRET_KEYS,
   resolveKey,
   validateAndCoerceUi,
+  visibleConfig,
 } from "./shared.ts";
 import {
   listSkills,
@@ -255,8 +256,10 @@ export function createConfigUiServer(
           },
           modelCatalog: UI_MODEL_CATALOG,
           activeProfile: profiles.active,
-          default: profiles.default,
-          named: profiles.named,
+          default: visibleConfig(profiles.default),
+          named: Object.fromEntries(
+            Object.entries(profiles.named).map(([name, file]) => [name, visibleConfig(file)]),
+          ),
         });
         return;
       }

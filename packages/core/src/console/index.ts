@@ -1,3 +1,4 @@
+export * from "./workspace.ts";
 export { unwrapConsoleResponse } from "./response.ts";
 export type {
   ConsoleCall,
@@ -8,6 +9,7 @@ export type {
 export {
   anonymousConsoleCall,
   callConsoleGateway,
+  catalogConsoleSettings,
   defaultConsoleRegion,
   effectiveConsoleGatewayConfig,
   resolveConsoleGatewayOrigin,

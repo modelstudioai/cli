@@ -1,12 +1,19 @@
-import { WORKSPACE_FLAG } from "../shared/workspace.ts";
-import { defineSkillCommand } from "./update-check.ts";
-import { readCatalogInstalls, skillsPath } from "bailian-cli-core";
 import {
+  fetchSkillsIndex,
+  getSkillRegistryBaseUrl,
+  readCatalogInstalls,
+  skillsPath,
+} from "bailian-cli-core";
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import {
+  describeRegistrySkill,
   describeSkill,
   invalidCatalogResponse,
   requestCatalog,
   type CatalogSkill,
 } from "./catalog.ts";
+import { needsCloud, skillSource, sourceFlag, validName } from "./targets.ts";
+import { defineSkillCommand, observeRegistry } from "./update-check.ts";
 
 interface CatalogPage {
   items: CatalogSkill[];
@@ -21,15 +28,17 @@ const maxWindow = 10_000;
 export default defineSkillCommand({
   localDryRun: true,
   description: {
-    "en-US": "Search cloud skills and show their local installations",
-    "zh-CN": "搜索云端 Skill 并查看本地安装情况",
+    "en-US": "Search the workspace or public OSS registry and show local skill installations",
+    "zh-CN": "在工作空间或公开 OSS Registry 中搜索 Skill 并查看本地安装情况",
   },
   auth: "apiKey",
+  requiresApiKey: needsCloud,
   defaultOutput: "json",
   usageArgs:
-    "[--keyword <text>] [--type official|private] [--page <n>] [--page-size <n>] [--limit <n>]",
+    "[--source oss|store] [--keyword <text>] [--type official|private] [--page <n>] [--page-size <n>] [--limit <n>]",
   flags: {
     ...WORKSPACE_FLAG,
+    source: sourceFlag,
     keyword: {
       type: "string",
       valueHint: "<text>",
@@ -42,8 +51,9 @@ export default defineSkillCommand({
       type: "string",
       valueHint: "<official|private>",
       description: {
-        "en-US": "Filter by source (default: both, case-insensitive)",
-        "zh-CN": "按来源筛选（默认同时查询两类，不区分大小写）",
+        "en-US":
+          "Filter by skill type (case-insensitive). Private skills are available only from store.",
+        "zh-CN": "按 Skill 类型筛选（不区分大小写）。仅 store 目录提供私有 Skill。",
       },
     },
     page: {
@@ -71,13 +81,28 @@ export default defineSkillCommand({
   notes: [
     {
       "en-US":
-        "Search uses the cloud catalog and a Bailian API key. page_start and page_end identify the requested pages within the API's 10000-record window. installations lists managed, missing and untracked locations.",
+        "Searching with --source store uses a workspace endpoint and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.",
       "zh-CN":
-        "使用百炼 API Key 查询云端目录。page_start 和 page_end 表示在接口一万条窗口内实际请求的起止页。installations 列出托管、缺失和未托管的安装位置。",
+        "使用 --source store 搜索时需要工作空间 Endpoint 和百炼 API Key。国际站默认搜索公开 OSS Registry。查看或安装 OSS 搜索结果时，将 skill_name 传给 --name。",
+    },
+    {
+      "en-US":
+        "page_start and page_end identify the requested pages within the 10000-record window. installations lists managed, missing and untracked locations.",
+      "zh-CN":
+        "page_start 和 page_end 表示在一万条窗口内查询的起止页。installations 列出托管、缺失和未托管的安装位置。",
     },
   ],
-  exampleArgs: ["--keyword pdf --type official", "--page 2 --page-size 10 --limit 25"],
-  validate({ type, page = 1, pageSize = defaultPageSize, limit = pageSize }) {
+  exampleArgs: [
+    "--keyword pdf --type official",
+    "--source oss --keyword bailian",
+    "--page 2 --page-size 10 --limit 25",
+  ],
+  validate({ type, source, page = 1, pageSize = defaultPageSize, limit = pageSize }) {
+    if (source === "oss" && type?.toLowerCase() === "private")
+      return {
+        "en-US": "The public OSS registry has no private skills. Omit --type private.",
+        "zh-CN": "公开 OSS Registry 不提供私有 Skill，请省略 --type private。",
+      };
     if (type !== undefined && !["official", "private"].includes(type.toLowerCase()))
       return {
         "en-US": "--type must be official or private.",
@@ -101,11 +126,44 @@ export default defineSkillCommand({
   },
   async run(ctx) {
     const { page = 1, pageSize = defaultPageSize, limit = pageSize } = ctx.flags;
-    const query = new URLSearchParams({ pageNo: String(page), pageSize: String(pageSize) });
     const keyword = ctx.flags.keyword?.trim();
+    const type = ctx.flags.type?.toLowerCase();
+    if (skillSource(ctx.flags) === "oss") {
+      const registry = getSkillRegistryBaseUrl();
+      if (ctx.settings.dryRun) {
+        ctx.output.result({ method: "GET", url: `${registry}/index.json`, limit });
+        return;
+      }
+      const index = observeRegistry(ctx, await fetchSkillsIndex());
+      const term = keyword?.toLowerCase();
+      const matches = Object.entries(index.skills).filter(
+        ([name, entry]) =>
+          validName(name) &&
+          (!term ||
+            name.toLowerCase().includes(term) ||
+            entry.description?.toLowerCase().includes(term)),
+      );
+      const local = readCatalogInstalls(registry, "oss");
+      const start = (page - 1) * pageSize;
+      const end = Math.min(start + limit, Math.floor(maxWindow / pageSize) * pageSize);
+      const skills = matches.slice(start, end).map(([name, entry]) => ({
+        ...describeRegistrySkill(name, entry, local),
+        type: "official",
+      }));
+      ctx.output.result({
+        source: "oss",
+        skills,
+        total: matches.length,
+        page_start: page,
+        page_end: Math.max(page, Math.ceil((start + skills.length) / pageSize)),
+        page_size: pageSize,
+      });
+      return;
+    }
+
+    const query = new URLSearchParams({ pageNo: String(page), pageSize: String(pageSize) });
     if (keyword) query.set("keywords", keyword);
-    if (ctx.flags.type)
-      query.set("type", ctx.flags.type.toLowerCase() === "official" ? "OFFICIAL" : "CUSTOMER");
+    if (type) query.set("type", type === "official" ? "OFFICIAL" : "CUSTOMER");
     const path = skillsPath();
     if (ctx.settings.dryRun) {
       ctx.output.result({ method: "GET", path: `${path}?${query.toString()}`, limit });

@@ -4,6 +4,7 @@ import { buildCommandSchema, serializeCommandSchema } from "./introspect.ts";
 import {
   compose,
   authStage,
+  authExchangeReporter,
   telemetryStage,
   versionCheckStage,
   confirmationStage,
@@ -46,6 +47,7 @@ import {
 } from "bailian-cli-core";
 import { setupProxyFromEnv } from "./proxy.ts";
 import { handleError } from "./error-handler.ts";
+import { forceExitAfterGrace } from "./force-exit.ts";
 import { flushOutput, INTERRUPT_FLUSH_TIMEOUT_MS, trackStreamWrites } from "./output/flush.ts";
 import { type OutputReporter, createOutputReporter } from "./output/reporter.ts";
 import { loadCommandPacks } from "./command-packs/load.ts";
@@ -69,6 +71,8 @@ export interface CliOptions {
   quickStartTasks?: readonly string[];
   /** Command Packs accepted by this product. Omit when the product supports none. */
   commandPacks?: CommandPackPolicy;
+  /** Enable ordinary API Key provisioning for this host's built-ins, never Command Packs. */
+  modelKeyProvisioning?: boolean;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
   preControlPlane?: () => PreControlPlane | undefined;
 }
@@ -167,6 +171,33 @@ export function registerInterruptHandler(handler: () => void): () => void {
     managedInterruptHandlers.delete(listener);
     process.removeListener("SIGINT", listener);
   };
+}
+
+/** Give an OAuth refresh time to finish its session write before exiting on Ctrl-C. */
+async function withRefreshSignal<Result>(
+  refresh: (signal: AbortSignal) => Promise<Result>,
+  localize: (text: LocalizedText) => string,
+): Promise<Result> {
+  const controller = new AbortController();
+  const release = registerInterruptHandler(() => {
+    release();
+    controller.abort(
+      new BailianError(
+        localize({ "en-US": "Interrupted. Exiting.", "zh-CN": "操作已中断，正在退出。" }),
+        ExitCode.INTERRUPTED,
+      ),
+    );
+  });
+  try {
+    const result = await refresh(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    release();
+  }
 }
 
 /** One process event produces one error, using the first still-active invocation. */
@@ -387,7 +418,13 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.requiresOpenApi?.(ownFlags)) {
+              controlSources = buildSources(
+                globalFlags,
+                (warning) => reporter.output.warning(warning),
+                preControlPlane,
+              );
+            } else if (res.command.optionalConsole) {
               try {
                 const selected = buildSources(
                   globalFlags,
@@ -411,12 +448,16 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           }
           const ctx: RunContext = {
             hasCommand,
+            withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
             identity,
             output: reporter.output,
             path: res.path,
             command: res.command,
+            provisionModelKey:
+              opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,
             settings,
@@ -424,6 +465,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             controlSources,
             configStore: makeConfigStore(sources.configName, sources.configPath),
             authStore: makeAuthStore(sources, {
+              onAuthExchange: authExchangeReporter(reporter.output),
               identity,
               timeout: settings.timeout,
               debug: (diagnostic) => reporter.output.debug(diagnostic),
@@ -571,8 +613,11 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
 /**
  * Product entry helper: await the invocation, flush tracked stdout/stderr, then
- * exit. Forces the process to leave after a successful run so Bun keep-alive
- * sockets cannot linger (~50 s on Windows release binaries).
+ * exit. Bun force-exits immediately so keep-alive sockets cannot linger
+ * (~50 s on Windows release binaries). Affected Windows Node versions get a
+ * bounded dispatcher close + short delay before `process.exit` to avoid the
+ * UV_HANDLE_CLOSING race (#356); other Node platforms exit immediately.
+ * Failure / interrupt paths still call `process.exit` directly.
  *
  * `run()` itself stays unchanged for in-process harnesses. Install write
  * tracking before `run()` so every real write's callback is awaited; an empty
@@ -586,5 +631,7 @@ export async function runToExit(cli: Cli, argv?: string[]): Promise<void> {
   trackStreamWrites(process.stderr);
   await cli.run(argv);
   await flushOutput(null);
-  process.exit(process.exitCode ?? 0);
+  const code =
+    typeof process.exitCode === "number" ? process.exitCode : Number(process.exitCode ?? 0);
+  await forceExitAfterGrace(Number.isFinite(code) ? code : 0);
 }

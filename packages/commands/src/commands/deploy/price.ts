@@ -650,7 +650,7 @@ export default defineConsoleReadCommand({
       return;
     }
 
-    const consoleCall = ctx.client.console.bind(ctx.client);
+    const consoleCall = ctx.client.console;
 
     // ---- D1: resolve the deployable model and its plan details --------------
     const model = await fetchDeployableModel(consoleCall, modelId);

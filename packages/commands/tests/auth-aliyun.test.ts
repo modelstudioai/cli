@@ -88,6 +88,7 @@ let pauseStage:
 let revokeFails: boolean;
 let stsExpiresAt: number;
 let accessTokenIssuedAt: number;
+let returnAccount: boolean;
 let activeProbes: { controller: AbortController; outcome: Promise<unknown> }[];
 let fetchMock: MockInstance<typeof httpTransport.fetch>;
 let unexpectedStdout: MockInstance<typeof process.stdout.write>;
@@ -122,6 +123,7 @@ beforeEach(() => {
   revokeFails = false;
   stsExpiresAt = Date.now() + 3600_000;
   accessTokenIssuedAt = 0;
+  returnAccount = false;
   // Injected writers own module output; accidental global writes are a regression.
   unexpectedStdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   unexpectedStderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -206,6 +208,21 @@ beforeEach(() => {
       case "generate":
         return jsonResponse({ cliAccessToken: SECRETS.cliAccessToken });
       case "gateway":
+        if (returnAccount)
+          return jsonResponse({
+            data: {
+              success: true,
+              DataV2: {
+                data: {
+                  success: true,
+                  data: {
+                    loginStatus: "ALIYUN_LOGINED",
+                    aliyun: { uid: "193456789012345678", parentUid: "123456789012345678" },
+                  },
+                },
+              },
+            },
+          });
         return jsonResponse({ data: { success: true } });
     }
   });
@@ -219,6 +236,7 @@ afterEach(async () => {
     expect(unexpectedStderr).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     isolation.restore();
   }
@@ -273,6 +291,7 @@ function launch(
       (
         profile: Omit<AliyunOAuthProfile, "session_ref">,
         session: AliyunOAuthSession,
+        accountUid?: string,
       ) => Promise<void>
     >()
     .mockResolvedValue(undefined);
@@ -500,6 +519,7 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
         productCode: "p_efm",
         switchUserType: 3,
         consoleSite: "BAILIAN_ALIYUN",
+        cli: { channel: "bailian-cli", tags: { t1: "public", t2: "bl", t3: "test" } },
       },
     },
   });
@@ -681,27 +701,43 @@ test("恰好低于 16KB 上限的无效行按无效回调重试，换行重置�
   assertNoSecrets(probe, [callback.href]);
 });
 
-test.each(process.platform === "win32" ? ["Ctrl+C"] : ["Ctrl+C", "Ctrl+Z"])(
-  "TTY 输入不回显且 %s 取消并清理 raw mode",
-  async (key) => {
-    const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
-    const probe = launch({ noBrowser: true }, { stdin: input });
-    const callback = callbackUrl(await probe.authUrl);
-    expect(probe.stderr.join("")).toContain("input hidden");
-    expect(probe.stderr.join("")).not.toContain("may echo");
-    expect(input.setRawMode).toHaveBeenCalledWith(true);
-    input.write(callback.href);
-    expect(fetchMock).not.toHaveBeenCalled();
-    input.write(key === "Ctrl+C" ? "\u0003" : "\u001a");
-    expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.INTERRUPTED });
-    expect(input.setRawMode).toHaveBeenLastCalledWith(false);
-    expect(probe.save).not.toHaveBeenCalled();
-    assertNoSecrets(probe, [callback.href]);
-    assertSignalCleanup(probe);
-    expect(input.listenerCount("data")).toBe(0);
-    input.destroy();
-  },
-);
+test.each(
+  ["dumb", "xterm-256color"].flatMap((term) =>
+    (process.platform === "win32" ? ["Ctrl+C"] : ["Ctrl+C", "Ctrl+Z"]).map((key) => ({
+      term,
+      key,
+    })),
+  ),
+)("TTY 输入不回显且 $key 取消并清理 raw mode (TERM=$term)", async ({ term, key }) => {
+  vi.stubEnv("TERM", term);
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
+  const probe = launch({ noBrowser: true }, { stdin: input });
+  const callback = callbackUrl(await probe.authUrl);
+  expect(probe.stderr.join("")).toContain("input hidden");
+  expect(probe.stderr.join("")).not.toContain("may echo");
+  expect(input.setRawMode).toHaveBeenCalledWith(true);
+  input.write(callback.href);
+  expect(fetchMock).not.toHaveBeenCalled();
+  input.write(key === "Ctrl+C" ? "\u0003" : "\u001a");
+  expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.INTERRUPTED });
+  expect(input.setRawMode).toHaveBeenLastCalledWith(false);
+  expect(probe.save).not.toHaveBeenCalled();
+  assertNoSecrets(probe, [callback.href]);
+  assertSignalCleanup(probe);
+  expect(input.listenerCount("data")).toBe(0);
+  input.destroy();
+});
+
+test("非 TTY 的 Ctrl+Z 按无效回调处理，不触发按键取消", async () => {
+  const input = new PassThrough();
+  const probe = launch({ noBrowser: true }, { stdin: input });
+  const callback = callbackUrl(await probe.authUrl);
+  input.write("\u001a\n");
+  expect(probe.stderr.join("")).toContain("Invalid OAuth callback address");
+  input.end(callback.href + "\n");
+  expect(await probe.outcome).toBeUndefined();
+  assertNoSecrets(probe, [callback.href]);
+});
 
 test.each(["EOF", "error", "oversize", "denied"] as const)(
   "手动回调的%s终止而不换票或保存",
@@ -1204,6 +1240,7 @@ test.each([
 });
 
 test("线上首次登录零参数使用内置默认端点完成全链路", async () => {
+  returnAccount = true;
   const probe = launch({}, { omitEndpoints: true });
   const { authUrl } = await finish(probe);
   const authorization = new URL(authUrl);
@@ -1225,6 +1262,7 @@ test("线上首次登录零参数使用内置默认端点完成全链路", async
       console_region: "cn-beijing",
     }),
     expect.any(Object),
+    "123456789012345678",
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1361,6 +1399,7 @@ test("预发 OAuth 登录绑定预设端点，不请求线上网关", async () =
       bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
 });
@@ -1469,6 +1508,7 @@ test("国际站线上 OAuth 登录绑定国际线上端点，不请求国内或�
       console_gateway: INTL_DEFAULT_ENDPOINTS.consoleGateway,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1515,6 +1555,7 @@ test("国际预发 OAuth 登录绑定国际预设端点，不请求国内或线�
       bailiancontrol_host: PRE_INTL_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
 });

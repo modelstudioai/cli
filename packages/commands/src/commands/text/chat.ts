@@ -42,7 +42,7 @@ import {
 } from "./responses-input.ts";
 
 /** Models that enable built-in web search by default on the Chat Completions API. */
-const SEARCH_BY_DEFAULT_MODELS = new Set(["qwen3.8-max"]);
+const SEARCH_BY_DEFAULT_MODELS = new Set(["qwen4-max", "qwen3.8-max"]);
 
 const CHAT_FLAGS = {
   api: {
@@ -55,8 +55,8 @@ const CHAT_FLAGS = {
     type: "string",
     valueHint: "<model>",
     description: {
-      "en-US": "Model ID (default: qwen3.8-max)",
-      "zh-CN": "模型 ID（默认：qwen3.8-max）",
+      "en-US": "Model ID (default: qwen4-max)",
+      "zh-CN": "模型 ID（默认：qwen4-max）",
     },
   },
   message: {
@@ -103,8 +103,8 @@ const CHAT_FLAGS = {
     valueHint: "<true|false>",
     description: {
       "en-US":
-        "Enable built-in web search (Chat Completions API only; default: true for qwen3.8-max)",
-      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen3.8-max 默认开启）",
+        "Enable built-in web search (Chat Completions API only; default: true for qwen4-max / qwen3.8-max)",
+      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen4-max / qwen3.8-max 默认开启）",
     },
   },
   builtinTool: {
@@ -184,13 +184,15 @@ export default defineCommand({
     "zh-CN": "发送文本模型请求（OpenAI 兼容，DashScope）",
   },
   auth: "apiKey",
+  usesFixedModelEndpoint: (flags) => flags.batch,
+  requiresModelWorkspace: ({ flags }) => flags.prime,
   usageArgs: "(--message <text> | --messages-file <path>) [flags]",
   flags: CHAT_FLAGS,
   exampleArgs: [
     { "en-US": '--message "What is Qwen?"', "zh-CN": '--message "通义千问是什么？"' },
     {
-      "en-US": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"`,
-      "zh-CN": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "搜索近期的阿里云新闻"`,
+      "en-US": `--api responses --model qwen4-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"`,
+      "zh-CN": `--api responses --model qwen4-max --tool '{"type":"web_search"}' --message "搜索近期的阿里云新闻"`,
     },
     {
       "en-US":
@@ -249,9 +251,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "--batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. Explicit realtime/international/Token Plan hosts are rejected; explicit Batch/custom proxy URLs retain existing credentials. No automatic fallback or POST replay.",
+        "--batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. --batch overrides DASHSCOPE_BASE_URL and the Profile URL. Use --base-url for a Batch endpoint or proxy. Realtime --base-url, international endpoints and Token Plan are unsupported. No automatic fallback or POST replay.",
       "zh-CN":
-        "--batch 发送单次同步 Batch Chat 请求，即使 TTY 也强制非流式；不能与 --prime、--api responses 或 --stream 同用。--message/--messages-file 提供同一请求的对话上下文，不表示文件中的独立请求。文件推理使用 batch create/get/download：create 返回任务 ID，不等待任务完成。拒绝显式实时/国际站/Token Plan 地址；显式 Batch/自定义代理地址沿用现有凭证。不自动回退或重放 POST。",
+        "--batch 发送单次同步 Batch Chat 请求，即使 TTY 也强制非流式；不能与 --prime、--api responses 或 --stream 同用。--message/--messages-file 提供同一请求的对话上下文，不表示文件中的独立请求。文件推理使用 batch create/get/download：create 返回任务 ID，不等待任务完成。--batch 优先于 DASHSCOPE_BASE_URL 和 Profile 中的地址。使用 Batch 地址或代理时可显式传入 --base-url。不支持显式指定实时地址、国际站或 Token Plan。不自动回退或重放 POST。",
     },
     {
       "en-US": "Batch Chat total request timeout defaults to 300s; --timeout must be 60–3600s.",
@@ -270,9 +272,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        '--enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool \'{"type":"web_search"}\'.',
+        '--enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen4-max, qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool \'{"type":"web_search"}\'.',
       "zh-CN":
-        '--enable-search 映射为 Chat Completions 的 enable_search，需要模型支持内置联网搜索；白名单模型（qwen3.8-max）默认开启，可传 --enable-search false 显式关闭。Responses 请用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。',
+        '--enable-search 映射为 Chat Completions 的 enable_search，需要模型支持内置联网搜索；白名单模型（qwen4-max、qwen3.8-max）默认开启，可传 --enable-search false 显式关闭。Responses 请用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。',
     },
     {
       "en-US":
@@ -350,7 +352,7 @@ export default defineCommand({
 
     const allMessages = buildChatMessages(parseTextMessages(flags));
     const api = flags.api ?? "chat";
-    const model = flags.model || settings.defaultTextModel || "qwen3.8-max";
+    const model = flags.model || settings.defaultTextModel || "qwen4-max";
     const builtinTools = dedupeBuiltinTools(flags.builtinTool);
     const customTools = parseCustomTools(flags.tool, (path) => readFileSync(path, "utf-8"));
 

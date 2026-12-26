@@ -1,3 +1,4 @@
+import { authRetryAfter } from "./exchange.ts";
 import { randomBytes, createHash } from "node:crypto";
 import { httpTransport } from "../client/transport.ts";
 import { debugRequest, debugResponse } from "../client/diagnostics.ts";
@@ -108,6 +109,8 @@ async function postOAuth(
     throw new BailianError(
       `OAuth response is not JSON (HTTP ${response.status}). / OAuth 响应不是 JSON（HTTP ${response.status}）。`,
       ExitCode.GENERAL,
+      undefined,
+      { api: { httpStatus: response.status, retryAfterMs: authRetryAfter(response.headers) } },
     );
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -123,6 +126,7 @@ async function postOAuth(
     throw new BailianError(message, ExitCode.GENERAL, undefined, {
       api: {
         httpStatus: response.status,
+        retryAfterMs: authRetryAfter(response.headers),
         apiCode: typeof apiCode === "string" ? apiCode : undefined,
         requestId: typeof requestId === "string" ? requestId : undefined,
       },

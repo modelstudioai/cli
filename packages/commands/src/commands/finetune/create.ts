@@ -4,13 +4,22 @@ import {
   getFineTuneParams,
   detectModality,
   getProfile,
-  fetchModelCapability,
+  resolveProfileForAudioModel,
+  findModelCapability,
   listSupportedTrainingTypes,
   preflightBatchSizeGate,
   validateFineTuneHyperParameterOverrides,
   getFineTuneHyperParameterDefaultNumber,
   resolveFineTuneHyperParameterDefaultNumber,
   DEFAULT_TRAINING_TYPE,
+  DEFAULT_LM_EPOCH,
+  LM_EPOCH_MAX,
+  LM_EPOCH_MIN,
+  estimateTtsTrainingTokens,
+  estimateTtsTrainingCostYuan,
+  isQwenAudioTtsModel,
+  TTS_OSS_MOUNT_REGION,
+  sumZipWavAudioSeconds,
   preflightDecisionSampleGate,
   readDecisionQuestionSignature,
   compareDecisionQuestionTables,
@@ -20,7 +29,6 @@ import {
   DEFAULT_OSS_MOUNT_REGION,
   isOssMountToken,
   parseOssMountUri,
-  type HttpDeps,
   type CommandContext,
   type CreateFineTuneRequest,
   type FineTuneDatasetDescriptor,
@@ -100,7 +108,12 @@ function explicitHyperParameterOverrides(
       learningRate: "learning_rate",
     },
   };
-  if (commandModality === "audio") return {};
+  if (commandModality === "audio") {
+    // qwen-audio-tts exposes the single documented lm_epoch knob; CosyVoice
+    // has none (and --lm-epoch is rejected for it in validateAudioFlags, so a
+    // present flag here always means a qwen-tts run with a valid value).
+    return flags.lmEpoch !== undefined ? { lm_epoch: flags.lmEpoch } : {};
+  }
 
   const overrides: Record<string, unknown> = {};
   for (const [flagName, parameterName] of Object.entries(mappings[commandModality])) {
@@ -199,6 +212,62 @@ function datasetEntries(resolved: ResolvedDataset, region: string): FineTuneData
     })),
     ...resolved.ossMounts.map((location) => buildOssMountDataset(location, region)),
   ];
+}
+
+/**
+ * Cross-flag rules for audio create. The qwen-audio-tts family locks the OSS
+ * region to cn-wulanchabu (the documented mount region), accepts evaluation
+ * sets as OSS mounts only, and validates --lm-epoch locally (invite-only
+ * model with no usable server schema). CosyVoice has no OSS mount and no
+ * hyper-parameter knobs, so --lm-epoch is rejected there.
+ */
+function validateAudioFlags(flags: ParsedFlags<typeof AUDIO_FLAGS>): LocalizedText | undefined {
+  const isQwenTts = isQwenAudioTtsModel(flags.baseModel);
+  if (flags.lmEpoch !== undefined) {
+    if (!isQwenTts) {
+      return {
+        "en-US": "--lm-epoch is only supported by qwen-audio-tts-flash models.",
+        "zh-CN": "--lm-epoch 仅 qwen-audio-tts-flash 模型支持。",
+      };
+    }
+    if (
+      !Number.isInteger(flags.lmEpoch) ||
+      flags.lmEpoch < LM_EPOCH_MIN ||
+      flags.lmEpoch > LM_EPOCH_MAX
+    ) {
+      return {
+        "en-US": `--lm-epoch must be an integer between ${LM_EPOCH_MIN} and ${LM_EPOCH_MAX} (got ${flags.lmEpoch}).`,
+        "zh-CN": `--lm-epoch 必须是 ${LM_EPOCH_MIN}–${LM_EPOCH_MAX} 之间的整数（收到 ${flags.lmEpoch}）。`,
+      };
+    }
+  }
+  if (!isQwenTts) return undefined;
+  if (flags.ossRegion !== undefined && flags.ossRegion !== TTS_OSS_MOUNT_REGION) {
+    return {
+      "en-US": `--oss-region must be ${TTS_OSS_MOUNT_REGION} for qwen-audio-tts-flash (the documented mount region), got "${flags.ossRegion}".`,
+      "zh-CN": `qwen-audio-tts-flash 的 --oss-region 仅支持 ${TTS_OSS_MOUNT_REGION}（官方文档指定的挂载地域），收到 "${flags.ossRegion}"。`,
+    };
+  }
+  if (flags.validations !== undefined) {
+    for (const entry of splitDatasetEntries(flags.validations)) {
+      if (!isOssMountToken(entry)) {
+        return {
+          "en-US":
+            'qwen-audio-tts-flash evaluation datasets support OSS mounts only (oss://<bucket>/<object key>); the evaluation set is a JSONL of {"text": ..., "language": ...} with at most 100 records.',
+          "zh-CN":
+            'qwen-audio-tts-flash 的评测数据集仅支持 OSS 挂载（oss://<bucket>/<object key>）；评测集为 {"text": ..., "language": ...} 格式的 JSONL，最多 100 条。',
+        };
+      }
+      const mount = parseOssMountUri(entry);
+      if (!mount.valid) {
+        return {
+          "en-US": `--validations entry "${entry}" ${mount.reason["en-US"]}`,
+          "zh-CN": `--validations 条目 "${entry}" ${mount.reason["zh-CN"]}`,
+        };
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -549,12 +618,54 @@ const TEXT_FLAGS = {
 } satisfies FlagsDef;
 
 /**
- * Audio (CosyVoice TTS) flags: the audio model runs sft-lora with a fully fixed
- * hyper-parameter set (AUDIO_HYPER_PARAMS). No --training-type or hyper-parameter
- * flag is honored by resolveHyperParameters, so none are exposed.
+ * Audio flags. CosyVoice models run sft-lora with a fully fixed hyper-parameter
+ * set (AUDIO_HYPER_PARAMS); the qwen-audio-tts family runs sft full-parameter
+ * with OSS mount support (region cn-wulanchabu) and the single documented knob
+ * --lm-epoch (validated locally — the invite-only model has no usable server
+ * parameter schema). No --training-type is exposed for either.
  */
 const AUDIO_FLAGS = {
   ...COMMON_FLAGS,
+  datasets: {
+    ...COMMON_FLAGS.datasets,
+    valueHint: "<id|path|oss://...>",
+    description: {
+      "en-US":
+        "Training dataset: a single file-id or local .zip (CosyVoice), or a single oss:// mount for qwen-audio-tts-flash (region cn-wulanchabu). Local paths are uploaded (validated) first, then their file-ids are used",
+      "zh-CN":
+        "训练数据集：CosyVoice 为单个 file-id 或本地 .zip；qwen-audio-tts-flash 为单个 oss:// 挂载（地域 cn-wulanchabu）。本地路径会先验证并上传，再使用对应的 file-id",
+    },
+  },
+  validations: {
+    ...COMMON_FLAGS.validations,
+    valueHint: "<ids|paths|oss://...>",
+    description: {
+      "en-US":
+        'Validation/evaluation dataset. CosyVoice: file-id or local path (sent as validation_file_ids). qwen-audio-tts-flash: OSS mount only (oss://<bucket>/<object key>), sent as evaluation_datasets in the {"text": ..., "language": ...} format, at most 100 records',
+      "zh-CN":
+        '验证/评测数据集。CosyVoice：file-id 或本地路径（以 validation_file_ids 下发）。qwen-audio-tts-flash：仅支持 OSS 挂载（oss://<bucket>/<object key>），以 {"text": ..., "language": ...} 格式作为 evaluation_datasets 下发，最多 100 条',
+    },
+  },
+  ossRegion: {
+    type: "string",
+    valueHint: "<region>",
+    description: {
+      "en-US":
+        "Region ID of the OSS bucket mounted by the oss:// entry of --datasets. qwen-audio-tts-flash only supports cn-wulanchabu (the default); CosyVoice models do not support OSS mounts",
+      "zh-CN":
+        "--datasets 中 oss:// 条目所在 OSS Bucket 的地域 ID。qwen-audio-tts-flash 仅支持 cn-wulanchabu（默认值）；CosyVoice 模型不支持 OSS 挂载",
+    },
+  },
+  lmEpoch: {
+    type: "number",
+    valueHint: "<n>",
+    description: {
+      "en-US":
+        "lm_epoch for qwen-audio-tts-flash only: integer 5-15, default 5 (fm_epoch is fixed at 50 and cannot be set). CosyVoice models reject this flag",
+      "zh-CN":
+        "仅 qwen-audio-tts-flash 支持的 lm_epoch：整数 5–15，默认 5（fm_epoch 固定为 50，不可设置）。CosyVoice 模型不支持该参数",
+    },
+  },
 } satisfies FlagsDef;
 
 /**
@@ -592,7 +703,7 @@ const TEXT_USAGE =
   "--base-model <model> --datasets <id|path|oss://...,...> [--validations <id|path|oss://...,...>] [--oss-region <region>] [--job-name <name>] [--priority <L0|L1|L2|L3>] [--model-name <name>] [--suffix <text>] [--n-epochs <n>] [--batch-size <n>] [--learning-rate <str>] [--max-length <n>] [--training-type <sft|sft-lora|dpo|dpo-lora|cpt>] [--data-augmentation <true|false>] [--augmentation-types <code,...>] [--augmentation-ratio <r,...>] [--modality <text|vision>] [--reasoning-mode <instruct|thinking>]";
 
 const AUDIO_USAGE =
-  "--base-model <model> --datasets <id|path> [--validations <id|path>] [--model-name <name>] [--suffix <text>]";
+  "--base-model <model> --datasets <id|path|oss://...> [--validations <id|path|oss://...>] [--oss-region <region>] [--lm-epoch <n>] [--model-name <name>] [--suffix <text>]";
 
 const IMAGE_USAGE =
   "--base-model <model> --datasets <id|path> [--validations <id|path>] [--model-name <name>] [--suffix <text>] [--generation-type <t2i|i2i>] [--learning-rate <str>]";
@@ -691,6 +802,12 @@ const COMMON_NOTES = [
     "zh-CN":
       "--datasets / --validations 可接受 file-id（来自 `dataset upload`）或本地路径。本地路径会先验证并上传，再提交对应的 file-id，实现一步上传并训练。",
   },
+  {
+    "en-US":
+      "Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.",
+    "zh-CN":
+      "训练能力因地域而异。新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）支持部分文本/图像/视频模型的 SFT-LoRA（高效训练）；全参 SFT、DPO、CPT、RL、OPD 与 OSS 数据集挂载仅支持华北2（北京）。提交前的能力预检会跟随端点地域；可用 `finetune capability` 查询当前端点支持的模型与训练类型。",
+  },
 ];
 
 const TEXT_NOTES = [
@@ -747,9 +864,27 @@ const AUDIO_NOTES = [
   ...COMMON_NOTES,
   {
     "en-US":
-      "Audio TTS training runs sft-lora (efficient_sft) with fixed CosyVoice hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.",
+      "Audio TTS fine-tuning (CosyVoice and qwen-audio-tts) is available only in the cn-beijing region; use a cn-beijing API key and endpoint (dashscope.aliyuncs.com).",
     "zh-CN":
-      "音频 TTS 训练使用 sft-lora（efficient_sft）和固定的 CosyVoice 超参数默认值；没有可设置的训练类型或超参数选项。",
+      "音频 TTS 微调（CosyVoice 与 qwen-audio-tts）仅支持华北2（北京）地域；请使用北京地域的 API Key 与端点（dashscope.aliyuncs.com）。",
+  },
+  {
+    "en-US":
+      "CosyVoice models run sft-lora (efficient_sft) with fixed hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.",
+    "zh-CN":
+      "CosyVoice 模型使用 sft-lora（efficient_sft）和固定的超参数默认值；没有可设置的训练类型或超参数选项。",
+  },
+  {
+    "en-US":
+      "qwen-audio-tts-flash (invite-only) runs sft full-parameter: the only knob is --lm-epoch (5-15, default 5; fm_epoch is fixed at 50 and is not sent). Data is a .zip packaged as `zip -r train.zip user_data/` containing user_data/data.jsonl + train/*.wav (plus optional speakers.jsonl / speaker/). The server requires one speaker whose recordings total more than 30 minutes (speaker_audio_duration_below_0_5h); speaker is all-or-none in data.jsonl and speakers.jsonl entries must match it. A 403 (Feature unavailable) means the model is not open to your account yet.",
+    "zh-CN":
+      "qwen-audio-tts-flash（邀测）为 sft 全参训练：唯一可调项是 --lm-epoch（5–15，默认 5；fm_epoch 固定为 50，不发送）。数据为 .zip，按 `zip -r train.zip user_data/` 打包，内含 user_data/data.jsonl + train/*.wav（可选 speakers.jsonl / speaker/）。服务端要求单说话人录音总时长超过 30 分钟（speaker_audio_duration_below_0_5h）；data.jsonl 中 speaker 字段全有或全无，speakers.jsonl 的说话人须与 data.jsonl 一致。报 403（Feature unavailable）表示模型尚未对该账号开放。",
+  },
+  {
+    "en-US":
+      'qwen-audio-tts-flash OSS mount: --datasets accepts one oss:// entry, and --oss-region must be cn-wulanchabu (the documented mount region; it is the default). --validations accepts OSS mounts only, in the evaluation-set format {"text": ..., "language": ...} with at most 100 records, and is sent as evaluation_datasets. Billing is 0.1 CNY per 1000 tokens, tokens = (lm_epoch + 50) × 25 × total audio seconds; the dry-run preview carries a cost estimate and the final bill prevails.',
+    "zh-CN":
+      'qwen-audio-tts-flash 的 OSS 挂载：--datasets 接受一个 oss:// 条目，--oss-region 必须为 cn-wulanchabu（官方文档指定的挂载地域，也是默认值）。--validations 仅接受 OSS 挂载，格式为评测集 {"text": ..., "language": ...} 且最多 100 条，以 evaluation_datasets 下发。计费为 0.1 元/千 Token，Token = (lm_epoch + 50) × 25 × 总时长(秒)；dry-run 预览会给出费用估算，最终以账单为准。',
   },
 ];
 
@@ -757,11 +892,52 @@ const IMAGE_NOTES = [
   ...COMMON_NOTES,
   {
     "en-US":
+      "In Singapore, image fine-tuning covers qwen-image-2.0 / qwen-image-2.0-pro (sft-lora); wan2.7-image / wan2.7-image-pro and qwen-image-2.1 are cn-beijing-only. The capability pre-check follows the endpoint region.",
+    "zh-CN":
+      "新加坡地域的图像微调覆盖 qwen-image-2.0 / qwen-image-2.0-pro（sft-lora）；wan2.7-image / wan2.7-image-pro 与 qwen-image-2.1 仅支持华北2（北京）。能力预检会跟随端点地域。",
+  },
+  {
+    "en-US":
       "Image generation training runs sft-lora (efficient_sft) with fixed defaults; only --learning-rate is overridable. T2I vs I2I is declared with --generation-type (default t2i), which sets generation_type/max_pixels. For local data the type is auto-detected (records with input_img train I2I); pass --generation-type explicitly to train I2I from a file-id or in --dry-run.",
     "zh-CN":
       "图片生成训练使用 sft-lora（efficient_sft）和固定默认值；仅 --learning-rate 可覆盖。通过 --generation-type（默认 t2i）声明 T2I 或 I2I，并设置 generation_type/max_pixels。本地数据会自动识别类型（包含 input_img 的记录训练 I2I）；通过 file-id 训练 I2I 或使用 --dry-run 时，请显式传入 --generation-type。",
   },
 ];
+
+/**
+ * Cost estimate for a qwen-audio-tts dry-run. A local ZIP lets us scan the WAV
+ * headers for the total duration; a file-id / oss:// input does not, so only
+ * the formula and unit price are reported. The final bill prevails.
+ */
+async function buildTtsEstimate(
+  flags: Record<string, unknown>,
+  training: ResolvedDataset,
+): Promise<Record<string, unknown>> {
+  const lmEpoch = typeof flags.lmEpoch === "number" ? flags.lmEpoch : DEFAULT_LM_EPOCH;
+  const estimate: Record<string, unknown> = {
+    lm_epoch: lmEpoch,
+    formula: "tokens = (lm_epoch + 50) × 25 × audio_seconds",
+    price: "0.1 CNY / 1000 tokens",
+    note: "The final bill prevails. / 最终以账单为准。",
+  };
+  // Dry-run skips validation, so the duration must be scanned here; audio
+  // accepts exactly one dataset token, so the first local path is the dataset.
+  const localPath = training.localPaths[0];
+  if (localPath !== undefined) {
+    const summary = await sumZipWavAudioSeconds(localPath);
+    const tokens = estimateTtsTrainingTokens(lmEpoch, summary.audioSeconds);
+    const costYuan = estimateTtsTrainingCostYuan(tokens);
+    estimate.audio_seconds = Math.round(summary.audioSeconds * 10) / 10;
+    estimate.wav_count = summary.wavCount;
+    estimate.parsed_wav_count = summary.parsedCount;
+    estimate.estimated_tokens = Math.round(tokens);
+    estimate.estimated_cost_yuan = Math.round(costYuan * 100) / 100;
+  } else {
+    estimate.estimate_note =
+      "Duration cannot be estimated locally for file-id / oss:// inputs; project the cost by feeding audio_seconds into the formula. / file-id 与 oss:// 输入无法本地估算时长；可将音频总秒数代入公式预估费用。";
+  }
+  return estimate;
+}
 
 /**
  * Shared `finetune <modality> create` implementation. The parameter surface and
@@ -780,9 +956,6 @@ async function runCreate<F extends FlagsDef>(
   ctx: CommandContext<F>,
 ): Promise<void> {
   const { settings } = ctx;
-  const diagnostics: Pick<HttpDeps, "debug"> = {
-    debug: (diagnostic) => ctx.output.debug(diagnostic),
-  };
   const flags = ctx.flags as Record<string, unknown>;
   const model = flags.baseModel as string;
   const datasetsRaw = flags.datasets as string;
@@ -800,10 +973,16 @@ async function runCreate<F extends FlagsDef>(
       throw new BailianError(
         `Audio (TTS) fine-tuning accepts exactly one training file, got ${audioTokens.length}.`,
         ExitCode.USAGE,
-        "Merge your recordings into a single .zip (or pass one file-id).",
+        "Merge your recordings into a single .zip (or pass one file-id / oss:// entry).",
       );
     }
   }
+
+  // qwen-audio-tts family: sft full-parameter with OSS mount support. The
+  // model is invite-only — its parameter schema and capability entries are
+  // unreliable, so hyper-parameters are validated locally (flag validate hook)
+  // and the server stays the final authority.
+  const isQwenTts = commandModality === "audio" && isQwenAudioTtsModel(model);
 
   // Resolve the training type before analyzing datasets so the validator can
   // enforce the right record schema (DPO jobs require chosen/rejected on
@@ -815,8 +994,11 @@ async function runCreate<F extends FlagsDef>(
   );
 
   // Profile: single source of truth for how this training type behaves
-  // (validation rules, hyper-parameters, gates, capability check).
-  const profile = getProfile(trainingType);
+  // (validation rules, hyper-parameters, gates, capability check). Audio
+  // routes by model: the qwen-audio-tts family gets the sft full-parameter
+  // profile, CosyVoice keeps sft-lora.
+  const profile =
+    commandModality === "audio" ? resolveProfileForAudioModel(model) : getProfile(trainingType);
 
   // Modality is fixed by the subcommand (no content-based detection) — this is
   // the sole behavioural change of the modality split. Image alone has a T2I/I2I
@@ -845,8 +1027,11 @@ async function runCreate<F extends FlagsDef>(
 
   // Only text can carry a mount: its request switches to the dataset entries
   // that hold one. Other modalities keep the flat file-id fields, so analyze
-  // rejects an oss:// entry there before any request is made.
-  const datasetOptions: AnalyzeDatasetOptions = { ossMount: commandModality === "text" };
+  // rejects an oss:// entry there before any request is made. The qwen-audio-tts
+  // family is the audio exception: its guide documents OSS mounting only.
+  const datasetOptions: AnalyzeDatasetOptions = {
+    ossMount: commandModality === "text" || isQwenTts,
+  };
   const training = await analyzeDatasetTokens(
     ctx,
     datasetsRaw,
@@ -984,44 +1169,50 @@ async function runCreate<F extends FlagsDef>(
   if (typeof hp.modality === "string") trainOptions.modality = hp.modality;
   if (typeof hp.reasoning_mode === "string") trainOptions.reasoning_mode = hp.reasoning_mode;
 
-  const parameterResponse = await getFineTuneParams(ctx.client, {
-    inputModel: model,
-    trainingType: profile.serverTrainingType,
-    paramType: "hyper",
-    trainOptions,
-    workspaceId: settings.workspaceId,
-  });
-  const parameterSchema = parameterResponse.output?.hyper_params;
-  if (!Array.isArray(parameterSchema) || parameterSchema.length === 0) {
-    throw new BailianError(
-      ctx.localize({
-        "en-US": `No authoritative training parameter schema was returned for model "${model}" and training type "${trainingType}".`,
-        "zh-CN": `模型“${model}”和训练类型“${trainingType}”未返回权威训练参数配置。`,
-      }),
-      ExitCode.GENERAL,
-      ctx.localize({
-        "en-US":
-          "The dataset was not uploaded and the training job was not submitted. If this model has dynamic train options, pass --modality / --reasoning-mode (query valid values with the finetune params command first).",
-        "zh-CN":
-          "数据集未上传，训练任务未提交。若该模型配置了动态训练选项，请传入 --modality / --reasoning-mode（合法值可先用 finetune params 命令查询）。",
-      }),
-    );
-  }
+  // qwen-audio-tts-flash is invite-only: the fine-tunes-params call returns no
+  // usable hyper-parameter schema for it, so --lm-epoch was validated locally
+  // (flag validate hook) and the server judges the rest of the body.
+  let parameterSchema: FineTuneParamHyperParam[] = [];
+  if (!isQwenTts) {
+    const parameterResponse = await getFineTuneParams(ctx.client, {
+      inputModel: model,
+      trainingType: profile.serverTrainingType,
+      paramType: "hyper",
+      trainOptions,
+      workspaceId: settings.workspaceId,
+    });
+    parameterSchema = parameterResponse.output?.hyper_params ?? [];
+    if (parameterSchema.length === 0) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": `No authoritative training parameter schema was returned for model "${model}" and training type "${trainingType}".`,
+          "zh-CN": `模型“${model}”和训练类型“${trainingType}”未返回权威训练参数配置。`,
+        }),
+        ExitCode.GENERAL,
+        ctx.localize({
+          "en-US":
+            "The dataset was not uploaded and the training job was not submitted. If this model has dynamic train options, pass --modality / --reasoning-mode (query valid values with the finetune params command first).",
+          "zh-CN":
+            "数据集未上传，训练任务未提交。若该模型配置了动态训练选项，请传入 --modality / --reasoning-mode（合法值可先用 finetune params 命令查询）。",
+        }),
+      );
+    }
 
-  const overrideIssues = validateFineTuneHyperParameterOverrides(
-    parameterSchema,
-    explicitHyperParameterOverrides(commandModality, flags),
-    { integerBatchSizePowerOfTwo: commandModality === "text" },
-  );
-  if (overrideIssues.length > 0) {
-    throw new BailianError(
-      ctx.localize({
-        "en-US": "One or more training hyper-parameter overrides are invalid.",
-        "zh-CN": "一个或多个训练超参数覆盖值无效。",
-      }),
-      ExitCode.USAGE,
-      overrideIssues.map((issue) => formatHyperParameterIssue(ctx, issue)).join("\n"),
+    const overrideIssues = validateFineTuneHyperParameterOverrides(
+      parameterSchema,
+      explicitHyperParameterOverrides(commandModality, flags),
+      { integerBatchSizePowerOfTwo: commandModality === "text" },
     );
+    if (overrideIssues.length > 0) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": "One or more training hyper-parameter overrides are invalid.",
+          "zh-CN": "一个或多个训练超参数覆盖值无效。",
+        }),
+        ExitCode.USAGE,
+        overrideIssues.map((issue) => formatHyperParameterIssue(ctx, issue)).join("\n"),
+      );
+    }
   }
 
   // Runs after override validation so an invalid explicit value still fails
@@ -1101,9 +1292,12 @@ async function runCreate<F extends FlagsDef>(
   // login required); on lookup failure (network / 401 / etc.) we fall back
   // to letting the server decide rather than blocking the submit.
   if (!settings.dryRun && !profile.shouldSkipCapabilityCheck(modality)) {
-    let capability: Awaited<ReturnType<typeof fetchModelCapability>> | undefined;
+    let capability: Awaited<ReturnType<typeof findModelCapability>> | undefined;
     try {
-      capability = await fetchModelCapability(settings, model, diagnostics);
+      capability = await findModelCapability(
+        (api, data) => ctx.client.consoleAnonymous(api, data, { followModelRegion: true }),
+        model,
+      );
     } catch (error) {
       ctx.output.warning({
         code: "TRAINING_CAPABILITY_LOOKUP_FAILED",
@@ -1136,10 +1330,25 @@ async function runCreate<F extends FlagsDef>(
     }
   }
 
+  // Cost notice for the qwen-audio-tts family before the job is submitted: the
+  // validation aggregate gives the header-based duration estimate. Advisory
+  // only — the final bill prevails.
+  if (!settings.dryRun && isQwenTts && training.audioSeconds !== undefined) {
+    const lmEpoch = typeof flags.lmEpoch === "number" ? flags.lmEpoch : DEFAULT_LM_EPOCH;
+    const tokens = estimateTtsTrainingTokens(lmEpoch, training.audioSeconds);
+    const costYuan = estimateTtsTrainingCostYuan(tokens);
+    ctx.output.info({
+      "en-US": `Estimated qwen-audio-tts training cost: ${tokens} tokens ≈ ${costYuan.toFixed(2)} CNY (lm_epoch=${lmEpoch}, ${Math.round(training.audioSeconds)}s of audio); the final bill prevails.`,
+      "zh-CN": `qwen-audio-tts 训练费用估算：${tokens} Token ≈ ${costYuan.toFixed(2)} 元（lm_epoch=${lmEpoch}，音频总时长约 ${Math.round(training.audioSeconds)} 秒）；最终以账单为准。`,
+    });
+  }
+
   // A mount cannot travel in the flat file-id fields, so a request with one
   // uses the dataset entries for both fields. Every other request keeps the
   // flat form it has always sent.
-  const ossRegion = (flags.ossRegion as string | undefined) ?? DEFAULT_OSS_MOUNT_REGION;
+  const ossRegion =
+    (flags.ossRegion as string | undefined) ??
+    (isQwenTts ? TTS_OSS_MOUNT_REGION : DEFAULT_OSS_MOUNT_REGION);
   const mountsOss = training.ossMounts.length > 0 || (validation?.ossMounts.length ?? 0) > 0;
   const body: CreateFineTuneRequest = {
     model,
@@ -1151,7 +1360,15 @@ async function runCreate<F extends FlagsDef>(
     hyper_parameters: hp,
   };
   if (mountsOss) {
-    if (validation) body.validation_datasets = datasetEntries(validation, ossRegion);
+    if (validation) {
+      if (isQwenTts) {
+        // qwen-audio-tts: the evaluation set travels in evaluation_datasets —
+        // validation_datasets is not part of its documented request shape.
+        body.evaluation_datasets = datasetEntries(validation, ossRegion);
+      } else {
+        body.validation_datasets = datasetEntries(validation, ossRegion);
+      }
+    }
   } else if (validationFileIds && validationFileIds.length > 0) {
     body.validation_file_ids = validationFileIds;
   }
@@ -1185,11 +1402,16 @@ async function runCreate<F extends FlagsDef>(
       ...training.localPaths.map((path) => ({ field: "datasets", path })),
       ...(validation?.localPaths ?? []).map((path) => ({ field: "validations", path })),
     ];
-    const preview = { action: "finetune.create", body, parameter_sources: parameterSources };
-    const resultData1 = pending.length > 0 ? { ...preview, pending_uploads: pending } : preview;
+    const preview: Record<string, unknown> = {
+      action: "finetune.create",
+      body,
+      parameter_sources: parameterSources,
+    };
+    if (pending.length > 0) preview.pending_uploads = pending;
+    if (isQwenTts) preview.estimate = await buildTtsEstimate(flags, training);
     ctx.output.result(
-      resultData1,
-      ctx.settings.output === "text" ? { text: JSON.stringify(resultData1, null, 2) } : undefined,
+      preview,
+      ctx.settings.output === "text" ? { text: JSON.stringify(preview, null, 2) } : undefined,
     );
     return;
   }
@@ -1232,12 +1454,13 @@ export const finetuneTextCreate = defineCommand({
   run: (ctx) => runCreate("text", ctx),
 });
 
-/** `bl finetune audio create` — fine-tune an audio TTS model. Datasets are `.zip`. */
+/** `bl finetune audio create` — fine-tune an audio TTS model (CosyVoice / qwen-audio-tts). */
 export const finetuneAudioCreate = defineCommand({
   defaultOutput: "json",
   description: {
-    "en-US": "Create an audio TTS model fine-tune job (sft-lora)",
-    "zh-CN": "创建音频 TTS 模型微调任务（sft-lora）",
+    "en-US":
+      "Create an audio TTS fine-tune job (CosyVoice sft-lora; qwen-audio-tts-flash sft full-parameter)",
+    "zh-CN": "创建音频 TTS 微调任务（CosyVoice sft-lora；qwen-audio-tts-flash sft 全参）",
   },
   auth: "apiKey",
   usageArgs: AUDIO_USAGE,
@@ -1246,10 +1469,13 @@ export const finetuneAudioCreate = defineCommand({
     "--base-model cosyvoice-v3-flash --datasets ./audio.zip",
     "--base-model cosyvoice-v3-flash --datasets file-xxx",
     "--base-model cosyvoice-v3-flash --datasets ./audio.zip --model-name my-tts",
+    "--base-model qwen-audio-3.0-tts-flash --datasets ./train.zip --lm-epoch 5 --dry-run",
+    "--base-model qwen-audio-3.0-tts-flash --datasets oss://my-bucket/tts/train/data.jsonl --validations oss://my-bucket/tts/eval/data.jsonl",
     "--base-model cosyvoice-v3-flash --datasets file-xxx --output json",
     "--base-model cosyvoice-v3-flash --datasets ./audio.zip --dry-run",
   ],
   notes: AUDIO_NOTES,
+  validate: validateAudioFlags,
   run: (ctx) => runCreate("audio", ctx),
 });
 
@@ -1277,6 +1503,12 @@ export const finetuneImageCreate = defineCommand({
 
 const VIDEO_NOTES = [
   ...COMMON_NOTES,
+  {
+    "en-US":
+      "In Singapore, video fine-tuning covers wan2.7-i2v (sft-lora); wan2.5 / wan2.2 i2v/kf2v models are cn-beijing-only. The capability pre-check follows the endpoint region.",
+    "zh-CN":
+      "新加坡地域的视频微调覆盖 wan2.7-i2v（sft-lora）；wan2.5 / wan2.2 的 i2v/kf2v 模型仅支持华北2（北京）。能力预检会跟随端点地域。",
+  },
   {
     "en-US":
       "Video generation training (Wan i2v/kf2v) runs efficient_sft with model-specific defaults: wan2.7 (batch_size=1, max_pixels=102400), wan2.5/2.2 (batch_size=4, max_pixels per model). Override with --batch-size/--n-epochs.",

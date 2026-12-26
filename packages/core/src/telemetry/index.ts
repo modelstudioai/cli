@@ -15,3 +15,4 @@ export {
   type ResolveTelemetrySiteInput,
   type TelemetryRemoteTarget,
 } from "./site.ts";
+export { resolveTelemetryAccountUid } from "./account.ts";

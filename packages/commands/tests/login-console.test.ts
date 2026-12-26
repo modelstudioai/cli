@@ -2,7 +2,7 @@ import { httpTransport, buildSettings } from "bailian-cli-core";
 import http from "node:http";
 import { Readable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
-import { ExitCode, type AuthStore, type Identity } from "bailian-cli-core";
+import { ExitCode, type AuthStore, type Identity, type Settings } from "bailian-cli-core";
 
 const openInBrowser = vi.hoisted(() => vi.fn<(url: string) => Promise<void>>());
 
@@ -58,7 +58,7 @@ function postCallback(port: number, state: string, body: Record<string, string>)
 }
 
 test.each([false, true])(
-  "控制台回调只有会话、没有 API Key 时提示模型命令仍不可用 quiet=%s",
+  "控制台回调只有会话时提示按需创建或导入 API Key quiet=%s",
   async (quiet) => {
     const stderr: string[] = [];
     const write = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
@@ -76,7 +76,11 @@ test.each([false, true])(
       "https://bailian.console.aliyun.com",
       {
         identity: { binName: "bl" } as Identity,
-        settings: buildSettings({ flags: { output: "text", quiet }, file: {}, env: {} }),
+        settings: buildSettings({
+          flags: { output: "text", quiet },
+          file: { telemetry: false },
+          env: {},
+        }),
         output: createOutputReporter({
           settings: buildSettings({ flags: { output: "text", quiet }, file: {}, env: {} }),
           localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
@@ -96,7 +100,7 @@ test.each([false, true])(
       await vi.waitFor(() => {
         if (!loginUrl) throw new Error("waiting for login URL");
       });
-      expect(loginUrl).toContain("&needapikey=true");
+      expect(loginUrl).not.toContain("needapikey");
       const target = callbackTarget(loginUrl);
       const status = await postCallback(target.port, target.state, {
         access_token: "console-token",
@@ -116,7 +120,7 @@ test.each([false, true])(
         console_site: "domestic",
       }),
     ]);
-    expect(stderr.join("")).toContain("仅保存了控制台会话");
+    expect(stderr.join("")).toContain("已保存控制台会话");
     expect(stderr.join("")).toContain("bl auth login --api-key <key>");
     expect(stderr.join("")).not.toContain("console-token");
   },
@@ -125,6 +129,7 @@ test.each([false, true])(
 async function startLoginProbe(
   options: { noBrowser?: boolean; onListening?: () => void | Promise<void> } = {},
   browser: "normal" | "failed" | "fast" | "pending" = "normal",
+  settingsOverrides: Partial<Settings> = {},
 ) {
   const output: string[] = [];
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
@@ -148,7 +153,10 @@ async function startLoginProbe(
     "https://modelstudio.console.alibabacloud.com",
     {
       identity: { binName: "bl" } as Identity,
-      settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
+      settings: {
+        ...buildSettings({ flags: { output: "text" }, file: { telemetry: false }, env: {} }),
+        ...settingsOverrides,
+      },
       output: createOutputReporter({
         settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
         localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
@@ -190,6 +198,50 @@ async function startLoginProbe(
 }
 
 const INTERNATIONAL_ORIGIN = "https://modelstudio.console.alibabacloud.com";
+
+test.each(["disabled", "lookup-failed", "verified"] as const)(
+  "缺少回调站点和地域时始终保存登录目标，遥测=%s",
+  async (mode) => {
+    const uid = "123456789012345678";
+    const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async () => {
+      if (mode !== "verified") throw new Error("fixture lookup unavailable");
+      return Response.json({
+        data: {
+          success: true,
+          DataV2: {
+            data: { success: true, data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid } } },
+          },
+        },
+      });
+    });
+    const probe = await startLoginProbe({}, "normal", {
+      consoleRegion: "ap-southeast-1",
+      consoleSite: "international",
+      telemetry: mode !== "disabled",
+    });
+    try {
+      const result = await fetch(probe.callbackUrl, {
+        method: "POST",
+        body: JSON.stringify({ access_token: "fixture-token" }),
+      });
+      expect(result.status).toBe(200);
+      expect(await probe.pending).toBeUndefined();
+      expect(probe.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          access_token: "fixture-token",
+          console_site: "international",
+          console_region: "ap-southeast-1",
+        }),
+      );
+      const patch = probe.save.mock.calls[0]?.[0] as { accountUid?: string } | undefined;
+      expect(patch?.accountUid).toBe(mode === "verified" ? uid : undefined);
+      expect(transport).toHaveBeenCalledTimes(mode === "disabled" ? 0 : 1);
+    } finally {
+      await probe.cleanup();
+      transport.mockRestore();
+    }
+  },
+);
 
 test("onListening 在本机回调端口 bind 成功后触发，早于浏览器回调完成", async () => {
   let listening = false;

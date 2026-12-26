@@ -1,6 +1,6 @@
 {
   "name": "bailian-context",
-  "version": "2.18.2",
+  "version": "2.28.0",
   "description": "Local-First Personal Agent Context engine (CLI: pctx) with Bailian Memory/RAG sync and pluggable external source adapters.",
   "keywords": [
     "agent",

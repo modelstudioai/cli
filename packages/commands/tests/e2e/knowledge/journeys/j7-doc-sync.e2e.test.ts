@@ -4,7 +4,12 @@ import { describe, expect, test } from "vite-plus/test";
 import { isKbAdminE2EReady, parseStdoutJson } from "../../helpers.ts";
 import { KNOWLEDGE_SYNC_CONTRACT_ROUTES } from "../../topic-routes.ts";
 import { createJourneyReporter, deleteKbWithRetry } from "./journey-helpers.ts";
-const routes = { ...KNOWLEDGE_SYNC_CONTRACT_ROUTES, "knowledge doc sync": "knowledgeDocSync" };
+const routes = {
+  ...KNOWLEDGE_SYNC_CONTRACT_ROUTES,
+  "knowledge doc sync": "knowledgeDocSync",
+  "knowledge category add": "knowledgeCategoryAdd",
+  "knowledge category delete": "knowledgeCategoryDelete",
+};
 
 describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !== "1")(
   "journey J7: directory sync (live, self-cleaning)",
@@ -20,6 +25,7 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !==
       writeFileSync(seed, "Unmanaged sentinel must survive every sync operation.\n");
       const fileIds = new Set<string>();
       let indexId: string | undefined;
+      let categoryId: string | undefined;
       async function run(name: string, args: string[], expected = 0) {
         const result = await reporter.runStep(name, routes, [
           ...args,
@@ -57,6 +63,10 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !==
               directory,
               "--index-id",
               indexId!,
+              "--category-id",
+              categoryId!,
+              "--state-file",
+              stateFile,
               "--poll-interval",
               "1",
               ...flags,
@@ -85,12 +95,25 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !==
         expect(response.data.rows.some((document) => document.doc_id === sentinelDocId)).toBe(true);
       }
       try {
+        const category = await run("create dedicated sync category", [
+          "knowledge",
+          "category",
+          "add",
+          "--name",
+          `e2e-j7-${Date.now() % 100000000}`,
+        ]);
+        categoryId = parseStdoutJson<{ data: { categoryId: string } }>(category.stdout).data
+          .categoryId;
+        expect(categoryId).toMatch(/^cate_/);
+        reporter.trackResource("category", categoryId);
         const uploaded = await run("upload sentinel", [
           "knowledge",
           "doc",
           "upload",
           "--file",
           seed,
+          "--category-id",
+          categoryId,
         ]);
         const seedId = parseStdoutJson<{ files: { fileId: string }[] }>(uploaded.stdout).files[0]
           .fileId;
@@ -105,7 +128,6 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !==
           "CLI J7 directory sync verification; safe to delete",
           "--doc-id",
           seedId,
-          "--yes",
         ]);
         const creation = parseStdoutJson<{ data: { pipelineId: string; ingestionId: string } }>(
           created.stdout,
@@ -188,6 +210,19 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_JOURNEY !==
             ]);
             if (result.exitCode === 0) reporter.markCleaned(fileId);
           }
+        if (categoryId && deletedBase) {
+          const result = await reporter.runStep("cleanup sync category", routes, [
+            "knowledge",
+            "category",
+            "delete",
+            "--category-id",
+            categoryId,
+            "--workspace-id",
+            workspaceId,
+            "--yes",
+          ]);
+          if (result.exitCode === 0) reporter.markCleaned(categoryId);
+        }
         reporter.finalize();
       }
     }, 900000);

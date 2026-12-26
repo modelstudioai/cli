@@ -18,13 +18,17 @@ import { cptSchema } from "./cpt.ts";
 import { dpoSchema } from "./dpo.ts";
 import { decisionSchema } from "./decision.ts";
 import { ttsSchema } from "./tts.ts";
+import { ttsEvalSchema } from "./tts-eval.ts";
 import { imageSchema } from "./image.ts";
 import { videoSchema } from "./video.ts";
 
 // 顺序决定自动识别优先级：所有特定 Schema 必须位于 ChatML 兜底项之前。
 // decision 仅识别 questions，或不含 messages 的 state，避免影响扩展了 state 的 ChatML 记录。
+// tts-eval 的 detect 恒为 false（裸 {"text": ...} 会与 CPT/ChatML 冲突），仅显式 --schema 启用，
+// 注册位置不影响自动识别顺序。
 export const RECORD_SCHEMAS: RecordSchemaSpec[] = [
   ttsSchema,
+  ttsEvalSchema,
   imageSchema,
   videoSchema,
   decisionSchema,

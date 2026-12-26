@@ -6,6 +6,215 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.28.0] - 2026-12-25
+
+### Music generation
+
+- [Added] **Music creation commands**: New `bl music generate`, `bl music ref`, `bl music edit` and `bl music task get` create music from text, create from reference audio, edit existing tracks and query or download tasks with HappyShrimp 2.0.
+- [Added] **Lyrics and reference audio**: `--lyrics`/`--title` set custom lyrics and song title; `--audio` takes up to 3 MP3/WAV inputs (320 KB–25 MB, 10–600 s); `--ref-audios` adds tags and paired start/end milliseconds.
+- [Added] **Saving and async runs**: By default waits and saves MP3 under `music/`; `--download` ending in `.wav` saves WAV. `--async` only submits; query later with `music task get` on the same workspace. Download links expire in 24 hours.
+- [Added] **Requirements**: Beijing workspace endpoint only (`--base-url`); activate HappyShrimp separately on the China site. The default watermark is audible in the audio.
+
+### Document parsing
+
+- [Added] **Local file input**: `--file-url` on `bl parsex parse submit` / `extract submit` now accepts local paths and uploads to Console OSS before submission. Upload needs `bl auth login --oauth`; files stay in OSS after submission.
+
+### Image & video generation
+
+- [Added] **Activation guidance**: On `AccessDenied.Unpurchased` for Wan/Happy models, errors now include the Model Service Management link; FAILED task lookups still exit 0 with a new JSON `hint` field.
+- [Changed] **Resolution tier docs**: `--resolution` help now lists 480P/720P/1080P tiers per model (4K only on happywan-prime; wan2.7 only 720P/1080P); validation unchanged.
+
+### Auth
+
+- [Fixed] **Pinned shared endpoints reject before key creation**: When config pins a shared endpoint but the model needs a workspace, the usage error now comes before automatic API-key creation. Set `--base-url` to the workspace API Host or sign in to Console with a workspace ID.
+
+### Skills
+
+- [Changed] **Activation wait rule**: On `AccessDenied.Unpurchased`, bailian-gen must include the Model Service Management link and wait for the user to confirm activation before retrying, instead of switching models or generating local substitutes.
+
+### CLI updates
+
+- [Fixed] **Telemetry drops local paths**: The `--download` flag is now recorded as download intent (`true`) in telemetry instead of the local path.
+
+## [2.27.1] - 2026-12-24
+
+### Usage & billing
+
+- [Fixed] **Analysis keeps verified results**: When some interpretations fail verification, `bl usage analyze` / `bl billing analyze` no longer fail or discard everything; only unverified statements are omitted and figures are kept. Check JSON `status`: `partial` means omissions, listed in `issues`.
+- [Fixed] **Usage query date and split hints**: For ranges before 2026-09-01, retry suggestions now use granularity-matched `--start`/`--end`; over-limit errors advise splitting at the same granularity (bounds inclusive, limits unchanged); hour/minute spans no longer miscount across daylight-saving transitions.
+
+### Auth
+
+- [Fixed] **OAuth session recovery**: An interrupted OAuth refresh no longer forces re-login: the next command re-reads the session, adopts credentials another process renewed, or retries once if only the old token remains. Re-login is needed only when the server rejects the token.
+- [Fixed] **Console read-only retry**: When a console token is rejected mid-request, read-only queries (workspace list, free-tier quota, model list, plan usage) renew it under the same OAuth identity and retry once in-command; writes are not auto-retried.
+
+## [2.27.0] - 2026-12-23
+
+### Diagnosis
+
+- [Added] **One-message diagnosis**: `bl doctor ask "question"` (or `--message`) answers questions and diagnoses errors; with an API key, qwen4-max plans evidence collection (paid calls), picks a 1–30-day look-back window, and cites documentation.
+- [Added] **Offline error-code routing**: Without an API key, messages containing an error code or HTTP status route fully offline against the installed bailian-docs-llm-wiki (zero network); unmatched codes are never interpreted.
+- [Added] **Redacted support package**: `bl doctor export` builds a support package from the last (or `--report`) diagnosis with only error codes, request ids and the check summary; request/response bodies and auth headers are excluded.
+
+### Tickets
+
+- [Added] **Ticket management**: The new `bl ticket` family lists, creates, replies to, reopens, closes and rates Alibaba Cloud tickets; needs OpenAPI credentials — `auth login --oauth` suffices.
+- [Added] **Submission confirmation and site isolation**: create/reply/reopen/close/evaluate are high-risk: scripts need `--yes`, `--dry-run` previews; endpoints follow `--console-site`, and tickets are not shared between the China and international sites.
+- [Added] **Diagnosis-to-ticket handoff**: Every `doctor ask` answer ends with a ticket command pre-filled from the question; run it only if the answer is unsatisfying.
+
+### Logs
+
+- [Changed] **Single-request default window**: `bl log audit get` / `bl log inference get` now look back 15 days instead of 24 hours when no time flags are given; explicit `--hours`/`--start-time` behavior is unchanged.
+
+### Skills
+
+- [Added] **skill_fanout switch**: After `bl config set --key skill_fanout --value false`, `skill init/add/update` install only under `~/.bailian/skills` without linking agents; explicit `--agent` still installs into that agent.
+- [Changed] **Wiki auto-sync no longer links agents**: The advisor's silent docs-wiki sync only refreshes the copy under `~/.bailian/skills`; run `bl skill add --name bailian-docs-llm-wiki` to link it into agents.
+- [Fixed] **Over-length skill descriptions**: bailian-cli and bailian-finetune SKILL.md descriptions exceeded the 1024-character Agent Skills limit and were rejected by validators; trimmed, with a regression guard test.
+
+## [2.26.0] - 2026-12-23
+
+### Usage & billing
+
+- [Added] **AI usage and billing analysis**: `bl usage analyze` / `bl billing analyze` compare the last 1–31 days (default 7, UTC+8) with the previous period in one paid Chat call; the default model is `qwen4-max`, independent of the default text model, override with `--analysis-model`.
+- [Added] **Reports and offline reuse**: `--report file.html|pdf` writes a visual report (PDF needs local Chrome/Chromium; Edge on Windows) and never overwrites existing files; live reads need OpenAPI credentials, `--input` reuses query JSON offline.
+
+### Monitoring
+
+- [Added] **Stability review**: `bl monitor summary` summarizes the last 30 days (max 31) of model calls read-only: totals, failing models, cause classification, evidence and prioritized todos; `--depth quick|standard|deep` controls depth, missing data is unknown, times use the machine timezone.
+- [Added] **Script gating and archiving**: `--fail-on warning|alert` exits non-zero after printing the report; `--out` archives the JSON report without overwriting existing files; `--sample` without `--depth` runs deep.
+
+### MCP
+
+- [Changed] **Region routing and fail-fast checks**: On international sites, MCP management and `bl mcp tool` commands fail before any request with guidance to use a Beijing workspace; `bl mcp tools`/`bl mcp call` require an explicit trusted `--url` (it receives your API key). Beijing defaults and explicit `--base-url` are unchanged.
+
+### Skills
+
+- [Added] **Public catalog without credentials**: `bl skill search --source oss` searches the public OSS registry without a workspace or API key; international sites default to OSS. `bl skill list` merges store and OSS by default, with separate rows per source and `local` for untracked directories.
+- [Changed] **Updates cover both catalogs by default (Breaking change)**: `bl skill update` and `--all` now update store and OSS installs together and need an API key when store installs exist; use `--source oss` or `--name all` for OSS only, `--source store` for store only. International sites remain OSS-only.
+- [Changed] **Source value renamed cloud to store (Breaking change)**: JSON `source` in `skill list`/`skill get` is now `store`; `skill update` rows gain `source` (`store`/`oss`); combined `skill list` adds `registries.store/oss`. `--source cloud` still works. Scripts must match `store`.
+- [Fixed] **SkillLocation type export**: `bailian-cli-core` now exports the `SkillLocation` type used by skill catalog declarations.
+
+## [2.25.0] - 2026-12-17
+
+### Usage & billing
+
+- [Added] **Usage and cost queries**: Query usage with `bl usage overview/models/trend/breakdown/dimensions` and costs with `bl billing overview/trend/details/breakdown/dimensions`; supports filters, grouping and pagination with OpenAPI credentials (AK/SK or Aliyun OAuth).
+- [Added] **Billing detail export**: `bl billing export` waits and downloads by default; `--async` only submits. Resume or download with `bl billing export get --task-id <id>`; list records with `bl billing export list`.
+- [Deprecated] **Legacy usage commands**: `usage free/freetier/stats/summary` still work and point to `benefit free-tier`, `benefit free-tier free-quota-only` and `usage overview`/`usage models`. Pass `--workspace-id` explicitly to keep the original workspace scope.
+
+### Free tier
+
+- [Added] **Account-wide query and switch**: `bl benefit free-tier` queries balances, expiry and auto-stop status across the account with filters and pagination; `bl benefit free-tier free-quota-only` changes the switch and requires explicit `--on`/`--off` plus `--yes`.
+- [Fixed] **Large-account queries**: Free-tier quotas and auto-stop statuses are queried in batches of up to 100 models and split automatically on server limits, so large accounts no longer fail the whole batch.
+
+### Training & deployment
+
+- [Added] **Singapore region**: `bl cmodel import` supports Singapore (ap-southeast-1) with the host following the profile endpoint; the training capability pre-check follows the endpoint region unless a console region is set explicitly.
+- [Changed] **RL region check**: `bl finetune rl` commands fail fast on non-Beijing official endpoints with a hint to use a cn-beijing profile, instead of failing after submission.
+
+### Workspace
+
+- [Changed] **Init confirmation and credentials (Breaking change)**: `bl workspace init` is now high-risk; scripts must add `--yes` (otherwise exit code 7). It uses saved OpenAPI credentials (AK/SK or Aliyun OAuth) by default; explicit AK/SK still works, and `--dry-run` previews.
+
+### Speech synthesis
+
+- [Fixed] **Timeout covers downloads**: In non-streaming `bl speech synthesize`, the timeout now also bounds audio downloads; on timeout all concurrent requests and downloads are aborted and the command exits with a timeout error instead of waiting indefinitely.
+
+### Skills
+
+- [Added] **Usage & billing skill**: `bl skill init` now installs `bailian-usage-and-billing`; the shared protocol adds capability-reach (T1/T2/T3) and related-capability recommendation rules.
+
+## [2.24.0] - 2026-12-16
+
+### Model defaults
+
+- [Changed] **Default text model (Breaking change)**: With no model specified, `bl text chat`, `bl search web`, `bl dataset generate`, pipeline text steps and the `bl managed-agent init` template now use `qwen4-max` (was `qwen3.8-max`). Specify `qwen3.8-max` explicitly to keep the old model.
+- [Changed] **Token Plan login preset (Breaking change)**: Re-logging in with a Token Plan key rewrites the preset to `qwen4-max` and `happywan` video defaults (was the `happyhorse-1.1` series). Saved Profiles stay unchanged until re-login; set models explicitly after login to keep the old ones.
+
+### Video generation
+
+- [Fixed] **Legacy-flag model selection**: Without an explicit `--model`, `--file`, `--negative-prompt`, `--prompt-extend` and `--seed` no longer fail when the Profile default is HappyWan or auto; they select `wan3.0-video`. Other Profile defaults keep priority.
+- [Fixed] **Blank Profile defaults**: A whitespace-only video default model is treated as unset and falls back to normal selection instead of being submitted as a model ID.
+
+### CLI updates
+
+- [Changed] **Update source follows npm config**: Version checks and manual recovery commands now use your npm registry (`npm_config_registry`, user/global npmrc; official when unset). Binary discovery stays on CDN with an official-npm fallback.
+- [Changed] **Yank confirmation**: Only the official npm version table confirms a yank; mirror sync lag no longer triggers downgrades. Install targets must be published on both the mirror and official npm.
+- [Changed] **Updates when official npm is unreachable**: A mirror-only new version triggers a notice instead of auto-install; notice details carry `official_confirm_required: true`. `bl update` installs nothing unconfirmed (`status: unchanged`).
+
+### CLI runtime
+
+- [Fixed] **Windows exit crash**: On affected Windows Node builds (23–26; fixed in 24.20 / 26.7), exiting right after a network request could crash with a libuv assertion. The CLI now settles network handles before exiting.
+
+## [2.23.0] - 2026-12-15
+
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: `bl update --to <version>` now persists the chosen version until the next update without `--to`, instead of applying once. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently in non-interactive runs (CI, pipes, agents); they keep the installed version and only notify. Run `bl update` when an upgrade is needed.
+- [Changed] **Update result verification**: A successful `bl update` exit can mean rollback. Check JSON `status`: `restored` means the old version was put back (read `version`), `unchanged` means no update occurred (see `reason`).
+- [Changed] **Yanked releases and downgrades**: Without `--to`, `bl update` replaces a release no longer published with the latest remaining stable, but keeps a newer install that is still published (`status: unchanged`, `reason: ahead`).
+- [Changed] **npm install source**: npm updates now use your configured npm registry instead of forcing the official registry.
+- [Fixed] **Windows updates**: PowerShell (`.ps1`) shims now launch via PowerShell, and a failed update restores every published binary.
+
+### Fine-tuning
+
+- [Added] **Qwen-Audio-TTS training**: `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft. Datasets use `oss://bucket/key` mounts or file IDs; `--validations` (OSS mounts only, at most 100 records) maps to `evaluation_datasets`; `--lm-epoch` (5–15) is the only hyper-parameter. `--dry-run` estimates the training cost.
+- [Added] **TTS dataset validation**: `bl dataset validate` adds the `tts-eval` schema and extends `tts` with WAV-header duration estimates, speaker consistency checks, a sub-1-second clip warning, and the per-speaker 30-minute minimum (an error for qwen-audio-tts, a warning otherwise).
+
+### Auth
+
+- [Added] **Automatic model key and workspace endpoint**: With a saved Console login, the first `bl` model command creates an ordinary API key into the Profile and resolves the workspace endpoint for models such as HappyWan/Prime. Explicit `--api-key`/`--base-url`/env overrides skip this.
+- [Changed] **When Console login creates the key**: `bl auth login --console` no longer creates an API key at login; the first model command creates it. Scripts that need a key immediately should run a model command once or import one via `bl auth login --api-key`.
+- [Fixed] **Console session renewal**: Renewal stays bound to the confirmed Profile, so a delayed refresh after switching Profiles or signing out no longer writes credentials back to the wrong Profile, and regional routing is preserved.
+- [Fixed] **V4 API key redaction**: Debug logs and the personal-memory plugin no longer leak complete V4-format API keys; the whole key is now redacted.
+
+### Batch Chat
+
+- [Fixed] **`--batch` endpoint priority**: `bl text chat --batch` now overrides `DASHSCOPE_BASE_URL` and the Profile URL to reach the Batch host. An explicit `--base-url` still wins; international, Token Plan and realtime endpoints are still rejected.
+
+## [2.22.0] - 2026-12-11
+
+### Added
+
+- Manage application memory libraries and extraction rules with `bl memory library` and `bl memory rule`. Use `library get --statistics` to check usage and `bl memory entity list/get` to look up users. Deleting a rule requires both `--library-id` and `--project-id`. To delete a library, use the Bailian console.
+- Import local memories with `bl memory sync --user-id <id>` and either `--file <path>` or `--dir <path>`. Use `--dry-run` to preview the writes. By default, sync stores the text directly. Add `--extract` to extract facts from it. Each run submits the selected input again.
+
+### Changed
+
+- Knowledge Agent creation, updates and reads now use JSON booleans for the six `enable_*` switches. The CLI accepts legacy `"true"` and `"false"` strings in configuration files and normalizes them on readback. `bl knowledge service list --status` accepts `draft`, `deployed` and `edited`. To verify a deletion, replace `--status deleted` with a lookup by `--agent-id` and check for an empty result.
+
+### Fixed
+
+- `bl memory search` validates `--top-k` as an integer from 1 to 100 and accepts case-insensitive `pro` and `lite` values for `--plan-version`.
+- Pressing Ctrl+Z during hidden callback input for `bl auth login --oauth --no-browser` now cancels the login and restores the terminal on Unix-like systems.
+
+## [2.21.0] - 2026-12-09
+
+### Changed
+
+- **Default video model (BREAKING)**. `bl video generate` and `bl video ref` now default to HappyWan (`happywan`) for text, frame, and reference inputs. The old shared DashScope endpoint does not support HappyWan, and the CLI reports a usage error before upload or submission. Pass the new workspace endpoint for your API key's region via `--base-url`. For Beijing, `BAILIAN_WORKSPACE_ID` can supply the workspace when the base URL is unset. For HappyWan and Prime submissions, `--async` returns `base_url` and `config` alongside the task ID(s). Reuse them as `--base-url` and `--config` when querying or downloading. To keep existing scripts on Wan 3.0, pass `--model wan3.0-video` or set it in your Profile. Existing Token Plan model selection is unchanged. Wan-specific options still select Wan 3.0 when no model is set. Omitting `--duration` uses the model API default (HappyWan smart duration), not a fixed 5s; HappyWan `--duration` must be an integer `-1` or `2–45`.
+
+### Fixed
+
+- **Video settings**. `--last-frame` uses the image-to-video Profile default, and `--duration` help explains that the model API supplies the default. The config UI displays defaults as placeholders so saving a Profile keeps unset fields unset.
+- **Video dry-run / pairing / edit gate**. `video generate` / `ref` / `edit` `--dry-run` no longer uploads local media; Data URI inputs are redacted, and Token Plan local images preview as redacted Data URIs (matching the real inline send path). Extra `--image-voice` / `--video-voice` values fail with a usage error instead of being dropped. `video edit` accepts `happyhorse-1.0-video-edit` and `wan2.7-videoedit`, and rejects generation models such as HappyWan. Token Plan allows explicit `--model happywan` while still rejecting HappyWan Prime and the old shared DashScope endpoint. Regional IDs such as `happywan-prime-us` reuse HappyWan duration checks and `reference_audio` assembly. Legacy models still omit `--duration 0` rather than sending `duration: 0`.
+
+## [2.20.0] - 2026-12-08
+
+### Added
+
+- Query Managed Agent totals by workspace, Agent, or Session with `bl managed-agent usage summary`. Use `bl managed-agent usage trend` for workspace or Agent trends. Text output uses tables, and JSON output includes the full result.
+- Bind a deployed knowledge retrieval service with `bl managed-agent agent create --knowledge-application-id` or `agents.<key>.knowledge_application_id` in `agents.yaml`.
+- Mount a Bailian memory library with `--resource` on `bl managed-agent session create` or `bl managed-agent session run`, or set the Agent's default resource in `agents.yaml`.
+
+## [2.19.0] - 2026-12-07
+
+### Changed
+
+- **AEM command telemetry**: Report the primary account ID verified through Console or OAuth as `uid` for account-level deduplication. The existing installation UUID is now reported as `device_id`.
+
 ## [2.18.2] - 2026-12-04
 
 ### Added

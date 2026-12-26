@@ -1,4 +1,5 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { BailianError, defineCommand, ExitCode, mcpServersPath } from "bailian-cli-core";
 import {
   argumentFlags,
@@ -56,6 +57,7 @@ function readResult(data: unknown) {
 
 export default defineCommand<typeof flags, CallPlan>({
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   description: {
     "en-US": "Call a Bailian MCP tool via OpenAPI",
     "zh-CN": "通过百炼 OpenAPI 调用 MCP 工具",

@@ -8,12 +8,12 @@ import {
   effectiveConsoleGatewayConfig,
   requirePreConsoleGateway,
   requirePreConsoleOrigin,
+  identifyConsoleAccount,
   validateConsoleAccessToken,
   type ConsoleGatewayTarget,
   type CommandOutput,
   type AuthPersistPatch,
   type AuthStore,
-  type ConfigFile,
   type Identity,
   type LocalizedText,
   type Settings,
@@ -437,13 +437,21 @@ export async function runConsoleTokenLogin(
       ExitCode.USAGE,
     );
   }
-  await validateConsoleAccessToken({ ...validationTarget, token }, deps.settings, {
-    debug: deps.output.debug,
-  });
+  const accountUid = await validateConsoleAccessToken(
+    { ...validationTarget, token },
+    deps.settings,
+    {
+      identity: deps.identity,
+      debug: deps.output.debug,
+    },
+  );
   await deps.authStore.login({
     access_token: token,
     console_site: target.site,
     console_region: target.region,
+    console_switch_agent: target.switchAgent,
+    accountUid: deps.settings.telemetry ? accountUid : undefined,
+    accountScope: target,
   });
 }
 
@@ -575,9 +583,14 @@ async function waitForConsoleLogin(
       clearTimeout(timer);
       try {
         if (preTarget) {
-          await validateConsoleAccessToken({ ...preTarget, token: accessToken }, deps.settings, {
-            debug: deps.output.debug,
-          });
+          const accountUid = await validateConsoleAccessToken(
+            { ...preTarget, token: accessToken },
+            deps.settings,
+            {
+              identity: deps.identity,
+              debug: deps.output.debug,
+            },
+          );
           // The browser cannot move the credential off the original Console target or set model config.
           await deps.authStore.login({
             access_token: accessToken,
@@ -585,15 +598,34 @@ async function waitForConsoleLogin(
             console_region: preTarget.region,
             console_switch_agent: preTarget.switchAgent,
             workspace_id: workspaceId || undefined,
+            accountUid: deps.settings.telemetry ? accountUid : undefined,
+            accountScope: preTarget,
           });
         } else {
+          const target = resolveConsoleLoginTarget(deps.settings);
+          const accountScope: ConsoleLoginTarget = {
+            region: consoleRegion || target.region,
+            site:
+              consoleSite === "international" || consoleSite === "domestic"
+                ? consoleSite
+                : target.site,
+            switchAgent: consoleSwitchAgent ? Number(consoleSwitchAgent) : target.switchAgent,
+          };
           const callbackPatch: AuthPersistPatch = {
             access_token: accessToken,
-            console_site: (consoleSite || undefined) as ConfigFile["console_site"],
-            console_region: consoleRegion || undefined,
+            console_site: accountScope.site,
+            console_region: accountScope.region,
             console_switch_agent: consoleSwitchAgent ? Number(consoleSwitchAgent) : undefined,
             workspace_id: workspaceId || undefined,
+            accountScope,
           };
+          if (deps.settings.telemetry) {
+            callbackPatch.accountUid = await identifyConsoleAccount(
+              { ...accountScope, token: accessToken },
+              deps.settings,
+              { identity: deps.identity },
+            );
+          }
           if (apiKey) {
             await persistApiKey(deps, apiKey, {
               persistBaseUrl: baseUrl || undefined,
@@ -650,10 +682,7 @@ async function waitForConsoleLogin(
   // Port is bound; config UI may report started. Still awaiting the callback below.
   if (opts?.onListening) await opts.onListening();
 
-  let loginUrl = `${consoleOrigin}/console-login?notice=127.0.0.1:${port}?state=${encodeURIComponent(state)}`;
-  if (needApiKey) {
-    loginUrl += "&needapikey=true";
-  }
+  const loginUrl = `${consoleOrigin}/console-login?notice=127.0.0.1:${port}?state=${encodeURIComponent(state)}`;
 
   // 先注册完成事件，再打开浏览器，避免快速回调或打开程序挂起造成漏报。
   const completion = new Promise<void>((resolve, reject) => {
@@ -723,8 +752,8 @@ async function waitForConsoleLogin(
   if (needApiKey && savedSessionWithoutApiKey) {
     deps.output.warning({
       message: {
-        "en-US": `Saved the console session only. Model commands still need an API key: ${formatCommand(deps.identity, "auth login --console")}, or ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
-        "zh-CN": `仅保存了控制台会话。模型命令仍需要 API Key：${formatCommand(deps.identity, "auth login --console")}，或 ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
+        "en-US": `Saved the Console session. The first model command can create an ordinary API key, or import one with ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
+        "zh-CN": `已保存控制台会话。首次调用模型时可创建普通 API Key，也可以手动导入：${formatCommand(deps.identity, "auth login --api-key <key>")}`,
       },
       code: "MODEL_API_KEY_MISSING",
     });

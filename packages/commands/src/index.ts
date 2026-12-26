@@ -22,6 +22,10 @@ export { default as omniTranslate } from "./commands/omni/translate.ts";
 export { default as imageGenerate } from "./commands/image/generate.ts";
 export { default as imageEdit } from "./commands/image/edit.ts";
 export { default as imageTranslate } from "./commands/image/translate.ts";
+export { default as musicGenerate } from "./commands/music/generate.ts";
+export { default as musicRef } from "./commands/music/ref.ts";
+export { default as musicEdit } from "./commands/music/edit.ts";
+export { default as musicTaskGet } from "./commands/music/task-get.ts";
 export { default as videoGenerate } from "./commands/video/generate.ts";
 export { default as videoEdit } from "./commands/video/edit.ts";
 export { default as videoRef } from "./commands/video/ref.ts";
@@ -55,6 +59,18 @@ export { default as appWorkflowGet } from "./commands/app/workflow/get.ts";
 export { default as appWorkflowSave } from "./commands/app/workflow/save.ts";
 export { default as appWorkflowPublish } from "./commands/app/workflow/publish.ts";
 export { default as appWorkflowExport } from "./commands/app/workflow/export.ts";
+export { default as memoryLibraryCreate } from "./commands/memory/library-create.ts";
+export { default as memoryLibraryList } from "./commands/memory/library-list.ts";
+export { default as memoryLibraryGet } from "./commands/memory/library-get.ts";
+export { default as memoryLibraryUpdate } from "./commands/memory/library-update.ts";
+export { default as memoryRuleCreate } from "./commands/memory/rule-create.ts";
+export { default as memoryRuleList } from "./commands/memory/rule-list.ts";
+export { default as memoryRuleGet } from "./commands/memory/rule-get.ts";
+export { default as memoryRuleUpdate } from "./commands/memory/rule-update.ts";
+export { default as memoryRuleDelete } from "./commands/memory/rule-delete.ts";
+export { default as memoryEntityList } from "./commands/memory/entity-list.ts";
+export { default as memoryEntityGet } from "./commands/memory/entity-get.ts";
+export { default as memorySync, memorySyncForPlatform } from "./commands/memory/sync.ts";
 export { default as memoryAdd } from "./commands/memory/add.ts";
 export { default as memorySearch } from "./commands/memory/search.ts";
 export { default as memoryList } from "./commands/memory/list.ts";
@@ -140,15 +156,28 @@ export { default as fileUrl } from "./commands/file/url.ts";
 export { default as consoleCall } from "./commands/console/call.ts";
 export { default as securityOverview } from "./commands/security/overview.ts";
 export { default as securityAlerts } from "./commands/security/alerts.ts";
-export { default as usageFree } from "./commands/usage/free.ts";
-export { default as usageFreetier } from "./commands/usage/freetier.ts";
+export { default as usageFree, benefitFreeTier } from "./commands/usage/free.ts";
+export { default as usageFreetier, benefitFreeQuotaOnly } from "./commands/usage/freetier.ts";
 export { default as usageStats } from "./commands/usage/stats.ts";
 export { default as usageSummary } from "./commands/usage/summary.ts";
+export { default as usageTrend } from "./commands/usage/trend.ts";
+export { default as usageDimensions } from "./commands/usage/dimensions.ts";
+export { usageAnalyze, billingAnalyze } from "./commands/analysis/analyze.ts";
+export { usageOverview, usageModels } from "./commands/usage/overview.ts";
+export { default as usageBreakdown } from "./commands/usage/breakdown.ts";
 export { default as usageTokenPlan } from "./commands/usage/token-plan.ts";
 export { default as usageCodingPlan } from "./commands/usage/coding-plan.ts";
+export { default as billingOverview } from "./commands/billing/overview.ts";
+export { default as billingTrend } from "./commands/billing/trend.ts";
+export { billingExport, billingExportGet, billingExportList } from "./commands/billing/export.ts";
+export { default as billingDetails } from "./commands/billing/details.ts";
+export { default as billingBreakdown } from "./commands/billing/breakdown.ts";
+export { default as billingDimensions } from "./commands/billing/dimensions.ts";
 export { default as pipelineRun } from "./commands/pipeline/run.ts";
 export { default as pipelineValidate } from "./commands/pipeline/validate.ts";
 export { default as advisorRecommend } from "./commands/advisor/recommend.ts";
+export { default as doctorAsk } from "./commands/doctor/front.ts";
+export { default as doctorExport } from "./commands/doctor/export.ts";
 export { default as modelList } from "./commands/model/list.ts";
 export { default as modelSearch } from "./commands/model/search.ts";
 export { default as modelCode } from "./commands/model/code.ts";
@@ -168,6 +197,7 @@ export { default as monitorOverview } from "./commands/monitor/overview.ts";
 export { default as monitorModels } from "./commands/monitor/models.ts";
 export { default as monitorMetrics } from "./commands/monitor/metrics.ts";
 export { default as monitorErrors } from "./commands/monitor/errors.ts";
+export { default as monitorSummary } from "./commands/monitor/summary.ts";
 export { default as monitorDeliveryStatus } from "./commands/monitor/delivery-status.ts";
 export { default as monitorDeliveryEnable } from "./commands/monitor/delivery-enable.ts";
 export { default as monitorDeliveryDisable } from "./commands/monitor/delivery-disable.ts";
@@ -355,6 +385,16 @@ export { default as tokenPlanCreateKey } from "./commands/token-plan/create-key.
 export { default as tokenPlanAssignSeats } from "./commands/token-plan/assign-seats.ts";
 export { default as tokenPlanAddMember } from "./commands/token-plan/add-member.ts";
 export { default as tokenPlanHarnessQuota } from "./commands/token-plan/harness-quota.ts";
+export { default as ticketList } from "./commands/ticket/list.ts";
+export { default as ticketGet } from "./commands/ticket/get.ts";
+export { default as ticketNotes } from "./commands/ticket/notes.ts";
+export { default as ticketProduct } from "./commands/ticket/product.ts";
+export { default as ticketCategory } from "./commands/ticket/category.ts";
+export { default as ticketCreate } from "./commands/ticket/create.ts";
+export { default as ticketReply } from "./commands/ticket/reply.ts";
+export { default as ticketReopen } from "./commands/ticket/reopen.ts";
+export { default as ticketClose } from "./commands/ticket/close.ts";
+export { default as ticketEvaluate } from "./commands/ticket/evaluate.ts";
 export { default as managedAgentInit } from "./commands/managed-agent/init.ts";
 export { default as managedAgentValidate } from "./commands/managed-agent/validate.ts";
 export { default as managedAgentPlan } from "./commands/managed-agent/plan.ts";
@@ -436,6 +476,10 @@ export {
   managedAgentFileSearch,
   managedAgentFileUpload,
 } from "./commands/managed-agent/file.ts";
+export {
+  managedAgentUsageSummary,
+  managedAgentUsageTrend,
+} from "./commands/managed-agent/usage.ts";
 export {
   managedAgentWebhookCreate,
   managedAgentWebhookList,

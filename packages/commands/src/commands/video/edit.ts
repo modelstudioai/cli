@@ -1,10 +1,8 @@
 import {
   defineCommand,
   videoGeneratePath,
-  taskPath,
   type DashScopeVideoEditRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   resolveOutputDir,
   BailianError,
   ExitCode,
@@ -12,11 +10,17 @@ import {
   resolveWatermark,
   ASYNC_FLAG,
   CONCURRENT_FLAG,
+  redactDataUri,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, videoActivationNote } from "../shared/model-activation.ts";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
+import { isVideoEditModel } from "./model-defaults.ts";
+import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
+
+const DEFAULT_VIDEO_EDIT_MODEL = "happyhorse-1.0-video-edit";
 
 export default defineCommand({
   description: {
@@ -32,8 +36,8 @@ export default defineCommand({
       type: "string",
       valueHint: "<model>",
       description: {
-        "en-US": "Model ID (default: happyhorse-1.0-video-edit)",
-        "zh-CN": "模型 ID（默认：happyhorse-1.0-video-edit）",
+        "en-US": "Model ID (default: happyhorse-1.0-video-edit; also wan2.7-videoedit)",
+        "zh-CN": "模型 ID（默认：happyhorse-1.0-video-edit；亦支持 wan2.7-videoedit）",
       },
     },
     video: {
@@ -164,6 +168,25 @@ export default defineCommand({
         '--video https://example.com/input.mp4 --prompt "给视频中的小猫穿上衣服" --watermark false',
     },
   ],
+  notes: [
+    videoActivationNote,
+    {
+      "en-US":
+        "Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.",
+      "zh-CN":
+        "仅接受兼容的编辑模型（happyhorse-1.0-video-edit、wan2.7-videoedit）。HappyWan / Wan 生成类模型请使用 video generate / video ref。",
+    },
+  ],
+  validate: (flags) => {
+    const model = flags.model || DEFAULT_VIDEO_EDIT_MODEL;
+    if (!isVideoEditModel(model)) {
+      return {
+        "en-US": `video edit does not support model "${model}". Use happyhorse-1.0-video-edit or wan2.7-videoedit, or video generate / video ref for generation models.`,
+        "zh-CN": `video edit 不支持模型 "${model}"。请使用 happyhorse-1.0-video-edit 或 wan2.7-videoedit；生成类模型请改用 video generate / video ref。`,
+      };
+    }
+    return undefined;
+  },
   async run(ctx) {
     const { settings, flags } = ctx;
     const videoUrl = flags.video;
@@ -171,54 +194,79 @@ export default defineCommand({
     // prompt is optional for video edit per API spec
     const prompt = flags.prompt;
 
-    const model = flags.model || "happyhorse-1.0-video-edit";
-
-    // Auto-upload local files
-    const resolvedVideoUrl = await ctx.client.uploadFile(videoUrl, model);
-    // --- Build media array ---
-    const media: DashScopeVideoEditRequest["input"]["media"] = [
-      { type: "video", url: resolvedVideoUrl },
-    ];
-
-    // Support comma-separated reference images
-    const refImageArg = flags.refImage;
-    if (refImageArg) {
-      const images = refImageArg
-        .split(",")
-        .map((image) => image.trim())
-        .filter(Boolean);
-      for (const imgUrl of images) {
-        const resolved = await ctx.client.uploadFile(imgUrl, model);
-        media.push({ type: "reference_image", url: resolved });
-      }
+    const model = flags.model || DEFAULT_VIDEO_EDIT_MODEL;
+    if (!isVideoEditModel(model)) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": `video edit does not support model "${model}". Use happyhorse-1.0-video-edit or wan2.7-videoedit, or video generate / video ref for generation models.`,
+          "zh-CN": `video edit 不支持模型 "${model}"。请使用 happyhorse-1.0-video-edit 或 wan2.7-videoedit；生成类模型请改用 video generate / video ref。`,
+        }),
+        ExitCode.USAGE,
+      );
     }
 
-    // --- Build request body ---
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
+    const refImages = (flags.refImage ?? "")
+      .split(",")
+      .map((image) => image.trim())
+      .filter(Boolean);
 
-    const body: DashScopeVideoEditRequest = {
-      model,
-      input: {
-        prompt: prompt || undefined,
-        negative_prompt: flags.negativePrompt || undefined,
-        media,
-      },
-      parameters: {
-        resolution: flags.resolution || undefined,
-        ratio: flags.ratio || undefined,
-        duration: flags.duration || undefined,
-        audio_setting: flags.audioSetting || undefined,
-        prompt_extend: promptExtend,
-        watermark,
-        seed: flags.seed,
-      },
-    };
+    function buildEditBody(
+      resolvedVideoUrl: string,
+      resolvedRefImages: string[],
+    ): DashScopeVideoEditRequest {
+      const media: DashScopeVideoEditRequest["input"]["media"] = [
+        { type: "video", url: resolvedVideoUrl },
+        ...resolvedRefImages.map((url) => ({ type: "reference_image" as const, url })),
+      ];
+      return {
+        model,
+        input: {
+          prompt: prompt || undefined,
+          negative_prompt: flags.negativePrompt || undefined,
+          media,
+        },
+        parameters: {
+          resolution: flags.resolution || undefined,
+          ratio: flags.ratio || undefined,
+          duration: flags.duration || undefined,
+          audio_setting: flags.audioSetting || undefined,
+          prompt_extend: promptExtend,
+          watermark,
+          seed: flags.seed,
+        },
+      };
+    }
 
+    // Dry-run must not upload local media.
     if (settings.dryRun) {
-      ctx.output.result({ request: body });
+      const temporaryUpload = temporaryUploadPreviewOptions(ctx.client);
+      const body = buildEditBody(
+        previewMediaUrl(videoUrl, { temporaryUpload }),
+        refImages.map((imageUrl) => previewMediaUrl(imageUrl, { temporaryUpload })),
+      );
+      ctx.output.result({
+        request: {
+          ...body,
+          input: {
+            ...body.input,
+            media: body.input.media.map((item) => ({
+              ...item,
+              url: redactDataUri(item.url),
+            })),
+          },
+        },
+      });
       return;
     }
+
+    const resolvedVideoUrl = await ctx.client.uploadFile(videoUrl, model);
+    const resolvedRefImages: string[] = [];
+    for (const imgUrl of refImages) {
+      resolvedRefImages.push(await ctx.client.uploadFile(imgUrl, model));
+    }
+    const body = buildEditBody(resolvedVideoUrl, resolvedRefImages);
 
     const concurrent = getConcurrency(flags);
     const responses = await runConcurrent(
@@ -232,7 +280,7 @@ export default defineCommand({
           async: true,
         }),
       "tasks",
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const taskIds = responses.map((response) => response.output.task_id);
 
@@ -255,21 +303,9 @@ export default defineCommand({
 
     const results = await Promise.all(
       taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(ctx.client, {
-          output: ctx.output,
-          url: ctx.client.url(taskPath(taskId)),
-          intervalSec: pollInterval,
-          timeoutSec: editTimeout,
-          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-          isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-          getErrorMessage: (data) => {
-            const output = (data as DashScopeTaskResponse).output;
-            return output.message || output.code || undefined;
-          },
-        }),
+        pollDashScopeTask({ ...ctx, settings: { timeout: editTimeout } }, taskId, { pollInterval }),
       ),
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const videos: Array<{ taskId: string; videoUrl: string }> = [];
     for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {
