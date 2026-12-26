@@ -170,6 +170,8 @@ export class ContextEngine {
   projectCloud?: (
     proofs: Map<string, string>,
     host: string,
+    project?: string,
+    parents?: ReadonlySet<string>,
   ) => import("../v3/recall.ts").Cloud | undefined;
   recordWiki?: (text: string, unchanged: () => boolean, host?: string) => Promise<void>;
   declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
@@ -251,8 +253,27 @@ export class ContextEngine {
     if (bridges.pointerResolver !== undefined) this.pointerResolver = bridges.pointerResolver;
   }
 
+  private reading?: PctxConfig;
+  // A single synchronous lookup can verify hundreds of related rows. Re-read
+  // the configuration at both boundaries, never retain it over a network wait.
+  recallRead<T>(work: () => T): T {
+    if (this.reading) return work();
+    const snapshot = this.stateStore.loadConfig();
+    this.reading = snapshot;
+    try {
+      const result = work();
+      if (
+        result instanceof Promise ||
+        JSON.stringify(snapshot) !== JSON.stringify(this.stateStore.loadConfig())
+      )
+        throw Error("changed");
+      return result;
+    } finally {
+      this.reading = undefined;
+    }
+  }
   getConfig(): PctxConfig {
-    return this.stateStore.loadConfig();
+    return this.reading ?? this.stateStore.loadConfig();
   }
 
   reindex(options: { fromWatcher?: boolean } = {}): { count: number; version: number } {

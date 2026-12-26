@@ -297,3 +297,11 @@ Community plugins can be registered via `pctx plugin add <id> <npm-pkg-or-esm-pa
 本机 API 需携带后台令牌并具备对应权限。GET /v1/privacy/scopes、/v1/dream/history 和 /v1/dream/reviews 分别列出对象、历史及审核项。POST /v1/dream/reviews 接受 `{"action":"configure","kind":"focus","enabled":false}` 或带 id、expires 的 approve、reject、renew。POST /v1/dream/retry 的 `{"failed":true}` 会重新核实失败项并可能触发模型。修改隐私与来源策略先用 preview 预览，提交时带上当前版本，遇到版本冲突须刷新重查。
 
 [隔离验收及限制](docs/dream-isolated-validation.md)
+
+### Dream 知识复用
+
+- `pctx dream usage --json` 查看当前身份的知识任务、来源、结论数及复用统计。当前目录最近 50 条已返回的引用可用于核对反馈。明细授权关闭时不增加复用记录。
+- `pctx dream repair-links all --json` 仅预览。可用任务 ID 替代 all。加上位置参数 `execute` 后，仅对缺少旧版依据位置的任务用已有文件标记查询百炼。只读取对应云文件的依据编号，重建正文及带标记的上传内容并校验两份摘要。成功仅保存依据映射，不重传、不重新归纳。未匹配、已失效及存在歧义的记录不开放。
+- 默认按原宿主和项目校验整个来源链。云片段须来自同一文件且包含完整结论。每条结论单独返回，省略或开启云端查询仍按原授权查云，`--no-cloud` 仅查本地。
+- `pctx dream share <任务ID> <宿主> <项目绝对目录>` 只给指定已接入的宿主和目录共享这一版可核验的归纳结论，不授权原聊天。用相同参数执行 `pctx dream unshare` 撤销。仅支持来源权限明确的 Agent 和钉钉笔记，含未核实引用或外部文档的归纳暂不跨域共享。撤销影响后续查询，无法收回已送入宿主的文本。
+- 在原项目目录执行 `pctx dream feedback <trace> <ref> used` 确认可核验的实际采纳。可将 used 换成 injected 或 cited，分别确认 Hook 注入或引用。只接受已返回的引用，各阶段重复提交只计一次。统计以单次请求和结论为单位，同一结论本地和云端都命中只计一次。Hook 返回不代表宿主读到。能配对的同轮助手回复明确包含方括号包裹的引用 ID 时也计入引用。注入与采纳需显式反馈，未确认的使用情况未知。复用统计不存问题、回答或结论原文。

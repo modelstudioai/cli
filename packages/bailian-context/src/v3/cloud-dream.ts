@@ -1,6 +1,17 @@
+import {
+  dreamBody,
+  dreamItem,
+  dreamPayload as payload,
+  recoveredLayout,
+  dreamStats,
+  type Layout,
+  type DreamOutput,
+  type Exposure,
+} from "./dream-reuse.ts";
+import { pathScopes, scopeId } from "./source-policy.ts";
 import { ContextError } from "../shared/index.ts";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
 import type { ContextEngine } from "../engine/context-engine.ts";
 import type { Archive } from "./runtime.ts";
 import type { Job } from "./jobs.ts";
@@ -526,39 +537,258 @@ export class CloudDream {
         continue;
       }
     }
-    for (const ref of this.store.all<import("./gateway.ts").Reference>("ref")) {
-      if (ref.kind !== "knowledge" || ref.target !== this.target) continue;
+    for (const ref of this.store.all<Reference>("ref")) {
       const origin = this.store.get<Origin>("dreamOrigin", ref.source);
-      if (
-        !origin?.notes.length ||
-        origin.documents?.length ||
-        !origin.notes.every((note) => allowed.has(note))
-      )
-        continue;
-      try {
-        if (!this.archive.gateway?.visible(ref)) continue;
-        const output = this.store.require<{ evidence: string }>("dreamOutput", ref.key);
-        const proof = this.store.require<Evidence>("evidence", output.evidence);
-        if (proof.source !== ref.source || !ref.evidence.includes(proof.key)) continue;
-        this.archive.registry.verify(proof, ["query", "read", "retain"]);
-        const claims = this.store.require<string[]>("dreamClaims", ref.key);
-        const body = [
-          "# Dream 知识归纳",
-          ...claims.map((claim) => "- " + claim),
-          "依据 " + origin.notes.map((note) => note.slice(0, 12)).join("、"),
-        ].join("\n");
-        if (digest(body) === proof.hash)
-          results.push({
-            text: claims.join("\n"),
-            ref: "pctx-ref-" + proof.key,
-            source: "dream",
-            score: 0,
-          });
-      } catch {
-        continue;
-      }
+      if (origin?.notes.some((n) => allowed.has(n)) || (origin && this.shared(ref, host, project)))
+        results.push(...this.projectClaims(ref, host, project, proofs, allowed));
     }
     return results;
+  }
+  readMarker?: (marker: string, remote: string) => Promise<string[]>;
+  private verified(ref: Reference, repair?: Layout) {
+    const store = this.store;
+    const origin = store.require<Origin>("dreamOrigin", ref.source);
+    if (
+      ref.kind !== "knowledge" ||
+      ref.target !== this.target ||
+      !origin.notes.length ||
+      origin.documents?.length ||
+      origin.grant !== this.policy()?.grant ||
+      deliveryView(this.archive.registry, ref.key, this.target).state !== "done" ||
+      keyOf(store.get("ref", keyOf(ref.key, ref.remote))) !== keyOf(ref)
+    )
+      throw Error("inactive");
+    const output = store.require<DreamOutput>("dreamOutput", ref.key);
+    const proof = store.require<Evidence>("evidence", output.evidence);
+    const claims = store.require<string[]>("dreamClaims", ref.key);
+    const job = store.require<Job>("job", ref.key);
+    const rev = store.require<{ hash: string }>("revision", keyOf(proof.source, proof.version));
+    if (
+      proof.hash !== rev.hash ||
+      proof.key !== keyOf(proof.source, proof.version, proof.segment, proof.span, proof.hash) ||
+      !claims.length ||
+      new Set(claims).size !== claims.length ||
+      claims.some((c) => unsafe(c, this.engine.getConfig()) || personalSignal.test(c))
+    )
+      throw Error("invalid_claim");
+    if (
+      !this.archive.gateway?.visible(ref) ||
+      !store.require<Source>("source", proof.source).rights.includes("query")
+    )
+      throw Error("inactive");
+    const layout = output.layout ??
+      repair ??
+      store.get<Layout>("dreamLayout", ref.key) ?? { format: "footer-v1" as const };
+    const body = dreamBody(claims, origin.notes, layout);
+    if (proof.hash !== digest(body) || digest(payload(body, proof)) !== job.payload)
+      throw Error("layout");
+    return claims.map((c) => dreamItem(proof.key, c));
+  }
+  private shareStamp(ref: Reference, host: string, project: string) {
+    const store = this.store;
+    return keyOf(
+      "share-v1",
+      store.scope,
+      ref,
+      host,
+      project,
+      this.policy()?.grant,
+      store.get("hostGeneration", host),
+      store.get("hostInstall", host),
+      store.get("hostRevision", host),
+    );
+  }
+  private shared(ref: Reference, host: string, project: string) {
+    const saved = this.store.get<string>("dreamShare", keyOf(ref.key, host, project));
+    return !!saved && saved === this.shareStamp(ref, host, project);
+  }
+  projectClaims(
+    ref: Reference,
+    host: string,
+    project: string,
+    proofs: ReadonlySet<string>,
+    allowed?: ReadonlySet<string>,
+  ) {
+    try {
+      const origin = this.store.get<Origin>("dreamOrigin", ref.source);
+      if (!origin || !project || ref.kind !== "knowledge") return [];
+      const shared = this.shared(ref, host, project);
+      if (
+        !origin.notes.every((id) => {
+          const note = this.store.require<Note>("dreamNote", id);
+          if (
+            !note.evidence ||
+            note.confirmation ||
+            note.state === "excluded" ||
+            note.grant !== origin.grant
+          )
+            return false;
+          if (shared) {
+            const finding = note.parents?.at(-1);
+            if (
+              !finding ||
+              this.store.get<{ result: string }>("privacyRecord", finding)?.result !== "ordinary"
+            )
+              return false;
+            if (note.journal !== "agent" && note.journal !== "dws") return false;
+            this.archive.registry.verify(this.store.require<Evidence>("evidence", note.evidence), [
+              "read",
+              "retain",
+              note.journal === "agent" ? "publish" : "summary",
+            ]);
+            return true;
+          }
+          return note.journal === "agent"
+            ? note.host === host &&
+                proofs.has(note.evidence) &&
+                this.store.get<{ project: string }>("hostMessage", note.segment)?.project ===
+                  project
+            : !!allowed?.has(id);
+        })
+      )
+        return [];
+      return this.verified(ref);
+    } catch {
+      return [];
+    }
+  }
+  private owner() {
+    if (!this.archive.options.access?.().detail || !this.policy())
+      throw Error("Dream unavailable / 无权管理归纳知识");
+  }
+  reuseInventory() {
+    return this.engine.recallRead(() => this.inventory());
+  }
+  private inventory() {
+    this.owner();
+    const entries = [];
+    for (const ref of this.store.all<Reference>("ref")) {
+      const output = this.store.get<DreamOutput>("dreamOutput", ref.key);
+      if (!output || ref.target !== this.target || ref.kind !== "knowledge") continue;
+      let state = "blocked";
+      try {
+        this.verified(ref);
+        state = "verified";
+      } catch (e) {
+        if (
+          e instanceof Error &&
+          e.message === "layout" &&
+          !output.layout &&
+          !this.store.get("dreamLayout", ref.key)
+        )
+          state = "missing_layout";
+      }
+      const origin = this.store.get<Origin>("dreamOrigin", ref.source);
+      const sources = [
+        ...new Set(
+          origin?.notes.map((n) => this.store.get<Note>("dreamNote", n)?.sourceName ?? "daily"),
+        ),
+      ];
+      entries.push({
+        job: ref.key,
+        state,
+        sources,
+        count: this.store.get<string[]>("dreamClaims", ref.key)?.length ?? 0,
+      });
+    }
+    return entries;
+  }
+  async repairLayout(job: string) {
+    this.owner();
+    const store = this.store;
+    const ref = store.all<Reference>("ref").find((r) => r.key === job && r.kind === "knowledge");
+    if (!ref || !this.readMarker) throw Error("Unavailable / 无可核验的知识");
+    try {
+      this.verified(ref);
+      return "verified";
+    } catch (e) {
+      if (!(e instanceof Error && e.message === "layout")) return "blocked";
+    }
+    const output = store.require<DreamOutput>("dreamOutput", job);
+    if (output.layout || store.get("dreamLayout", job)) return "blocked";
+    const chunks = await this.readMarker("pctx-ref-" + output.evidence.slice(0, 24), ref.remote);
+    return store.atomic(() => {
+      this.owner();
+      const origin = store.require<Origin>("dreamOrigin", ref.source);
+      const claims = store.require<string[]>("dreamClaims", job);
+      const layout = recoveredLayout(claims, origin.notes, chunks);
+      if (!layout) return "missing_layout";
+      try {
+        this.verified(ref, layout);
+      } catch {
+        return "mismatch";
+      }
+      store.put("dreamLayout", job, layout);
+      return "repaired";
+    });
+  }
+  manageReuse(action: string, args: string[]) {
+    this.owner();
+    const store = this.store;
+    if (action === "usage" && !args.length)
+      return {
+        stats: dreamStats(store),
+        entries: this.reuseInventory(),
+        recent: store
+          .all<Exposure>("dreamExposure")
+          .filter(
+            (e) =>
+              e.returned &&
+              e.project === keyOf("project", store.scope, realpathSync(process.cwd())),
+          )
+          .sort((a, b) => b.at - a.at)
+          .slice(0, 50)
+          .map(({ at, trace, ref, host, channel }) => ({ at, trace, ref, host, channel })),
+      };
+    const [job, host, path] = args;
+    const invalid = () => Error("Invalid Dream scope or feedback / 归纳范围或反馈无效");
+    if (action === "feedback") {
+      const [trace, ref, event] = args;
+      if (args.length !== 3 || !["injected", "cited", "used"].includes(event)) throw invalid();
+      return store.atomic(() => {
+        const id = keyOf(trace, ref);
+        const row = store.require<Exposure>("dreamExposure", id);
+        if (
+          !row.returned ||
+          row.ref !== ref ||
+          row.project !== keyOf("project", store.scope, realpathSync(process.cwd())) ||
+          (event === "injected" && row.channel !== "automatic")
+        )
+          throw invalid();
+        store.put("dreamExposure", id, { ...row, [event]: true });
+        return { confirmed: event };
+      });
+    }
+    if (!["share", "unshare"].includes(action) || args.length !== 3 || !isAbsolute(path))
+      throw invalid();
+    const cwd = realpathSync(path),
+      project = keyOf("project", store.scope, cwd);
+    const key = keyOf(job, host, project);
+    return store.atomic(() => {
+      if (action === "unshare") {
+        store.drop("dreamShare", key);
+        return { shared: false };
+      }
+      const source = agentSource(host);
+      const rights = access(store, source, [
+        ...pathScopes(store, source, cwd),
+        scopeId(store, source, host, cwd),
+      ]);
+      const ref = store.all<Reference>("ref").find((r) => r.key === job && r.kind === "knowledge");
+      if (
+        !ref ||
+        !lstatSync(cwd).isDirectory() ||
+        !store.get("hostInstall", host) ||
+        !hostPolicy(store, host, this.engine.getConfig()).chat ||
+        !rights.collect ||
+        rights.private
+      )
+        throw invalid();
+      this.verified(ref);
+      store.put("dreamShare", key, this.shareStamp(ref, host, project));
+      if (!this.projectClaims(ref, host, project, new Set()).length) throw invalid();
+      return { shared: true };
+    });
   }
   checkUpload(source: string) {
     if (
@@ -665,11 +895,8 @@ export class CloudDream {
       )
         throw denied();
       const proposal = this.archive.journal.review(row.synthesis);
-      const summary = [
-        "# Dream 知识归纳",
-        ...row.claims.map((claim) => "- " + claim),
-        "依据 " + notes.map((note) => note.key.slice(0, 12)).join("、"),
-      ].join("\n");
+      const layout: Layout = { format: "footer-v1" };
+      const summary = dreamBody(row.claims, row.refs, layout);
       const { source } = registry.register("daily", keyOf("approval", key, row.synthesis), {
         target: this.target,
         readers: [this.store.principal],
@@ -692,7 +919,7 @@ export class CloudDream {
         this.store.principal,
         row.expires,
       );
-      this.store.put("dreamOutput", job.key, { evidence: result.key });
+      this.store.put("dreamOutput", job.key, { evidence: result.key, layout });
       this.store.put("dreamClaim", row.claimKey, job.key);
       this.store.put("dreamClaims", job.key, row.claims);
       for (const claim of row.claims)
@@ -1795,17 +2022,11 @@ export class CloudDream {
         synthesis,
       });
       const notes = inputs.map((i) => i.note.key);
-      const summary = [
-        "# Dream 知识归纳",
-        ...useful.map(
-          (c) =>
-            "- " +
-            c.claim +
-            " （依据 " +
-            c.evidence.map((i) => notes[i].slice(0, 12)).join("、") +
-            "）",
-        ),
-      ].join("\n");
+      const layout: Layout = {
+        format: "inline-v1",
+        citations: useful.map((c) => c.evidence.map((i) => notes[i])),
+      };
+      const summary = dreamBody(claims, notes, layout);
       job = this.store.atomic(() => {
         const result = bind(answer.key, refs, summary, true, answer.result.until);
         this.store.put("derived", result.key, {
@@ -1821,7 +2042,7 @@ export class CloudDream {
         );
         for (const conclusion of useful)
           this.store.put("generatedKnowledge", digest(conclusion.claim.trim()), true);
-        this.store.put("dreamOutput", task.key, { evidence: result.key });
+        this.store.put("dreamOutput", task.key, { evidence: result.key, layout });
         this.store.put("dreamClaim", claimKey, task.key);
         this.store.put("dreamClaims", task.key, claims);
         this.store.put("dreamEquivalent", canonical, task.key);
@@ -1924,7 +2145,4 @@ export class CloudDream {
       job: job?.key,
     };
   }
-}
-function payload(text: string, e: Evidence) {
-  return Buffer.from(text + "\n\npctx-ref-" + e.key.slice(0, 24) + "\n");
 }

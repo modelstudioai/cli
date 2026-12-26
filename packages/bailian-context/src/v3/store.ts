@@ -12,6 +12,7 @@ export const id = () => randomUUID() as string;
 /** One database per trusted local principal and workspace. Transactions never span I/O. */
 export class Catalog {
   readonly db: DatabaseSync;
+  private lookup?: import("node:sqlite").StatementSync;
   readonly scope: string;
   constructor(
     home: string,
@@ -64,24 +65,21 @@ export class Catalog {
         .map((line) => line.replace(/^\s*>\s*/u, "").trim())
         .filter((line) => line.length >= 6),
     ]);
-    if (parts.size === 1) return this.hasDwsRevision(digest(text));
-    return !!this.db
-      .prepare(`SELECT 1 FROM records revision JOIN records source
-      ON source.kind='source' AND source.id=json_extract(revision.value,'$.source')
-      WHERE revision.kind='revision' AND json_extract(revision.value,'$.hash') IN (SELECT value FROM json_each(?))
-      AND json_extract(source.value,'$.origin')='dws' LIMIT 1`)
-      .get(JSON.stringify([...parts].map((part) => digest(part))));
+    // IN (SELECT ... json_each) made SQLite scan every revision per turn.
+    for (const part of parts) if (this.hasDwsRevision(digest(part))) return true;
+    return false;
   }
+  private revisionLookup?: import("node:sqlite").StatementSync;
   hasDwsRevision(hash: string) {
-    return !!this.db
-      .prepare(`SELECT 1 FROM records revision JOIN records source
-      ON source.kind='source' AND source.id=json_extract(revision.value,'$.source')
-      WHERE revision.kind='revision' AND json_extract(revision.value,'$.hash')=?
-      AND json_extract(source.value,'$.origin')='dws' LIMIT 1`)
-      .get(hash);
+    const statement = (this.revisionLookup ??= this.db.prepare(
+      "SELECT 1 FROM records revision JOIN records source ON source.kind='source' AND source.id=json_extract(revision.value,'$.source') WHERE revision.kind='revision' AND json_extract(revision.value,'$.hash')=? AND json_extract(source.value,'$.origin')='dws' LIMIT 1",
+    ));
+    return !!statement.get(hash);
   }
   get<Row>(kind: string, key: string): Row | undefined {
-    const row = this.db.prepare("SELECT value FROM records WHERE kind=? AND id=?").get(kind, key);
+    const row = (this.lookup ??= this.db.prepare(
+      "SELECT value FROM records WHERE kind=? AND id=?",
+    )).get(kind, key);
     return row ? JSON.parse(String(row.value)) : undefined;
   }
   require<Row>(kind: string, key: string): Row {

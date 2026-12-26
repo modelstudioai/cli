@@ -2158,6 +2158,11 @@ function hostPanel() {
         const reasons={no_question:"无问题",inapplicable:"不适用",privacy:"隐私",denied:"无权",no_authorized_candidates:"无可授权候选",no_candidates:"无候选",no_match:"无匹配",reuse:"复用",limit:"上限",timeout:"超时",error:"异常",history:"历史追问",preference:"偏好",task:"新任务",error_hit:"错误复现"};
         const panel=document.createElement("section");
         panel.innerHTML="<h4>召回效果 · 最近 "+stats.total+" 次（最多 500 次）</h4><p>自动 "+stats.automatic+" · 主动 "+(stats.total-stats.automatic)+" · 跳过 "+(stats.total-stats.searched)+" · 实际检索 "+stats.searched+" · 本地命中 "+stats.local+"/"+stats.searched+" · 云检索 "+stats.cloud+" · 缓存 "+stats.cached+" · 无返回 "+stats.empty+"</p><p>Hook 返回约 "+stats.tokens+" token · 宿主实际注入和引用未知。启动画像及物理请求见用量。</p><details><summary>最近 20 次召回</summary>"+stats.recent.map(row=>"<p>"+esc(new Date(row.at).toLocaleString())+" · "+(row.channel==="automatic"?"自动":"主动")+" · "+esc(reasons[row.reason]||"未知")+" · 候选 "+row.candidates+" · 本地 "+row.local+" · 云端 "+esc(({none:"未查",cache:"复用",denied:"无权",requested:"查询",partial:"部分可用",unavailable:"未就绪",privacy:"隐私或无安全主题",error:"异常",timeout:"超时"})[row.cloud]||"未知")+(row.cached?" · 缓存":"")+" · 返回 "+row.returned+" 条 · "+row.tokens+" token</p>").join("")+"</details>";
+        if(stats.dream){
+          const d=stats.dream,usage=document.createElement("p");
+          usage.textContent="Dream 累计按结论计次 · 命中 "+d.matched+"（含云端 "+d.cloud+"） · 返回 "+d.returned+"（含 Hook "+d.hook+"） · 已确认注入 "+d.injected+" · 引用 "+d.cited+" · 采纳 "+d.used+"。后三项仅统计明确回执，未反馈的使用情况未知。";
+          panel.append(usage);
+        }
         target.append(panel);
       }
     }catch{if(serialNow===serial)target.textContent="宿主权限不可用，请重新读取。";}

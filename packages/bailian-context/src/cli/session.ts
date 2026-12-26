@@ -631,6 +631,37 @@ export function receive(
       if (!accessHost.chat || typeof raw !== "string" || raw.length > 64000 || hardRestriction(raw))
         return;
       const text = originalTurn(raw);
+      // Match only an explicit, same-turn citation. Do not retain the reply or
+      // treat a cited pointer as proof of adoption.
+      if (
+        role === "assistant" &&
+        stream === "event" &&
+        canRecall &&
+        cfg.v3?.detail &&
+        session.prompt &&
+        !session.answered &&
+        session.generation === turnId &&
+        !/<pctx_recall|^>/imu.test(raw)
+      ) {
+        for (const [, ref] of text.matchAll(/\[(pctx-ref-[a-f0-9]{64})\]/gu)) {
+          const link = store.get<{ id: string; until: number }>(
+            "dreamTurn",
+            keyOf(key, session.prompt, ref),
+          );
+          if (!link || link.until <= store.now()) continue;
+          const event = store.get<import("../v3/dream-reuse.ts").Exposure>(
+            "dreamExposure",
+            link.id,
+          );
+          if (
+            event?.returned &&
+            event.ref === ref &&
+            event.host === host &&
+            event.project === project
+          )
+            store.put("dreamExposure", link.id, { ...event, cited: true });
+        }
+      }
       if (
         (text !== raw && (unsafeText(raw, cfg) || externalChatReference(raw))) ||
         /pctx-ref-|<pctx_recall/i.test(text) ||

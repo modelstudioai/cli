@@ -3656,3 +3656,122 @@ it("revalidates evidence on correction and refuses batch recovery after withdraw
   );
   expect(sent.filter((r) => r.path.endsWith("completions"))).toHaveLength(1);
 });
+
+async function reusableDream() {
+  const env = setup();
+  const { state, home, start, flags } = env;
+  applySetupPatch(state, { mode: "auto", controls: { daily: "auto" } });
+  const runtime = start(),
+    archive = runtime.archive!,
+    store = archive.store,
+    cloud = archive.cloudDream!;
+  for (const host of ["codex", "qoder"])
+    store.put("hostInstall", host, { home, dir: home, token: "fixture" });
+  const event = (name: string, data: object = {}) =>
+    receive(
+      store,
+      state.loadConfig(),
+      "qoder",
+      "fixture",
+      name,
+      { cwd: home, session_id: "reuse-session", hook_event_name: name, ...data },
+      home,
+      true,
+    );
+  event("SessionStart");
+  for (const prompt of ["【离线规范】结算需核对清单", "【离线规范】默认双人复核"])
+    event("UserPromptSubmit", { prompt });
+  flags.synthesis = () => dreamResponse("青桃项目采用固定双栏", "紫荆项目需要独立核对");
+  await runtime.dream.run();
+  const entries = cloud.reuseInventory();
+  expect(entries).toMatchObject([{ state: "verified", count: 2 }]);
+  const job = entries[0].job;
+  const query = (host: string, cwd = home) =>
+    runtime.engine.projectRecall!({ host, cwd, prompt: "青桃", cloud: false });
+  return { ...env, store, cloud, job, query, event, runtime };
+}
+it("restores only exact historic citation maps and never resubmits", async () => {
+  const { store, cloud, job, upload, sent } = await reusableDream();
+  const output = store.require<import("../src/v3/dream-reuse.ts").DreamOutput>("dreamOutput", job);
+  store.put("dreamOutput", job, { evidence: output.evidence });
+  expect(cloud.reuseInventory()[0].state).toBe("missing_layout");
+  const n = sent.length;
+  const read = cloud.readMarker;
+  cloud.readMarker = async () => [upload().replace(/（依据 [^）]+）/u, "")];
+  expect(await cloud.repairLayout(job)).toBe("missing_layout");
+  cloud.readMarker = read;
+  expect(await cloud.repairLayout(job)).toBe("repaired");
+  expect(await cloud.repairLayout(job)).toBe("verified");
+  expect(sent.slice(n).map((s) => s.path)).toEqual([expect.stringMatching(/knowledge\/search$/u)]);
+  store.put("dreamClaims", job, ["未经核实的新结论"]);
+  expect(cloud.reuseInventory()[0].state).toBe("blocked");
+});
+it("shares only derived claims with an explicit destination and rechecks withdrawal", async () => {
+  const { cloud, store, job, query, home } = await reusableDream();
+  expect((await query("qoder")).response.items[0]?.title).toBe("dream");
+  const args = [job, "codex", home];
+  expect((await query("codex")).response.items).toHaveLength(0);
+  cloud.manageReuse("share", args);
+  expect((await query("codex")).response.items.map((x) => x.content)).toEqual([
+    "青桃项目采用固定双栏",
+  ]);
+  expect((await query("codex", dirname(home))).response.items).toHaveLength(0);
+  cloud.manageReuse("unshare", args);
+  expect((await query("codex")).response.items).toHaveLength(0);
+  cloud.manageReuse("share", args);
+  store.put("hostGeneration", "codex", "new");
+  expect((await query("codex")).response.items).toHaveLength(0);
+  cloud.manageReuse("share", args);
+  store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
+  expect((await query("codex")).response.items).toHaveLength(0);
+  expect((await query("qoder")).response.items).toHaveLength(0);
+});
+it("counts returned references once and keeps observed citations separate from use", async () => {
+  const { cloud, store, event, runtime, home } = await reusableDream();
+  const { dreamStats } = await import("../src/v3/dream-reuse.ts");
+  const ask = event("UserPromptSubmit", { prompt: "青桃项目采用什么布局？", turn_id: "t3" });
+  const { response, block } = await runtime.engine.projectRecall!({
+    ...ask!.request!,
+    cloud: false,
+  });
+  const ref = response.items[0].id;
+  expect(block).toContain(ref);
+  expect(dreamStats(store)).toMatchObject({ hook: 1, returned: 1, injected: 0, cited: 0, used: 0 });
+  event("Stop", { last_assistant_message: "采用双栏 [" + ref + "]", turn_id: "t3" });
+  expect(dreamStats(store)).toMatchObject({ cited: 1, used: 0 });
+  vi.spyOn(process, "cwd").mockReturnValue(home);
+  expect(() => cloud.manageReuse("feedback", ["incorrect", ref, "used"])).toThrow();
+  for (const action of ["used", "used", "injected"])
+    cloud.manageReuse("feedback", [response.traceId, ref, action]);
+  expect(dreamStats(store)).toMatchObject({ used: 1, injected: 1 });
+  expect(JSON.stringify(store.all("dreamExposure"))).not.toContain("青桃");
+});
+it("matches individual verified claims in fragments and refuses partial or unknown references", async () => {
+  const { cloudMatches, dreamItem } = await import("../src/v3/dream-reuse.ts");
+  const a = dreamItem("proof", "知识归档保留历史版本"),
+    b = dreamItem("proof", "资料归档需要授权");
+  expect(cloudMatches([a, b], "资料归档需要")).toEqual([]);
+  expect(cloudMatches([a, b], "无关内容 - " + b.text + " （依据 编号）")).toEqual([
+    { ...b, source: "knowledge", score: 2 },
+  ]);
+  expect(cloudMatches([a, b], a.text + "\n" + b.text)).toHaveLength(2);
+});
+
+it("checks the remote file, matches one conclusion and invalidates a cached audience", async () => {
+  const { cloud, job, runtime, home, store, flags } = await reusableDream();
+  const { keyOf } = await import("../src/v3/store.ts");
+  const { cloudState } = await import("../src/engine/query-cloud.ts");
+  const args = [job, "codex", home];
+  cloud.manageReuse("share", args);
+  const project = keyOf("project", store.scope, realpathSync(home));
+  const remote = runtime.engine.projectCloud!(new Map(), "codex", project, new Set())!;
+  const search = () => remote.search("青桃", "chunks", cloudState("chunks", "unavailable"));
+  flags.wrongDoc = true;
+  expect(await search()).toEqual([]);
+  flags.wrongDoc = false;
+  const found = await search();
+  expect(found.map((i) => i.source)).toEqual(["knowledge", "knowledge"]);
+  expect(remote.resolve!([found[1].ref])).toEqual([found[1]]);
+  cloud.manageReuse("unshare", args);
+  expect(remote.valid()).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { cloudMatches } from "./dream-reuse.ts";
 import { searchLeg } from "../engine/query-cloud.ts";
 import { budgetTransport, BudgetDenied } from "./budget.ts";
 import { directoryReader } from "./catalog-read.ts";
@@ -457,6 +458,19 @@ export function manualBridge(
       );
       const mem = new BailianMemoryAdapter({ ...options, transport: readTransport });
       const kb = new BailianKnowledgeAdapter({ ...options, transport: readTransport });
+      cloud.readMarker = async (marker, remote) => {
+        if (!current() || !apiKey() || !/^pctx-ref-[a-f0-9]{24}$/u.test(marker)) throw denied();
+        const hits = await kb.searchKnowledge(marker, ["default"], 20);
+        return hits
+          .filter(
+            (h) =>
+              h.source === "bailian:kb:" + remote &&
+              h.scope === "default" &&
+              !h.superseded_by &&
+              !h.valid_until,
+          )
+          .map((h) => h.fullContent);
+      };
       function visible(hit: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) {
         if (
           ("kind" in hit && hit.kind === "skill" && hit.origin !== "bailian_rag") ||
@@ -534,7 +548,7 @@ export function manualBridge(
         });
       };
       engine.allowCloudHit = visible;
-      engine.projectCloud = (proofs, host) => {
+      engine.projectCloud = (proofs, host, project, parents) => {
         if (!current() || !apiKey()) return;
         const store = archive.store;
         const identity = keyOf(apiKey(), target);
@@ -542,7 +556,7 @@ export function manualBridge(
         // A remote id alone never grants access. Resolve only references whose
         // complete lineage terminates in verified project inputs.
         function eligible() {
-          const rows = new Map<string, Item>();
+          const rows = new Map<string, Item[]>();
           const refs = store.all<Reference>("ref");
           for (const ref of refs) {
             if (
@@ -553,30 +567,15 @@ export function manualBridge(
             )
               continue;
             const parent = store.get<{ evidence: string }>("hostOrigin", ref.source);
-            const dream = store.get<{ notes: string[]; documents?: string[] }>(
-              "dreamOrigin",
-              ref.source,
-            );
-            const original = parent && proofs.get(parent.evidence);
-            if (
-              !original &&
-              (!dream?.notes.length ||
-                dream.documents?.length ||
-                !dream.notes.every((note) => {
-                  const entry = store.get<{
-                    host?: string;
-                    evidence?: string;
-                    confirmation?: string;
-                  }>("dreamNote", note);
-                  return (
-                    entry?.host === host &&
-                    !entry.confirmation &&
-                    entry.evidence &&
-                    proofs.has(entry.evidence)
-                  );
-                }))
-            )
+            if (store.get("dreamOrigin", ref.source)) {
+              if (project && parents) {
+                const items = cloud.projectClaims(ref, host, project, parents);
+                if (items.length) rows.set(keyOf(ref.kind, ref.remote), items);
+              }
               continue;
+            }
+            const original = parent && proofs.get(parent.evidence);
+            if (!original) continue;
             if (
               !archive.gateway?.visible(ref) ||
               (ref.kind === "memory" && !archive.native?.allows(ref.key))
@@ -594,23 +593,16 @@ export function manualBridge(
                     .join("");
                   if (digest(excerpt) === proof.hash) return excerpt;
                 }
-                if (dream) {
-                  const claims = store.require<string[]>("dreamClaims", ref.key);
-                  const summary = [
-                    "# Dream 知识归纳",
-                    ...claims.map((claim) => "- " + claim),
-                    "依据 " + dream.notes.map((note) => note.slice(0, 12)).join("、"),
-                  ].join("\n");
-                  if (digest(summary) === proof.hash) return claims.join("\n");
-                }
                 throw denied();
               });
-              rows.set(keyOf(ref.kind, ref.remote), {
-                ref: "pctx-ref-" + keyOf(ref),
-                source: ref.kind,
-                text: items.join("\n"),
-                score: 2,
-              });
+              rows.set(keyOf(ref.kind, ref.remote), [
+                {
+                  ref: "pctx-ref-" + keyOf(ref),
+                  source: ref.kind,
+                  text: items.join("\n"),
+                  score: 2,
+                },
+              ]);
             } catch {
               continue;
             }
@@ -623,11 +615,17 @@ export function manualBridge(
         const valid = () =>
           current() &&
           archive.registry.scopeValid() &&
-          keyOf(keyOf(apiKey(), target), [...eligible()]) === version;
+          engine.recallRead(() => keyOf(keyOf(apiKey(), target), [...eligible()]) === version);
         return {
           version,
           valid,
-          resolve: (refs) => [...rows.values()].filter((item) => refs.includes(item.ref)),
+          resolve: (refs) =>
+            [...rows.values()]
+              .flat()
+              .filter((item) => refs.includes(item.ref))
+              .map((item) =>
+                item.source === "dream" ? { ...item, score: 2, source: "knowledge" } : item,
+              ),
           search: (term, queryMode, status) =>
             recallLimit.run({ until: Date.now() + permission.limits.cloudMs, valid }, async () => {
               const timeout = Math.max(1, permission.limits.cloudMs - 10);
@@ -662,7 +660,9 @@ export function manualBridge(
                   hit.origin === "bailian_memory"
                     ? rows.get(keyOf("memory", hit.id))
                     : rows.get(keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")));
-                return item && hit.fullContent.includes(item.text) ? [item] : [];
+                if (!item || !hit.fullContent) return [];
+                if (item[0]?.source === "dream") return cloudMatches(item, hit.fullContent);
+                return item.filter((i) => hit.fullContent.includes(i.text));
               });
             }),
         };

@@ -1,3 +1,4 @@
+import { dreamStats, type Exposure } from "./dream-reuse.ts";
 import { cloudState, queryCloud, type QueryCloud } from "../engine/query-cloud.ts";
 import { Catalog, keyOf, id, digest } from "./store.ts";
 import { Registry, type Evidence } from "./registry.ts";
@@ -99,6 +100,7 @@ type Detail = {
 export function recallStats(store: Catalog, host: string) {
   const rows = store.get<Detail[]>("recallStats", keyOf(host)) ?? [];
   return {
+    dream: dreamStats(store, host),
     total: rows.length,
     automatic: rows.filter((row) => row.channel === "automatic").length,
     searched: rows.filter((row) => row.searched).length,
@@ -115,7 +117,7 @@ function report(store: Catalog, host: string, row: Detail) {
   store.atomic(() => {
     store.db
       .prepare(
-        "DELETE FROM records WHERE kind IN ('recallRanks','recallFlight') AND json_extract(value,'$.until')<=?",
+        "DELETE FROM records WHERE kind IN ('recallRanks','recallFlight','dreamTurn') AND json_extract(value,'$.until')<=?",
       )
       .run(store.now());
     store.db
@@ -298,8 +300,13 @@ export type Cloud = {
   valid: () => boolean;
 };
 type Supplies = {
+  read?: <T>(work: () => T) => T;
   extras?: (project: string, proofs: ReadonlySet<string>) => Item[];
-  cloud?: (proofs: Map<string, string>) => Cloud | undefined;
+  cloud?: (
+    proofs: Map<string, string>,
+    project: string,
+    parents: ReadonlySet<string>,
+  ) => Cloud | undefined;
   live?: () => PctxConfig;
 };
 export function prepareRecall(
@@ -457,12 +464,15 @@ export function prepareRecall(
       } catch {
         continue;
       }
-      if (!evidenceText(row.text, cfg) || store.containsDwsCopy(row.text)) continue;
+      // A valid parent proves project membership without making its raw text displayable.
+      if (store.containsDwsCopy(row.text)) continue;
       proofs.set(proof.key, proof);
       originals.set(String(record.id), keyOf(row));
       verdicts.set(finding, keyOf(decision));
       if (grant.sync && registry.check(proof.source, ["read"]).rights.includes("publish"))
-        publishable.set(proof.key, row.text);
+        parentsForCloud.add(proof.key);
+      if (!evidenceText(row.text, cfg)) continue;
+      if (parentsForCloud.has(proof.key)) publishable.set(proof.key, row.text);
       if (
         row.text.trim() === input.prompt ||
         /[?？]|上次|怎么|如何|帮我|请问|什么|^(?:请|修复|使用|实现|排查|(?:can|could|how|what|fix|implement)\b)/iu.test(
@@ -552,6 +562,7 @@ export function prepareRecall(
     detail.local = local.length;
   }
   const publishable = new Map<string, string>();
+  const parentsForCloud = new Set<string>();
   if (denied || !fresh) detail.reason = "denied";
   else if (input.reason) detail.reason = input.reason;
   else {
@@ -583,7 +594,7 @@ export function prepareRecall(
     else {
       try {
         Object.assign(status, cloudState(mode, "unavailable"));
-        cloud = supply.cloud?.(publishable);
+        cloud = supply.cloud?.(publishable, project, parentsForCloud);
         if (!cloud) detail.cloud = "unavailable";
       } catch {
         detail.cloud = "error";
@@ -604,7 +615,7 @@ export function prepareRecall(
     (store.get<number>("recallCited", keyOf(version, citation)) ?? 0) > store.now()
   ) {
     try {
-      cloud = supply.cloud?.(publishable);
+      cloud = supply.cloud?.(publishable, project, parentsForCloud);
     } catch {
       detail.cloud = "error";
     }
@@ -625,6 +636,9 @@ export function prepareRecall(
       }
     });
   function finish(remote: Item[] = []) {
+    return supply.read ? supply.read(() => complete(remote)) : complete(remote);
+  }
+  function complete(remote: Item[]) {
     if (!ranked && !detail.reason) rank();
     return store.atomic(() => {
       const items: Item[] = [];
@@ -686,12 +700,38 @@ export function prepareRecall(
                     ? "no_candidates"
                     : "no_authorized_candidates";
       }
+      const traceId = id();
+      if (cfg.v3?.detail && detail.reason !== "denied") {
+        const refs = new Set(
+          candidates.filter((item) => item.source === "dream").map((item) => item.ref),
+        );
+        const seen = new Set<string>();
+        for (const item of [...local, ...remote]) {
+          if (!refs.has(item.ref) || seen.has(item.ref)) continue;
+          seen.add(item.ref);
+          if (session && req.marker && items.some((r) => r.ref === item.ref))
+            store.put("dreamTurn", keyOf(session, req.marker, item.ref), {
+              until: store.now() + ttl,
+              id: keyOf(traceId, item.ref),
+            });
+          store.put<Exposure>("dreamExposure", keyOf(traceId, item.ref), {
+            trace: traceId,
+            host,
+            project,
+            ref: item.ref,
+            at: detail.at,
+            channel: detail.channel,
+            cloud: remote.some((r) => r.ref === item.ref),
+            returned: items.some((r) => r.ref === item.ref),
+          });
+        }
+      }
       const block = render(items);
       detail.returned = items.length;
       detail.tokens = session ? estimateTokens(block) : 0;
       report(store, host, detail);
       const response: QueryResponse = {
-        traceId: id(),
+        traceId,
         tier: active && cloud ? "T2" : detail.cached ? "T0" : remote.length ? "T2" : "T1",
         cloud: detail.reason === "denied" ? cloudState(mode, "denied") : status,
         mode,

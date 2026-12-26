@@ -295,26 +295,32 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
       const live = () => engine.getConfig();
       const config = live();
       if (!archive.registry.scopeValid()) throw Error("Identity changed / 身份已变化");
-      return prepareRecall(archive.store, config, request, {
-        live,
-        extras: (project, proofs) => [
-          ...(archive.cloudDream?.projectReferences(request.host, project, proofs) ?? []),
-          ...readMaterials(archive.store, engine, request.host, request.cwd),
-          ...(engine.localContext?.active() ?? [])
-            .filter(
-              (row) =>
-                !config.bailian.memory.profileEnabled ||
-                !["profile", "interest"].includes(row.kind),
-            )
-            .map((row) => ({
-              text: row.value,
-              source: row.kind,
-              score: 0,
-              ref: "pctx-ref-" + row.id,
-            })),
-        ],
-        cloud: (proofs) => engine.projectCloud?.(proofs, request.host),
-      }).execute();
+      return engine
+        .recallRead(() =>
+          prepareRecall(archive.store, config, request, {
+            read: (work) => engine.recallRead(work),
+            live,
+            extras: (project, proofs) => [
+              ...(archive.cloudDream?.projectReferences(request.host, project, proofs) ?? []),
+              ...readMaterials(archive.store, engine, request.host, request.cwd),
+              ...(engine.localContext?.active() ?? [])
+                .filter(
+                  (row) =>
+                    !config.bailian.memory.profileEnabled ||
+                    !["profile", "interest"].includes(row.kind),
+                )
+                .map((row) => ({
+                  text: row.value,
+                  source: row.kind,
+                  score: 0,
+                  ref: "pctx-ref-" + row.id,
+                })),
+            ],
+            cloud: (proofs, project, parents) =>
+              engine.projectCloud?.(proofs, request.host, project, parents),
+          }),
+        )
+        .execute();
     };
   // Provisioning is a closed workflow. Its transport is never given to plugins or legacy writers.
   const initializeCloud: RuntimeBundle["initializeCloud"] = (request) => {

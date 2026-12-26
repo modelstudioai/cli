@@ -357,6 +357,9 @@ Usage:
   pctx dream reviews [--json]  Evidence and changes / 本地证据与变更
   pctx dream approve|reject|renew <id> --expires <ms>  Approve, reject or recheck / 批准、驳回或重新核实
   pctx dream configure focus|interest on|off  Local context / 关注事项与兴趣自动维护
+  pctx dream usage | repair-links [job|all] [execute]   Check Dream receipts / 核验归纳知识
+  pctx dream share|unshare <job> <host> <absolute-dir>   Project sharing / 按项目授权或撤销
+  pctx dream feedback <trace> <ref> injected|cited|used   Confirm observed use / 确认实际使用
   pctx dream history | dream show --latest   Run history / 查看归纳记录
   pctx dream retry --failed   Recheck eligible failures / 复验可恢复失败，未知写入不重发
   pctx dream recover-schema <failed-ms> <count> <original-ms> [execute]   Preview or rerun one failed rederivation once / 预览或一次性重跑再归纳的结论字段错误
@@ -1130,6 +1133,33 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     const action = restPos[0];
     const target = bundle.archive?.options.manualTarget;
     const cloud = bundle.archive?.cloudDream;
+    if (["usage", "share", "unshare", "feedback", "repair-links"].includes(action)) {
+      if (
+        !cloud ||
+        !cfg.v3?.detail ||
+        Object.keys(parsed.flags).some((k) => !["json", "home", "dry-run"].includes(k)) ||
+        (boolFlag(parsed.flags, "dry-run") && action !== "repair-links")
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid Dream command / 归纳命令无效", 400);
+      if (action === "repair-links") {
+        const [, which = "all", execute] = restPos;
+        if (
+          restPos.length > 3 ||
+          (execute && (execute !== "execute" || forceLocal || boolFlag(parsed.flags, "dry-run"))) ||
+          (which !== "all" && !/^[a-f0-9]{64}$/u.test(which))
+        )
+          throw new ContextError("INVALID_INPUT", "Invalid repair / 修复参数无效", 400);
+        const rows = cloud.reuseInventory().filter((e) => which === "all" || e.job === which);
+        if (execute)
+          for (const row of rows)
+            if (row.state === "missing_layout") row.state = await cloud.repairLayout(row.job);
+        writeOut(rows, asJson, JSON.stringify(rows, null, 2));
+        return 0;
+      }
+      const view = cloud.manageReuse(action, restPos.slice(1));
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
     if (action === "rederive" || action === "recover-schema") {
       if (
         !cloud ||
