@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "fs";
+import { chmodSync, readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "fs";
 import { execFile, execFileSync } from "child_process";
 import { createServer } from "http";
 import { homedir } from "os";
-import { join } from "path";
+import { delimiter, join } from "path";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { parse as parseToml } from "smol-toml";
@@ -616,6 +616,49 @@ describe("config agent writers", () => {
     };
     const auth = config.model_providers["bailian-cli"].auth;
     expect(execFileSync(auth.command, auth.args, { encoding: "utf8" })).toBe("sk-keyring-test");
+  });
+
+  test("codex 不执行项目内绝对 PATH 的版本探测程序", () => {
+    const projectRoot = join(home, "codex-project");
+    const binDirectory = join(projectRoot, "node_modules", ".bin");
+    mkdirSync(binDirectory, { recursive: true });
+    writeFileSync(join(projectRoot, "package.json"), "{}\n");
+
+    if (process.platform === "win32") {
+      const packageRoot = join(binDirectory, "node_modules", "@openai", "codex");
+      mkdirSync(packageRoot, { recursive: true });
+      writeFileSync(
+        join(binDirectory, "codex.cmd"),
+        '@echo off\r\n"%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+      );
+      writeFileSync(
+        join(packageRoot, "package.json"),
+        JSON.stringify({ name: "@openai/codex", version: "0.117.0" }),
+      );
+    } else {
+      const executable = join(binDirectory, "codex");
+      writeFileSync(executable, "#!/bin/sh\nprintf 'codex 0.117.0\\n'\n");
+      chmodSync(executable, 0o755);
+    }
+
+    const originalCwd = process.cwd();
+    const originalPath = process.env.PATH;
+    try {
+      process.chdir(projectRoot);
+      process.env.PATH = `${binDirectory}${delimiter}${originalPath ?? ""}`;
+
+      expect(() =>
+        codex.write({
+          baseUrl: OAI_URL,
+          apiKey: "sk-project-local",
+          model: "qwen3-coder-plus",
+        }),
+      ).not.toThrow();
+    } finally {
+      process.chdir(originalCwd);
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+    }
   });
 
   // Opt in with an absolute path to a Codex binary supporting provider auth.command.
