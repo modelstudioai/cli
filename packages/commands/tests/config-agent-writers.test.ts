@@ -573,7 +573,9 @@ describe("config agent writers", () => {
     expect(toml).toContain("[model_providers.other]");
 
     expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
-    const credentialPath = summary.paths.find((path) => path.includes("bailian-cli-auth-") && path.endsWith(".json"));
+    const credentialPath = summary.paths.find(
+      (path) => path.includes("bailian-cli-auth-") && path.endsWith(".json"),
+    );
     expect(credentialPath).toBeDefined();
     expect(JSON.parse(readFileSync(credentialPath!, "utf8"))).toEqual({ api_key: "sk-x" });
     const codexConfig = parseToml(toml) as {
