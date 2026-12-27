@@ -128,6 +128,21 @@ function setup() {
         flags.change?.();
         const override = flags.synthesis?.(body.messages[1].content);
         if (override) return override;
+        const content = body.messages[1].content;
+        const fixture = [
+          ["导出格式已确定", "手册中的导出格式适用各团队"],
+          ["发布说明", "发布说明采用蓝色边框并保留统一图标"],
+          ["北站排版", "北站排版已确定新增导出格式要求"],
+          ["导出格式规范", "导出格式规范包含甲乙两项"],
+          ["发布格式统一", "发布和导出格式统一"],
+          ["统一表格", "明细统一使用表格"],
+          ["流程甲", "规范流程甲与流程乙已确认"],
+          ["发布规范", "发布规范包含离线校验和签收确认"],
+          ["布局改为", "布局改为双列，每列六行"],
+          ["版式已生效", "双列版式已经生效"],
+          ["流程一号", "舟的流程包含流程一号和流程二号"],
+          ["仓库验收方案", "仓库验收方案包含规则"],
+        ].find(([marker]) => content.includes(marker));
         return ok({
           choices: [
             {
@@ -136,7 +151,9 @@ function setup() {
                   scope: "default",
                   until: Number.MAX_SAFE_INTEGER,
                   conflicts: flags.conflict ? ["contradiction"] : [],
-                  conclusions: [{ claim: "团队统一使用标准格式导出材料", evidence: [0, 1] }],
+                  conclusions: [
+                    { claim: fixture?.[1] ?? "团队统一使用标准格式导出材料", evidence: [0, 1] },
+                  ],
                 }),
               },
             },
@@ -525,6 +542,8 @@ it("recovers exactly one failed topic once without leaking model fields", async 
   await b.dream.run();
   const row = cloud.history(true).items[0];
   expect(row.diagnostics?.[0]).toMatchObject({ stage: "schema", code: "extra" });
+  expect(JSON.stringify(row.steps)).not.toMatch(/sensitiveKey|secretValue|流程|规范/u);
+  expect(row.steps?.some((step) => step.checks.includes("schema/extra"))).toBe(true);
   expect(JSON.stringify(b.archive!.store.all("synthesis"))).not.toContain("sensitiveKey");
   expect(sent.find((entry) => entry.path.endsWith("completions"))?.body).toMatchObject({
     response_format: { type: "json_object" },
@@ -574,6 +593,16 @@ it.each(["no_conclusion", "invalid_evidence", "expired", "invalid_format"])(
     await b.dream.run();
     const row = b.archive!.cloudDream!.history(true).items[0];
     expect(row.reasons[reason]).toBe(2);
+    expect(row.steps?.[0]).toMatchObject({ outcome: reason, sent: 2, size: 2 });
+    expect(JSON.stringify(row.steps)).not.toMatch(/规范|流程|fixture|daily\/|https?:/u);
+    expect(row.steps?.[0].materials.every((handle) => /^[a-f0-9]{16}$/u.test(handle))).toBe(true);
+    if (reason === "invalid_evidence") {
+      expect(row.steps?.[0].checks).toContain("validation/out_of_range");
+      await b.dream.run();
+      const skipped = b.archive!.cloudDream!.history(true).items[0];
+      expect(skipped.reasons).toEqual({ prior_review: 2 });
+      expect(skipped.counts.model).toBe(0);
+    }
     expect(sent.some((entry) => entry.path.endsWith("job/create"))).toBe(false);
     if (reason === "invalid_format") {
       expect(row.diagnostics?.[0]).toMatchObject({
@@ -768,12 +797,248 @@ it("switches verified named revisions and merges equivalent support", async () =
     for (const source of sources) await b.engine.curate({ text: "【规则】" + source });
     await b.dream.run();
   };
-  await run("必须使用单栏", "规则采用单栏", "规范使用单栏");
-  await run("必须采用单栏", "单栏是规定", "单栏为规范");
+  await run("必须使用单栏", "规则必须使用单栏", "规范要求使用单栏");
+  await run("必须采用单栏", "单栏是必须采用的规定", "单栏为强制规范");
   expect(b.archive!.store.all("dreamSupport")).toHaveLength(1);
   await run("必须使用双栏", "将必须使用单栏修订为必须使用双栏", "把必须使用单栏改为必须使用双栏");
   expect(b.archive!.store.all("dreamSuperseded")).toHaveLength(1);
   expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
+});
+const originalRule =
+  "星港网关的导出清单要求逐页签字并且归档到业务目录，归档时还需要保留完整的审计记录和审批日期";
+it.each([
+  [
+    "near copy",
+    originalRule,
+    originalRule.replace("还需要", "也需要"),
+    "星港网关导出清单要求逐页签字",
+    false,
+  ],
+  [
+    "relay",
+    "星港网关导出清单需要签字",
+    "转述：据说星港网关的清单都要签字",
+    "星港网关导出清单需要签字确认",
+    false,
+  ],
+  [
+    "receipt",
+    "星港网关导出清单需要签字",
+    "执行回传：星港网关已按要求签字",
+    "星港网关导出清单必须签字",
+    false,
+  ],
+  [
+    "temporary",
+    "本轮星港网关导出需要签字",
+    "仅此次星港网关导出要签字",
+    "星港网关导出始终需要签字",
+    false,
+  ],
+  [
+    "object",
+    "甲项目的星港网关导出需要签字",
+    "乙项目的星港网关导入需复核",
+    "星港网关导出需要签字和复核",
+    false,
+  ],
+  [
+    "exclusive",
+    "星港网关导出仅限附件使用单栏",
+    "星港网关导出正文采用双栏",
+    "星港网关导出仅限单栏",
+    false,
+  ],
+  [
+    "condition",
+    "离线时星港网关导出隐藏图片",
+    "离线时星港网关导出省略图片",
+    "星港网关导出隐藏图片",
+    false,
+  ],
+  [
+    "inference",
+    "建议星港网关导出保留图片",
+    "考虑星港网关导出保留图片",
+    "星港网关导出必须保留图片",
+    false,
+  ],
+  [
+    "confirmed",
+    "星港网关导出清单需要签字",
+    "独立核验：星港网关导出清单还需归档",
+    "星港网关导出清单需要签字和归档",
+    true,
+  ],
+  [
+    "bounded",
+    "离线时星港网关导出隐藏图片",
+    "离线时星港网关导出省略图片",
+    "离线时星港网关导出需隐藏图片",
+    true,
+  ],
+  [
+    "bounded restriction",
+    "星港网关附件仅限单栏",
+    "星港网关附件版式只允许单栏",
+    "星港网关附件仅限单栏",
+    true,
+  ],
+  ["polarity", "星港网关不支持批量导出", "星港网关不能批量导出", "星港网关支持批量导出", false],
+  [
+    "different services",
+    "蓝桥服务导出清单要求签字",
+    "红桥服务导出清单要求归档",
+    "蓝桥服务导出清单要求签字和归档",
+    false,
+  ],
+  ["number", "星港网关导出上限为15条", "星港网关最多导出15条", "星港网关导出上限为5条", false],
+  [
+    "unrelated addition",
+    "星港网关支持导出附件",
+    "星港网关导出保留附件",
+    "星港网关支持导出附件和销毁凭证",
+    false,
+  ],
+  [
+    "self verification",
+    "星港网关导出清单需要签字",
+    "独立核验：星港网关导出清单需要签字",
+    "星港网关导出清单需要签字确认",
+    false,
+  ],
+] as const)("P0 synthesis %s", async (_scenario, left, right, claim, keep) => {
+  const { b: runtime, flags, sent } = await setupCloudDream(true);
+  flags.synthesis = () => dreamResponse(claim);
+  for (const text of [left, right]) await runtime.engine.curate({ text: "【星港网关】" + text });
+  await runtime.dream.run();
+  expect(sent.some((item) => item.path.endsWith("job/create"))).toBe(keep);
+  expect(runtime.archive!.store.all("dreamOutput")).toHaveLength(keep ? 1 : 0);
+  if (!keep) {
+    const reasons = runtime.archive!.cloudDream!.history(true).items[0].reasons;
+    expect(
+      Object.keys(reasons).some((reason) =>
+        /^(?:unsupported_|relay|receipt|same_origin|object_mismatch|temporary_scope|polarity_mismatch|missing_condition)/u.test(
+          reason,
+        ),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(reasons)).not.toContain("星港");
+  }
+});
+it("P0 event separates interleaved traffic and counts one incident once", async () => {
+  const { groupTopics, independent } = await import("../src/v3/dream-ledger.ts");
+  const messages = [
+    "OrchidX 服务异常",
+    "NimbusY 服务异常",
+    "OrchidX 可能影响导出，建议暂停",
+    "请排查这次超时",
+  ].map((text, index) => ({
+    text,
+    note: {
+      journal: "dws",
+      grant: "public",
+      audience: "room",
+      key: String(index),
+      hash: String(index),
+      segment: String(index),
+      at: [0, 12000, 30000, 58000][index],
+      state: "waiting" as const,
+      reply: index === 3 ? "2" : undefined,
+    },
+  }));
+  const groups = groupTopics(messages);
+  expect(groups.map((batch) => batch.map(({ note }) => note.key))).toEqual([
+    ["0", "2", "3"],
+    ["1"],
+  ]);
+  expect(independent(groups[0])).toBe(false);
+  const ambiguous = messages.map(({ note, text }) => ({
+    note: { ...note, reply: undefined },
+    text,
+  }));
+  expect(groupTopics(ambiguous).map((batch) => batch.length)).toEqual([2, 1, 1]);
+  expect(
+    groupTopics([messages[0], { ...messages[2], note: { ...messages[2].note, at: 95000 } }]),
+  ).toHaveLength(2);
+  expect(
+    groupTopics([
+      messages[0],
+      { ...messages[2], note: { ...messages[2].note, audience: "elsewhere" } },
+    ]),
+  ).toHaveLength(2);
+});
+it("P0 keeps event context separate from votes in the live intake path", async () => {
+  const { b: runtime, flags, host, row, state, sent } = await setupDws();
+  applySetupPatch(state, { channels: { groups: "auto" } });
+  const start = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(start + 60000);
+  vi.spyOn(runtime.archive!.store, "now").mockReturnValue(start + 60000);
+  await host.ingestMessages(
+    [
+      "OrchidX 服务异常",
+      "NimbusY 服务异常",
+      "OrchidX 可能影响导出，建议暂停",
+      "请排查这次超时",
+    ].map((text, index) => ({
+      ...row,
+      id: "case" + index,
+      text,
+      timestamp: new Date(start + [0, 12000, 30000, 58000][index]).toISOString(),
+      replyTo: index === 3 ? "case2" : undefined,
+    })),
+  );
+  const before = sent.length;
+  await runtime.dream.run();
+  const cloud = runtime.archive!.cloudDream!;
+  expect(cloud.history(true).items[0].counts).toMatchObject({ incidents: 2, model: 0 });
+  expect(sent.slice(before)).toHaveLength(0);
+  for (const text of ["OrchidX 导出规范要求签字", "OrchidX 导出规范还需归档"])
+    await runtime.engine.curate({ text });
+  let observed: { text: string; origin: string; family: number; id: string }[] = [];
+  flags.synthesis = (raw) => {
+    observed = JSON.parse(raw);
+    const evidence = observed.filter((item) => item.origin === "original").map((item) => item.id);
+    return structuredResult({
+      scope: "default",
+      until: Number.MAX_SAFE_INTEGER,
+      conflicts: [],
+      conclusions: [
+        { claim: "OrchidX 导出规范要求签字和归档", evidence },
+        { claim: "OrchidX 导出必须暂停", evidence: observed.map((item) => item.id) },
+      ],
+    });
+  };
+  await runtime.dream.run();
+  const incident = observed.filter((item) => item.origin === "incident");
+  expect(incident).toHaveLength(3);
+  expect(new Set(incident.map((item) => item.family)).size).toBe(1);
+  expect(JSON.stringify(observed)).not.toContain("NimbusY");
+  expect(runtime.archive!.store.all("dreamClaims")).toEqual([["OrchidX 导出规范要求签字和归档"]]);
+  await runtime.pluginHost.stopAll();
+});
+it("P0 tracks transitive copies across channels even when only the ends are cited", async () => {
+  const { lineage } = await import("../src/v3/dream-proof.ts");
+  const { independent } = await import("../src/v3/dream-ledger.ts");
+  const chain = lineage(
+    [
+      originalRule,
+      originalRule.replace("要求", "规定"),
+      originalRule.replace("要求", "规定").replace("完整", "全部"),
+    ].map((text, index) => ({
+      text,
+      note: {
+        journal: ["dws", "agent", "daily"][index],
+        grant: "public",
+        key: String(index),
+        segment: String(index),
+        hash: String(index),
+        at: index,
+        state: "waiting" as const,
+      },
+    })),
+  );
+  expect(independent([chain[0], chain[2]])).toBe(false);
 });
 async function setupCloudDream(auto = false) {
   const env = setup();
@@ -915,7 +1180,10 @@ it("does not count a review as coverage or let a copy bypass it", async () => {
   expect(sent).toHaveLength(before);
   expect(resumed.archive!.cloudDream!.history(true).items[0]).toMatchObject({
     counts: { discovered: 4, eligible: 1, linked: 0 },
-    reasons: { truncated: 2, duplicate: 1, single_evidence: 1 },
+    reasons: { prior_review: 2, duplicate: 1, single_evidence: 1 },
+    steps: expect.arrayContaining([
+      expect.objectContaining({ requests: 0, checks: ["prior/truncated"] }),
+    ]),
   });
 });
 it("promotes a valid copy when the representative revision disappears", async () => {
@@ -989,7 +1257,7 @@ it("drains 70 daily originals with the legacy limit", async () => {
   const sizes: number[] = [];
   flags.synthesis = (raw) => {
     sizes.push(JSON.parse(raw).length);
-    return dreamResponse("确认导出格式");
+    return dreamResponse("确认导出规则");
   };
   const result = await b.dream.run();
   expect(result.cloud?.state).toBe("done");
@@ -997,8 +1265,65 @@ it("drains 70 daily originals with the legacy limit", async () => {
   expect(sizes).toEqual([70]);
   expect(b.archive!.cloudDream!.history(true).items[0].sentBySource).toEqual({ daily: 70 });
 });
+it("keeps a 223-material run traceable and reserves space for model groups", async () => {
+  const { traceGroup } = await import("../src/v3/dream-ledger.ts");
+  const run = { steps: [] } as unknown as import("../src/v3/dream-ledger.ts").Run;
+  for (let index = 0; index < 300; index++) {
+    traceGroup(
+      run,
+      [
+        {
+          key: String(index),
+          grant: "fixture",
+          journal: "daily",
+          segment: "fixture",
+          hash: "fixture",
+          at: 0,
+          state: "waiting",
+        },
+      ],
+      "isolated",
+      "single_evidence",
+    );
+  }
+  expect(run.steps).toHaveLength(256);
+  expect(run.omitted).toBe(44);
+  expect(new Set(run.steps?.flatMap((step) => step.materials)).size).toBe(256);
+  expect(traceGroup(run, [], "shared_title", "unknown")).toBeDefined();
+});
+it("limits legacy insufficient history and rechecks revisions before sending", async () => {
+  const { b: runtime, flags, start, sent } = await setupCloudDream();
+  for (let index = 0; index < 35; index++)
+    await runtime.engine.curate({ text: "【导出格式】确认导出规则第" + index + "条" });
+  const store = runtime.archive!.store;
+  const notes = store.all<import("../src/v3/dream-ledger.ts").Note>("dreamNote");
+  for (const [index, note] of notes.entries()) {
+    store.put("dreamNote", note.key, {
+      ...note,
+      reason: "insufficient",
+      hash: index === 0 ? "obsolete" : note.hash,
+    });
+  }
+  const resumed = start();
+  await resumed.dream.run();
+  expect(sent).toHaveLength(0);
+  expect(
+    resumed.archive!.cloudDream!.history(true).items[0].reasons.invalid_grant_or_revision,
+  ).toBe(1);
+  await resumed.engine.curate({ text: "【导出格式】确认导出规则新增附件要求" });
+  flags.synthesis = () => Response.json({ choices: [{ message: { content: "" } }] });
+  await resumed.dream.run();
+  const row = resumed.archive!.cloudDream!.history(true).items[0];
+  expect(row.reasons.history_limit).toBe(2);
+  const sentGroup = row.steps?.find((step) => step.requests);
+  expect(sentGroup).toMatchObject({ historical: 32, sent: 33, outcome: "invalid_format" });
+  expect(sentGroup?.checks).toContain("model/empty_response");
+  const count = sent.length;
+  await start().dream.run();
+  expect(sent).toHaveLength(count);
+});
 it("waits for new evidence without rebilling", async () => {
-  const { b, flags, sent } = await setupCloudDream();
+  const { b, flags, sent, start } = await setupCloudDream();
   for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【格式】导出规则" + label });
   flags.synthesis = () =>
     Response.json({
@@ -1020,10 +1345,61 @@ it("waits for new evidence without rebilling", async () => {
   const before = sent.length;
   await b.dream.run();
   expect(sent).toHaveLength(before);
-  await b.engine.curate({ text: "【格式】确认导出规则丙" });
-  flags.synthesis = undefined;
-  await b.dream.run();
-  expect(b.archive!.cloudDream!.history(true).items[0].sentBySource).toEqual({ daily: 3 });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + (b.engine.getConfig().dream.scanDays + 2) * 86400000);
+  const resumed = start();
+  await resumed.engine.curate({ text: "【无关】景区门票预约须知" });
+  await resumed.dream.run();
+  expect(sent).toHaveLength(before);
+  await resumed.engine.curate({ text: "【格式】实测：导出规则甲" });
+  vi.setSystemTime(Date.now() + 1);
+  await resumed.dream.run();
+  expect(sent).toHaveLength(before);
+  const unchanged = resumed.archive!.cloudDream!.history(true).items[0];
+  expect(unchanged.reasons.unchanged_evidence).toBe(3);
+  await resumed.engine.curate({ text: "【格式】确认导出规则丙" });
+  vi.setSystemTime(Date.now() + 1);
+  flags.synthesis = (raw) => {
+    expect(raw).toContain("规则甲");
+    expect(raw).toContain("规则丙");
+    const entries = JSON.parse(raw) as { text: string }[];
+    const evidence = ["甲", "丙"].map((suffix) =>
+      entries.findIndex((entry) => entry.text.endsWith(suffix)),
+    );
+    return Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conflicts: [],
+              conclusions: [{ claim: "导出规则甲和规则丙", evidence }],
+            }),
+          },
+        },
+      ],
+    });
+  };
+  const result = await resumed.dream.run();
+  expect(result.scannedDailyFiles).toHaveLength(0);
+  const latest = resumed.archive!.cloudDream!.history(true).items[0];
+  expect(latest.sentBySource).toEqual({ daily: 4 });
+  expect(latest.steps).toContainEqual(
+    expect.objectContaining({ outcome: "submitted", jobIndex: 0, accepted: 1 }),
+  );
+  const billed = sent.length;
+  await start().dream.run();
+  expect(sent).toHaveLength(billed);
+  expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
+  const store = resumed.archive!.store;
+  store.put("dreamRun", latest.id, {
+    ...store.require<object>("dreamRun", latest.id),
+    steps: undefined,
+  });
+  expect(
+    resumed.archive!.cloudDream!.history().items.find((item) => item.id === latest.id)?.steps,
+  ).toBeNull();
 });
 it("extracts long inputs in order and publishes only the final decision", async () => {
   const { b, flags, sent } = await setupCloudDream();
@@ -1048,7 +1424,7 @@ it("extracts long inputs in order and publishes only the final decision", async 
               scope: "default",
               until: Number.MAX_SAFE_INTEGER,
               conflicts: [],
-              conclusions: [{ claim: "导出规则最终采用单列", evidence: [8, 9] }],
+              conclusions: [{ claim: "规则最终确认采用单列", evidence: [8, 9] }],
             }),
           },
         },
@@ -2936,7 +3312,7 @@ it("13 isolates malformed output and explicit length across topics and accepts v
                     scope: "default",
                     until: Number.MAX_SAFE_INTEGER,
                     conflicts: [],
-                    conclusions: [{ claim: "绿组流程已核实", evidence: [0, 1] }],
+                    conclusions: [{ claim: "绿组规范甲乙已确认", evidence: [0, 1] }],
                   }),
                 },
               },
@@ -3265,7 +3641,7 @@ it("11 approves a conflict against its evidence and retires only a verified prio
   expect(row).toMatchObject({
     kind: "conflict",
     after: "手册改为双栏排版",
-    before: "团队统一使用标准格式导出材料",
+    before: "发布和导出格式统一",
   });
   expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
   await expect(cloud.decide(row.id, "approve", row.expires - 1)).rejects.toThrow();
@@ -3558,7 +3934,8 @@ function evidenceResult(...groups: (number | string)[][]) {
 }
 it("rejects duplicate and unknown ids per claim, retaining the valid pair", async () => {
   const { b, flags, sent, upload } = await setupCloudDream();
-  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【归档】团队规范签字" + label });
+  for (const label of ["甲", "乙"])
+    await b.engine.curate({ text: "【归档】团队导出规范签字" + label });
   flags.synthesis = (raw) => {
     expect(JSON.parse(raw).map((x: { id: string }) => x.id)).toEqual(["E0", "E1"]);
     return evidenceResult(["E0", "E1"], ["E0", 0], ["E1", "E99"], ["E1"]);
@@ -3576,7 +3953,8 @@ it("rejects duplicate and unknown ids per claim, retaining the valid pair", asyn
 });
 it("corrects evidence once and never repeats a knowledge job", async () => {
   const { b, flags, sent } = await setupCloudDream();
-  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【归档】团队规范签字" + label });
+  for (const label of ["甲", "乙"])
+    await b.engine.curate({ text: "【归档】团队导出规范签字" + label });
   let n = 0;
   flags.synthesis = () => (++n === 1 ? evidenceResult(["E0", "E0"]) : evidenceResult(["E0", "E1"]));
   await b.dream.run();
@@ -3639,7 +4017,7 @@ it("previews and claims only one verified batch in a mixed run, once across rest
       ? structuredResult({})
       : raw.includes("蓝")
         ? evidenceResult(["E0", "E9"])
-        : dreamResponse("团队规范统一采用电子签字");
+        : dreamResponse("绿色规范甲乙已确认");
   await b.dream.run();
   const cloud = b.archive!.cloudDream!,
     row = cloud.history(true).items[0];
@@ -3657,7 +4035,7 @@ it("previews and claims only one verified batch in a mixed run, once across rest
   flags.synthesis = (raw) => {
     expect(raw).toContain("蓝");
     expect(raw).not.toMatch(/红|绿/u);
-    return dreamResponse("发布需确认导出文件完整性");
+    return dreamResponse("蓝色规范甲乙已确认");
   };
   const results = await Promise.all([recover(true), recover(true)]);
   expect(results.map((r) => r.state).sort()).toEqual(["blocked", "done"]);
@@ -3712,9 +4090,27 @@ async function reusableDream() {
       true,
     );
   event("SessionStart");
-  for (const prompt of ["【离线规范】结算需核对清单", "【离线规范】默认双人复核"])
+  for (const prompt of [
+    "【排版规范】青桃项目采用双栏",
+    "【排版规范】青桃项目固定使用双栏",
+    "【排版规范】紫荆项目需要核对",
+    "【排版规范】紫荆项目要求独立核对",
+  ])
     event("UserPromptSubmit", { prompt });
-  flags.synthesis = () => dreamResponse("青桃项目采用固定双栏", "紫荆项目需要独立核对");
+  flags.synthesis = (raw) => {
+    const records = JSON.parse(raw) as { id: string; text: string }[];
+    return structuredResult({
+      scope: "default",
+      until: Number.MAX_SAFE_INTEGER,
+      conflicts: [],
+      conclusions: ["青桃项目采用固定双栏", "紫荆项目需要独立核对"].map((claim) => ({
+        claim,
+        evidence: records
+          .filter((record) => record.text.includes(claim.slice(0, 2)))
+          .map((record) => record.id),
+      })),
+    });
+  };
   await runtime.dream.run();
   const entries = cloud.reuseInventory();
   expect(entries).toMatchObject([{ state: "verified", count: 2, sourcesReusable: true }]);
@@ -3778,10 +4174,16 @@ it("shares verified conclusions across destinations and rechecks withdrawal", as
   store.put("hostGeneration", "codex", "new");
   expect((await query("codex")).response.items).toHaveLength(1);
   cloud.manageReuse("share", args);
-  store.put("withdrawn", store.all<{ evidence: string }>("dreamNote")[0].evidence, true);
+  const { digest } = await import("../src/v3/store.ts");
+  const original = store
+    .all<{ hash: string; evidence: string }>("dreamNote")
+    .find((note) => note.hash === digest("【排版规范】青桃项目采用双栏"))!;
+  store.put("withdrawn", original.evidence, true);
   expect(cloud.reuseInventory()[0].sourcesReusable).toBe(false);
   expect((await query("codex")).response.items).toHaveLength(0);
-  expect((await query("qoder")).response.items).toHaveLength(0);
+  const remaining = (await query("qoder")).response.items;
+  expect(remaining.map((item) => item.content)).toEqual(["【排版规范】青桃项目固定使用双栏"]);
+  expect(remaining.some((item) => item.title === "dream")).toBe(false);
 });
 it("counts returned references once and keeps observed citations separate from use", async () => {
   const { cloud, store, event, runtime, home } = await reusableDream();
@@ -3882,9 +4284,17 @@ it.each([false, true])(
         .find((n) => n.sourceName === "dingtalk.group")!;
       store.put("privacyRecord", group.parents!.at(-1)!, { result: "private" });
     };
-    flags.synthesis = () => {
+    flags.synthesis = (raw) => {
       if (revoke) withdraw();
-      return dreamResponse("海岛手册离线时可查行程和地图，视频仅保留链接");
+      const evidence = (JSON.parse(raw) as { id: string; text: string }[])
+        .filter((item) => /断网|离线包/u.test(item.text))
+        .map((item) => item.id);
+      return structuredResult({
+        scope: "default",
+        until: Number.MAX_SAFE_INTEGER,
+        conflicts: [],
+        conclusions: [{ claim: "海岛手册离线时可查行程和地图，视频保留封面和原文链接", evidence }],
+      });
     };
     const before = sent.length;
     await b.dream.run();
@@ -4161,7 +4571,7 @@ it("combines two groups, direct chat, two host projects and daily originals with
               scope: "default",
               until: Number.MAX_SAFE_INTEGER,
               conflicts: [],
-              conclusions: [{ claim: "海岛指南提供天气与安全信息", evidence: daily }],
+              conclusions: [{ claim: "海岛手册提供天气说明与安全须知", evidence: daily }],
             }),
           },
         },

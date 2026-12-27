@@ -2,6 +2,7 @@ import { type Catalog, keyOf, id, digest } from "./store.ts";
 import type { Job, Receipt } from "./jobs.ts";
 import type { Registry } from "./registry.ts";
 import type { SourceName } from "./source-policy.ts";
+import { events, role, lineage } from "./dream-proof.ts";
 
 export interface Note {
   key: string;
@@ -30,6 +31,8 @@ export interface Note {
   originalRight?: "synthesis" | "publish";
   host?: string;
   sent?: number;
+  reply?: string;
+  message?: string;
   sequence?: number;
   mode?: "active" | "reference";
   attempts?: number;
@@ -37,8 +40,63 @@ export interface Note {
   reason?: string;
   run?: string;
 }
-export type Input = { note: Note; text: string };
+export type Input = {
+  note: Note;
+  text: string;
+  root?: string;
+  event?: { id: string; start: number; names: string[]; title: string };
+};
+// Keep only opaque, grant-scoped handles. Never persist a topic label or a source path.
+export interface Step {
+  basis: string;
+  outcome: string;
+  size: number;
+  materials: string[];
+  historical: number;
+  sentPositions: number[];
+  requests: number;
+  sent: number;
+  rejected: number;
+  accepted: number;
+  checks: string[];
+  jobIndex?: number;
+}
+export function traceGroup(
+  run: Run,
+  notes: Note[],
+  basis: string,
+  outcome: string,
+): Step | undefined {
+  const rows = (run.steps ??= []);
+  // Leave room for actual model groups even with a large review backlog.
+  if (rows.length >= (outcome === "unknown" ? 288 : 256)) {
+    run.omitted = (run.omitted ?? 0) + notes.length;
+    return;
+  }
+  const step = {
+    basis,
+    outcome,
+    size: notes.length,
+    materials: notes
+      .slice(0, 64)
+      .map((note) => keyOf("dream-material", note.grant, note.key).slice(0, 16)),
+    historical: notes.filter((note) => note.reason === "insufficient").length,
+    sentPositions: [] as number[],
+    requests: 0,
+    sent: 0,
+    rejected: 0,
+    accepted: 0,
+    checks: [] as string[],
+    jobIndex: undefined as number | undefined,
+  };
+  rows.push(step);
+  return step;
+}
+
 export type Run = {
+  grant?: string;
+  steps?: Step[];
+  omitted?: number;
   id: string;
   scope: string;
   target: string;
@@ -65,6 +123,8 @@ export type Run = {
     jointCandidates?: number;
     jointRequests?: number;
     jointClaims?: number;
+    incidents?: number;
+    relatedCopies?: number;
     references: number;
     linked: number;
     model: number;
@@ -198,9 +258,29 @@ function strength(common: Anchors) {
     (named(common) ? 5 : 0)
   );
 }
+function subjectOf(item: Input) {
+  const result = anchors(item.event?.title ?? item.text);
+  if (item.event) {
+    for (const name of item.event.names) result.phrases.add(name);
+  } else {
+    for (const term of item.text.match(/[a-zA-Z]{5,}/gu) ?? [])
+      if (/[a-z][A-Z]/u.test(term) && result.english.has(term.toLowerCase()))
+        result.phrases.add(term.toLowerCase());
+  }
+  return result;
+}
+export function groupBasis(inputs: Input[]) {
+  if (inputs.some((item) => item.event)) return "incident";
+  if (inputs.length < 2) return "isolated";
+  const common = inputs.map(subjectOf).reduce(shared);
+  if (!strength(common)) return "unknown";
+  if (named(common)) return "shared_title";
+  if (common.phrases.size) return "shared_phrase";
+  return common.english.size >= 2 ? "shared_keywords" : "shared_terms";
+}
 export function sharedTopic(inputs: Input[]) {
   if (inputs.length < 2) return;
-  const common = inputs.map((item) => anchors(item.text)).reduce(shared);
+  const common = inputs.map(subjectOf).reduce(shared);
   if (!strength(common)) return;
   if (named(common)) return common.title!;
   if (common.phrases.size) return [...common.phrases].sort()[0];
@@ -211,8 +291,12 @@ export function originalFact(text: string) {
   return fact(text.replace(topicPrefix, "").trim()).replace(/\s+/gu, " ");
 }
 export function independent(inputs: Input[]) {
+  const originals = inputs.filter(
+    (item) => !item.event && !["relay", "receipt"].includes(role(item.text)),
+  );
+  const resolved = originals.every((item) => item.root) ? originals : lineage(originals);
   return (
-    inputs.length >= 2 &&
+    new Set(resolved.map((item) => item.root)).size >= 2 &&
     new Set(inputs.map((item) => item.note.evidence ?? item.note.segment)).size === inputs.length &&
     new Set(inputs.map((item) => originalFact(item.text))).size === inputs.length
   );
@@ -225,22 +309,28 @@ export function groupTopics(
 ) {
   const groups: { grant: string; members: Input[]; common: Anchors; bodies: Set<string> }[] = [];
   const seen = new Set(reserved);
-  const time = (item: Input) => item.note.sent ?? item.note.at;
-  for (const input of [...inputs].sort((left, right) => time(left) - time(right))) {
-    if (canJoin && !canJoin(input.note)) continue;
+  for (const input of events(inputs.filter((item) => !canJoin || canJoin(item.note)))) {
     const fingerprint = evidenceKey(input);
     if (seen.has(fingerprint)) {
       duplicates.push(input.note);
       continue;
     }
     seen.add(fingerprint);
-    const subject = anchors(input.text);
+    const subject = subjectOf(input);
     let best: (typeof groups)[number] | undefined;
     let score = 0;
     for (const group of groups) {
       if (group.grant !== input.note.grant) continue;
+      if (
+        input.event &&
+        group.members.some((member) => member.event && member.event.id !== input.event?.id)
+      )
+        continue;
       const common = shared(group.common, subject);
-      const weight = strength(common);
+      const weight =
+        input.event && group.members.some((member) => member.event?.id === input.event?.id)
+          ? Infinity
+          : strength(common);
       if (weight > score) {
         best = group;
         score = weight;
@@ -264,7 +354,7 @@ export function groupTopics(
       best.common = shared(best.common, subject);
     }
   }
-  return groups.map((group) => group.members);
+  return groups.map((group) => lineage(group.members));
 }
 export function recordNote(store: Catalog, note: Note, body?: string) {
   return store.atomic(() => {
@@ -298,6 +388,7 @@ export function beginRun(store: Catalog, target: string, epoch: number, window?:
       at,
       window,
       state: "running",
+      steps: [],
       sources: {},
       eligibleBySource: {},
       sentBySource: {},
@@ -329,6 +420,15 @@ export function endRun(store: Catalog, run: Run) {
   store.atomic(() => {
     if (!owned(store, run)) return;
     store.put("dreamRun", run.id, { ...run, ended: store.now() });
+    const detailed = store
+      .all<Run>("dreamRun")
+      .filter((row) => row.steps && row.ended)
+      .sort((left, right) => right.at - left.at);
+    for (const row of detailed.slice(50)) {
+      delete row.steps;
+      delete row.omitted;
+      store.put("dreamRun", row.id, row);
+    }
     if (run.window && run.state !== "failed")
       store.put("dreamWindow", keyOf(run.target, run.window), run.id);
     store.drop("dreamLock", run.target);
@@ -460,7 +560,13 @@ export function history(
   );
   const runs = store
     .all<Run>("dreamRun")
-    .filter((row) => row.scope === store.scope && row.target === target && row.epoch === epoch)
+    .filter(
+      (row) =>
+        row.scope === store.scope &&
+        row.target === target &&
+        row.epoch === epoch &&
+        (!row.grant || row.grant === grant),
+    )
     .sort((left, right) => right.at - left.at);
   const items = runs
     .slice(0, latest ? 1 : 50)
@@ -484,6 +590,8 @@ export function history(
         jobs,
         diagnostics,
         validation,
+        steps,
+        omitted,
       }) => {
         const deliveries = jobs.map((key) =>
           submitted.get(key) === id ? view(key) : { state: "unknown", receiptState: "unknown" },
@@ -508,6 +616,8 @@ export function history(
         }
         return {
           originalState,
+          steps: steps ?? null,
+          omitted,
           diagnostics,
           validation,
           id,

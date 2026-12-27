@@ -1985,6 +1985,19 @@ async function reviewConsole(box){
  const detail=document.createElement("details");
  detail.innerHTML="<summary>"+esc(new Date(row.at).toLocaleString())+"　"+esc(policyName(row.state==="pending"?"polling":row.state))+" · "+row.counts.eligible+" 条合格</summary><p>来源　"+esc(terms(row.sources))+"</p><p>原因　"+esc(terms(row.reasons))+"</p><p>模型 "+row.counts.model+" 次 · 参考 "+row.counts.references+" 条 · 关联 "+row.counts.linked+" 条</p><small>结束时　"+esc(policyName(row.originalState==="pending"?"polling":row.originalState))+" · 任务 / 回执　"+esc(row.jobs.map(job=>[job.state,job.receiptState].map(value=>policyName(value==="pending"?"polling":value)).join(" / ")).join("、")||"无")+"</small>";
  if(row.eligibleBySource) detail.insertAdjacentHTML("beforeend","<p>主题 "+row.counts.topics+(row.counts.jointCandidates==null?"":" · 多来源候选 "+row.counts.jointCandidates)+" · 共同送模请求 "+(row.counts.jointRequests??"—")+" · 联合引用结论（提交时） "+(row.counts.jointClaims??"—")+" · 可用　"+esc(terms(row.eligibleBySource))+" · 送模原文　"+esc(terms(row.sentBySource))+" · 待补证　"+esc(terms(row.waitingBySource))+"</p>");
+ const trace=document.createElement("section");
+ const labels={shared_title:"共同标题",shared_phrase:"共同短语",shared_keywords:"共同关键词",shared_terms:"共同词组",isolated:"未匹配主题",incident:"同一事件",queue:"队列",policy:"授权",filter:"筛选",coverage:"覆盖",recovery:"恢复",unchanged_evidence:"未新增独立证据",prior_review:"上轮待审核",prior_hold:"历史拦截",prior_delay:"等待重试",prior_paused:"此前暂停",prior_processing:"处理中",history_limit:"历史候选达上限",submitted:"已提交",same_origin:"同源复述",insufficient:"证据不足",unknown:"未知"};
+ const label=code=>labels[code]||policyName(code);
+ trace.textContent="批次 "+row.id+(row.steps==null?" · 历史缺少分组记录":row.omitted?" · 另有 "+row.omitted+" 条省略":"");
+ for(const [index,step] of (row.steps||[]).entries()){
+ const line=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("p");
+ const job=row.jobs[step.jobIndex];
+ summary.textContent="组 "+(index+1)+" · "+label(step.basis)+" · "+step.size+" 条 · "+(step.requests?step.requests+" 次请求，送模 "+step.sent+" 条":"未送模")+" · "+label(step.outcome)+(job?" / "+label(job.state):"");
+ body.style.overflowWrap="anywhere";
+ body.textContent="历史待补 "+step.historical+" · 通过 "+step.accepted+" · 淘汰 "+step.rejected+" · "+step.checks.join("、")+"　材料 "+step.materials.map((handle,position)=>handle+(step.sentPositions.includes(position)?"（已送）":"")).join("、")+(step.materials.length<step.size?" 等":"");
+ line.append(summary,body);trace.append(line);
+ }
+ detail.append(trace);
  runs.append(detail);
  }
  }catch{box.textContent="当前身份无法读取归纳与审核记录。";}

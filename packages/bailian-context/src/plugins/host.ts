@@ -629,6 +629,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
             !rt.inheritDws || row.identityUnknown || row.profile !== ingress.policy.account,
           subjectId: row.subjectId,
           quoted: row.quoted,
+          replyTo: row.replyTo,
           blocked:
             !!row.localOnly ||
             row.externalShare === false ||
@@ -758,6 +759,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
               rt,
               {
                 kind: "message",
+                reply: row.replyTo ? keyOf(parents[0], row.replyTo) : undefined,
+                message: keyOf(parents[0], row.id),
                 text: messageBody(row.text),
                 sourceName,
                 parents,

@@ -12,6 +12,8 @@ export type GroupReference = {
   time: string;
 };
 export interface DwsInput {
+  reply?: string;
+  message?: string;
   sourceName?: import("./source-policy.ts").SourceName;
   parents?: string[];
   kind: "message" | "document" | "minutes";

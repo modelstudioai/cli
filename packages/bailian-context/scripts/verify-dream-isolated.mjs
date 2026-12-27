@@ -88,6 +88,10 @@ assert.equal(
 );
 assert.equal(result.items.filter((row) => row.window).length, 1);
 assert.equal(after.err.includes("completions"), false);
+const conflict = result.items.flatMap((row) => row.steps).find((step) => step.requests);
+assert.equal(conflict.outcome, "conflict");
+assert.equal(conflict.sent, 2);
+assert.doesNotMatch(JSON.stringify(conflict), /报表|fixture|synthetic|排版/);
 run("init --mode local");
 run(
   "setup --mode manual --api-key fixture --workspace-id sandbox --category-id category --index-id kb --agent-id agent",
@@ -98,8 +102,12 @@ run("curate 兴趣：开源工具 --self");
 run("curate 画像：偏好：简洁的技术说明 --self");
 run("curate 技能：评审：核实回归结果 --self");
 assert.equal(run("dream reviews").items.length, 4);
+run("curate 【蓝鲸规范】导出材料使用单栏");
 run("dream");
-assert.equal(run("privacy scopes").length, 4);
+const handle = run("dream show --latest").items[0].steps.find(
+  (step) => step.outcome === "single_evidence",
+).materials[0];
+assert.equal(run("privacy scopes").length, 5);
 const fixturePath = join(home, "config.json");
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
 delete fixture.dream.chatSince;
@@ -223,6 +231,13 @@ try {
     await click("#sub button:nth-of-type(" + part + ")");
     if (part === 4) {
       await ui('document.querySelector("#review-console details")?.setAttribute("open","")');
+      await ui(
+        'document.querySelectorAll("#review-console [data-runs] details").forEach(node=>node.open=true)',
+      );
+      const trace = await ui('document.querySelector("#review-console [data-runs]").innerText');
+      assert.ok(trace.includes(handle));
+      assert.match(trace, /未送模/);
+      assert.doesNotMatch(trace, /蓝鲸规范|fixture/);
     }
     if (part === 6) {
       await click("[data-mark]");

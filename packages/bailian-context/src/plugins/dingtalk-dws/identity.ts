@@ -79,6 +79,7 @@ export function identify(row: Row, profile: string | undefined, ownOpen?: string
     senderId: fromSelf ? owner : open ? "open:" + open : user,
     isSelf: fromSelf,
     identityUnknown: ambiguous || (!user && !open),
+    replyTo: identifier(row.replyTo),
     quoted:
       !!row.replyTo ||
       !!row.botId ||

@@ -22,6 +22,22 @@ git diff --check
 
 Node 24 运行时可能提示内置 SQLite 为实验性功能。
 
+### Dream 批次追踪与增量重评
+
+隔离运行 `vitest run tests/v3-manual.test.ts -t "waits for new evidence|holds .*without sending"`，打包后运行 `node scripts/verify-dream-isolated.mjs dist/pctx.mjs`。后者启动独立 Chrome 和回环服务，用假响应核对 CLI 与桌面、移动界面上的同一材料标识。
+
+用 `pctx dream history --json`、`pctx dream show --latest --json` 或管控台「归纳历史与审核 → 最近运行」按批次 id、steps 顺序和 materials 短标识追踪。标识按授权和材料键散列。basis 说明共同主题、事件、孤立或队列筛选，historical 是此前缺证数量。requests 为本轮实际请求，sentPositions 是 materials 的零基下标。checks 记录解析、结构、引用及范围失败，rejected 包含纠错前淘汰次数，accepted 是本地校验通过数。submitted 仅表示已提交，按 jobIndex 查 jobs 的当前回执。prior_* 属于历史状态，不计作本轮失败。unknown 表示无法确定，steps 为 null 表示历史明细缺失或已清理，旧版 reasons 可能混合此前状态。最近 50 个结束批次各保留最多 288 行明细（达到 256 行后只记实际处理组），每行展示前 64 个标识，size 和 omitted 分别说明实际组大小及整行省略材料数。
+
+日记扫描天数只限制发现。已登记的 waiting 材料始终按当前权限、保留期和版本重读。对有 insufficient 的主题，先用完整来源链判断新增独立证据，每组最多带回最近 32 条缺证材料，超额留待后续。仅复述、事件或顺序变化不会触发重评。已排除的空结论、撤权和待审核记录不作为历史缺证重新打开。词面分组和近重复判断仍可能误判。
+
+### Dream 事件和引用复验
+
+在上述隔离环境运行 `run_isolated ../../node_modules/.bin/vitest run tests/v3-manual.test.ts -t P0`。用例走假服务、真实登记和写入流程，同时核对知识任务和本地输出。合成消息使用虚拟时钟，覆盖 58 秒内交错的两个服务、影响建议和回复提醒。事件单独出现时不调用归纳模型。有独立规则时，事件可作为上下文，不能给结论计票。
+
+先逐条检查授权、隐私和版本，再在同一授权和会话内从首条消息起观察 90 秒。关联依据为业务标识、可用的回复关系或唯一且明确的上下文。含引用的原始钉钉回复仍按原禁发策略处理。主题跨公开渠道归并，引用保留原始记录。模型只看到批内来源编号和来源类型。相同来源、近重复链、转述、执行回传都不能提供第二票。来源和结论检查在本地执行，独立核验标签本身不证明独立。
+
+检查 `counts.incidents`、`counts.relatedCopies` 和 `reasons`。临时要求、对象不符、丢失条件、扩大限制或无依据推断仅记录原因码，缺证等待新证据。混合输出只保留通过的结论。复核批准重读引用，旧版无逐条引用的候选不能直接批准。词面规则无法证明语义等价，改写、短句、隐含对象和未标记的转述仍可能误判。禁止用正式任务、真实模型或历史重放代替本组测试。
+
 ## 入口与授权
 
 - `src/runtime-bundle.ts` 在配置显式提供 v3 身份域时创建 Archive。shadow 关闭旧云端通路，readonly 禁止任务写入。生产凭据不会自动授予新模型、聊天、文件或发布权限。不带 V3 的原工作流继续走原适配器。使用新代码时，pctx 执行的适配器可独立记录本地用量。

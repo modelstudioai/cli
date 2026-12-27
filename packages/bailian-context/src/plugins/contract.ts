@@ -27,6 +27,7 @@ export interface StandardMessage {
   subjectId?: string;
   withdrawn?: boolean;
   quoted?: boolean;
+  replyTo?: string;
   localOnly?: boolean;
   id: string;
   bucketId: string;
