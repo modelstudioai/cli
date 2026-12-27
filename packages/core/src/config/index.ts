@@ -12,6 +12,8 @@ export {
   parseConfigFile,
 } from "./schema.ts";
 export {
+  ConfigEnvironmentMismatchError,
+  configEnvironmentMatches,
   normalizeConfigName,
   readConfigFile,
   writeConfigFile,

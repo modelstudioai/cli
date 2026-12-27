@@ -12,6 +12,7 @@ export type CredentialFailure =
   | "incomplete-openapi-config"
   | "aliyun-oauth-session"
   | "missing-aliyun-session"
+  | "invalid-aliyun-session"
   | "aliyun-refresh-uncertain"
   | "changed-openapi-identity";
 

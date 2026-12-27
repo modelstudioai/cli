@@ -149,6 +149,7 @@ export function errorHint(
         });
       case "aliyun-oauth-session":
       case "missing-aliyun-session":
+      case "invalid-aliyun-session":
       case "aliyun-refresh-uncertain":
         return options.hasCommand?.("auth login")
           ? aliyunRecoveryHint(commandPrefix, configName, localize)

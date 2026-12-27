@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 /** A recording ConsoleCall that returns a fixed catalog envelope (no HTTP). */
-function recordingCall(response: { total: number; list: unknown[] }): {
+function recordingCall(response: { total: number | string; list: unknown[] }): {
   call: ConsoleCall;
   inputs: Record<string, unknown>[];
 } {
@@ -46,6 +46,14 @@ test("fetchModelList forwards an explicit supports scope into the gateway input"
   const { call, inputs } = recordingCall({ total: 0, list: [] });
   await fetchModelList(call, { supports: { fineTune: true } });
   expect(inputs[0]?.supports).toEqual({ fineTune: true });
+});
+
+test("fetchModelList normalizes a string total to the numeric result contract", async () => {
+  const { call } = recordingCall({ total: "80", list: [] });
+  const result = await fetchModelList(call);
+  expect(result.total).toBe(80);
+  expect(typeof result.total).toBe("number");
+  expect(result.reportedTotal).toBe(80);
 });
 
 test("findModelByName forwards supports and still requires an exact model match", async () => {
