@@ -90,6 +90,7 @@ export interface DreamRunResult {
   cloud?: {
     state: string;
     count: number;
+    jointCandidates?: number;
     job?: string;
     legacyBySource?: Record<string, number>;
     coveredBySource?: Record<string, number>;

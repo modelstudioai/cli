@@ -56,8 +56,8 @@ for (const command of [
   "init --mode local",
   "setup --mode manual --api-key fixture --workspace-id sandbox --category-id category --index-id kb --agent-id agent",
   "dream enable-cloud --knowledge",
-  "curate 【排版】排版使用双栏",
-  "curate 【排版】确定两列布局",
+  "curate 【报表排版】排版使用双栏",
+  "curate 【报表排版】确定两列布局",
 ])
   await cli(command);
 const race = await Promise.all(

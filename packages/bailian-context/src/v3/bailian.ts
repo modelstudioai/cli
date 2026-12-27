@@ -535,6 +535,12 @@ export function manualBridge(
               > & { audience?: string }
             >("dreamReceipt", ref.key);
           if (!origin || (origin.audience && origin.audience !== "default")) return false;
+          const finding = origin.parents?.at(-1);
+          if (
+            !finding ||
+            archive.store.get<{ result: string }>("privacyRecord", finding)?.result !== "ordinary"
+          )
+            return false;
           const limits = access(archive.store, origin.source, origin.parents, origin.sent);
           return (
             limits.sync &&

@@ -770,9 +770,19 @@ export function receive(
       if (store.get("hostMessage", object)) return;
       const registry = new Registry(store);
       const grant = limits.sync ? hostGrant(store, cfg, host, text) : undefined;
+      // Night-only consent never grants immediate publication or search.
+      const night =
+        role === "user" &&
+        limits.sync &&
+        !limits.private &&
+        hostGrant(store, cfg, host, text, true);
       const source = registry.register("agent", object, {
-        rights: grant ? ["read", "retain", "publish"] : ["read", "retain"],
-        target: grant ? targetOf(cfg) : "local",
+        rights: grant
+          ? ["read", "retain", "publish"]
+          : night
+            ? ["read", "retain", "synthesis"]
+            : ["read", "retain"],
+        target: grant || night ? targetOf(cfg) : "local",
         readers: [store.principal],
         until: Number.MAX_SAFE_INTEGER,
       });
@@ -811,7 +821,6 @@ export function receive(
       rememberObject(store, cfg, sourceName, parents.at(-1)!, "会话", undefined, proof.key);
       if (grant) store.put("hostQueue", object, { object, grant });
       // Assistant output may contain retrieved summaries. Only an original user turn can support synthesis.
-      const night = role === "user" && limits.sync && hostGrant(store, cfg, host, text, true);
       if (night) {
         store.put("dreamHostQueue", object, { object, grant: night, at: store.now() });
         const proposal = session.proposal;

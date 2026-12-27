@@ -633,7 +633,8 @@ export class Originals {
     );
     if (this.store.require<Job>("job", job.key).state === "pending") await gateway.poll(job.key);
     const source = link.kind === "agent" ? "agents.documents" : "dingtalk.attachments";
-    const limits = access(this.store, source, link.parents);
+    const parents = [...(link.parents ?? []), decision.row.id];
+    const limits = access(this.store, source, parents);
     if (decision.row.result === "ordinary" && decision.valid() && limits.dream !== "off")
       referenceIndex(
         this.store,
@@ -641,7 +642,8 @@ export class Originals {
         body,
         source,
         limits.generation,
-        link.kind === "agent" ? "default" : keyOf(link.parents),
+        "default",
+        parents,
       );
   }
 }

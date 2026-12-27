@@ -42,8 +42,10 @@ import {
   groupTopics,
   evidenceKey,
   factHashes,
-  related,
-  topic,
+  sharedTopic,
+  independent,
+  originalFact,
+  mixed,
 } from "./dream-ledger.ts";
 
 import { automation, dwsChannel, targetOf } from "./permissions.ts";
@@ -66,6 +68,7 @@ type Review = {
   documents: string[];
   synthesis: string;
   claims: string[];
+  layout?: Layout;
   until: number;
   expires: number;
   slot?: string;
@@ -374,6 +377,14 @@ export class CloudDream {
           parents: [...row.parents, decision.row.id],
           host: row.host,
           evidence: row.evidence,
+          originalRight: this.store
+            .require<Source>(
+              "source",
+              this.store.require<Evidence>("evidence", row.evidence).source,
+            )
+            .rights.includes("synthesis")
+            ? "synthesis"
+            : "publish",
           auth: item.grant,
           confirmation: item.confirmation,
           mode: item.confirmation || limits.dream === "reference" ? "reference" : "active",
@@ -406,7 +417,11 @@ export class CloudDream {
           return;
         if (note.evidence) {
           const proof = this.store.require<Evidence>("evidence", note.evidence);
-          this.archive.registry.verify(proof, ["read", "retain"]);
+          const right = note.journal === "agent" ? (note.originalRight ?? "publish") : "summary";
+          this.archive.registry.verify(
+            proof,
+            note.confirmation ? ["read", "retain"] : ["read", "retain", right],
+          );
           let text: string | undefined;
           if (note.journal === "dws") {
             const chat = source === "dingtalk.direct" ? "private" : "group";
@@ -416,6 +431,9 @@ export class CloudDream {
             );
             if (
               !row ||
+              !note.auth ||
+              !note.sent ||
+              !note.audience ||
               row.blocked ||
               row.evidence !== proof.key ||
               row.kind !== chat ||
@@ -431,6 +449,8 @@ export class CloudDream {
               note.segment,
             );
             if (
+              !note.auth ||
+              !note.audience ||
               row?.role !==
                 (note.confirmation && note.mode === "reference" ? "assistant" : "user") ||
               row.evidence !== proof.key ||
@@ -621,61 +641,64 @@ export class CloudDream {
       store.get("hostRevision", host),
     );
   }
-  private canJoin(note: Note) {
-    if (
-      !note.audience ||
-      !note.evidence ||
-      note.mode !== "active" ||
-      !(
-        (note.journal === "dws" && note.sourceName === "dingtalk.group") ||
-        (note.journal === "agent" && note.sourceName?.startsWith("agents."))
-      )
-    )
-      return false;
+  private permitted(note: Note, preview = false) {
     try {
-      return this.reusableNote(note);
+      const policy = this.policy();
+      if (
+        !policy ||
+        note.grant !== policy.grant ||
+        !note.sourceName ||
+        !Number.isFinite(note.sent ?? note.at) ||
+        (note.sent ?? note.at) < policy.since
+      )
+        return false;
+      if (note.mode !== "reference" && note.mode !== "active") return false;
+      if (note.confirmation && note.mode !== "reference") return false;
+      return this.reusableNote(note, preview, true);
     } catch {
       return false;
     }
   }
-  private validAudiences(notes: Note[]) {
-    if (new Set(notes.map((note) => note.audience ?? "default")).size <= 1) return true;
+  private validOrigins(notes: Note[]) {
     return (
+      notes.length > 0 &&
       new Set(notes.map((note) => note.grant)).size === 1 &&
-      new Set(notes.map((note) => note.journal)).size === 2 &&
-      new Set(notes.map((note) => note.audience)).size === 2 &&
-      notes.every((note) => this.canJoin(note))
+      notes.every((note) => this.permitted(note))
     );
   }
-  private reusableNote(note: Note) {
+  private reusableNote(note: Note, preview = false, allowConfirmation = false) {
     const finding = note.parents?.at(-1);
-    if (!note.evidence && /^daily\/\d{4}-\d{2}-\d{2}\.md$/u.test(note.journal)) {
-      const decision = finding && this.store.get<{ result: string }>("privacyRecord", finding);
-      return (
-        !!finding &&
-        !note.confirmation &&
-        note.state !== "excluded" &&
-        !!decision &&
-        decision.result === "ordinary" &&
-        !!this.read(note)
-      );
-    }
-    if (
-      !note.evidence ||
-      !finding ||
-      note.confirmation ||
-      note.state === "excluded" ||
-      (note.journal !== "agent" && note.journal !== "dws") ||
-      this.store.get<{ result: string }>("privacyRecord", finding)?.result !== "ordinary" ||
-      !this.read(note)
-    )
+    if (!finding || note.state === "excluded" || (note.confirmation && !allowConfirmation))
       return false;
-    this.archive.registry.verify(this.store.require<Evidence>("evidence", note.evidence), [
-      "read",
-      "retain",
-      note.journal === "agent" ? "publish" : "summary",
-    ]);
-    return true;
+    const proof = note.evidence
+      ? this.store.require<Evidence>("evidence", note.evidence)
+      : undefined;
+    const parents = note.parents!.slice(0, -1);
+    const hash = note.journal === "dws" ? proof?.hash : note.hash;
+    if (!hash || finding !== keyOf(this.store.scope, note.sourceName, note.segment, hash, parents))
+      return false;
+    // Only collectHosts can supply an unwritten preview finding. It has just
+    // classified this exact revision locally and accepted an ordinary verdict.
+    if (!preview) {
+      const decision = this.store.get<{
+        result: string;
+        hash: string;
+        source: string;
+        epoch: number;
+        target: string;
+      }>("privacyRecord", finding);
+      if (
+        decision?.result !== "ordinary" ||
+        decision.hash !== hash ||
+        decision.source !== note.sourceName ||
+        decision.epoch !== this.engine.getConfig().v3?.epoch ||
+        decision.target !== this.target
+      )
+        return false;
+    }
+    if (!this.read(note)) return false;
+    if (!proof) return !note.confirmation && note.journal.startsWith("daily/");
+    return note.journal === "agent" || note.journal === "dws";
   }
   projectClaims(ref: Reference) {
     try {
@@ -736,10 +759,7 @@ export class CloudDream {
       const jointClaims =
         state === "verified" && sourcesReusable && layout?.format === "inline-v1"
           ? layout.citations.filter((ids) => {
-              const journals = new Set(
-                ids.map((id) => this.store.get<Note>("dreamNote", id)?.journal),
-              );
-              return journals.has("dws") && journals.has("agent");
+              return mixed(ids.map((key) => this.store.require<Note>("dreamNote", key)));
             }).length
           : undefined;
       entries.push({
@@ -893,13 +913,7 @@ export class CloudDream {
       !origin.documents.every((job) => this.index().some((entry) => entry.job === job))
     )
       return false;
-    return (
-      this.validAudiences(origin.notes.map((k) => this.store.require<Note>("dreamNote", k))) &&
-      origin.notes.every((k) => {
-        const note = this.store.require<Note>("dreamNote", k);
-        return note.grant === origin.grant && !!this.read(note);
-      })
-    );
+    return this.validOrigins(origin.notes.map((key) => this.store.require<Note>("dreamNote", key)));
   }
 
   private currentReview(row: Review) {
@@ -912,19 +926,19 @@ export class CloudDream {
       )
     )
       return false;
+    const notes = row.refs.flatMap((key) => this.store.get<Note>("dreamNote", key) ?? []);
+    if (notes.length !== row.refs.length || !this.validOrigins(notes)) return false;
+    const inputs = notes
+      .filter((note) => note.mode === "active")
+      .map((note) => ({ note, text: this.read(note)! }));
     return (
-      row.refs.every((k) => !!this.store.get("dreamNote", k)) &&
-      this.validAudiences(row.refs.map((k) => this.store.require<Note>("dreamNote", k))) &&
+      independent(inputs) &&
+      !!sharedTopic(inputs) &&
       row.documents.every((job) => this.index().some((item) => item.job === job)) &&
-      row.refs.every((key) => {
-        const note = this.store.get<Note>("dreamNote", key);
-        return (
-          note &&
-          note.grant === row.grant &&
-          (note.mode === "reference" || note.state === "review") &&
-          !!this.read(note)
-        );
-      })
+      notes.every(
+        (note) =>
+          note.grant === row.grant && (note.mode === "reference" || note.state === "review"),
+      )
     );
   }
   reviews() {
@@ -988,7 +1002,7 @@ export class CloudDream {
       )
         throw denied();
       const proposal = this.archive.journal.review(row.synthesis);
-      const layout: Layout = { format: "footer-v1" };
+      const layout: Layout = row.layout ?? { format: "footer-v1" };
       const summary = dreamBody(row.claims, row.refs, layout);
       const { source } = registry.register("daily", keyOf("approval", key, row.synthesis), {
         target: this.target,
@@ -1070,9 +1084,14 @@ export class CloudDream {
   }
   private index() {
     return this.store.all<Index>("dreamReference").filter((row) => {
-      const limits = access(this.store, row.source);
+      const limits = access(this.store, row.source, row.parents, row.sent);
       return (
         limits.sync &&
+        !limits.private &&
+        row.audience === "default" &&
+        (!row.parents?.length ||
+          this.store.get<{ result: string }>("privacyRecord", row.parents.at(-1)!)?.result ===
+            "ordinary") &&
         limits.dream !== "off" &&
         limits.generation === row.generation &&
         this.visible(row.job)
@@ -1091,6 +1110,7 @@ export class CloudDream {
     state: string;
     count: number;
     job?: string;
+    jointCandidates?: number;
     duplicateBySource?: Record<string, number>;
     legacyBySource?: Record<string, number>;
     coveredBySource?: Record<string, number>;
@@ -1181,6 +1201,17 @@ export class CloudDream {
           if (run) this.noteReason(run, note.reason ?? note.state);
           continue;
         }
+        if (!this.permitted(note, preview && transient.includes(note))) {
+          if (run) {
+            this.noteReason(run, "invalid_grant_or_revision");
+            this.store.put("dreamNote", note.key, {
+              ...note,
+              state: "excluded",
+              reason: "invalid_grant_or_revision",
+            });
+          }
+          continue;
+        }
         if (note.mode === "reference") {
           references.push(note);
           continue;
@@ -1220,7 +1251,7 @@ export class CloudDream {
         let previous: string | undefined;
         for (const hash of factHashes(text)) {
           for (const candidate of prior.get(hash) ?? []) {
-            const original = this.read(candidate);
+            const original = this.permitted(candidate) && this.read(candidate);
             if (!original || evidenceKey({ note: candidate, text: original }) !== key) continue;
             if (
               candidate.state === "submitted" &&
@@ -1234,10 +1265,7 @@ export class CloudDream {
         }
         const match = previous
           ? { job: previous }
-          : index.find(
-              (entry) =>
-                entry.audience === (note.audience ?? "default") && covered(text, entry.hashes),
-            );
+          : index.find((entry) => covered(text, entry.hashes));
         if (match) {
           const source = note.sourceName ?? "daily";
           coveredBySource[source] = (coveredBySource[source] ?? 0) + 1;
@@ -1258,12 +1286,7 @@ export class CloudDream {
           }
           continue;
         }
-        if (
-          index.some(
-            (entry) =>
-              entry.audience === (note.audience ?? "default") && legacyCoverage(text, entry.hashes),
-          )
-        ) {
+        if (index.some((entry) => legacyCoverage(text, entry.hashes))) {
           // Legacy matches remain local until the document is reindexed or withdrawn.
           const source = note.sourceName ?? "daily";
           legacyBySource[source] = (legacyBySource[source] ?? 0) + 1;
@@ -1278,7 +1301,7 @@ export class CloudDream {
         active.push({ note, text });
       }
       const duplicates: Note[] = [];
-      const groups = groupTopics(active, duplicates, reserved, (note) => this.canJoin(note));
+      const groups = groupTopics(active, duplicates, reserved);
       const eligible = groups.flat();
       const duplicateBySource: Record<string, number> = {};
       for (const note of duplicates) {
@@ -1287,7 +1310,15 @@ export class CloudDream {
         if (run && note.state === "waiting" && note.reason !== "duplicate")
           this.store.put("dreamNote", note.key, { ...note, reason: "duplicate" });
       }
+      const jointCandidates = groups.filter(
+        (group) =>
+          independent(group) &&
+          mixed(group.map((item) => item.note)) &&
+          !group.every((item) => item.note.reason === "insufficient"),
+      ).length;
+      if (run) run.counts.jointCandidates = jointCandidates;
       const details = {
+        ...(jointCandidates ? { jointCandidates } : {}),
         ...(Object.keys(legacyBySource).length ? { legacyBySource } : {}),
         ...(duplicates.length ? { duplicateBySource } : {}),
         ...(Object.keys(coveredBySource).length ? { coveredBySource } : {}),
@@ -1312,7 +1343,7 @@ export class CloudDream {
       };
       const outcomes = new Set<string>();
       for (const group of groups) {
-        if (group.length < 2 || group.every(({ note }) => note.reason === "insufficient")) {
+        if (!independent(group) || group.every(({ note }) => note.reason === "insufficient")) {
           this.noteReason(run, group.length < 2 ? "single_evidence" : "insufficient", group.length);
           for (const { note } of group) {
             const source = note.sourceName ?? "daily";
@@ -1330,7 +1361,7 @@ export class CloudDream {
         const relatedRefs: Input[] = [];
         for (const note of references) {
           if (relatedRefs.length >= 2) break;
-          if (batch.some((item) => item.note.audience !== note.audience)) continue;
+
           if (
             note.confirmation &&
             !batch.some(
@@ -1356,9 +1387,15 @@ export class CloudDream {
                   (part) =>
                     part.length >= 4 &&
                     part.length <= 240 &&
-                    batch.every((input) => related(topic(part), topic(input.text))),
+                    !!sharedTopic([...batch, { note, text: part }]),
                 );
-          if (fragment) relatedRefs.push({ note, text: fragment });
+          if (
+            fragment &&
+            ![...batch, ...relatedRefs].some(
+              (item) => originalFact(item.text) === originalFact(fragment),
+            )
+          )
+            relatedRefs.push({ note, text: fragment });
         }
         run.counts.references += relatedRefs.length;
         for (const ref of relatedRefs)
@@ -1556,7 +1593,7 @@ export class CloudDream {
           ? candidate.synthesis !== batch ||
             !["invalid_format", "invalid_evidence"].includes(candidate.kind) ||
             (original.reasons[candidate.kind] ?? 0) < size ||
-            !this.validAudiences(members) ||
+            !this.validOrigins(members) ||
             this.store.get("dreamReview", keyOf(policy.grant, candidate.refs)) ||
             this.store.get<{ synthesis: string }>(
               "dreamCandidate",
@@ -1663,14 +1700,19 @@ export class CloudDream {
           this.store.get("generatedKnowledge", note.hash) ||
           notes.some((other) => other.job && other.hash === note.hash) ||
           this.index().some(
-            (entry) =>
-              entry.audience === (note.audience ?? "default") &&
-              (covered(text, entry.hashes) || legacyCoverage(text, entry.hashes)),
+            (entry) => covered(text, entry.hashes) || legacyCoverage(text, entry.hashes),
           )
         )
           return;
         inputs.push({ note, text });
       }
+      if (
+        !this.validOrigins(members) ||
+        groupTopics(inputs).length !== 1 ||
+        !independent(inputs) ||
+        new Set(inputs.map(evidenceKey)).size !== size
+      )
+        return;
       if (!execute) return { inputs, policy, key };
       if (!review && this.store.get("dreamReview", keyOf(policy.grant, candidate.refs))) return;
       const run = beginRun(this.store, this.target, original.epoch);
@@ -1718,7 +1760,12 @@ export class CloudDream {
     const { run, inputs, policy, key } = plan;
     if (!run) return { state: "preview", count: size };
     try {
-      Object.assign(run.counts, { eligible: size, discovered: size, topics: 1 });
+      Object.assign(run.counts, {
+        eligible: size,
+        discovered: size,
+        topics: 1,
+        jointCandidates: Number(mixed(inputs.map((item) => item.note))),
+      });
       for (const { note } of inputs) {
         const source = note.sourceName ?? "daily";
         run.sources[source] = (run.sources[source] ?? 0) + 1;
@@ -1753,9 +1800,8 @@ export class CloudDream {
     const { registry, gateway } = this.archive;
     const count = inputs.length;
     const notes = inputs.map((item) => item.note);
-    const audiences = [...new Set(notes.map((note) => note.audience ?? "default"))].sort();
-    const claimAudience =
-      audiences.length === 1 ? audiences[0] : keyOf("joint-v1", policy.grant, audiences);
+    const subject = sharedTopic(inputs);
+    const topicScope = keyOf("public-topic-v2", policy.grant, subject);
     const auto = automation(this.engine.getConfig()) === "auto";
     const documents: string[] = [];
     const valid = () =>
@@ -1763,7 +1809,9 @@ export class CloudDream {
       (!auto || automation(this.engine.getConfig()) === "auto") &&
       this.policy()?.grant === policy.grant &&
       documents.every((job) => this.index().some((entry) => entry.job === job)) &&
-      (audiences.length === 1 || (!references.length && this.validAudiences(notes))) &&
+      !!subject &&
+      independent(inputs) &&
+      this.validOrigins([...notes, ...references.map((item) => item.note)]) &&
       inputs.every(({ note, text }) => this.read(note) === text) &&
       references.every(({ note, text }) => this.read(note)?.includes(text));
     const mark = (state: Note["state"], job?: string, reason?: string, due?: number) =>
@@ -1822,27 +1870,15 @@ export class CloudDream {
       // Only a short, shared topic is a search term. Results lacking current provenance
       // may not participate, including as an implicit duplicate signal.
       const historical = /(?:历史|原有|已有|旧版|之前|上次)/u.test(check);
-      const label = topic(inputs[0].text).explicit;
-      const allowedDocs =
-        label && inputs.every((item) => topic(item.text).explicit === label)
-          ? this.index().filter(
-              (entry) =>
-                entry.audience === "default" &&
-                entry.excerpts?.some((part) => part.topic === digest(label)),
-            )
-          : [];
-      if (
-        !recovery &&
-        this.lookup &&
-        !inputs[0].note.audience &&
-        (historical || allowedDocs.length)
-      ) {
-        const subjects = inputs.map((item) => topic(item.text));
-        const term =
-          subjects[0].explicit ??
-          [...subjects[0].terms].find((value) =>
-            subjects.every((subject) => subject.terms.has(value)),
-          );
+      const label = subject;
+      const allowedDocs = label
+        ? this.index().filter(
+            (entry) =>
+              entry.parents?.length && entry.excerpts?.some((part) => part.topic === digest(label)),
+          )
+        : [];
+      if (!recovery && this.lookup && (historical || allowedDocs.length)) {
+        const term = subject?.length && subject.length <= 60 ? subject : undefined;
         if (term && !unsafe(term, this.engine.getConfig())) {
           for (const kind of ["knowledge", "memory"] as const) {
             if (kind === "memory" && !historical) continue;
@@ -1935,7 +1971,7 @@ export class CloudDream {
         this.archive.synthesize(material, trace, context, (indices) => {
           if (!valid()) throw Error("revoked");
           run.counts.model++;
-          if (new Set(indices.map((index) => inputs[index].note.audience)).size > 1)
+          if (mixed(indices.map((index) => inputs[index].note)))
             run.counts.jointRequests = (run.counts.jointRequests ?? 0) + 1;
           for (const index of indices) {
             if (sent.has(index)) continue;
@@ -1991,7 +2027,8 @@ export class CloudDream {
       const useful = answer.result.conclusions.filter(
         (item) =>
           !transientClaim(item.claim) &&
-          new Set(item.evidence.map((index) => templateKey(inputs[index].text))).size >= 2 &&
+          new Set(item.evidence.map((index) => templateKey(originalFact(inputs[index].text))))
+            .size >= 2 &&
           new Set(
             item.evidence.map((index) => inputs[index].note.evidence ?? inputs[index].note.segment),
           ).size >= 2 &&
@@ -2019,12 +2056,12 @@ export class CloudDream {
         ).length >= 2;
       const claimKey = keyOf(
         this.target,
-        claimAudience,
+        topicScope,
         useful.map((item) => digest(item.claim.trim())).sort(),
       );
       const canonical = keyOf(
         this.target,
-        claimAudience,
+        topicScope,
         useful.map((item) => equivalentClaim(item.claim)).sort(),
       );
       const priorJob =
@@ -2050,10 +2087,7 @@ export class CloudDream {
         failure = "receipt_pending";
         throw Error("reconcile");
       }
-      const slot =
-        label && inputs.every((item) => topic(item.text).explicit === label)
-          ? keyOf(this.target, claimAudience, label)
-          : undefined;
+      const slot = subject ? keyOf(this.target, topicScope) : undefined;
       const previous = slot ? this.store.get<string>("dreamHead", slot) : undefined;
       const claims = useful.map((item) => item.claim);
       const old =
@@ -2105,6 +2139,10 @@ export class CloudDream {
           documents,
           synthesis,
           claims,
+          layout: {
+            format: "inline-v1",
+            citations: useful.map((item) => item.evidence.map((index) => inputs[index].note.key)),
+          },
           claimKey,
           slot,
           previous,
@@ -2158,6 +2196,11 @@ export class CloudDream {
           job: task.key,
           synthesis,
         });
+        run.counts.jointClaims =
+          (run.counts.jointClaims ?? 0) +
+          layout.citations.filter((ids) =>
+            mixed(ids.map((key) => this.store.require<Note>("dreamNote", key))),
+          ).length;
         run.jobs.push(task.key);
         mark("submitted", task.key);
         return task;

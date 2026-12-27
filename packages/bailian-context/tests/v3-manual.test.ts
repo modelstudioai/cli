@@ -786,7 +786,7 @@ async function setupCloudDream(auto = false) {
   const b = start();
   return { ...env, b };
 }
-it("round robins 70 originals across audiences while keeping same-label conversations isolated", async () => {
+it("deduplicates 70 copies across sources while retaining all 36 independent facts", async () => {
   const { groupTopics } = await import("../src/v3/dream-ledger.ts");
   const inputs = (["agents.codex", "dingtalk.group", "dingtalk.direct"] as const).flatMap(
     (sourceName, position) =>
@@ -806,11 +806,8 @@ it("round robins 70 originals across audiences while keeping same-label conversa
       })),
   );
   const groups = groupTopics(inputs);
-  expect(groups.flat()).toHaveLength(70);
-  expect(new Set(groups.slice(0, 3).map((group) => group[0].note.sourceName)).size).toBe(3);
-  expect(groups.every((group) => new Set(group.map((item) => item.note.audience)).size === 1)).toBe(
-    true,
-  );
+  expect(groups.flat()).toHaveLength(36);
+  expect(groups).toHaveLength(1);
 });
 it("checks daily content and source while ignoring phone-like digits in generated UUIDs", async () => {
   const { b } = await setupCloudDream();
@@ -835,7 +832,7 @@ it("checks daily content and source while ignoring phone-like digits in generate
   dream.register(relPath, otherId, "联系电话 13800000000");
   expect(b.archive!.store.all("dreamNote")).toHaveLength(1);
 });
-it("isolates grants, sources and audiences while preserving significant punctuation", async () => {
+it("isolates grants and deduplicates across sources while preserving significant punctuation", async () => {
   const { groupTopics } = await import("../src/v3/dream-ledger.ts");
   const note = {
     key: "one",
@@ -858,7 +855,7 @@ it("isolates grants, sources and audiences while preserving significant punctuat
       { note, text },
       { note: { ...note, ...boundary, key: "two" }, text },
     ]);
-    expect(groups.map((group) => group.length)).toEqual([1, 1]);
+    expect(groups.map((group) => group.length)).toEqual(boundary.grant ? [1, 1] : [1]);
   }
   const facts = [text, text + "。", "【温度】上限1.5", "【温度】上限-15", text + "？"];
   expect(groupTopics(facts.map((value) => ({ note, text: value }))).flat()).toHaveLength(4);
@@ -986,7 +983,7 @@ it("drains 70 daily originals with the legacy limit", async () => {
   ] as const) {
     for (let index = 0; index < size; index++)
       await b.engine.curate({
-        text: "【" + source + Math.floor(index / 12) + "】导出规则第" + index + "条",
+        text: "【" + source + Math.floor(index / 12) + "】" + source + " 导出规则第" + index + "条",
       });
   }
   const sizes: number[] = [];
@@ -995,9 +992,9 @@ it("drains 70 daily originals with the legacy limit", async () => {
     return dreamResponse("确认导出格式");
   };
   const result = await b.dream.run();
-  expect(result.cloud?.state).toBe("partial");
+  expect(result.cloud?.state).toBe("done");
   expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(70);
-  expect(Math.max(...sizes)).toBe(12);
+  expect(sizes).toEqual([70]);
   expect(b.archive!.cloudDream!.history(true).items[0].sentBySource).toEqual({ daily: 70 });
 });
 it("waits for new evidence without rebilling", async () => {
@@ -1114,7 +1111,11 @@ it("Dream only sends fresh curated default notes to Plus, with one KB job across
   expect((await b.dream.run()).cloud).toEqual({ state: "waiting", count: 1 });
   const next = "团队已按手册完成标准格式导出";
   const file = await b.engine.curate({ text: next, host: "codex" });
-  expect((await b.dream.run({ dryRun: true })).cloud).toEqual({ state: "preview", count: 2 });
+  expect((await b.dream.run({ dryRun: true })).cloud).toEqual({
+    state: "preview",
+    count: 2,
+    jointCandidates: 1,
+  });
   expect(sent).toHaveLength(0);
   const a = start();
   const result = await Promise.all([b.dream.run(), a.dream.run()]);
@@ -1885,7 +1886,7 @@ it("concurrent Dream runs synthesize each distinct daily source once after MCP a
   const runtime = start();
   const store = runtime.archive!.store;
   store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
-  const first = "团队已确认导出规范";
+  const first = "团队已确认导出文档规范";
   const second = "导出文档统一使用标准格式";
   for (const text of [first, second, first]) {
     receive(
@@ -2889,12 +2890,12 @@ it.each([true, false])(
         home,
       );
     event("SessionStart");
-    event("UserPromptSubmit", { prompt: "【导出】离线导出须隐藏缩略图" });
+    event("UserPromptSubmit", { prompt: "【图片导出】离线导出须隐藏缩略图" });
     event("Stop", { last_assistant_message: "建议离线时省略缩略图" });
     event("UserPromptSubmit", {
       prompt: confirmed
-        ? "【导出】确认上述方案，允许 Dream 引用上一条回复"
-        : "【导出】尚未确认方案",
+        ? "【图片导出】确认上述方案，允许 Dream 引用上一条回复"
+        : "【图片导出】尚未确认方案",
     });
     let body = "";
     flags.synthesis = (raw) => {
@@ -3076,10 +3077,11 @@ it("11/12 supplies only a related reference fragment and revokes the dependent r
   const { b, cfg, sent } = await setupCloudDream();
   const store = b.archive!.store;
   settings(store, cfg, { source: "agents.codex", options: { dream: "reference" } }, 0);
-  await b.engine.curate({ text: "【北】执行基准不变。东区机房资料", host: "codex" });
+  await b.engine.curate({ text: "【北站排版】执行基准不变。东区机房资料", host: "codex" });
   await b.dream.run();
   expect(sent).toHaveLength(0);
-  for (const text of ["【北】新增导出要求", "【北】已确定格式"]) await b.engine.curate({ text });
+  for (const text of ["【北站排版】新增导出要求", "【北站排版】已确定格式"])
+    await b.engine.curate({ text });
   await b.dream.run();
   const model = sent.filter((item) => item.path.endsWith("completions"));
   expect(model).toHaveLength(1);
@@ -3152,7 +3154,7 @@ it("11/12 checks both verified stores by topic without forwarding historical tex
     expect(await cloud.lookup!("发布", kind)).toEqual([]);
   expect(sent).toHaveLength(before);
 });
-it("08/11 keeps independently granted direct and group originals in separate requests", async () => {
+it("08/11 combines independently granted direct and group originals by topic", async () => {
   const { b, host, row, state, sent } = await setupDws();
   applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
   for (const kind of ["group", "private"] as const) {
@@ -3164,7 +3166,7 @@ it("08/11 keeps independently granted direct and group originals in separate req
           chatKind: kind,
           bucketId: kind,
           timestamp: new Date().toISOString(),
-          text: "【发布】" + (kind === "private" ? "双人会话" : "团队会话") + label,
+          text: "【软件发行规范】" + (kind === "private" ? "双人会话" : "团队会话") + label,
         },
       ]);
     }
@@ -3175,20 +3177,18 @@ it("08/11 keeps independently granted direct and group originals in separate req
     .slice(count)
     .filter((item) => item.path.endsWith("completions"))
     .map((item) => JSON.stringify(item.body));
-  expect(prompts).toHaveLength(2);
+  expect(prompts).toHaveLength(1);
   expect(prompts.filter((text) => text.includes("双人会话"))).toHaveLength(1);
   expect(prompts.filter((text) => text.includes("团队会话"))).toHaveLength(1);
-  expect(prompts.some((text) => text.includes("双人会话") && text.includes("团队会话"))).toBe(
-    false,
-  );
+  expect(prompts.some((text) => text.includes("双人会话") && text.includes("团队会话"))).toBe(true);
   await b.pluginHost.stopAll();
 });
 it("08 rechecks a revoked reference between inference and upload", async () => {
   const { b, cfg, flags, sent } = await setupCloudDream();
   const store = b.archive!.store;
   settings(store, cfg, { source: "agents.codex", options: { dream: "reference" } }, 0);
-  await b.engine.curate({ text: "【方案】依照验收标准", host: "codex" });
-  for (const text of ["【方案】标准已经明确", "【方案】验收执行两次"])
+  await b.engine.curate({ text: "【仓库验收方案】依照验收标准", host: "codex" });
+  for (const text of ["【仓库验收方案】标准已经明确", "【仓库验收方案】验收执行两次"])
     await b.engine.curate({ text });
   flags.change = () => {
     settings(store, cfg, { source: "agents.codex", options: { dream: "off" } }, 1);
@@ -3256,8 +3256,8 @@ it("11 approves a conflict against its evidence and retires only a verified prio
         },
       ],
     });
-  for (const text of ["【文档】手册改为双栏", "【文档】双栏排版通过验收"])
-    await b.engine.curate({ text });
+  await b.engine.curate({ text: "【文档】手册改为双栏", host: "codex" });
+  await b.engine.curate({ text: "【文档】双栏排版通过验收" });
   await b.dream.run();
   const next = start(),
     cloud = next.archive!.cloudDream!;
@@ -3272,6 +3272,7 @@ it("11 approves a conflict against its evidence and retires only a verified prio
   expect(b.archive!.gateway!.visible(old)).toBe(true);
   expect(await cloud.decide(row.id, "approve", row.expires)).toBe("done");
   expect(b.archive!.gateway!.visible(old)).toBe(false);
+  expect(cloud.reuseInventory().some((entry) => entry.jointClaims === 1)).toBe(true);
   await expect(cloud.decide(row.id, "approve", row.expires)).rejects.toThrow();
   expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
 });
@@ -3593,7 +3594,7 @@ it.each([true, false])(
   async (repaired) => {
     const { b, flags, sent } = await setupCloudDream();
     for (let i = 0; i < 9; i++)
-      await b.engine.curate({ text: "【方案】规则" + i + "。" + "背景信息。".repeat(245) });
+      await b.engine.curate({ text: "【仓库验收方案】规则" + i + "。" + "背景信息。".repeat(245) });
     const cloudJobs = () =>
       b.archive!.store.all<{ action: string }>("job").filter((job) => job.action !== "segment");
     const prior = cloudJobs();
@@ -3891,7 +3892,7 @@ it.each([false, true])(
     expect(calls).toHaveLength(1);
     expect(JSON.stringify(calls)).toContain("断网");
     expect(JSON.stringify(calls)).toContain("离线包");
-    expect(JSON.stringify(calls)).not.toContain("单独沟通");
+    expect(JSON.stringify(calls)).toContain("单独沟通");
     if (revoke) {
       expect(cloud.publicClaims()).toHaveLength(0);
       expect(store.all("dreamOutput")).toHaveLength(0);
@@ -3908,7 +3909,7 @@ it.each([false, true])(
         .filter((n) => n.state === "submitted")
         .map((n) => n.sourceName)
         .sort((a, b) => String(a).localeCompare(String(b))),
-    ).toEqual(["agents.codex", "dingtalk.group"]);
+    ).toEqual(["agents.codex", "dingtalk.direct", "dingtalk.group"]);
     withdraw();
     expect(cloud.publicClaims()).toHaveLength(0);
     await b.pluginHost.stopAll();
@@ -3936,12 +3937,13 @@ it("requires positive proof and one shared topic, never time, copies or chained 
       () => allowed,
     ).length;
   expect(group("海岛手册新增地图", "海岛手册支持离线")).toBe(1);
-  expect(group("【不同】海岛手册新增地图", "【另一个】海岛手册支持离线")).toBe(2);
+  expect(group("【不同】海岛手册新增地图", "【另一个】海岛手册支持离线")).toBe(1);
   expect(group("发布要求检查", "发布要求复核")).toBe(2);
+  expect(group("please review project status", "please review project changes")).toBe(2);
   expect(group("please check your mail", "please export inventory")).toBe(2);
   expect(group("【C++】内存安全", "【C#】内存安全")).toBe(2);
-  expect(group("【海岛】断网", "【海岛】断网。")).toBe(2);
-  expect(group("【海岛】断网", "【海岛】地图", false)).toBe(2);
+  expect(group("【海岛】断网", "【海岛】断网。")).toBe(1);
+  expect(group("【海岛】断网", "【海岛】地图", false)).toBe(0);
   expect(group("【海岛】断网", "【海岛】地图", true, "other")).toBe(2);
 });
 
@@ -4067,4 +4069,157 @@ it("rejects missing writes, stale turns and expired or revoked feedback", async 
   store.put("hostGeneration", "qoder", "next");
   expect(report).toThrow();
   expect(dreamStats(store).received).toBe(0);
+});
+it.each(["right", "privacy", "version"])(
+  "does not use an unverified chat alongside daily evidence after %s loss",
+  async (loss) => {
+    const { b, host, row, state, sent } = await setupDws();
+    applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+    const store = b.archive!.store;
+    await host.ingestMessages([
+      { ...row, text: "海岛手册离线地图", timestamp: new Date().toISOString() },
+    ]);
+    const chat = store.all<import("../src/v3/dream-ledger.ts").Note>("dreamNote")[0];
+    const proof = store.require<import("../src/v3/registry.ts").Evidence>(
+      "evidence",
+      chat.evidence!,
+    );
+    const source = store.require<import("../src/v3/registry.ts").Source>("source", proof.source);
+    if (loss === "privacy") store.drop("privacyRecord", chat.parents!.at(-1)!);
+    if (loss === "right")
+      store.put("source", proof.source, { ...source, rights: ["read", "retain"] });
+    if (loss === "version")
+      store.put("source", proof.source, { ...source, desired: source.desired + 1 });
+    await b.engine.curate({ text: "海岛手册码头说明" });
+    const before = sent.length;
+    expect((await b.dream.run({ dryRun: true })).cloud?.count).toBe(1);
+    expect((await b.dream.run()).cloud?.count).toBe(1);
+    expect(sent).toHaveLength(before);
+    expect(store.all("dreamOutput")).toHaveLength(0);
+    await b.pluginHost.stopAll();
+  },
+);
+it("combines two groups, direct chat, two host projects and daily originals without inferring joint citations", async () => {
+  const { b, host, row, state, home, flags, sent } = await setupDws();
+  applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+  const store = b.archive!.store,
+    cloud = b.archive!.cloudDream!;
+  const messages = ["地图离线可查", "须显示潮汐表", "正文包含船期"];
+  for (const [index, detail] of messages.entries()) {
+    await host.ingestMessages([
+      {
+        ...row,
+        id: "object" + index,
+        bucketId: "room" + index,
+        chatKind: index === 2 ? "private" : "group",
+        text: "【来源" + index + "】海岛手册" + detail,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+  }
+  for (const agent of ["codex", "qoder"] as const) {
+    const cwd = join(home, agent);
+    mkdirSync(cwd, { recursive: true });
+    store.put("hostInstall", agent, { home, dir: home, token: "fixture" });
+    for (const name of ["SessionStart", "UserPromptSubmit"])
+      receive(
+        store,
+        state.loadConfig(),
+        agent,
+        "fixture",
+        name,
+        {
+          cwd,
+          session_id: "island-" + agent,
+          hook_event_name: name,
+          turn_id: "turn",
+          prompt: "海岛手册" + (agent === "codex" ? "保留登船说明" : "记录码头位置"),
+        },
+        cwd,
+        true,
+      );
+  }
+  await b.engine.curate({ text: "海岛手册包含安全须知" });
+  await b.engine.curate({ text: "海岛手册补充天气说明" });
+  const before = sent.length;
+  expect((await b.dream.run({ dryRun: true })).cloud).toMatchObject({
+    count: 7,
+    jointCandidates: 1,
+  });
+  expect(sent).toHaveLength(before);
+  flags.synthesis = (raw) => {
+    const originals = JSON.parse(raw) as { text: string }[];
+    const daily = originals.flatMap((item, index) =>
+      /天气说明|安全须知/u.test(item.text) ? [index] : [],
+    );
+    return Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conflicts: [],
+              conclusions: [{ claim: "海岛指南提供天气与安全信息", evidence: daily }],
+            }),
+          },
+        },
+      ],
+    });
+  };
+  await b.dream.run();
+  expect(cloud.history(true).items[0]).toMatchObject({
+    counts: { jointCandidates: 1, jointRequests: 1, jointClaims: 0, eligible: 7 },
+    sentBySource: {
+      "dingtalk.group": 2,
+      "dingtalk.direct": 1,
+      "agents.codex": 1,
+      "agents.qoder": 1,
+      daily: 2,
+    },
+  });
+  expect(cloud.reuseInventory()[0]).toMatchObject({ jointClaims: 0, sourcesReusable: true });
+  settings(
+    store,
+    state.loadConfig(),
+    { source: "dingtalk.direct", options: { dream: "off" } },
+    readPolicy(store).version,
+  );
+  expect(cloud.publicClaims()).toHaveLength(0);
+  await b.pluginHost.stopAll();
+});
+it("replaces the two whole audience groups with one long topic and isolates unrelated neighbours", async () => {
+  const { groupTopics } = await import("../src/v3/dream-ledger.ts");
+  const make = (text: string, index: number) => ({
+    text,
+    note: {
+      key: String(index),
+      segment: String(index),
+      hash: String(index),
+      at: index,
+      journal: index < 9 ? "dws" : "agent",
+      audience: index < 9 ? "group" : "project",
+      grant: "current",
+      state: "waiting" as const,
+    },
+  });
+  const items = Array.from({ length: 18 }, (_, index) =>
+    make("【" + (index < 9 ? "群聊" : "Codex") + "】海岛手册新增章节" + index, index),
+  );
+  const groups = groupTopics([
+    ...items,
+    make("【群聊】桥梁施工封路", 18),
+    make("【Codex】月度预算审批", 19),
+  ]);
+  expect(groups.map((batch) => batch.length)).toEqual([18, 1, 1]);
+  expect(
+    groupTopics(
+      ["海岛手册增加路线", "海岛手册和车站指南一起印刷", "车站指南补充位置"].map(make),
+    ).map((batch) => batch.length),
+  ).toEqual([2, 1]);
+  expect(groupTopics(["【星河项目】海外报税", "【星河项目】屏幕排版"].map(make))).toHaveLength(2);
+  expect(
+    groupTopics(["【群聊】海岛手册封面", "【日记】海岛手册封面。"].map(make)).flat(),
+  ).toHaveLength(1);
 });

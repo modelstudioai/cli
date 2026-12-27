@@ -376,6 +376,7 @@ Usage:
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
   pctx skill use <id> [--local] [--json]
   pctx curate <text> [--self] [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
+  pctx dream --dry-run   Preview authorized public topics across sources / 预览获准公开原文的跨来源主题
   pctx dream reviews [--json]  Evidence and changes / 本地证据与变更
   pctx dream approve|reject|renew <id> --expires <ms>  Approve, reject or recheck / 批准、驳回或重新核实
   pctx dream configure focus|interest on|off  Local context / 关注事项与兴趣自动维护
@@ -2438,6 +2439,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       ? await daemonClient.request<DreamRunResult>("POST", "/v1/dream", { dryRun })
       : await dream.run({ dryRun, localOnly: forceLocal });
     const breakdown = [
+      res.cloud?.jointCandidates &&
+        "Mixed topic candidates / 多来源候选主题 " + res.cloud.jointCandidates,
       res.cloud?.legacyBySource &&
         "Legacy index pending / 旧索引待核 " + JSON.stringify(res.cloud.legacyBySource),
       res.cloud?.duplicateBySource &&

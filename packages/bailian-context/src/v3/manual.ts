@@ -525,7 +525,8 @@ export class ManualArchive {
         decision.row.result === "ordinary" &&
         valid()
       ) {
-        const limits = access(this.store, input.sourceName, input.parents, input.sent);
+        const parents = [...input.parents, decision.row.id];
+        const limits = access(this.store, input.sourceName, parents, input.sent);
         const job = this.store
           .all<Job>("job", p.source)
           .find((candidate) => candidate.version === p.version && candidate.action === "knowledge");
@@ -536,7 +537,9 @@ export class ManualArchive {
             text,
             input.sourceName,
             limits.generation,
-            keyOf("chat", input.parents, undefined),
+            "default",
+            parents,
+            input.sent,
           );
       }
       return proposal.plan;

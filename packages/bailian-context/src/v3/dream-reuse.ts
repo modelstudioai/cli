@@ -16,7 +16,11 @@ export function dreamBody(claims: string[], notes: string[], layout: Layout) {
   } else if (layout.format === "inline-v1" && layout.citations.length === claims.length) {
     claims.forEach((claim, i) => {
       const ids = layout.citations[i];
-      if (new Set(ids).size < 2 || ids.some((id) => !notes.includes(id)))
+      if (
+        ids.length < 2 ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => !notes.includes(id))
+      )
         throw Error("invalid_citation");
       lines.push("- " + claim + " （依据 " + ids.map((n) => n.slice(0, 12)).join("、") + "）");
     });

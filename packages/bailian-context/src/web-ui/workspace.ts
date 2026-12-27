@@ -1951,7 +1951,7 @@ async function reviewConsole(box){
  try{await postLocal(path,body);await reviewConsole(box);}catch{box.textContent="未完成操作，请刷新并核实证据、时限和权限。"}
  };
  const stats=history.items[0]?.counts;
- box.innerHTML='<h3>归纳历史与审核</h3><small>只显示当前身份可访问的本机记录</small><div class="review-counts">'+[["已发现",history.discovered],["连续完成",history.completed],["最近归纳话题",stats?.topics],["待审核",queue.items.filter(item=>item.state==="pending").length]].map(([name,value])=>'<span>'+name+'<b>'+(value??"—")+'</b></span>').join("")+'</div><div class="actions"><button data-refresh>刷新</button><button data-retry>复验失败项</button></div><div data-settings class="actions"></div><div data-queue></div><h4>最近运行</h4><div data-runs></div>';
+ box.innerHTML='<h3>归纳历史与审核</h3><small>只显示当前身份可访问的本机记录。公开原文按共同主题归纳，包括已授权的普通私聊。私密内容不参与，参考内容不计作证据。</small><div class="review-counts">'+[["已发现",history.discovered],["连续完成",history.completed],["最近归纳话题",stats?.topics],["待审核",queue.items.filter(item=>item.state==="pending").length]].map(([name,value])=>'<span>'+name+'<b>'+(value??"—")+'</b></span>').join("")+'</div><div class="actions"><button data-refresh>刷新</button><button data-retry>复验失败项</button></div><div data-settings class="actions"></div><div data-queue></div><h4>最近运行</h4><div data-runs></div>';
  box.querySelector("[data-refresh]").onclick=()=>reviewConsole(box);
  box.querySelector("[data-retry]").disabled=!!history.disabled;
  box.querySelector("[data-retry]").onclick=()=>{if(confirm("复验可能调用模型和写入知识库。未知写入不会重发。"))refresh("dream/retry",{failed:true});};
@@ -1984,7 +1984,7 @@ async function reviewConsole(box){
  for(const row of history.items){
  const detail=document.createElement("details");
  detail.innerHTML="<summary>"+esc(new Date(row.at).toLocaleString())+"　"+esc(policyName(row.state==="pending"?"polling":row.state))+" · "+row.counts.eligible+" 条合格</summary><p>来源　"+esc(terms(row.sources))+"</p><p>原因　"+esc(terms(row.reasons))+"</p><p>模型 "+row.counts.model+" 次 · 参考 "+row.counts.references+" 条 · 关联 "+row.counts.linked+" 条</p><small>结束时　"+esc(policyName(row.originalState==="pending"?"polling":row.originalState))+" · 任务 / 回执　"+esc(row.jobs.map(job=>[job.state,job.receiptState].map(value=>policyName(value==="pending"?"polling":value)).join(" / ")).join("、")||"无")+"</small>";
- if(row.eligibleBySource) detail.insertAdjacentHTML("beforeend","<p>主题 "+row.counts.topics+(row.counts.jointRequests?" · 跨渠道归纳请求 "+row.counts.jointRequests:"")+" · 可用　"+esc(terms(row.eligibleBySource))+" · 送模原文　"+esc(terms(row.sentBySource))+" · 待补证　"+esc(terms(row.waitingBySource))+"</p>");
+ if(row.eligibleBySource) detail.insertAdjacentHTML("beforeend","<p>主题 "+row.counts.topics+(row.counts.jointCandidates==null?"":" · 多来源候选 "+row.counts.jointCandidates)+" · 共同送模请求 "+(row.counts.jointRequests??"—")+" · 联合引用结论（提交时） "+(row.counts.jointClaims??"—")+" · 可用　"+esc(terms(row.eligibleBySource))+" · 送模原文　"+esc(terms(row.sentBySource))+" · 待补证　"+esc(terms(row.waitingBySource))+"</p>");
  runs.append(detail);
  }
  }catch{box.textContent="当前身份无法读取归纳与审核记录。";}

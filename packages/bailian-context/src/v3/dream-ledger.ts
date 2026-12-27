@@ -27,6 +27,7 @@ export interface Note {
   evidence?: string;
   confirmation?: string;
   auth?: string;
+  originalRight?: "synthesis" | "publish";
   host?: string;
   sent?: number;
   sequence?: number;
@@ -61,7 +62,9 @@ export type Run = {
     discovered: number;
     eligible: number;
     topics: number;
+    jointCandidates?: number;
     jointRequests?: number;
+    jointClaims?: number;
     references: number;
     linked: number;
     model: number;
@@ -98,13 +101,11 @@ const topicPrefix =
 export function topic(text: string) {
   const explicit = topicPrefix.exec(text);
   return {
-    explicit: explicit ? normal(explicit[1] ?? explicit[2] ?? explicit[3]) : undefined,
+    explicit: explicit
+      ? (explicit[1] ?? explicit[2] ?? explicit[3]).normalize("NFKC").trim().toLowerCase()
+      : undefined,
     terms: words(text),
   };
-}
-export function related(first: ReturnType<typeof topic>, other: ReturnType<typeof topic>) {
-  if (first.explicit && other.explicit) return first.explicit === other.explicit;
-  return [...first.terms].some((term) => other.terms.has(term));
 }
 // Preserve case, separators, signs, decimals and questions in factual evidence.
 const fact = (text: string) => text.replace(/。$/u, "");
@@ -113,41 +114,108 @@ export function factHashes(text: string) {
   return [digest(value), digest(value + "。")];
 }
 export function evidenceKey({ note, text }: Input) {
-  return keyOf(
-    note.grant,
-    note.audience ?? "default",
-    note.sourceName ?? "daily",
-    note.generation ?? 0,
-    note.auth,
-    fact(text),
+  // A source or generation change cannot turn a copy into independent evidence.
+  return keyOf(note.grant, fact(text));
+}
+export function mixed(notes: Note[]) {
+  return (
+    new Set(notes.map((note) => keyOf(note.sourceName ?? "daily", note.host, note.audience))).size >
+    1
   );
 }
-// A joint batch must have one shared topic across all members. A chain of
-// pairwise matches or proximity in time is not a cross-channel topic.
-function jointTopic(items: Input[], cache: Map<Input, Set<string>>) {
-  const labels = items.map(({ text }) => {
-    const tagged = topicPrefix.exec(text);
-    return tagged && (tagged[1] ?? tagged[2] ?? tagged[3]).normalize("NFKC").trim().toLowerCase();
-  });
-  if (labels.every(Boolean)) return new Set(labels).size === 1;
-  if (new Set(labels.filter(Boolean)).size > 1) return false;
-  const phrases = items.map((item) => {
-    const hit = cache.get(item);
-    if (hit) return hit;
-    const { text } = item;
-    const normalized = text.normalize("NFKC").toLowerCase();
-    const terms = words(text);
-    const keys = new Set([...terms].filter((term) => /^[a-z][a-z0-9_-]{4,}$/u.test(term)));
-    for (const match of normalized.matchAll(/(?=([\p{Script=Han}]{4}))/gu)) {
-      const phrase = match[1];
-      if ([0, 1, 2].every((i) => terms.has(phrase.slice(i, i + 2)))) keys.add(phrase);
-    }
-    cache.set(item, keys);
-    return keys;
-  });
-  const common = [...phrases[0]].filter((term) => phrases.every((set) => set.has(term)));
-  // One generic English word (e.g. "please") is too weak on its own.
-  return common.length >= 2 || common.some((term) => /[\p{Script=Han}0-9]/u.test(term));
+
+const commonWords = new Set(
+  "please check export update status project review confirm issue request change deploy release build implementation requirements feature design standard general default related information details configuration system service process example analysis discussion meeting report development version testing documentation following relevant agent codex dingtalk support current should would could about there these using after before other".split(
+    " ",
+  ),
+);
+function anchors(text: string) {
+  const body = text.replace(topicPrefix, "").normalize("NFKC").toLowerCase();
+  const phrases = new Set<string>();
+  const english = new Set<string>();
+  for (const term of words(body)) {
+    if (!/^[a-z][a-z0-9_-]{4,}$/u.test(term) || commonWords.has(term)) continue;
+    if (/[0-9_-]/u.test(term)) phrases.add(term);
+    else english.add(term);
+  }
+  const clean = body.replace(
+    /团队|已经|项目|本次|确认|提议|最终|计划|需要|目前|决定|讨论|会议|我们|采用|要求|同意|更新|后续|统一|完成|请问|问题|处理|相关|测试通过|部署完成|发布流程|使用说明|解决方案|注意事项|具体内容|详细信息/gu,
+    " ",
+  );
+  for (const match of clean.matchAll(/(?=([\p{Script=Han}]{4}))/gu)) phrases.add(match[1]);
+  const title = topic(text).explicit ?? null;
+  return {
+    phrases,
+    english,
+    title,
+    language: title && /[+#]/u.test(title) ? title : null,
+    terms: new Set(
+      [...words(clean)].filter(
+        (term) => !commonWords.has(term) && (!/^[a-z]/u.test(term) || term.length >= 5),
+      ),
+    ),
+  };
+}
+type Anchors = ReturnType<typeof anchors>;
+const intersect = (left: Set<string>, right: Set<string>) =>
+  new Set([...left].filter((term) => right.has(term)));
+function shared(left: Anchors, right: Anchors): Anchors {
+  return {
+    phrases: intersect(left.phrases, right.phrases),
+    english: intersect(left.english, right.english),
+    terms: intersect(left.terms, right.terms),
+    title: left.title === right.title ? left.title : null,
+    language:
+      left.language && right.language && left.language !== right.language
+        ? ""
+        : (left.language ?? right.language),
+  };
+}
+// Each accepted member narrows the intersection. A bridge cannot grow a
+// candidate using a different keyword than the rest of the batch.
+function named(common: Anchors) {
+  const title = common.title;
+  if (
+    !title ||
+    commonWords.has(title) ||
+    /^(?:通知|日常|其他|测试|项目|会议|进展|周报|工作|讨论|更新|消息|公告|群聊|私聊|日记|钉钉|claude|qoder|cursor|antigravity)$/iu.test(
+      title,
+    )
+  )
+    return false;
+  return (
+    common.terms.size > 0 ||
+    (title.length >= 4 &&
+      !/(?:项目|计划|会议|工作|通知|进展|周报|讨论|更新|需求|问题|公告|日常|同步)$/u.test(title))
+  );
+}
+function strength(common: Anchors) {
+  if (common.language === "") return 0;
+  return (
+    (common.terms.size >= 3 ? 3 : 0) +
+    common.phrases.size * 10 +
+    (common.english.size >= 2 ? common.english.size * 5 : 0) +
+    (named(common) ? 5 : 0)
+  );
+}
+export function sharedTopic(inputs: Input[]) {
+  if (inputs.length < 2) return;
+  const common = inputs.map((item) => anchors(item.text)).reduce(shared);
+  if (!strength(common)) return;
+  if (named(common)) return common.title!;
+  if (common.phrases.size) return [...common.phrases].sort()[0];
+  if (common.english.size >= 2) return [...common.english].sort().slice(0, 2).join(" ");
+  return [...common.terms].sort().slice(0, 3).join(" ");
+}
+export function originalFact(text: string) {
+  return fact(text.replace(topicPrefix, "").trim()).replace(/\s+/gu, " ");
+}
+export function independent(inputs: Input[]) {
+  return (
+    inputs.length >= 2 &&
+    new Set(inputs.map((item) => item.note.evidence ?? item.note.segment)).size === inputs.length &&
+    new Set(inputs.map((item) => originalFact(item.text))).size === inputs.length
+  );
 }
 export function groupTopics(
   inputs: Input[],
@@ -155,101 +223,48 @@ export function groupTopics(
   reserved = new Set<string>(),
   canJoin?: (note: Note) => boolean,
 ) {
-  const groups: { audience: string; members: Input[]; common: ReturnType<typeof topic> }[] = [];
+  const groups: { grant: string; members: Input[]; common: Anchors; bodies: Set<string> }[] = [];
   const seen = new Set(reserved);
-  const time = (input: Input) => input.note.sent ?? input.note.at;
+  const time = (item: Input) => item.note.sent ?? item.note.at;
   for (const input of [...inputs].sort((left, right) => time(left) - time(right))) {
-    const audience = input.note.audience ?? "default";
+    if (canJoin && !canJoin(input.note)) continue;
     const fingerprint = evidenceKey(input);
     if (seen.has(fingerprint)) {
       duplicates.push(input.note);
       continue;
     }
     seen.add(fingerprint);
-    const subject = topic(input.text);
-    let group: (typeof groups)[number] | undefined;
-    let best = 0;
-    for (const item of groups) {
-      const last = item.members.at(-1)!;
-      if (
-        item.audience !== audience ||
-        last.note.grant !== input.note.grant ||
-        item.members.some((member) => fact(member.text) === fact(input.text)) ||
-        !related(item.common, subject)
-      )
-        continue;
-      const exact = item.common.explicit && item.common.explicit === subject.explicit;
-      const overlap = [...item.common.terms].filter((term) => subject.terms.has(term));
-      const near =
-        time(input) - time(last) <= 30 * 60000 &&
-        ((last.note.journal === input.note.journal &&
-          input.note.journal.startsWith("daily/") &&
-          last.note.sourceName === input.note.sourceName) ||
-          (input.note.journal === "agent" &&
-            !!input.note.parents?.at(-2) &&
-            last.note.parents?.at(-2) === input.note.parents.at(-2)) ||
-          (input.note.journal === "dws" && last.note.journal === "dws" && !!audience));
-      if (!exact && overlap.length < 2 && !overlap.some((term) => term.length >= 5) && !near)
-        continue;
-      const score = (exact ? 10000 : 0) + overlap.length + Number(near);
-      if (score > best) {
-        group = item;
-        best = score;
+    const subject = anchors(input.text);
+    let best: (typeof groups)[number] | undefined;
+    let score = 0;
+    for (const group of groups) {
+      if (group.grant !== input.note.grant) continue;
+      const common = shared(group.common, subject);
+      const weight = strength(common);
+      if (weight > score) {
+        best = group;
+        score = weight;
       }
     }
-    if (!group) groups.push({ audience, members: [input], common: subject });
+    const body = originalFact(input.text);
+    if (!best)
+      groups.push({
+        grant: input.note.grant,
+        members: [input],
+        common: subject,
+        bodies: new Set([body]),
+      });
     else {
-      group.members.push(input);
-      group.common = {
-        explicit: group.common.explicit ?? subject.explicit,
-        terms: new Set([...group.common.terms].filter((term) => subject.terms.has(term))),
-      };
-    }
-  }
-  if (canJoin) {
-    // Keep local groups intact and never bridge two unrelated chats or projects.
-    const eligible = new Map<Note, boolean>();
-    const cache = new Map<Input, Set<string>>();
-    const permitted = ({ note }: Input) => {
-      if (!eligible.has(note)) eligible.set(note, canJoin(note));
-      return eligible.get(note);
-    };
-    for (let i = 0; i < groups.length; i++) {
-      const a = groups[i];
-      if (!a.members.every(permitted)) continue;
-      for (let j = i + 1; j < groups.length; j++) {
-        const b = groups[j];
-        if (
-          a.audience === b.audience ||
-          a.members[0].note.grant !== b.members[0].note.grant ||
-          a.members[0].note.journal === b.members[0].note.journal ||
-          a.members.length + b.members.length > 8 ||
-          !b.members.every(permitted)
-        )
-          continue;
-        const combined = [...a.members, ...b.members];
-        if (
-          !jointTopic(combined, cache) ||
-          new Set(combined.map(({ text }) => normal(text.replace(topicPrefix, "")))).size !==
-            combined.length
-        )
-          continue;
-        a.members = combined.sort((x, y) => time(x) - time(y));
-        groups.splice(j, 1);
-        break;
+      if (best.bodies.has(body)) {
+        duplicates.push(input.note);
+        continue;
       }
+      best.bodies.add(body);
+      best.members.push(input);
+      best.common = shared(best.common, subject);
     }
   }
-  const queues = new Map<string, Input[][]>();
-  for (const { members } of groups) {
-    const source = members[0].note.sourceName ?? "daily";
-    if (!queues.has(source)) queues.set(source, []);
-    queues.get(source)!.push(members);
-  }
-  const ordered: Input[][] = [];
-  for (let round = 0; ordered.length < groups.length; round++)
-    for (const queue of queues.values()) if (queue[round]) ordered.push(queue[round]);
-  return ordered;
+  return groups.map((group) => group.members);
 }
 export function recordNote(store: Catalog, note: Note, body?: string) {
   return store.atomic(() => {
@@ -293,6 +308,9 @@ export function beginRun(store: Catalog, target: string, epoch: number, window?:
         discovered: 0,
         eligible: 0,
         topics: 0,
+        jointCandidates: 0,
+        jointRequests: 0,
+        jointClaims: 0,
         references: 0,
         linked: 0,
         model: 0,
@@ -530,6 +548,8 @@ export function referenceIndex(
   source: SourceName,
   generation: number,
   audience = "default",
+  parents?: string[],
+  sent?: number,
 ) {
   if (job.state !== "done" || job.action !== "knowledge") return;
   const fragments = text
@@ -549,6 +569,8 @@ export function referenceIndex(
     source,
     generation,
     audience,
+    parents,
+    sent,
     hashes,
     excerpts,
   });
