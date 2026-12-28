@@ -161,7 +161,7 @@ function dry(args: string[], env = environment) {
 
 function submit(operation: string, ...args: string[]) {
   return runCommandInProcess(
-    PARSEX_ROUTES,
+    { ...PARSEX_ROUTES, "auth login": "authLogin" },
     ["parsex", operation, "submit", ...args, "--base-url", baseUrl, "--output", "json"],
     { ...environment, BAILIAN_WORKSPACE_ID: "ws-test", DASHSCOPE_API_KEY: "fixture-api-key" },
     { cwd: directory },

@@ -15,8 +15,10 @@ core/config/schema.ts                   ← API endpoint / 文档站(region-awar
   DOCS_HOSTS{cn, us, intl}  help.aliyun.com/zh/model-studio
   BAILIAN_HOST              bailian.cn-beijing.aliyuncs.com (OpenAPI)
 
-runtime/src/urls.ts                      ← 用户面控制台 URL(cn-only)
+runtime/src/urls.ts                      ← 用户面控制台 URL
   BAILIAN_CONSOLE_ROOT      bailian.console.aliyun.com
+  INTERNATIONAL_CONSOLE_ROOT modelstudio.console.alibabacloud.com
+  modelKeyPage              按站点、模型地域和订阅类型选择 Key 管理页
   BAILIAN_CONSOLE           BAILIAN_CONSOLE_ROOT/cn-beijing
   API_KEY_PAGE              BAILIAN_CONSOLE/?tab=app#/api-key
   TOKEN_PLAN_PAGE           BAILIAN_CONSOLE_ROOT/cn-beijing?tab=plan#/efm/subscription/overview

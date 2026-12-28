@@ -8,6 +8,7 @@ test("first-batch timeout reports zero completed batches and preserves timeout c
   const requestJson = vi.fn().mockRejectedValue(new DOMException("deadline", "TimeoutError"));
   const context = {
     identity: { binName: "kscli" },
+    hasCommand: () => false,
     flags: { indexId: "index-test", workspaceId: "ws-test", chunkId: chunkIds },
     settings: { output: "json" },
     localize: (text: string | Record<string, string>) =>
@@ -19,7 +20,7 @@ test("first-batch timeout reports zero completed batches and preserves timeout c
   expect(failure.exitCode).toBe(ExitCode.TIMEOUT);
   expect(failure.hint).toContain("0 chunk(s) in 0 completed batch(es)");
   expect(failure.hint).toContain("Batch 1 failed; its deletion outcome is unconfirmed.");
-  expect(failure.hint).toContain("kscli auth status");
+  expect(failure.hint).not.toContain("kscli auth status");
 });
 
 test.each([
@@ -48,6 +49,7 @@ test.each([
       .mockRejectedValueOnce(error);
     const context = {
       identity: { binName: "kscli" },
+      hasCommand: () => false,
       flags: { indexId: "index-test", workspaceId: "ws-test", chunkId: chunkIds },
       settings: { output: "json" },
       localize: (text: string | Record<string, string>) =>

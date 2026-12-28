@@ -44,6 +44,8 @@ interface ConsoleSessionOptions extends ConsoleRequestOptions {
   consoleRetryHint?: () => string;
   requestSignals?: RequestSignals;
   consoleAccountSources?: ResolutionSources;
+  /** Doctor-style probes: never call GenerateCLIAccessToken or persist. */
+  consoleReadOnly?: boolean;
 }
 
 function assertSameConsoleIdentity(
@@ -215,6 +217,16 @@ export class ConsoleSession {
     const file = readConfigFile(this.deps.settings.configName, this.configurationPath);
     if (previous && previous.method !== "aliyun-oauth" && this.isUsable(previous, file))
       return previous;
+    if (this.deps.consoleReadOnly) {
+      if (previous && this.isUsable(previous, file)) return previous;
+      throw new CredentialError(
+        previous ? "expired-console-session" : "missing-console-token",
+        previous
+          ? "The Console token has expired or was rejected. / 控制台 Token 已过期或被拒绝。"
+          : "No console access token found.",
+        this.deps.consoleRecoveryHint,
+      );
+    }
     if (
       openApiProvider &&
       (!previous ||
@@ -281,7 +293,8 @@ export class ConsoleSession {
   private async markRejected(credential: ConsoleCredential): Promise<void> {
     const binding = rejectedConsoleBinding(credential);
     this.rejected.add(binding);
-    if (credential.source !== "config" || this.deps.settings.dryRun) return;
+    if (credential.source !== "config" || this.deps.settings.dryRun || this.deps.consoleReadOnly)
+      return;
     await mutateConfigFile(
       (file) => {
         const matches =
@@ -346,6 +359,8 @@ export class ConsoleSession {
     previous?: ConsoleCredential,
     requireSameOAuth = false,
   ): Promise<ConsoleCredential | null> {
+    // Read-only doctor clients must not fall through to config AK/SK minting.
+    if (this.deps.consoleReadOnly) return null;
     if (previous?.method === "aliyun-oauth")
       this.deps.openApiProvider?.resolveConsoleTarget(previous);
     // Pin the Profile selected by authStage even when a sibling has already renewed on disk.

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   BailianError,
   COMMAND_PACK_API_VERSION,
+  CredentialError,
   ExitCode,
   SUPPORTED_LANGUAGES,
   UsageError,
@@ -204,9 +205,9 @@ function adaptCommandPack(
                 }
                 const credential = ctx.client.exportApiCredential();
                 if (!credential) {
-                  throw new BailianError(
+                  throw new CredentialError(
+                    "missing-api-key",
                     "No API key available to the Command Pack.",
-                    ExitCode.AUTH,
                   );
                 }
                 return credential;
