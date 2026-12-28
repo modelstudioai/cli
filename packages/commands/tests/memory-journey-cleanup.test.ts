@@ -60,10 +60,18 @@ test("sync evaluation waits for an accepted event after a CLI timeout before cle
       events: [{ status: "SUCCEEDED", result: [{ event: "ADD", memory_node_id: "late-node" }] }],
     }),
   );
-  vi.stubEnv("BAILIAN_WORKSPACE_ID", "offline");
+  vi.stubEnv("BAILIAN_WORKSPACE_ID", "ws-console");
+  vi.stubEnv(
+    "DASHSCOPE_BASE_URL",
+    "https://ws-model.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+  );
   vi.stubGlobal("fetch", read);
   try {
     expect(await fixture.syncDirectory("archive", true, false)).toEqual(result);
+    expect(read).toHaveBeenCalledWith(
+      "https://ws-model.ap-southeast-1.maas.aliyuncs.com/api/v2/apps/memory/events/accepted",
+      expect.anything(),
+    );
     expect(run).toHaveBeenCalledTimes(1);
     expect(read.mock.calls[0][0]).toMatch(/events\/accepted$/);
     expect(fixture.nodes.has("late-node")).toBe(true);
