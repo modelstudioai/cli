@@ -17,6 +17,17 @@ function localLinks(file: string): string[] {
     .map((link) => resolve(dirname(file), link));
 }
 
+test("all task skills link to the shared authentication guidance", () => {
+  const heading = "鉴权失败时的首次回复";
+  const protocol = readFileSync(join(skills, "bailian-protocol/SKILL.md"), "utf8");
+  expect(protocol.split(/\r?\n/)).toContain(`## ${heading}`);
+  for (const name of names) {
+    if (name === "bailian-protocol") continue;
+    const entry = readFileSync(join(skills, name, "SKILL.md"), "utf8");
+    expect(entry, name).toContain(`](../bailian-protocol/SKILL.md#${heading})`);
+  }
+});
+
 test.each(names)(
   "%s links directly to command manuals and guides with valid relative paths",
   (name) => {
