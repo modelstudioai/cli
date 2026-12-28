@@ -4,6 +4,11 @@ import {
   stripUndefined,
   type DashScopeTaskResponse,
 } from "bailian-cli-core";
+import {
+  videoActivationNote,
+  onModelError,
+  taskActivationHint,
+} from "../shared/model-activation.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
@@ -22,7 +27,7 @@ export default defineCommand({
     "--task-id 3b256896-3e70-xxxx-xxxx-xxxxxxxxxxxx",
     "--task-id 3b256896-3e70-xxxx --output json",
   ],
-  notes: [VIDEO_TASK_ENDPOINT_NOTE],
+  notes: [VIDEO_TASK_ENDPOINT_NOTE, videoActivationNote],
   async run(ctx) {
     const { settings, flags } = ctx;
     const taskId = flags.taskId;
@@ -32,9 +37,11 @@ export default defineCommand({
       return;
     }
 
-    const response = await ctx.client.requestJson<DashScopeTaskResponse>({
-      path: taskPath(taskId),
-    });
+    const response = await ctx.client
+      .requestJson<DashScopeTaskResponse>({
+        path: taskPath(taskId),
+      })
+      .catch(onModelError(ctx.localize));
 
     // Pass through server failure fields and translation outputs for image/omni tasks.
     ctx.output.result(
@@ -53,6 +60,7 @@ export default defineCommand({
         submit_time: response.output.submit_time,
         scheduled_time: response.output.scheduled_time,
         end_time: response.output.end_time,
+        hint: taskActivationHint(ctx.localize, response.output),
         code: response.output.code,
         message: response.output.message,
         request_id: response.request_id,

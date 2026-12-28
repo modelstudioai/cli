@@ -56,6 +56,7 @@ export {
   taskPath,
   userProfilePath,
   userProfileValuesPath,
+  musicGeneratePath,
   videoGeneratePath,
   image2videoPath,
   workspaceMaaSBaseUrl,

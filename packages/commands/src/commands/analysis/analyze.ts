@@ -347,13 +347,25 @@ function command(kind: Kind) {
           ExitCode.GENERAL,
         );
       }
+      const warnPartial = () =>
+        ctx.output.warning({
+          code: "ANALYSIS_PARTIAL",
+          message: label(
+            "Unverified statements were omitted. Review the supporting figures.",
+            "部分解读未通过核验，已省略。请核对统计数据。",
+          ),
+        });
       if (report && writeReport && guided) {
-        await writeReport(guided.render(content));
+        const { html, issues } = guided.render(content);
+        await writeReport(html);
+        if (issues.length) warnPartial();
         const aliases = Object.entries(prompt.modelAliases).map(([id, name]) => id + " = " + name);
         const receipt = [ctx.localize(title) + " · " + report.path, ...aliases].join("\n");
         ctx.output.result(
           {
             report,
+            status: issues.length ? "partial" : "ok",
+            issues,
             source,
             model: response.model || model,
             period: facts.period,
@@ -365,7 +377,7 @@ function command(kind: Kind) {
         return;
       }
       const zh = language === "zh-CN";
-      const { findings, checks } = readAdvice(content, prompt);
+      const { findings, checks, omitted } = readAdvice(content, prompt);
       const steps = nextSteps(facts, checks, flags, ctx, zh);
       const notes = limitations(facts, zh, Boolean(flags.input));
       const question = flags.question ?? "";
@@ -389,7 +401,8 @@ function command(kind: Kind) {
       }
       const analysis = findings.map((item) => item.text).join("\n");
       const highlights = evidenceLines(facts, zh);
-      if (!findings.some((item) => item.evidence.length))
+      const hasEvidence = findings.some((item) => item.evidence.length);
+      if (!hasEvidence)
         ctx.output.warning({
           code: "ANALYSIS_UNVERIFIED",
           message: label(
@@ -397,13 +410,14 @@ function command(kind: Kind) {
             "未保留有依据的模型结论，请查看统计与核查建议。",
           ),
         });
+      else if (omitted) warnPartial();
       const result = {
         source,
         model: response.model || model,
         facts,
         highlights,
         analysis,
-        status: findings.some((item) => item.evidence.length) ? "ok" : "partial",
+        status: hasEvidence && !omitted ? "ok" : "partial",
         conclusion: findings[0]?.text ?? null,
         findings,
         evidence: Object.fromEntries(

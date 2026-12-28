@@ -6,6 +6,63 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.29.0] - 2026-12-28
+
+### Skills
+
+- [Added] **Evaluation and ops skills**: New `bailian-eval` and `bailian-ops` skills index command manuals and scenario guides by task; `bl skill init` installs them with the family.
+- [Added] **QwenWork install target**: Skill commands detect QwenWork (`~/.qwenworkcn`) apart from Qwen Code; use `--agent qwenwork`. Independently installed QwenWork skills are preserved with a `QWENWORK_SKILL_PRESERVED` warning.
+- [Changed] **Command manual ownership**: eval, monitor, log, alert, doctor, ticket and quota manuals move to the new skills; cmodel moves to bailian-finetune. Refresh installed skills with `bl skill update --source oss`.
+- [Changed] **On-demand skill installation**: When a task needs a missing domain skill, agents ask once and install only that skill (`bl skill add --name <skill> --agent <agent-id> --scope <scope>`); when skipped, they continue with `--help`.
+- [Changed] **Per-skill version checks**: Each official skill's version is checked on first use; agents ask before updating and re-verify afterwards instead of refreshing silently.
+
+### CLI updates
+
+- [Fixed] **Workspace setup hints**: Missing-workspace errors suggested the invalid `config set workspace_id <id>`; they now show the working `config set --key workspace_id --value <id>`.
+- [Fixed] **Help matches real commands**: Hints and examples now use actual paths such as `flow-agent workflow save` and `deploy text create`; `log trace get --hours` documents its real 24-hour default; `speech synthesize` usage marks `--voice` required.
+
+## [2.28.0] - 2026-12-25
+
+### Music generation
+
+- [Added] **Music creation commands**: New `bl music generate`, `bl music ref`, `bl music edit` and `bl music task get` create music from text, create from reference audio, edit existing tracks and query or download tasks with HappyShrimp 2.0.
+- [Added] **Lyrics and reference audio**: `--lyrics`/`--title` set custom lyrics and song title; `--audio` takes up to 3 MP3/WAV inputs (320 KB–25 MB, 10–600 s); `--ref-audios` adds tags and paired start/end milliseconds.
+- [Added] **Saving and async runs**: By default waits and saves MP3 under `music/`; `--download` ending in `.wav` saves WAV. `--async` only submits; query later with `music task get` on the same workspace. Download links expire in 24 hours.
+- [Added] **Requirements**: Beijing workspace endpoint only (`--base-url`); activate HappyShrimp separately on the China site. The default watermark is audible in the audio.
+
+### Document parsing
+
+- [Added] **Local file input**: `--file-url` on `bl parsex parse submit` / `extract submit` now accepts local paths and uploads to Console OSS before submission. Upload needs `bl auth login --oauth`; files stay in OSS after submission.
+
+### Image & video generation
+
+- [Added] **Activation guidance**: On `AccessDenied.Unpurchased` for Wan/Happy models, errors now include the Model Service Management link; FAILED task lookups still exit 0 with a new JSON `hint` field.
+- [Changed] **Resolution tier docs**: `--resolution` help now lists 480P/720P/1080P tiers per model (4K only on happywan-prime; wan2.7 only 720P/1080P); validation unchanged.
+
+### Auth
+
+- [Fixed] **Pinned shared endpoints reject before key creation**: When config pins a shared endpoint but the model needs a workspace, the usage error now comes before automatic API-key creation. Set `--base-url` to the workspace API Host or sign in to Console with a workspace ID.
+
+### Skills
+
+- [Changed] **Activation wait rule**: On `AccessDenied.Unpurchased`, bailian-gen must include the Model Service Management link and wait for the user to confirm activation before retrying, instead of switching models or generating local substitutes.
+
+### CLI updates
+
+- [Fixed] **Telemetry drops local paths**: The `--download` flag is now recorded as download intent (`true`) in telemetry instead of the local path.
+
+## [2.27.1] - 2026-12-24
+
+### Usage & billing
+
+- [Fixed] **Analysis keeps verified results**: When some interpretations fail verification, `bl usage analyze` / `bl billing analyze` no longer fail or discard everything; only unverified statements are omitted and figures are kept. Check JSON `status`: `partial` means omissions, listed in `issues`.
+- [Fixed] **Usage query date and split hints**: For ranges before 2026-09-01, retry suggestions now use granularity-matched `--start`/`--end`; over-limit errors advise splitting at the same granularity (bounds inclusive, limits unchanged); hour/minute spans no longer miscount across daylight-saving transitions.
+
+### Auth
+
+- [Fixed] **OAuth session recovery**: An interrupted OAuth refresh no longer forces re-login: the next command re-reads the session, adopts credentials another process renewed, or retries once if only the old token remains. Re-login is needed only when the server rejects the token.
+- [Fixed] **Console read-only retry**: When a console token is rejected mid-request, read-only queries (workspace list, free-tier quota, model list, plan usage) renew it under the same OAuth identity and retry once in-command; writes are not auto-retried.
+
 ## [2.27.0] - 2026-12-23
 
 ### Diagnosis

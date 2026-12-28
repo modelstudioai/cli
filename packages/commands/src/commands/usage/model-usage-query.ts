@@ -108,16 +108,18 @@ export const USAGE_COMMON_QUERY_FLAGS = {
     type: "string",
     valueHint: "<time>",
     description: {
-      "en-US": "Range start (format matches --granularity)",
-      "zh-CN": "起始时间（格式与 --granularity 一致）",
+      "en-US": `Inclusive start, formatted for --granularity. Model usage begins on ${MODEL_USAGE_AVAILABLE_FROM}`,
+      "zh-CN": `起点（含），格式与 --granularity 一致。模型用量最早可查 ${MODEL_USAGE_AVAILABLE_FROM}`,
     },
   },
   end: {
     type: "string",
     valueHint: "<time>",
     description: {
-      "en-US": "Range end (format matches --granularity)",
-      "zh-CN": "结束时间（格式与 --granularity 一致）",
+      "en-US":
+        'Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"',
+      "zh-CN":
+        '终点（含）。分段时从下一个时间点续查。起止时间按粒度用 YYYY-MM、YYYY-MM-DD、"YYYY-MM-DD HH" 或 "YYYY-MM-DD HH:mm"',
     },
   },
   granularity: {
@@ -125,8 +127,8 @@ export const USAGE_COMMON_QUERY_FLAGS = {
     valueHint: "<g>",
     choices: ["minute", "hour", "day", "month"],
     description: {
-      "en-US": "Time granularity (default: day)",
-      "zh-CN": "时间粒度（默认：day）",
+      "en-US": `Time granularity (default: day). Max per query: ${GRANULARITY_LIMITS.MINUTE} minutes, ${GRANULARITY_LIMITS.HOUR} hours, ${GRANULARITY_LIMITS.DAY} days or ${GRANULARITY_LIMITS.MONTH} months`,
+      "zh-CN": `时间粒度（默认 day）。单次最多 ${GRANULARITY_LIMITS.MINUTE} 分钟、${GRANULARITY_LIMITS.HOUR} 小时、${GRANULARITY_LIMITS.DAY} 天或 ${GRANULARITY_LIMITS.MONTH} 个月`,
     },
   },
   apiKeyId: {
@@ -249,12 +251,14 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
+// API bounds are calendar labels without an offset. Use UTC fields internally so the
+// host's daylight-saving transitions cannot skip or duplicate a query interval.
 function formatBound(date: Date, granularity: UsageGranularity): string {
-  const year = date.getFullYear();
-  const month = pad2(date.getMonth() + 1);
-  const day = pad2(date.getDate());
-  const hour = pad2(date.getHours());
-  const minute = pad2(date.getMinutes());
+  const year = date.getUTCFullYear();
+  const month = pad2(date.getUTCMonth() + 1);
+  const day = pad2(date.getUTCDate());
+  const hour = pad2(date.getUTCHours());
+  const minute = pad2(date.getUTCMinutes());
   if (granularity === "MONTH") return `${year}-${month}`;
   if (granularity === "DAY") return `${year}-${month}-${day}`;
   if (granularity === "HOUR") return `${year}-${month}-${day} ${hour}`;
@@ -269,7 +273,11 @@ function assertCalendarDate(
   raw: string,
   kind: string,
 ): void {
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
     throw new BailianError(
       `Invalid ${kind} bound "${raw}" (calendar date does not exist).`,
       ExitCode.USAGE,
@@ -290,7 +298,7 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
     if (month < 1 || month > 12) {
       throw new BailianError(`Invalid month bound "${raw}". Use YYYY-MM.`, ExitCode.USAGE);
     }
-    return new Date(year, month - 1, 1, 0, 0, 0, 0);
+    return new Date(Date.UTC(year, month - 1, 1));
   }
   if (granularity === "DAY") {
     match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/) || trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
@@ -300,7 +308,7 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
     const year = Number(match[1]);
     const month = Number(match[2]);
     const day = Number(match[3]);
-    const date = new Date(year, month - 1, day, 0, 0, 0, 0);
+    const date = new Date(Date.UTC(year, month - 1, day));
     assertCalendarDate(date, year, month, day, raw, "day");
     return date;
   }
@@ -318,7 +326,7 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
     if (hour < 0 || hour > 23) {
       throw new BailianError(`Invalid hour bound "${raw}". Use YYYY-MM-DD HH.`, ExitCode.USAGE);
     }
-    const date = new Date(year, month - 1, day, hour, 0, 0, 0);
+    const date = new Date(Date.UTC(year, month - 1, day, hour));
     assertCalendarDate(date, year, month, day, raw, "hour");
     return date;
   }
@@ -336,13 +344,9 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
     throw new BailianError(`Invalid minute bound "${raw}". Use YYYY-MM-DD HH:mm.`, ExitCode.USAGE);
   }
-  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute));
   assertCalendarDate(date, year, month, day, raw, "minute");
   return date;
-}
-
-function dayStamp(date: Date): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 function countUnits(start: Date, end: Date, granularity: UsageGranularity): number {
@@ -350,11 +354,15 @@ function countUnits(start: Date, end: Date, granularity: UsageGranularity): numb
   if (granularity === "MINUTE") return Math.floor(ms / 60_000) + 1;
   if (granularity === "HOUR") return Math.floor(ms / 3_600_000) + 1;
   if (granularity === "DAY") return Math.floor(ms / 86_400_000) + 1;
-  return (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + 1;
+  return (
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+    (end.getUTCMonth() - start.getUTCMonth()) +
+    1
+  );
 }
 
-function billingHint(): string {
-  return "For earlier billed usage/amount, open Alibaba Cloud Expenses and Costs → Bill Details and filter Model Studio.";
+function formatRetryBound(bound: string): string {
+  return bound.includes(" ") ? `"${bound}"` : bound;
 }
 
 export function resolveUsageTimePeriod(opts: {
@@ -391,7 +399,11 @@ export function resolveUsageTimePeriod(opts: {
     if (!Number.isFinite(days) || !Number.isInteger(days) || days <= 0) {
       throw new BailianError("--days must be a positive integer.", ExitCode.USAGE);
     }
-    end = new Date(Date.now());
+    // --days still includes today on the user's local calendar.
+    const now = new Date(Date.now());
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const day = now.getDate();
     if (granularity === "MONTH") {
       if (hasDays)
         throw new BailianError(
@@ -400,11 +412,12 @@ export function resolveUsageTimePeriod(opts: {
             : "--days cannot be used with --granularity month. Use --start and --end.",
           ExitCode.USAGE,
         );
-      end = new Date(end.getFullYear(), end.getMonth(), 1);
+      end = new Date(Date.UTC(year, month, 1));
       start = new Date(end.getTime());
     } else {
-      start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
-      if (granularity === "DAY") end.setHours(0, 0, 0, 0);
+      start = new Date(Date.UTC(year, month, day - days + 1));
+      end = new Date(Date.UTC(year, month, day, now.getHours(), now.getMinutes()));
+      if (granularity === "DAY") end.setUTCHours(0, 0);
     }
   }
 
@@ -412,61 +425,67 @@ export function resolveUsageTimePeriod(opts: {
     throw new BailianError("timePeriod.start must be <= timePeriod.end.", ExitCode.USAGE);
   }
 
-  const units = countUnits(start, end, granularity);
-  const limit = GRANULARITY_LIMITS[granularity];
-  if (units > limit) {
-    throw new BailianError(
-      `Query span ${units} ${granularity.toLowerCase()} units exceeds limit ${limit}. Shorten the range or use a coarser --granularity.`,
-      ExitCode.USAGE,
-    );
-  }
-
   const requestedPeriod = {
     start: formatBound(start, granularity),
     end: formatBound(end, granularity),
   };
-
-  if (opts.skipAvailabilityClamp) {
-    return {
-      granularity,
-      requestedPeriod,
-      timePeriod: requestedPeriod,
-      adjusted: false,
-    };
+  const zh = opts.language === "zh-CN";
+  const floor = opts.skipAvailabilityClamp
+    ? undefined
+    : parseBound(MODEL_USAGE_AVAILABLE_FROM, "DAY");
+  const adjustedStart = floor && start < floor ? floor : undefined;
+  const availability = adjustedStart
+    ? zh
+      ? `模型用量从 ${MODEL_USAGE_AVAILABLE_FROM} 起可查。`
+      : `Model usage starts at ${MODEL_USAGE_AVAILABLE_FROM}. `
+    : "";
+  const billingHint = zh
+    ? "更早的计费用量和金额可在费用与成本的账单明细中筛选百炼查看。"
+    : "For earlier billed usage and charges, filter by Model Studio in Alibaba Cloud Expenses and Costs → Bill Details.";
+  if (adjustedStart && end < adjustedStart) {
+    const range = `${requestedPeriod.start} ~ ${requestedPeriod.end}`;
+    throw new BailianError(
+      zh
+        ? `${availability}所选时段 ${range} 早于该日期。`
+        : `${availability}Requested range ${range} is earlier.`,
+      ExitCode.USAGE,
+      billingHint,
+    );
   }
 
-  const availableFrom = parseBound(MODEL_USAGE_AVAILABLE_FROM, "DAY");
-  const startDay = dayStamp(start);
-  const endDay = dayStamp(end);
-
-  if (end.getTime() < availableFrom.getTime()) {
+  // A suggested explicit retry must fit in one query. Keep --days subject to its full limit.
+  const units = countUnits(hasStart && adjustedStart ? adjustedStart : start, end, granularity);
+  const limit = GRANULARITY_LIMITS[granularity];
+  if (units > limit) {
     throw new BailianError(
-      `Model usage is available from ${MODEL_USAGE_AVAILABLE_FROM}. Requested range ${startDay} ~ ${endDay} is earlier. ${billingHint()}`,
+      zh
+        ? `${availability}当前粒度（${granularity.toLowerCase()}）含首尾共 ${units} 个时间点，单次最多 ${limit} 个。请按原粒度分段查询，下一段从上段终点的下一个时间点开始。`
+        : `${availability}Query span ${units} ${granularity.toLowerCase()} units exceeds limit ${limit}. Split the range at the same granularity. Both bounds are inclusive.`,
       ExitCode.USAGE,
     );
   }
 
-  let adjusted = false;
-  let effectiveStart = start;
-  if (start.getTime() < availableFrom.getTime()) {
-    if (hasStart && hasEnd) {
-      throw new BailianError(
-        `Model usage starts at ${MODEL_USAGE_AVAILABLE_FROM}. Retry with --start ${MODEL_USAGE_AVAILABLE_FROM} (or later) through --end ${endDay}. ${billingHint()}`,
-        ExitCode.USAGE,
-      );
-    }
-    effectiveStart = availableFrom;
-    adjusted = true;
+  if (!adjustedStart) {
+    return { granularity, requestedPeriod, timePeriod: requestedPeriod, adjusted: false };
+  }
+
+  const first = formatBound(adjustedStart, granularity);
+  if (hasStart) {
+    const retry = `--start ${formatRetryBound(first)} --end ${formatRetryBound(requestedPeriod.end)}`;
+    throw new BailianError(
+      zh
+        ? `${availability}仅查询可用部分请使用 ${retry}`
+        : `${availability}To query only the available portion, use ${retry}`,
+      ExitCode.USAGE,
+      billingHint,
+    );
   }
 
   return {
     granularity,
     requestedPeriod,
-    timePeriod: {
-      start: formatBound(effectiveStart, granularity),
-      end: formatBound(end, granularity),
-    },
-    adjusted,
+    timePeriod: { start: first, end: requestedPeriod.end },
+    adjusted: true,
   };
 }
 

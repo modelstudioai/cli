@@ -21,14 +21,14 @@
  * FC-presigned PUT URLs + FC-side HEAD reconcile; expired signatures are
  * re-issued for the remaining files (see oss-direct-upload.mjs).
  *
- * Workflow `--channel` is the npm dist-tag (and versioned release notes); it does
- * not choose the CDN rolling filename. Same commit/day channel publishes share one
- * `v<betaVersion>` Release (identical binaries).
+ * The workflow uses `--channel` for the npm dist-tag and release notes.
+ * Each Publish run gets its own `v<betaVersion>` Release. Re-running that
+ * same workflow run reuses the version and any verified, complete assets.
  *
  * Called by publish-stable.mjs / publish-channel.mjs.
  * Debug:
  *   node tools/release/lib/binary-release.mjs --mode stable --dry-run
- *   node tools/release/lib/binary-release.mjs --mode channel --channel beta --dry-run
+ *   node tools/release/lib/binary-release.mjs --mode channel --channel test --dry-run
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";

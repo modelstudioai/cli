@@ -1,5 +1,7 @@
 # 能力触达层（protocol skill）
 
+能力清单与相关能力域优先在功能变更时随手维护；stable 发布 Agent 还会按固定 Git 范围执行 `tools/release/skills/bailian-release-capability-list/SKILL.md` 做一次发布前核对。自动核对不替代源码验证，也不应把内部变更扩写成用户能力。
+
 ## 触发条件
 
 - 增删改能力清单条目（能力名、用途、可执行入口、changelog 注记）
@@ -15,7 +17,7 @@ skills/bailian-protocol/references/guides/capability-list.md   能力清单唯�
 skills/bailian-protocol/references/guides/related-domains.md   域级 T2 优先搜索池（清单 id；不设 id→id 固定相邻表）
 skills/bailian-protocol/references/guides/reach.md             宿主 Agent 触达契约（T1/T2/T3）
 skills/bailian-protocol/SKILL.md                    Capability reach 节 → 指向上述资产
-skills/*/SKILL.md                                   各领域 CRITICAL / 前置句引用 Capability reach；领域 skill 含 Related capability scope
+skills/*/SKILL.md                                   业务 Skill 收尾按共享协议触达，可按需补充本域推荐范围
 
 T1 固定 tip（现状，不在 protocol 另定一套）：
   INSTALL.md §5.2
@@ -30,6 +32,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ### A. 能力清单
 
 - [ ] 改清单只改 [`skills/bailian-protocol/references/guides/capability-list.md`](../../skills/bailian-protocol/references/guides/capability-list.md)
+- [ ] stable 发布候选允许 Agent 修改清单与 `related-domains.md`；prepare 检查六列表、唯一 `id`、能力域（须在 `SKILL_MANIFESTS`，且须为 entry 命令手册的归属 skill，联网搜索与 OPD 两个路由例外除外）、entry 命令路径（对照生成 reference）和 prefer 引用；生成后由宿主在隔离目录与白名单环境中，仅对改动资产允许区域内的表格运行固定版本 `oxfmt`，按表格实际起始位置逆序拼回，表外内容保持原样且不加载工作区配置；回写使用拒绝跟随链接的文件描述符，写回前比对格式化快照，写后复核候选路径与句柄的 `dev/ino` 身份，不再调用 Git，生成脚本在 Agent 后不再在工作区仓库中执行 Git 命令；能力资产不存在时跳过格式化工具安装；Gate 只做结构与域/prefer 复核；必填 flag 仍人工/Agent 对照源码
 - [ ] 不要把清单全文复制进业务 skill 或 INSTALL tip
 - [ ] **不要**在清单里再标一套与 INSTALL / `quickStartTasks` 冲突的 T1 五条
 - [ ] 条目含稳定 `id`、能力名、**能力域**（指向关联 `bailian-*` skill 的相对链接）、一句用途、可执行入口；changelog 出处可保留
@@ -39,10 +42,10 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ### A2. 相关能力域（T2 搜索范围）
 
 - [ ] 域级 prefer 池只改 [`skills/bailian-protocol/references/guides/related-domains.md`](../../skills/bailian-protocol/references/guides/related-domains.md)；池内一律用清单 `id`，不写模糊领域名
-- [ ] 不要把整表复制进业务 skill；各领域 skill 只写本域一行 + 链到该文件
+- [ ] 不要把整表复制进业务 skill；如需在领域入口列出推荐范围，只引用本域一行并链接该文件
 - [ ] prefer `id` 必须能在 `capability-list.md` 找到；增删清单 `id` 时核对 related 池
 - [ ] **不**做 `id`→`id` 固定相邻表；hub `bailian-cli` 无行时走同域 / 既有 soft hand-off
-- [ ] 八个领域 skill（gen / finetune / knowledge / managed-agent / memory / opd / sandbox / web-search）有 `Related capability scope` 短节；引导句须写明**仅当** `related-domains.md` 本域行可读时用本地 prefer，不可读时按 `reach.md` §3 T2 同域回退——不得无条件「只搜本列表」覆盖共享回退
+- [ ] 领域入口直接使用共享协议即可。若保留 `Related capability scope` 短节，须写明**仅当** `related-domains.md` 本域行可读时用本地 prefer，不可读时按 `reach.md` §3 T2 同域回退——不得无条件「只搜本列表」覆盖共享回退
 
 ### B. 触达契约
 
@@ -56,7 +59,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 - [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞（含源 lead-in）/选哪几条相邻，不管「出不出块」、也不得扩出主动搜索集（主动集空 / 预算延期 / §3.2 / §3.3 defer 除外）
 - [ ] **同轮 T2+T3**：只铺 T3；该 `id` 的 T2 视为未触达（不铺 T2、不写 `bailian-reach T2`）；下次再用同一 `id` 再走 T2。T3 空增量时不 defer T2
 - [ ] 「不要每次任务都推」= 同 `id` / 同 T3 story 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 / §3.3 defer 除外）
-- [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首；收尾须带 **T3 去重** 条件，不能只写「增量非空就铺」
+- [ ] 业务 Skill 收尾引用共享协议的能力触达规则。若展开说明，保留 **T3 去重** 条件。
 - [ ] T3：只认**本会话确认的 `from→to`**（如刚跑完的 `bl update`）；会话外升级本轮不覆盖；只写该区间新增或用途变化，无增量或已去重则静默
 - [ ] 收尾检查顺序：**T1（若首次安装）→ T3 → T2**；纯 `bl update`（无清单 `id`）也必须能走 T3，不得把 T3 挂在「业务成功且能 map id」下面
 - [ ] 清单 `entry` 须为最小可执行模板（含必填 flag）或显式 `--help`；高风险创建可用 `--dry-run` 预览入口；禁止裸 `…`
@@ -70,7 +73,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ### C. 引用与同步
 
 - [ ] 改 `reach.md` / Capability reach 节后，确认各领域 skill 仍提到 Capability reach
-- [ ] 改 `related-domains.md` 后，同步八个领域 skill 的 Related capability scope 本行，并核对 hand-off 与 prefer 无明显冲突
+- [ ] 改 `related-domains.md` 后，核对受影响的领域入口及已有的 `Related capability scope`，并核对 hand-off 与 prefer 无明显冲突
 - [ ] 改 T1 tip 文案时：`INSTALL.md` 与 `packages/cli/src/main.ts` `quickStartTasks` **同步**；安装文档场景另见 [install-doc-change.md](install-doc-change.md)
 - [ ] 改 skill 文案后跑 `pnpm run sync:skill-assets`（或走 pre-commit）
 
@@ -79,14 +82,14 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ```sh
 # 清单数据行：Capability rows（能力域列含 skill 链接）；id 后允许一个或多个空白；排除表头与 Full-pull 展示名映射
 rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md | wc -l
-# 期望 47；抽查 id 唯一：
+# 期望 50；抽查 id 唯一：
 # rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md \
 #   | awk -F'|' '{print $2}' | awk '{$1=$1;print}' | sort | uniq -d
 
 # 各领域应引用 Capability reach
-rg -n 'Capability reach' skills/*/SKILL.md
+rg -ni 'Capability reach|能力触达|#capability-reach' skills/*/SKILL.md
 
-# 八个领域 skill 应有 Related capability scope
+# 核对显式列出本域推荐范围的入口
 rg -n 'Related capability scope' skills/*/SKILL.md
 
 pnpm run sync:skill-assets

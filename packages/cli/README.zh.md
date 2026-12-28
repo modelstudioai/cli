@@ -22,7 +22,7 @@ _专为 AI Agent 打造，每个命令均可作为结构化工具调用。_
 
 ## 功能特性
 
-- **模型生成** — 文本、图像、视频、语音全模态生成，支持编辑与参考生成
+- **模型生成** — 文本、图像、视频、音乐、语音生成，支持编辑与参考生成
 - **向量与重排序** — 创建文本/多模态向量（`bl embedding create`）与候选文档打分排序（`bl rerank`）
 - **素材理解** — 图像、文档、音频、长视频的解析与问答
 - **应用编排** — 调用百炼已发布的 Managed Agent、智能体和工作流，接入知识库、记忆库、联网搜索与 MCP 工具；并可在命令行创建/更新/发布/复制/删除智能体与工作流、编辑工作流画布
@@ -129,6 +129,20 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 > 更多案例与使用场景：[阿里云百炼 CLI 官方主页](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
+### 音乐生成
+
+在[模型开通管理](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage)单独开通 [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) 后，使用北京业务空间的 API Key 和专属域名。可用 `--base-url` 指定该域名。默认等待并保存 MP3。使用 `--lyrics` 自填歌词。参考创作和编辑都需要提供音频，可按顺序重复传入 `--audio`，最多三条已获授权的 MP3/WAV。
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "安静的纯音乐" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "参考音频1的节奏创作一首新曲"
+bl music edit --audio ./demo.wav --prompt "把音频1改编为钢琴与弦乐合奏"
+```
+
+提交后使用同一业务空间查询。任务未完成时重复查询即可，重新提交会创建新的计费任务。下载链接有效期为 24 小时。
+
 ### 体验知识库
 
 准备有效的 API Key 和工作空间后，先预览初始化计划：
@@ -229,7 +243,7 @@ bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <par
 bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
 ```
 
-需要普通 API Key 和已获 ParseX 访问权限的业务空间。提交立即返回 `data.biz_id`，`result --follow` 等待完成。`schema.json` 为 JSON Schema 对象，例如 `{"type":"object","properties":{"title":{"type":"string"}}}`。输入使用可访问的 HTTP(S) URL；抽取还可复用保留期内的文档解析任务。处理配置、结果分片、OSS 凭证、dry-run 和轮询约定见 [ParseX 命令指南](docs/parsex.md)。
+需要普通 API Key 和已获 ParseX 访问权限的业务空间。提交立即返回 `data.biz_id`，`result --follow` 等待完成。`schema.json` 为 JSON Schema 对象，例如 `{"type":"object","properties":{"title":{"type":"string"}}}`。`--file-url` 支持 HTTP(S) 地址和本地路径。本地文件上传到控制台 OSS，需控制台登录（`bl auth login --oauth`）。抽取还可复用保留期内的文档解析任务。处理配置、结果分片、OSS 凭证、dry-run 和轮询约定见 [ParseX 命令指南](docs/parsex.md)。
 
 ## 批量推理
 
@@ -343,6 +357,8 @@ bl auth login --console --token-stdin --console-site international --console-reg
 国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
 
 默认情况下，`bl skill init`、`bl skill add` 和 `bl skill update` 会把 Skill 安装到 `~/.bailian/skills`，并链接到检测到的每个编程 Agent。如果只想保留在 `~/.bailian/skills`，执行 `bl config set --key skill_fanout --value false`；显式指定 `--agent <id>` 时仍会安装到该 Agent。
+
+千问办公（QwenWork）使用 `~/.qwenworkcn/skills`。用 `bl skill add --name bailian-protocol,bailian-gen --agent qwenwork` 可只安装到千问办公。自动分发时，CLI 会保留千问办公独立安装的同名 Skill 并提示。
 
 **MCP 路由** 取决于模型地址和 Profile。若使用国际站官方模型地址，或未配置模型地址且 Profile 属于国际站，MCP 管理命令和 `bl mcp tool` 子命令会在发送请求前报错。在这两种情况下，`bl mcp tools` 和 `bl mcp call` 须通过 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。国内站这两个命令默认使用模型 Base URL。
 

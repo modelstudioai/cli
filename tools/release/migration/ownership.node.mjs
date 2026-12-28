@@ -26,6 +26,26 @@ test("local bare remote preserves owner across processes and rejects conflicting
     { encoding: "utf8" },
   ).trim();
   const claim = { version: "2.21.0", source, owner: "prepared", digest: "a".repeat(64) };
+  const beta = { version: "2.21.0-beta.358", source, owner: "manual", digest: null, runId: "9001" };
+  assert.throws(() => claimRelease(remote, { ...beta, requireExisting: true }), /missing/i);
+  const betaRef = claimRelease(remote, beta);
+  assert.equal(claimRelease(remote, { ...beta, requireExisting: true }), betaRef);
+  assert.throws(() => claimRelease(remote, { ...beta, runId: "9002" }));
+  assert.throws(() => claimRelease(remote, { ...beta, runId: undefined }));
+  assert.throws(() => claimRelease(remote, { ...beta, version: "2.21.0-beta.01" }));
+  // Publish shares a single CDN pointer even between branches with different base versions.
+  const publishTag = (version) =>
+    execFileSync("git", ["push", "--quiet", remote, source + ":refs/tags/v" + version]);
+  publishTag("3.0.0-beta.99");
+  publishTag(beta.version);
+  assert.equal(claimRelease(remote, { ...beta, requireExisting: true }), betaRef);
+  publishTag("2.21.0-beta.359");
+  assert.throws(() => claimRelease(remote, { ...beta, version: "2.21.0-beta.359" }), /missing/i);
+  assert.throws(() => claimRelease(remote, { ...beta, requireExisting: true }), /newer beta/i);
+  publishTag("2.20.0-beta.1000");
+  assert.throws(() => claimRelease(remote, { ...beta, version: "2.21.0-beta.999" }), /newer beta/i);
+  const legacy = { ...beta, version: "0.0.0-beta-abcdef0-202610190900", runId: undefined };
+  assert.equal(claimRelease(remote, legacy), "refs/tags/release-ownership/" + legacy.version);
   const ref = claimRelease(remote, claim);
   assert.equal(claimRelease(remote, claim), ref);
   let reserved = false;

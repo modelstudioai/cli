@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   MODEL_USAGE_AVAILABLE_FROM,
   buildUsageFilterDimensions,
@@ -110,6 +110,27 @@ describe("model usage query helpers", () => {
     }
   });
 
+  test.each([
+    ["month", "2026-08", "2026-12", "--start 2026-09 --end 2026-12"],
+    ["day", "2026-08-31", "2026-09-04", "--start 2026-09-01 --end 2026-09-04"],
+    ["hour", "2026-08-31 23", "2026-09-01 03", '--start "2026-09-01 00" --end "2026-09-01 03"'],
+    [
+      "minute",
+      "2026-08-31 23:59",
+      "2026-09-01 00:17",
+      '--start "2026-09-01 00:00" --end "2026-09-01 00:17"',
+    ],
+  ])(
+    "suggests reusable %s bounds without losing the requested end",
+    (granularity, start, end, retry) => {
+      for (const language of ["en-US", "zh-CN"] as const) {
+        expect(() =>
+          resolveUsageTimePeriod({ flags: { granularity, start, end }, language }),
+        ).toThrow(retry);
+      }
+    },
+  );
+
   test("rejects explicit windows entirely before availability", () => {
     expect(() =>
       resolveUsageTimePeriod({
@@ -120,6 +141,55 @@ describe("model usage query helpers", () => {
         },
       }),
     ).toThrow(/2026-09-01/);
+  });
+
+  test("does not suggest splitting a long range with no available model usage", () => {
+    expect(() =>
+      resolveUsageTimePeriod({ flags: { start: "2026-07-01", end: "2026-08-31" } }),
+    ).toThrow(/2026-09-01/);
+  });
+
+  test("checks whether the available portion fits before suggesting a retry", () => {
+    expect(() =>
+      resolveUsageTimePeriod({ flags: { start: "2026-08-01", end: "2026-09-30" } }),
+    ).toThrow("--start 2026-09-01 --end 2026-09-30");
+    expect(() =>
+      resolveUsageTimePeriod({ flags: { start: "2026-08-01", end: "2026-10-02" } }),
+    ).toThrow(/2026-09-01.*32.*31/);
+  });
+
+  test("a DST jump must not change the end hour or shrink an oversized retry", () => {
+    vi.stubEnv("TZ", "America/Santiago");
+    try {
+      expect(() =>
+        resolveUsageTimePeriod({
+          flags: { granularity: "hour", start: "2026-08-31 23", end: "2026-09-06 00" },
+        }),
+      ).toThrow('--start "2026-09-01 00" --end "2026-09-06 00"');
+      expect(() =>
+        resolveUsageTimePeriod({ flags: { start: "2026-08-31", end: "2026-10-02" } }),
+      ).toThrow(/32.*31/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("a repeated local hour must not make a week exceed 168 query hours", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const originalNow = Date.now;
+    try {
+      Date.now = () => Date.parse("2026-11-05T23:30:00");
+      const period = { start: "2026-10-30 00", end: "2026-11-05 23" };
+      expect(
+        resolveUsageTimePeriod({ flags: { granularity: "hour", days: "7" } }).timePeriod,
+      ).toEqual(period);
+      expect(resolveBillingQuery({ flags: { granularity: "hour", ...period } }).timePeriod).toEqual(
+        period,
+      );
+    } finally {
+      Date.now = originalNow;
+      vi.unstubAllEnvs();
+    }
   });
 });
 

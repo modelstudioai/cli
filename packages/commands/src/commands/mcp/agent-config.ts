@@ -683,6 +683,8 @@ export function connectedMcpPaths(
   home: string,
   serverCodes: Set<string>,
   onUnreadable: (path: string) => void,
+  onMatch?: (record: ManagedRegistration) => void,
+  agentFilter?: NativeMcpAgent,
 ) {
   type PathsByAgent = Partial<Record<NativeMcpAgent, string[]>>;
   const connections = new Map<string, PathsByAgent>();
@@ -695,8 +697,12 @@ export function connectedMcpPaths(
     return connections;
   }
   const records = Object.values(manifest.registrations).filter(
-    (record) => record && serverCodes.has(record.serverCode),
+    (record) =>
+      record &&
+      serverCodes.has(record.serverCode) &&
+      (!agentFilter || record.agent === agentFilter),
   );
+  const matchedRecords = new Set<ManagedRegistration>();
   for (const agent of MCP_AGENT_IDS) {
     const managed = records.filter((record) => record.agent === agent);
     if (!managed.length) continue;
@@ -740,6 +746,10 @@ export function connectedMcpPaths(
         const paths = connections.get(record.serverCode) ?? {};
         (paths[agent] ??= []).push(path);
         connections.set(record.serverCode, paths);
+        if (!matchedRecords.has(record)) {
+          matchedRecords.add(record);
+          onMatch?.(record);
+        }
       }
     }
   }

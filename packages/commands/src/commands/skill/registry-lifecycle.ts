@@ -30,6 +30,7 @@ import {
   present,
   selectedEntries,
   selectedNames,
+  skillFanoutTargets,
   validName,
   type Selection,
 } from "./targets.ts";
@@ -158,7 +159,13 @@ export async function runRegistryLifecycle(
             "zh-CN": "Registry 中未找到 Skill",
           }),
         );
-      const targets = agents.filter((agent) => !reservedPaths.has(resolve(agent.skillsDir, name)));
+      const targets = skillFanoutTargets(
+        agents.filter((agent) => !reservedPaths.has(resolve(agent.skillsDir, name))),
+        name,
+        locked,
+        // A staged add already ran this check during preparation.
+        preview || !staged ? ctx.output : undefined,
+      );
       const conflict = checkRegistryTargets(name, locked, targets, reservedPaths, preview);
       if (conflict) {
         if (action !== "update") throw conflict.error;

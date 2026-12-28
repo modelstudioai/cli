@@ -1,7 +1,7 @@
 ---
 name: bailian-knowledge
 metadata:
-  version: "2.27.0"
+  version: "2.29.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -84,7 +84,7 @@ Prefer（ids）：`search-web` → `managed-agent` → `memory`。
 
 ## Common hand-offs
 
-软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+按名称读取目标 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 
 - 实时联网检索 → skill `bailian-web-search`（fallback：`bl search web --help`）。
 - 把知识库接入 agents.yaml / Managed Agent → skill `bailian-managed-agent`（fallback：`bl managed-agent --help`）。

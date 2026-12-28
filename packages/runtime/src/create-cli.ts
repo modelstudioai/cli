@@ -34,6 +34,9 @@ import {
   buildSources,
   buildSettings,
   buildOutputSettings,
+  getConfigPath,
+  normalizeConfigName,
+  ConfigEnvironmentMismatchError,
   resolveRecoveryConfigName,
   describeAuthState,
   resolveModelBaseUrlState,
@@ -134,6 +137,11 @@ function isPresentationOnly(resolution?: Resolution): boolean {
   );
 }
 
+function isConfigReadFailure(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "EISDIR";
+}
+
 function usesModelConfig(resolution: Resolution, registry: CommandRegistry): boolean {
   if (resolution.kind === "usageError") return resolution.command?.auth === "apiKey";
   if (resolution.kind !== "run" && resolution.kind !== "help") return false;
@@ -171,6 +179,33 @@ export function registerInterruptHandler(handler: () => void): () => void {
     managedInterruptHandlers.delete(listener);
     process.removeListener("SIGINT", listener);
   };
+}
+
+/** Give an OAuth refresh time to finish its session write before exiting on Ctrl-C. */
+async function withRefreshSignal<Result>(
+  refresh: (signal: AbortSignal) => Promise<Result>,
+  localize: (text: LocalizedText) => string,
+): Promise<Result> {
+  const controller = new AbortController();
+  const release = registerInterruptHandler(() => {
+    release();
+    controller.abort(
+      new BailianError(
+        localize({ "en-US": "Interrupted. Exiting.", "zh-CN": "操作已中断，正在退出。" }),
+        ExitCode.INTERRUPTED,
+      ),
+    );
+  });
+  try {
+    const result = await refresh(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    release();
+  }
 }
 
 /** One process event produces one error, using the first still-active invocation. */
@@ -397,17 +432,31 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                 (warning) => reporter.output.warning(warning),
                 preControlPlane,
               );
-            } else if (res.command.optionalConsole) {
+            } else if (res.command.optionalConsole || res.command.optionalOpenApi) {
               try {
                 const selected = buildSources(
                   globalFlags,
                   (warning) => reporter.output.warning(warning),
                   preControlPlane,
                 );
-                const { consoleRegion, consoleSite, consoleSwitchAgent } = buildSettings(selected);
-                Object.assign(settings, { consoleRegion, consoleSite, consoleSwitchAgent });
+                const controlSettings = buildSettings(selected);
+                Object.assign(settings, {
+                  consoleRegion: controlSettings.consoleRegion,
+                  consoleSite: controlSettings.consoleSite,
+                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
+                });
+                // Only optionalOpenApi (doctor account) adopts the pre Profile
+                // workspace. optionalConsole-only business commands (finetune /
+                // cmodel) keep the model Profile workspace unless --workspace-id
+                // is explicit — production workspace must not be silently swapped.
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = controlSettings.workspaceId;
+                }
                 controlSources = selected;
               } catch {
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = undefined;
+                }
                 reporter.output.warning({
                   code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
                   message: {
@@ -421,6 +470,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           }
           const ctx: RunContext = {
             hasCommand,
+            withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
             identity,
             output: reporter.output,
@@ -536,8 +586,33 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             sources = buildSources(flags, (warning) => warnings.push(warning), sourcePlane);
           } catch (error) {
             // Help/version must remain usable to recover from bad pre-release
-            // configuration. Never read another environment as a fallback.
-            if (!preControlPlane || !isPresentationOnly(resolution)) throw error;
+            // configuration. Doctor also diagnoses unreadable config files, but
+            // no other command may silently continue without its configuration.
+            let recoverable = Boolean(preControlPlane && isPresentationOnly(resolution));
+            if (!recoverable) {
+              registry ??= await getRegistry(translator);
+              resolution ??= resolve(argv, registry, localize);
+              const commandPath = resolution.kind === "run" ? resolution.path.join(" ") : "";
+              const doctorRun =
+                commandPath === "doctor" ||
+                commandPath === "doctor agent" ||
+                commandPath === "doctor auth" ||
+                commandPath === "doctor account";
+              const bareDoctor = commandPath === "doctor";
+              recoverable =
+                doctorRun &&
+                (isConfigReadFailure(error) ||
+                  (error instanceof ConfigEnvironmentMismatchError &&
+                    (bareDoctor || preControlPlane !== undefined)));
+              if (recoverable) {
+                sources.configPath = getConfigPath(sourcePlane);
+                // buildSources failed before it could populate the selected
+                // profile. Preserve an explicit --config so doctor reports the
+                // profile the user actually asked to inspect.
+                sources.configName = normalizeConfigName(flags.config);
+              }
+              if (!recoverable) throw error;
+            }
           }
         }
         const recoveryConfigName = resolveRecoveryConfigName(sources);

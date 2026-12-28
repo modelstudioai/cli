@@ -114,9 +114,11 @@ export function queryModelQuotas(
         });
       }
       return extractQuotas(
-        await client.console(FREE_TIER_API, {
-          queryFreeTierQuotaRequest: { models: batch },
-        }),
+        await client.console(
+          FREE_TIER_API,
+          { queryFreeTierQuotaRequest: { models: batch } },
+          { readOnly: true },
+        ),
       );
     },
     failures,
@@ -132,9 +134,11 @@ export function queryQuotaStatuses(
     models,
     async (batch) =>
       extractFreeTierOnlyStatuses(
-        await client.console(FREE_TIER_ONLY_STATUS_API, {
-          queryFreeTierOnlyStatusRequest: { models: batch },
-        }),
+        await client.console(
+          FREE_TIER_ONLY_STATUS_API,
+          { queryFreeTierOnlyStatusRequest: { models: batch } },
+          { readOnly: true },
+        ),
       ),
     failures,
   );

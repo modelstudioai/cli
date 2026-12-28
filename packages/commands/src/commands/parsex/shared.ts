@@ -1,10 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { access, constants, readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
 import {
   BailianError,
   ExitCode,
   UsageError,
+  getConsoleFileUrl,
+  isHttpUrl,
   parsexBaseUrl,
   parsexEndpoint,
+  resolveConsoleWorkspace,
   submitParsexTask,
   type CommandContext,
   type FlagsDef,
@@ -13,6 +17,7 @@ import {
   type ParsexOssCredentials,
   type ParsexSubmitRequest,
 } from "bailian-cli-core";
+import { OSS_POLICY_API, uploadToOss } from "../../shared/oss-upload.ts";
 export { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export const PARSEX_NOTE = {
@@ -23,9 +28,9 @@ export const PARSEX_NOTE = {
 };
 export const SUBMIT_NOTE = {
   "en-US":
-    "Returns data.biz_id without waiting; query the matching result command with --follow. Input must be an accessible HTTP(S) URL (including a signed OSS URL); local file upload is not part of this API. Inline processing takes precedence over config-id. Dry-run makes no business requests and redacts OSS credentials and URL query strings.",
+    "Returns data.biz_id immediately. Use result --follow to wait. Local files upload to Console OSS. ParseX rejects oss://. Inline processing overrides config-id. Dry-run makes no requests and redacts OSS credentials and URL queries.",
   "zh-CN":
-    "返回 data.biz_id，不等待任务完成；使用对应 result 命令加 --follow 等待。输入必须为可访问的 HTTP(S) URL（可使用 OSS 签名 URL）；此 API 不包含本地文件上传。内联 processing 优先于 config-id。dry-run 不调用业务接口，并隐藏 OSS 凭证和 URL 查询参数。",
+    "立即返回 data.biz_id，用 result --follow 等待。本地文件上传至控制台 OSS。ParseX 不支持 oss://。内联 processing 优先于 config-id。dry-run 不发请求，隐藏 OSS 凭证和 URL 查询参数。",
 };
 export const OSS_FLAG = {
   ossConfigFile: {
@@ -40,8 +45,11 @@ export const OSS_FLAG = {
 export const SUBMIT_FLAGS = {
   fileUrl: {
     type: "string",
-    valueHint: "<url>",
-    description: { "en-US": "Accessible source file URL", "zh-CN": "可访问的源文件 URL" },
+    valueHint: "<url-or-path>",
+    description: {
+      "en-US": "HTTP(S) URL or local path (upload requires Console access)",
+      "zh-CN": "可访问的 HTTP(S) URL 或本地文件路径（上传需控制台权限）",
+    },
   },
   fileName: {
     type: "string",
@@ -167,6 +175,26 @@ interface SubmitFlags {
   ossConfigFile?: string;
 }
 
+function validSourceUrl(value: string): boolean {
+  if (!isHttpUrl(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+}
+
+async function validateSource(source: string): Promise<void> {
+  if (validSourceUrl(source)) return;
+  // A Windows drive letter is not a URI scheme. Never echo a rejected signed URL.
+  if (/^[a-z][a-z\d+.-]*:/i.test(source.trimStart()) && !/^[a-z]:[\\/]/i.test(source))
+    throw new UsageError(
+      "--file-url requires a local path or an HTTP(S) URL without embedded credentials. oss:// is unsupported. / --file-url 需要本地路径或不含用户名密码的 HTTP(S) URL，不支持 oss://。",
+    );
+  if (!(await stat(source)).isFile())
+    throw new UsageError(
+      "--file-url must point to a regular file. / --file-url 必须指向普通文件。",
+    );
+  await access(source, constants.R_OK);
+}
+
 export async function buildSubmitBody(flags: SubmitFlags): Promise<ParsexSubmitRequest> {
   for (const [name, value] of Object.entries(flags)) {
     if (typeof value === "string") nonEmpty(value, name);
@@ -175,19 +203,7 @@ export async function buildSubmitBody(flags: SubmitFlags): Promise<ParsexSubmitR
     throw new UsageError(
       "Use only one of --file-name and --file-name-extension. / --file-name 与 --file-name-extension 二选一。",
     );
-  if (flags.fileUrl !== undefined) {
-    let valid = false;
-    try {
-      const url = new URL(flags.fileUrl);
-      valid = ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
-    } catch {
-      /* Report usage without printing potentially signed source URLs. */
-    }
-    if (!valid)
-      throw new UsageError(
-        "--file-url must be an HTTP(S) URL without embedded credentials. / --file-url 必须为不含用户名密码的 HTTP(S) URL。",
-      );
-  }
+  if (flags.fileUrl !== undefined) await validateSource(flags.fileUrl);
   const processing =
     flags.processingFile === undefined
       ? undefined
@@ -234,10 +250,10 @@ function redactUrl(value: string): string {
 }
 
 export function resolveParsexBaseUrl(
-  ctx: Pick<CommandContext, "client" | "settings"> & { flags: { workspaceId?: string } },
+  ctx: Pick<CommandContext, "client" | "settings">,
+  workspaceId = ctx.settings.workspaceId,
 ): string {
   return ctx.client.url("", () => {
-    const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
     if (!workspaceId)
       throw new UsageError(
         "ParseX requires --workspace-id, BAILIAN_WORKSPACE_ID or profile workspace_id. / ParseX 需要通过 --workspace-id、BAILIAN_WORKSPACE_ID 或 Profile 的 workspace_id 指定空间。",
@@ -246,13 +262,36 @@ export function resolveParsexBaseUrl(
   });
 }
 
+async function uploadSource(
+  ctx: Pick<CommandContext, "client" | "settings" | "localize">,
+  path: string,
+): Promise<string> {
+  const target = await resolveConsoleWorkspace(ctx);
+  const client = target ? ctx.client.withConsoleSwitchAgent(target.switchAgent) : ctx.client;
+  const { fileKey } = await uploadToOss(client, OSS_POLICY_API, {}, path, "parsex/");
+  const { url } = await getConsoleFileUrl(client, fileKey);
+  if (!validSourceUrl(url))
+    throw new BailianError(
+      "Invalid Console download URL. / 控制台返回的下载地址无效。",
+      ExitCode.GENERAL,
+    );
+  return url;
+}
+
 export async function runSubmit(
-  ctx: Pick<CommandContext, "client" | "settings" | "output"> & { flags: { workspaceId?: string } },
+  ctx: Pick<CommandContext, "client" | "settings" | "output" | "localize">,
   operation: ParsexOperation,
   body: ParsexSubmitRequest,
 ): Promise<void> {
   const baseUrl = resolveParsexBaseUrl(ctx);
   const endpoint = parsexEndpoint(baseUrl, operation, "submit");
+  if (body.file_url && !isHttpUrl(body.file_url)) {
+    const path = body.file_url;
+    if (!body.file_name && !body.file_name_extension) body.file_name = basename(path);
+    body.file_url = ctx.settings.dryRun
+      ? "<local-file:pending-console-upload>"
+      : await uploadSource(ctx, path);
+  }
   if (ctx.settings.dryRun) {
     ctx.output.result({ endpoint, method: "POST", request: redactParsexRequest(body) });
     return;

@@ -142,9 +142,31 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - name: 探测能力清单资产
+        id: capability-assets
+        run: |
+          set -euo pipefail
+          list_path="skills/bailian-protocol/references/guides/capability-list.md"
+          related_path="skills/bailian-protocol/references/guides/related-domains.md"
+          list_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$list_path")
+          related_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$related_path")
+          list_present=false
+          related_present=false
+          if [ "$list_entries" = "$list_path" ]; then list_present=true; fi
+          if [ "$related_entries" = "$related_path" ]; then related_present=true; fi
+          if [ "$list_present" != "$related_present" ]; then
+            echo "::error::Capability list and related domains must be added together"
+            exit 1
+          fi
+          echo "present=$list_present" >> "$GITHUB_OUTPUT"
+      - name: 安装隔离格式化工具
+        if: steps.capability-assets.outputs.present == 'true'
+        run: |
+          npm install --global oxfmt@0.68.0
+          echo "RELEASE_FORMATTER=$(command -v oxfmt)" >> "$GITHUB_ENV"
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
-      - name: 用发版 Skill 生成版本和中英文更新日志
+      - name: 用发版 Skill 生成版本、更新日志并核对能力清单
         env:
           RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
           RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}

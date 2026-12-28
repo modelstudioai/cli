@@ -7,7 +7,6 @@ import {
   runSubmit,
   SUBMIT_FLAGS,
   SUBMIT_NOTE,
-  WORKSPACE_FLAG,
 } from "./shared.ts";
 
 const FLAGS = {
@@ -28,7 +27,6 @@ const FLAGS = {
       "zh-CN": "Markdown 结果中的表格格式",
     },
   },
-  ...WORKSPACE_FLAG,
 } as const;
 
 function validateProcessing(body: ParsexSubmitRequest): void {
@@ -91,8 +89,9 @@ export default defineCommand({
     "zh-CN": "提交 ParseX 文档或音视频解析任务",
   },
   auth: "apiKey",
+  optionalConsole: true,
   flags: FLAGS,
-  usageArgs: "--file-url <url> [--workspace-id <id>] [flags]",
+  usageArgs: "--file-url <url-or-path> [--workspace-id <id>] [flags]",
   notes: [
     PARSEX_NOTE,
     SUBMIT_NOTE,
@@ -104,6 +103,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
+    '--file-url "./document.pdf" --workspace-id ws-example --output-file-format markdown',
     '--file-url "https://example.com/document.pdf" --file-name document.pdf --workspace-id ws-example',
     '--file-url "https://example.com/document.pdf" --processing-file processing.json --output-file-format markdown --output json',
     '--file-url "https://example.com/video.mp4" --config-id config-example --dry-run',

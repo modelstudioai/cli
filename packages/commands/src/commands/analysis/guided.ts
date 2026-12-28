@@ -1,4 +1,4 @@
-import { changeDirection, validBindings } from "./claims.ts";
+import { bindingIssue, changeDirection, verifiedProse } from "./claims.ts";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { BailianError, ExitCode, type ChatMessage } from "bailian-cli-core";
 import type { DailySeries, Facts } from "./facts.ts";
@@ -83,44 +83,52 @@ export function guidedReport(
     Object.hasOwn(prompt.modelAliases, name) ? prompt.modelAliases[name]! : name;
   function reference(key: string) {
     const match = /^(F\d+)\.([a-zA-Z]+)$/.exec(key);
-    if (!match) reject("reference");
+    if (!match) return;
     const row = evidence[match[1]!];
     const field = match[2]!;
-    if (!row || !Object.hasOwn(row, field)) reject(key);
+    if (!row || !Object.hasOwn(row, field)) return;
     const value = formatted(row, field, zh);
-    if (value === undefined) reject(key);
+    if (value === undefined) return;
     return {
       label: fieldLabel(row, field, zh),
       name: row.name ? resolveName(String(row.name)) : "",
       value,
     };
   }
-  function prose(value: string) {
-    // A line break inside a paragraph can separate a verb from its value.
-    if (!validBindings(value.replace(/\n/g, " "), evidence)) reject("subject or period mismatch");
+  // Only individual claims may be omitted. Parse the entire document through
+  // the allowlist, including any node whose contents would later be discarded.
+  function sentence(value: string, issues: Set<string>) {
+    const omit = (reason: string) => {
+      issues.add(reason);
+      return "";
+    };
+    const issue = bindingIssue(value.replace(/\n/g, " "), evidence);
+    if (issue) return omit(issue);
     const parts = value.split(/(\{F\d+\.[a-zA-Z]+\}|M\d+|Group \d+)/g);
-    return parts
-      .map((part, index) => {
-        if (index % 2) {
-          if (part.startsWith("{")) {
-            const key = part.slice(1, -1);
-            const result = reference(key).value;
-            const direction = changeDirection(parts[index - 1] ?? "", key.split(".")[1]!);
-            return escapeHtml(direction < 0 ? result.replace(/^-/, "") : result);
-          }
-          if (groupNames.has(part)) return escapeHtml(part);
-          if (!Object.hasOwn(prompt.modelAliases, part)) reject("model");
-          return escapeHtml(resolveName(part));
-        }
+    let html = "";
+    for (const [index, part] of parts.entries()) {
+      if (index % 2 === 0) {
+        if (/[\p{N}{}%％]/u.test(part)) return omit("number");
         if (
-          /[\p{N}{}%％]|(?:增幅|降幅|增长率|下降率)(?:最|排名|居首)|(?:largest|highest|fastest) (?:percentage|growth rate)/iu.test(
+          /(?:增幅|降幅|增长率|下降率)(?:最|排名|居首)|(?:largest|highest|fastest) (?:percentage|growth rate)/iu.test(
             part,
           )
         )
-          reject("unbound value / ranking");
-        return escapeHtml(part);
-      })
-      .join("");
+          return omit("ranking");
+        html += escapeHtml(part);
+      } else if (part.startsWith("{")) {
+        const key = part.slice(1, -1);
+        const result = reference(key);
+        if (!result) return omit("reference");
+        const direction = changeDirection(parts[index - 1] ?? "", key.split(".")[1]!);
+        html += escapeHtml(direction < 0 ? result.value.replace(/^-/, "") : result.value);
+      } else {
+        if (!groupNames.has(part) && !Object.hasOwn(prompt.modelAliases, part))
+          return omit("model");
+        html += escapeHtml(resolveName(part));
+      }
+    }
+    return html;
   }
   type Element = DefaultTreeAdapterMap["element"];
   function elements(node: Element | DefaultTreeAdapterMap["documentFragment"]) {
@@ -151,6 +159,8 @@ export function guidedReport(
     if (!/^header aside (?:section ){1,3}footer$/.test(structure(blocks))) reject("sections");
     const heading = elements(blocks[0]!);
     if (structure(heading) !== "h1 p") reject("header");
+    const issues = new Set<string>();
+    const prose = (body: string) => verifiedProse(body, (part) => sentence(part, issues));
     const title = prose(text(heading[0]!));
     const summary = prose(text(heading[1]!));
     const keys = text(blocks[1]!).trim().split(/\s+/);
@@ -160,32 +170,34 @@ export function guidedReport(
       new Set(keys).size !== keys.length
     )
       reject("KPI");
-    const cards = keys.map((key) => reference(key));
+    const cards = keys.map((key) => reference(key) ?? reject("KPI reference"));
     const used = new Set<string>();
     const sections = blocks
       .slice(2, -1)
       .map((block) => {
         const nodes = elements(block);
         if (!/^h2(?: (?:p|figure)){1,4}$/.test(structure(nodes))) reject("section");
-        return (
-          "<section>" +
-          nodes
-            .map((node) => {
-              if (node.tagName === "figure") {
-                const id = text(node).trim();
-                if (!Object.hasOwn(charts, id) || used.has(id)) reject("chart");
-                used.add(id);
-                return chartHtml(charts[id]!, resolveName, zh);
-              }
-              return `<${node.tagName}>${prose(text(node))}</${node.tagName}>`;
-            })
-            .join("") +
-          "</section>"
-        );
+        const subtitle = prose(text(nodes[0]!));
+        const body = nodes
+          .slice(1)
+          .map((node) => {
+            if (node.tagName === "figure") {
+              const id = text(node).trim();
+              if (!Object.hasOwn(charts, id) || used.has(id)) reject("chart");
+              used.add(id);
+              return chartHtml(charts[id]!, resolveName, zh);
+            }
+            const paragraph = prose(text(node));
+            return paragraph ? "<p>" + paragraph + "</p>" : "";
+          })
+          .join("");
+        if (!body) return "";
+        return "<section>" + (subtitle ? "<h2>" + subtitle + "</h2>" : "") + body + "</section>";
       })
       .join("");
     if (!used.size) reject("chart required");
-    return reportPage({
+    const next = prose(text(blocks.at(-1)!));
+    const html = reportPage({
       facts,
       zh,
       title,
@@ -193,8 +205,10 @@ export function guidedReport(
       cards,
       sections,
       scope,
-      next: prose(text(blocks.at(-1)!)),
+      next,
+      partial: issues.size > 0,
     });
+    return { html, issues: [...issues] };
   }
   return { messages, render };
 }
