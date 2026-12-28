@@ -3,7 +3,6 @@ import {
   BailianError,
   ExitCode,
   defineCommand,
-  resolveBatchChatEndpoint,
   batchUsage,
   chatPath,
   responsesPath,
@@ -184,7 +183,6 @@ export default defineCommand({
     "zh-CN": "发送文本模型请求（OpenAI 兼容，DashScope）",
   },
   auth: "apiKey",
-  usesFixedModelEndpoint: (flags) => flags.batch,
   usageArgs: "(--message <text> | --messages-file <path>) [flags]",
   flags: CHAT_FLAGS,
   exampleArgs: [
@@ -430,7 +428,7 @@ export default defineCommand({
     }
 
     const requestPath = flags.batch
-      ? resolveBatchChatEndpoint(ctx.client)
+      ? ctx.client.batchChatUrl()
       : flags.prime
         ? resolvePrimeEndpoint(ctx, chatPath())
         : api === "responses"

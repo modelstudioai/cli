@@ -2,9 +2,10 @@ import { mkdtemp, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { runCommandE2e, runCommandHelp, runCommandInProcess, parseStdoutJson } from "./helpers.ts";
 import { BATCH_ROUTES, TEXT_CHAT_ROUTES } from "./topic-routes.ts";
+import { httpTransport } from "bailian-cli-core";
 import { createCli } from "bailian-cli-runtime";
 import { runInProcess } from "e2e/in-process";
 import { buildIsolatedCliEnv } from "e2e/isolation";
@@ -472,6 +473,37 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     );
     expect(result.exitCode, result.stderr).toBe(2);
     expect(requests).toEqual([]);
+  });
+  test.each(["flag", "env"])("Batch Chat 要求临时 Key 同源提供地址 (%s)", async (source) => {
+    await writeFile(
+      join(directory, "config.json"),
+      JSON.stringify({
+        base_url: "https://ws-other.ap-southeast-1.maas.aliyuncs.com",
+        telemetry: false,
+      }),
+    );
+    const transport = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected request"));
+    try {
+      const result = await runCommandInProcess(
+        TEXT_CHAT_ROUTES,
+        [
+          "text",
+          "chat",
+          "--batch",
+          "--message",
+          "hello",
+          ...(source === "flag" ? ["--api-key", "sk-local"] : []),
+        ],
+        { ...environment, DASHSCOPE_API_KEY: source === "env" ? "sk-local" : "" },
+      );
+      expect(result.exitCode, result.stderr).toBe(3);
+      expect(result.stderr).toContain(source === "flag" ? "--base-url" : "DASHSCOPE_BASE_URL");
+      expect(transport).not.toHaveBeenCalled();
+    } finally {
+      transport.mockRestore();
+    }
   });
   test("Batch Chat 地址优先级为 --base-url > --batch > env/Profile，超时仍按原配置解析", async () => {
     const args = ["text", "chat", "--batch", "--message", "hello", "--dry-run", "--output", "json"];

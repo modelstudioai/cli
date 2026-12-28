@@ -414,8 +414,6 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * `--mode mcp` keeps the MCP-only `search.web` capability.
    */
   authCapability?: (flags: ParsedFlags<F>) => string;
-  /** Routes such as Batch choose their own host independently of the workspace. */
-  usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
   /** Service-specific region for deriving an unconfigured model endpoint. */
   modelRegion?: (flags: ParsedFlags<F>) => string | undefined;
   /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.

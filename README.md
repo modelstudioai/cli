@@ -248,7 +248,7 @@ bl text chat --batch --model qwen-plus --message "Hello" --timeout 3600
 
 `text chat --batch` sends one synchronous request and waits for its response; it does not create an asynchronous task ID. Use `--message` or `--messages-file`, which contains one request's conversation context, not independent file requests. The total request timeout defaults to 300 seconds (`--timeout`: 60–3600 seconds). Timeout/Ctrl-C/disconnection do not guarantee server cancellation.
 
-Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL` and the Profile URL. Use `--base-url` for a Batch endpoint or proxy. Realtime `--base-url`, international endpoints and Token Plan are unsupported. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
+Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL` and the Profile URL. Use `--base-url` for a Batch endpoint or proxy. International and Token Plan connections retain their endpoint. Supply an ordinary API key and its URL together from the same source. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
 
 ## Authentication
 

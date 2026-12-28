@@ -3,6 +3,8 @@ import type { ResolutionSources } from "../config/loader.ts";
 import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
 import { normalizeAccountUid } from "../config/telemetry-account.ts";
 import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
+import { batchChatBaseUrl, chatPath } from "./endpoints.ts";
+import { isNonBeijingDashScopeEndpoint } from "../config/model-endpoints.ts";
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
 import {
@@ -280,6 +282,17 @@ export class Client {
     const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;
+  }
+
+  // Batch has a separate domestic host. Never move a foreign or plan key to it.
+  batchChatUrl(): string {
+    if (
+      this.usesTokenPlanConnection() ||
+      isNonBeijingDashScopeEndpoint(this.baseUrl) ||
+      /^pre-dashscope-(?:intl|us)\.aliyuncs\.com$/.test(new URL(this.baseUrl).hostname)
+    )
+      return this.url(chatPath());
+    return this.url(chatPath(), batchChatBaseUrl, "mode");
   }
 
   /** Bind a service default for the whole command, including delegated requests. */

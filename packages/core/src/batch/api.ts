@@ -4,10 +4,7 @@ import {
   batchPath,
   batchCancelPath,
   batchFileContentPath,
-  batchChatBaseUrl,
-  chatPath,
 } from "../client/endpoints.ts";
-import { isNonBeijingDashScopeEndpoint } from "../config/model-endpoints.ts";
 import type { BatchCreateParams, BatchJob, BatchList } from "./types.ts";
 
 export function createBatch(
@@ -56,13 +53,7 @@ export function getBatchFileContent(
 ): Promise<Response> {
   return client.request({ path: batchFileContentPath(fileId), signal });
 }
-// Batch has a separate domestic host. Never move a foreign or plan key to it.
+/** Compatibility entry point for consumers of the Batch API. */
 export function resolveBatchChatEndpoint(client: Client): string {
-  if (
-    client.usesTokenPlanConnection() ||
-    isNonBeijingDashScopeEndpoint(client.baseUrl) ||
-    /^pre-dashscope-(?:intl|us)\.aliyuncs\.com$/.test(new URL(client.baseUrl).hostname)
-  )
-    return client.url(chatPath());
-  return client.url(chatPath(), batchChatBaseUrl, "mode");
+  return client.batchChatUrl();
 }

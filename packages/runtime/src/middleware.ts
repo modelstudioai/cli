@@ -394,7 +394,6 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     // Only MCP uses --url as the recipient of a Key. Never provision one for that destination.
     const externalMcp = capability.split(".")[0] === "mcp" && Boolean(ctx.flags.url);
-    const fixedTarget = externalMcp || command.usesFixedModelEndpoint?.(ctx.flags);
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
@@ -415,7 +414,7 @@ export const authStage: Middleware = async (ctx, next) => {
     let missingKey: CredentialError | undefined;
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
-      cred = resolveApiKey(apiSources, fixedTarget);
+      cred = resolveApiKey(apiSources, externalMcp);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
       if (
@@ -442,7 +441,7 @@ export const authStage: Middleware = async (ctx, next) => {
       const provisioned = await ensureModelApiKey(apiSources, modelOptions);
       if (provisioned) {
         apiSources = { ...apiSources, file: provisioned };
-        cred = resolveApiKey(apiSources, fixedTarget);
+        cred = resolveApiKey(apiSources);
       } else if (requireCredential) throw missingKey;
     }
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
