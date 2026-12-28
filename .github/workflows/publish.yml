@@ -492,12 +492,12 @@ jobs:
             case "$destination" in
               npm|github) item=${argument:-all} ;;
               reconcile-oss) [[ "$argument" =~ ^[1-9][0-9]*$ ]] || exit 1; evidence=$argument ;;
-              resume-before-oss|finish-npm|promote|confirm-cdn) test -z "$argument" ;;
+              resume-before-oss|finish-npm|promote|confirm-cdn|sync-skills) test -z "$argument" ;;
               *) exit 1 ;;
             esac
           fi
           case "$destination" in
-            all|resume-before-oss|finish-npm|promote) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
+            all|resume-before-oss|finish-npm|promote|sync-skills) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
           esac
           printf 'pr=%s\ndestination=%s\nitem=%s\nevidence=%s\n' "$pr" "$destination" "$item" "$evidence" >> "$GITHUB_OUTPUT"
       - &source
@@ -655,9 +655,10 @@ jobs:
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
       - name: Confirm automatic delivery
         id: confirm
-        if: steps.cdn.outcome == 'success' || steps.request.outputs.destination == 'confirm-cdn'
+        if: steps.cdn.outcome == 'success' || steps.request.outputs.destination == 'confirm-cdn' || steps.request.outputs.destination == 'sync-skills'
         run: node tools/release/migration/control.mjs complete all
         env:
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
 

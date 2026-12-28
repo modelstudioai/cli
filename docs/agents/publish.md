@@ -43,6 +43,8 @@ flowchart TD
     H --> I[按依赖顺序逐包直接发布到 latest]
     I -->|七包全部成功| J[记录本次发布结果]
     J --> K[更新并核实两个稳定 CDN 指针]
+    K --> S[按需同步官方 Skill 到 OSS，回读索引核对摘要]
+    S --> T[台账确认正式版交付完成]
     M -->|beta 版 · 指定分支和标签| L[临时 beta 版本与二进制]
     L --> N[GitHub 预发布草稿与 OSS 镜像]
     N --> O[公开预发布并发布七包到指定 npm 标签]
@@ -115,6 +117,12 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 2. CI 校验所选分支七个包版本一致，生成 `<分支版本>-beta.<GITHUB_RUN_NUMBER>`，例如 `2.27.0-beta.358`。同一个 Publish 工作流中，每次新发起发布都有独立编号，分支和 npm 标签共用该序列。本地 `--dry-run` 缺少编号时用 `1` 预览。
    - 临时写入七包版本 → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json。
 3. 对应脚本：`tools/release/publish-channel.mjs`
+
+### 正式版官方 Skill 同步
+
+自动合并使用仓库工作流令牌，不能依赖合并后的 push 再启动同步。正式版在 CDN 回读通过后，用发布提交中每个官方 Skill 的相对文件路径和原始内容计算摘要，核对 OSS 索引的 `object` 和 `contentHash`。有差异才调用一次现有 FC 的 `publish-skills`，等待索引更新，全部匹配后才记录完成。普通功能合并仍由 `publish-skills.yml` 处理 `skills/**`，Beta 不同步正式 Skill。
+
+同步失败后在 **Publish** 选择正式版和 `main`，留空渠道，填写 `原发布PR号:sync-skills`。仅校验原交付并恢复 Skill，不重发 npm、不推进 CDN。`confirm-cdn` 只核对现状。FC 按 main 最新提交同步，若期间有新的 Skill 变化，先检查普通同步。仅显式的 `sync-skills` 可以只读确认同版本、同一组官方 Skill 的后续 main 快照，要求整个索引与该快照匹配，并在台账记录实际校验的提交。仍有差异时停止，不能回滚新内容。
 
 ### Agent 候选的稳定版基准
 

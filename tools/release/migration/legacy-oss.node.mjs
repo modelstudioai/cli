@@ -238,6 +238,15 @@ void test("one runner preserves delivery order, stops on failed writes and keeps
   assert.equal(upload[0].if, "github.event_name == 'repository_dispatch'");
   assert.equal(steps.find((step) => step.id === "build").if, upload[0].if);
   assert.equal(controls.at(-1).name, "Confirm automatic delivery");
+  assert.equal(controls.at(-1).env.FC_TRIGGER_URL, "${{ vars.FC_TRIGGER_URL }}");
+  assert.match(controls.at(-1).if, /destination == 'sync-skills'/);
+  assert.doesNotMatch(JSON.stringify(jobs["publish-channel"]), /sync-skills|control\.mjs complete/);
+  const ordinary = parse(
+    readFileSync(new URL("../../../.github/workflows/publish-skills.yml", import.meta.url), "utf8"),
+  );
+  assert.ok(ordinary.on.push.branches.includes("main"));
+  assert.deepEqual(ordinary.on.push.paths, ["skills/**"]);
+  assert.match(ordinary.jobs.poke.steps[0].run, /publish-skills\?repo=modelstudioai\/cli&branch=/);
   assert.equal(
     controls.find((step) => step.id === "npm_confirm").env.NPM_WRITE_EXECUTION,
     "${{ steps.npm.outputs.execution }}",
@@ -350,6 +359,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
     "100:finish-npm",
     "100:promote",
     "100:confirm-cdn",
+    "100:sync-skills",
     "100:reconcile-oss:101",
   ])
     assert.ok(run(admission, { ...repair, REPAIR, FC: main.FC }), REPAIR);
@@ -359,6 +369,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
     "100:oss",
     "100:reconcile-oss",
     "100:promote:npm",
+    "100:sync-skills:other",
     "100:npm:bad/path",
     "100:npm\nITEM=all",
     "0:npm",

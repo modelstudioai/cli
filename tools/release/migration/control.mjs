@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -17,6 +17,7 @@ import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
+import { skillObjects, skillScope, syncReleaseSkills } from "./release-skills.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAssets } from "./github-delivery.mjs";
 import { getRelease, verifyVersionRelease } from "../lib/gh-release.mjs";
@@ -116,6 +117,7 @@ if (automatic) {
     ],
     promote: ["claim", "npm-plan", "npm-write", "npm-confirm", "cdn", "complete"],
     "confirm-cdn": ["claim", "complete"],
+    "sync-skills": ["claim", "complete"],
   };
   assert.ok(
     Object.hasOwn(permitted, target) && permitted[target].includes(phase),
@@ -124,6 +126,7 @@ if (automatic) {
   if (!["github", "npm"].includes(target)) assert.equal(process.env.ITEM, "all");
   receipt = await readOriginal();
 }
+const confirmation = ["confirm-cdn", "sync-skills"].includes(target);
 const { runId, attempt, artifactId, artifactDigest, source } = receipt;
 for (const n of [runId, attempt, artifactId]) assert.ok(Number.isSafeInteger(n) && n > 0);
 assert.match(artifactDigest, /^sha256:[0-9a-f]{64}$/);
@@ -170,7 +173,7 @@ async function deliver() {
   assert.equal(plan.version, receipt.version);
   const destination =
     phase === "claim"
-      ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
+      ? confirmation || ["resume-before-oss", "finish-npm"].includes(target)
         ? "all"
         : target
       : phase;
@@ -229,9 +232,10 @@ async function deliver() {
     if (phase === "claim") {
       if (target === "resume-before-oss")
         assert.equal(state.oss, null, "OSS attempt cannot be replayed");
-      if (["npm", "finish-npm", "promote", "confirm-cdn"].includes(target))
+      if (confirmation || ["npm", "finish-npm", "promote"].includes(target))
         assert.ok(state.oss?.complete);
-      if (target !== "confirm-cdn") assert.ok(!state.cdnExecution, "Only CDN confirmation remains");
+      if (confirmation) assert.ok(state.cdnExecution, "CDN has not started");
+      else assert.ok(!state.cdnExecution, "Only final confirmation remains");
     } else if (phase === "github-public") {
       assert.ok(state.oss?.complete);
       verifyVersionRelease(plan, repo, { publish: true, expectedId: state.githubReleaseId });
@@ -245,10 +249,17 @@ async function deliver() {
         await publishCdn(dir, plan, state.oss);
       } else {
         await checkPointers(plan.files["native/latest.json"]);
+        // A repair checkout may be shallow and several commits ahead of the release.
+        if (tip !== source && spawnSync("git", ["cat-file", "-e", source]).status !== 0)
+          execFileSync("git", ["fetch", "--no-tags", "--depth=1", "origin", source]);
+        const original = skillObjects(source, plan.version);
+        const currentSkills = tip === source ? original : skillObjects(tip, plan.version);
+        const scope = skillScope({ source, tip, target, original, current: currentSkills });
+        await syncReleaseSkills({ ...scope, canSync: () => currentTip() === tip });
         currentTip();
         change((current) => {
           assert.deepEqual(current, state);
-          return { ...current, done: true };
+          return { ...current, skillsSource: scope.skillsSource, done: true };
         });
         if (process.env.GITHUB_STEP_SUMMARY) {
           try {
