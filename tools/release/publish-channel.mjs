@@ -104,7 +104,8 @@ try {
       `publish binary GitHub Release (mode=channel, npm-tag=${channel}, CDN=sync-release, version=${betaVersion})`,
     );
     const result = await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
-    if (result?.mirrorSkipped && !dryRun) log("OSS mirror skipped. No binary files were uploaded to OSS.");
+    if (result?.mirrorSkipped && !dryRun)
+      log("OSS mirror skipped. No binary files were uploaded to OSS.");
   }
 
   // 2) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)

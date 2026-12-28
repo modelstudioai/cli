@@ -82,8 +82,10 @@ test.each(["stable", "channel"])(
       assets,
     };
     const calls = [];
+    const refs = [];
     const gh = (command, path, ...args) => {
       if (command === "release") return { databaseId: 42 };
+      if (path.endsWith("/git/matching-refs/tags/" + plan.tag)) return refs;
       if (path.includes("/git/ref/")) {
         if (prerelease && release.draft) throw Error("tag not created yet");
         return { object: { type: "commit", sha: source } };
@@ -107,6 +109,14 @@ test.each(["stable", "channel"])(
       release.target_commitish = "b".repeat(40);
       expect(() => check({ publish: true })).toThrow();
       release.target_commitish = source;
+      const wrong = { type: "commit", sha: "c".repeat(40) };
+      refs.push({ ref: "refs/tags/" + plan.tag + "0", object: wrong });
+      expect(check({ requireDraft: true })).toBe(42);
+      refs.push({ ref: "refs/tags/" + plan.tag, object: wrong });
+      expect(() => check({ requireDraft: true })).toThrow();
+      expect(() => check({ publish: true })).toThrow();
+      refs[1].object = { type: "commit", sha: source };
+      expect(check({ requireDraft: true })).toBe(42);
     }
     expect(calls.every((args) => !args.length)).toBe(true);
     check({ expectedId: 42, publish: true });

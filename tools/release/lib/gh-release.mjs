@@ -147,8 +147,7 @@ export function verifyVersionRelease(
   assert.ok(Number.isSafeInteger(databaseId) && databaseId > 0);
   if (expectedId !== undefined) assert.equal(databaseId, expectedId, "Release identity changed");
   const path = "releases/" + databaseId;
-  function checkSource() {
-    const ref = api("git/ref/tags/" + plan.tag).object;
+  function checkSource(ref) {
     const commit = ref.type === "tag" ? api("git/tags/" + ref.sha).object : ref;
     assert.equal(commit.type, "commit");
     assert.equal(commit.sha, plan.source);
@@ -159,8 +158,13 @@ export function verifyVersionRelease(
     assert.equal(release.tag_name, plan.tag);
     assert.equal(release.prerelease, channel);
     assert.equal(typeof release.draft, "boolean");
-    if (channel && release.draft) assert.equal(release.target_commitish, plan.source);
-    else checkSource();
+    if (channel && release.draft) {
+      assert.equal(release.target_commitish, plan.source);
+      // A retry can encounter a tag created after the draft. Ignore prefix matches.
+      const refs = api("git/matching-refs/tags/" + plan.tag);
+      const existing = refs.find((entry) => entry.ref === "refs/tags/" + plan.tag);
+      if (existing) checkSource(existing.object);
+    } else checkSource(api("git/ref/tags/" + plan.tag).object);
     const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
     assert.equal(release.assets.length, names.length);
     for (const name of names) {
