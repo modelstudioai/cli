@@ -157,12 +157,14 @@ function parseReleaseBranch(branch) {
 
 export const SKILL_MANIFESTS = [
   "skills/bailian-cli/SKILL.md",
+  "skills/bailian-eval/SKILL.md",
   "skills/bailian-finetune/SKILL.md",
   "skills/bailian-gen/SKILL.md",
   "skills/bailian-knowledge/SKILL.md",
   "skills/bailian-managed-agent/SKILL.md",
   "skills/bailian-memory/SKILL.md",
   "skills/bailian-opd/SKILL.md",
+  "skills/bailian-ops/SKILL.md",
   "skills/bailian-protocol/SKILL.md",
   "skills/bailian-sandbox/SKILL.md",
   "skills/bailian-usage-and-billing/SKILL.md",

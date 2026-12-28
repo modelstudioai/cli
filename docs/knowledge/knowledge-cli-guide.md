@@ -1,6 +1,6 @@
 # `bl knowledge` 命令完整用法指南
 
-> `bl knowledge` / `kscli` 知识库 CLI 命令总览，覆盖知识库子命令。完整参数与示例请参阅各子域手册。
+> `bl knowledge` / `kscli` 知识库 CLI 命令总览，覆盖知识库子命令。按入口查阅自动生成的 [bl 命令手册](../../skills/bailian-knowledge/references/commands/knowledge.md) 和 [kscli 命令手册](../../skills/bailian-knowledge/references/commands/kscli.md)。
 
 首次体验请参阅 [init 初始化完整手册](init.md)：包含样例内容、参数、预览与确认、恢复及清理说明。
 
@@ -32,7 +32,7 @@
 `bl knowledge` 是阿里云百炼 CLI 的知识库命令组，覆盖 RAG（检索增强生成）全链路能力：
 
 - **知识库全生命周期管理**：创建、查看、更新、删除、监控
-- **文档管理**：上传本地文件、从 OSS 批量导入、查看解析状态、删除、打标签
+- **文档管理**：同步目录、上传本地文件、注册 OSS 文件、导入已有文件、查看解析状态、删除、打标签
 - **Chunk 级运维**：直接增删改查知识库中的内容切片
 - **检索服务管理**：创建/部署/复制/删除 Q&A 和检索服务（agent），管理 draft 与发布版本
 - **数据中心管理**：文件、数据集（collection）、分类的增删查
@@ -84,7 +84,7 @@
 
 **关键关系**：
 
-- **数据中心文件 → 知识库**：通过 `knowledge create --doc-id` 或 `knowledge doc upload --index-id` 导入，文件解析后自动生成 chunk
+- **数据中心文件 → 知识库**：用已有文件建库时使用 `knowledge create --doc-id`，向已有库导入时使用 `knowledge doc import`。本地文件可通过 `knowledge doc upload --index-id` 上传并导入
 - **知识库 → 检索服务**：一个服务可绑定多个知识库，服务配置中 `kb_search_configs` 指定关联的知识库 ID
 - **检索服务 → 检索/对话**：`search` 和 `chat` 命令通过 `--agent-id` 指定服务来执行检索或对话
 
@@ -100,7 +100,7 @@
 
 1. `--api-key <key>` 命令行参数
 2. `DASHSCOPE_API_KEY` 环境变量
-3. 配置文件中的 `api_key`（`bl config set api_key <key>`）
+3. 配置文件中的 `api_key`（`bl auth login --api-key <key>`）
 
 ### Workspace ID
 
@@ -110,7 +110,7 @@
 
 1. `--workspace-id <id>` 命令行参数
 2. `BAILIAN_WORKSPACE_ID` 环境变量
-3. 配置文件中的 `workspace_id`（`bl config set workspace_id <id>`）
+3. 配置文件中的 `workspace_id`（`bl config set --key workspace_id --value <id>`）
 
 缺失时报错：`Workspace ID is required.`
 
@@ -120,7 +120,7 @@
 
 | 参数                  | 类型   | 说明                                                         |
 | --------------------- | ------ | ------------------------------------------------------------ |
-| `--output <format>`   | string | 输出格式：`text`（默认，人类友好）或 `json`（API 原始响应）  |
+| `--output <format>`   | string | 输出格式：`text`（默认，人类友好）或 `json`（结构化结果）    |
 | `--api-key <key>`     | string | DashScope API Key                                            |
 | `--base-url <url>`    | string | API 基地址（一般不需要指定）                                 |
 | `--timeout <seconds>` | number | 请求超时秒数                                                 |
@@ -135,20 +135,22 @@
 ### 输出格式约定
 
 - **text 模式**（默认）：人类友好的表格/结构化文本，适合终端查看。不同命令的输出格式见各命令的「输出」部分。
-- **json 模式**（`--output json`）：返回 API 原始 JSON 响应，适合程序化处理和 agent 解析。
+- **json 模式**（`--output json`）：按命令返回结构化结果。例如 `doc upload` 从 `files[].fileId` 取文件 ID，`doc list` 从 `data.rows[].doc_id` 取库内文档 ID。
 - **quiet 模式**（`--quiet`）：已迁移的知识库管理、类目、数据中心文件、数据集合、Service、文档 list/status/upload/delete/tag/import/import-oss 和全部 chunk 命令仅隐藏过程提示，保留完整最终结果。需要 ID 时使用 `--output json` 并读取对应字段；其余及新增命令尚在迁移，行为见各自手册。
 
 ### 危险操作确认
 
-涉及删除的命令（`kb delete`、`doc delete`、`chunk delete`、`file delete`、`category delete`、`service delete`、`service deploy`）属于高风险操作。未带 `--yes` 时 CLI 不会执行，也不会弹出交互式 Y/N，而是返回 exit code 7 和 `requires_confirmation`；确认后在原命令中添加 `--yes` 重新执行。
+删除资源或发布服务的命令（`kb delete`、`doc delete`、`chunk delete`、`file delete`、`category delete`、`service delete`、`service deploy`）属于高风险操作。未带 `--yes` 时 CLI 不会执行，也不会弹出交互式 Y/N，而是返回 exit code 7 和 `requires_confirmation`；确认后在原命令中添加 `--yes` 重新执行。
 
 直接创建知识库（`bl knowledge create` / `kscli kb create`）无需 `--yes`，不会因缺少确认参数返回退出码 7。计费提示展示在 `--help` 和创建结果中；JSON 结果的 `notices` 包含 `KNOWLEDGE_BILLING` 提示，stderr 也保留费用提醒和已创建资源诊断，`--quiet` 不抑制这些提醒。
+
+`doc sync` 仅新增文件时无需确认，涉及替换或删除时先按[目录同步](doc.md#doc-sync)核对范围。
 
 `init` 根据只读预检计划判断是否需要新建，涉及新建时仍需要 `--yes`。已授权且范围未改变时无需重复征询，但不能因为存在免费额度就自动确认。
 
 ### Dry-run 模式
 
-普通静态命令的 `--dry-run` 输出请求预览，不发起网络请求，可能执行文件扩展名等本地校验。声明 `preparation: "read-only"` 的命令（如 `init`）会鉴权并读取已有资源以生成真实计划；不修改云端资源或本地恢复记录，也不运行样例检索。不要把所有 dry-run 都当成离线模式。
+普通静态命令的 `--dry-run` 输出请求预览，不发起网络请求，可能执行文件扩展名等本地校验。声明 `preparation: "read-only"` 的命令（如 `init`、`doc sync`）会鉴权并读取已有资源以生成真实计划；不修改云端资源或本地恢复记录，也不运行样例检索。不要把所有 dry-run 都当成离线模式。
 
 ### 命令能力发现
 
@@ -179,10 +181,12 @@ bl knowledge init --workspace-id <workspace-id> --dry-run
 
 ## 典型工作流
 
+示例中的 ID 替换为上一步实际返回值。带 `--yes` 的步骤只在用户确认对应目标和范围后执行。
+
 ### 场景 A：从零搭建知识库并检索
 
 ```bash
-# 1. 上传本地文件到数据中心，同时导入到新知识库
+# 1. 上传本地文件到数据中心，下一步再用返回的文件 ID 建库
 bl knowledge doc upload --file ./docs/intro.md --workspace-id ws-xxx
 # → 返回 file-id
 
@@ -241,7 +245,7 @@ bl knowledge chunk list --index-id idx-xxx --workspace-id ws-xxx
 # → 返回 metadata._id (chunk id) 和 metadata.doc_id (document id)
 
 # 2. 修改 chunk 内容
-bl knowledge chunk update --index-id idx-xxx --chunk-id chunk-xxx --doc-id doc-xxx --content "修正后的内容" --workspace-id ws-xxx
+bl knowledge chunk update --index-id idx-xxx --chunk-id chunk-xxx --doc-id doc-xxx --content "文档更新后需要重新核对检索结果。" --workspace-id ws-xxx
 
 # 3. 排除某个 chunk 不参与检索（不删除内容）
 bl knowledge chunk update --index-id idx-xxx --chunk-id chunk-xxx --doc-id doc-xxx --exclude --workspace-id ws-xxx
@@ -328,7 +332,7 @@ kscli kb info --index-id <id> [flags]
 创建知识库并导入数据中心文件或分类。
 
 ```bash
-kscli kb create --name <text> (--doc-id <id> | --category-id <id>) [flags]
+kscli kb create --name <text> --description <text> (--doc-id <id> | --category-id <id>) [flags]
 ```
 
 → [完整参数与示例](kb.md#bl-knowledge-create)
@@ -373,7 +377,31 @@ kscli kb stats --index-id <id> [flags]
 
 ### 文档管理
 
-> 📖 [完整手册](doc.md) — 6 个命令
+> 📖 [完整手册](doc.md) — 8 个命令
+
+#### `kscli doc sync`
+
+将本地目录增量同步到已有知识库。
+
+```bash
+kscli doc sync --dir <path> --index-id <id> [flags]
+```
+
+→ [完整参数与示例](doc.md#doc-sync)
+
+---
+
+#### `kscli doc import`
+
+将数据中心已有文件或分类导入已有知识库。
+
+```bash
+kscli doc import --index-id <id> (--doc-id <fileId> ... | --category-id <id> ...) [flags]
+```
+
+→ [完整参数与示例](doc.md#doc-import)
+
+---
 
 #### `kscli doc list`
 
@@ -383,7 +411,7 @@ kscli kb stats --index-id <id> [flags]
 kscli doc list --index-id <id> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-list)
+→ [完整参数与示例](doc.md#doc-list)
 
 ---
 
@@ -395,7 +423,7 @@ kscli doc list --index-id <id> [flags]
 kscli doc status --index-id <id> --job-id <id> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-status)
+→ [完整参数与示例](doc.md#doc-status)
 
 ---
 
@@ -407,7 +435,7 @@ kscli doc status --index-id <id> --job-id <id> [flags]
 kscli doc upload --file <path> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-upload)
+→ [完整参数与示例](doc.md#doc-upload)
 
 ---
 
@@ -419,7 +447,7 @@ kscli doc upload --file <path> [flags]
 kscli doc delete --index-id <id> --doc-id <id> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-delete)
+→ [完整参数与示例](doc.md#doc-delete)
 
 ---
 
@@ -431,7 +459,7 @@ kscli doc delete --index-id <id> --doc-id <id> [flags]
 kscli doc tag --doc-id <id> --tag <text> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-tag)
+→ [完整参数与示例](doc.md#doc-tag)
 
 ---
 
@@ -443,7 +471,7 @@ kscli doc tag --doc-id <id> --tag <text> [flags]
 kscli doc import-oss --bucket <name> --region <id> --oss-key <key> [flags]
 ```
 
-→ [完整参数与示例](doc.md#bl-knowledge-doc-import-oss)
+→ [完整参数与示例](doc.md#doc-import-oss)
 
 ---
 
@@ -700,7 +728,7 @@ kscli category delete --category-id <id> [flags]
 对知识库执行语义检索（RAG 检索）。
 
 ```bash
-kscli search --query <text> --agent-id <id> [flags]
+kscli search --agent-id <id> (--query <text> | --image <url>) [flags]
 ```
 
 → [完整参数与示例](search-chat.md#bl-knowledge-search)
@@ -709,7 +737,7 @@ kscli search --query <text> --agent-id <id> [flags]
 
 #### `kscli chat`
 
-与知识库进行 RAG 对话（流式输出）。
+与知识库进行 RAG 对话。可使用文本、图片或完整消息文件，具体组合见[消息参数与输出](search-chat.md#媒体结果与问答输出合同)。
 
 ```bash
 kscli chat --message <text> --agent-id <id> [flags]
@@ -737,7 +765,7 @@ bl knowledge list --workspace-id ws-xxx
 export BAILIAN_WORKSPACE_ID=ws-xxx
 
 # 方式3：配置文件
-bl config set workspace_id ws-xxx
+bl config set --key workspace_id --value ws-xxx
 ```
 
 ### 知识库 ID 不存在
@@ -800,42 +828,45 @@ bl config set workspace_id ws-xxx
 
 ## 附录：命令速查表
 
-| 命令                      | 功能         | 关键参数                                                    |
-| ------------------------- | ------------ | ----------------------------------------------------------- |
-| `kscli kb list`           | 列出知识库   | `--name`                                                    |
-| `kscli kb info`           | 知识库详情   | `--index-id`                                                |
-| `kscli kb create`         | 创建知识库   | `--name`, `--doc-id`/`--category-id`                        |
-| `kscli kb update`         | 更新知识库   | `--index-id`, `--name`/`--description`/`--rerank-min-score` |
-| `kscli kb delete`         | 删除知识库   | `--index-id`, `--yes`                                       |
-| `kscli kb stats`          | 监控数据     | `--index-id`, `--start`/`--end`                             |
-| `kscli doc list`          | 文档列表     | `--index-id`                                                |
-| `kscli doc status`        | 导入任务状态 | `--index-id`, `--job-id`, `--wait`                          |
-| `kscli doc upload`        | 上传文件     | `--file`, `--index-id`, `--wait`                            |
-| `kscli doc delete`        | 删除文档     | `--index-id`, `--doc-id`                                    |
-| `kscli doc tag`           | 文件打标签   | `--doc-id`, `--tag`, `--mode`                               |
-| `kscli doc import-oss`    | OSS 导入     | `--bucket`, `--region`, `--oss-key`                         |
-| `kscli service list`      | 服务列表     | `--scene`                                                   |
-| `kscli service get`       | 服务详情     | `--agent-id`                                                |
-| `kscli service create`    | 创建服务     | `--name`, `--scene`, `--index-id`                           |
-| `kscli service update`    | 更新服务     | `--agent-id`, 配置参数                                      |
-| `kscli service deploy`    | 发布服务     | `--agent-id`, `--yes`                                       |
-| `kscli service delete`    | 删除服务     | `--agent-id`, `--yes`                                       |
-| `kscli service copy`      | 复制服务     | `--agent-id`                                                |
-| `kscli chunk add`         | 添加 chunk   | `--index-id`, `--content`/`--field`                         |
-| `kscli chunk list`        | chunk 列表   | `--index-id`, `--doc-id`                                    |
-| `kscli chunk update`      | 更新 chunk   | `--index-id`, `--chunk-id`, `--doc-id`                      |
-| `kscli chunk delete`      | 删除 chunk   | `--index-id`, `--chunk-id`, `--yes`                         |
-| `kscli file list`         | 文件列表     | `--category-id`                                             |
-| `kscli file get`          | 文件详情     | `--file-id`                                                 |
-| `kscli file delete`       | 删除文件     | `--file-id`, `--yes`                                        |
-| `kscli collection create` | 创建数据集   | `--name`, `--description`                                   |
-| `kscli collection get`    | 数据集详情   | `--collection-id`/`--name`                                  |
-| `kscli category list`     | 分类列表     | `--collection-id`, `--parent-id`                            |
-| `kscli category add`      | 创建分类     | `--name`, `--parent-id`                                     |
-| `kscli category delete`   | 删除分类     | `--category-id`, `--yes`                                    |
-| `kscli search`            | 语义检索     | `--query`, `--agent-id`                                     |
-| `kscli chat`              | RAG 对话     | `--message`, `--agent-id`                                   |
+| 命令                      | 功能                        | 关键参数                                                    |
+| ------------------------- | --------------------------- | ----------------------------------------------------------- |
+| `kscli init`              | [初始化与样例检索](init.md) | `--workspace-id`, `--dry-run`                               |
+| `kscli kb list`           | 列出知识库                  | `--name`                                                    |
+| `kscli kb info`           | 知识库详情                  | `--index-id`                                                |
+| `kscli kb create`         | 创建知识库                  | `--name`, `--description`, `--doc-id`/`--category-id`       |
+| `kscli kb update`         | 更新知识库                  | `--index-id`, `--name`/`--description`/`--rerank-min-score` |
+| `kscli kb delete`         | 删除知识库                  | `--index-id`, `--yes`                                       |
+| `kscli kb stats`          | 监控数据                    | `--index-id`, `--start`/`--end`                             |
+| `kscli doc sync`          | 同步本地目录                | `--dir`, `--index-id`, `--dry-run`                          |
+| `kscli doc import`        | 导入已有文件                | `--index-id`, `--doc-id`/`--category-id`                    |
+| `kscli doc list`          | 文档列表                    | `--index-id`                                                |
+| `kscli doc status`        | 导入任务状态                | `--index-id`, `--job-id`, `--wait`                          |
+| `kscli doc upload`        | 上传文件                    | `--file`, `--index-id`, `--wait`                            |
+| `kscli doc delete`        | 删除文档                    | `--index-id`, `--doc-id`, `--yes`                           |
+| `kscli doc tag`           | 文件打标签                  | `--doc-id`, `--tag`, `--mode`                               |
+| `kscli doc import-oss`    | OSS 导入                    | `--bucket`, `--region`, `--oss-key`                         |
+| `kscli service list`      | 服务列表                    | `--scene`                                                   |
+| `kscli service get`       | 服务详情                    | `--agent-id`                                                |
+| `kscli service create`    | 创建服务                    | `--name`, `--scene`, `--index-id`/`--config-file`           |
+| `kscli service update`    | 更新服务                    | `--agent-id`, 配置参数                                      |
+| `kscli service deploy`    | 发布服务                    | `--agent-id`, `--yes`                                       |
+| `kscli service delete`    | 删除服务                    | `--agent-id`, `--yes`                                       |
+| `kscli service copy`      | 复制服务                    | `--agent-id`                                                |
+| `kscli chunk add`         | 添加 chunk                  | `--index-id`, `--content`/`--field`                         |
+| `kscli chunk list`        | chunk 列表                  | `--index-id`, `--doc-id`                                    |
+| `kscli chunk update`      | 更新 chunk                  | `--index-id`, `--chunk-id`, `--doc-id`                      |
+| `kscli chunk delete`      | 删除 chunk                  | `--index-id`, `--chunk-id`, `--yes`                         |
+| `kscli file list`         | 文件列表                    | `--category-id`                                             |
+| `kscli file get`          | 文件详情                    | `--file-id`                                                 |
+| `kscli file delete`       | 删除文件                    | `--file-id`, `--yes`                                        |
+| `kscli collection create` | 创建数据集                  | `--name`, `--description`                                   |
+| `kscli collection get`    | 数据集详情                  | `--collection-id`/`--name`                                  |
+| `kscli category list`     | 分类列表                    | `--collection-id`, `--parent-id`                            |
+| `kscli category add`      | 创建分类                    | `--name`, `--parent-id`                                     |
+| `kscli category delete`   | 删除分类                    | `--category-id`, `--yes`                                    |
+| `kscli search`            | 语义检索                    | `--agent-id`, `--query`/`--image`                           |
+| `kscli chat`              | RAG 对话                    | `--agent-id`, `--message`/`--image` 或 `--messages-file`    |
 
 ## 音视频升级入口
 
-已有文件接入已有库使用 `bl knowledge doc import --index-id <id> --doc-id <fileId>`，kscli 对应 `kscli doc import`。与 `doc upload`（本地上传）和 `doc import-oss`（OSS 注册）分开；历史 fileId 的发现步骤见 [数据集与分类](collection-category.md#从-collection-查历史-fileid)。媒体接入参数见 [文档管理](doc.md#已有文件导入与音视频接入)，输出合同见 [检索与问答](search-chat.md)。
+已有文件接入已有库使用 `bl knowledge doc import --index-id <id> --doc-id <fileId>`，kscli 对应 `kscli doc import`。与 `doc upload`（本地上传）和 `doc import-oss`（OSS 注册）分开；历史 fileId 的发现步骤见 [数据集与分类](collection-category.md#从-collection-查历史-fileid)。媒体接入参数见 [文档管理](doc.md#文件详情与音视频接入补充)，输出合同见 [检索与问答](search-chat.md)。

@@ -2,14 +2,15 @@
 
 > [中文版 / Chinese →](README.zh.md)
 
-Agent skill for **Alibaba Cloud Model Studio CLI** (`bl`) resource hub — apps, memory, RAG, rate limits and plan quotas, MCP, and hub `references/commands/`.
+The [task index](SKILL.md) for **Alibaba Cloud Model Studio CLI** (`bl`) links model invocation, training and deployment, Agent infrastructure, platform management and CLI tools to their command manuals, guides and domain skills.
 
-- Shared protocol: `bailian-protocol` (install via `bl skill init`)
-- Soft hand-offs (optional skills): `bailian-usage-and-billing` · `bailian-gen` · `bailian-finetune` · `bailian-managed-agent` · `bailian-web-search`
+For a first-time installation of the full family, including `bailian-protocol`, run
 
 ```bash
 bl skill init
 ```
+
+After an upgrade, you can [add just the missing skill](../bailian-protocol/references/guides/setup.md#on-demand-installation) for operations (`bailian-ops`) or evaluation (`bailian-eval`), or continue with CLI help.
 
 For CLI installation, authentication, and examples, see the [main README](../../README.md).
 

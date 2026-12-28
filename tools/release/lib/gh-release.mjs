@@ -27,10 +27,34 @@ export function releaseExists(tag, repo = GITHUB_REPOSITORY) {
  * throw so permission/transport problems are never mistaken for "missing".
  */
 export function getRelease(tag, repo = GITHUB_REPOSITORY) {
-  const result = tryRun("gh", ["api", `repos/${repo}/releases/tags/${tag}`]);
+  const releases = `repos/${repo}/releases`;
+  let resource = `${releases}/tags/${tag}`;
+  let result = tryRun("gh", ["api", resource]);
+  if (result.status !== 0 && /404|Not Found/i.test(result.stderr)) {
+    // The REST tag endpoint can miss drafts whose git tag is not created yet.
+    // Resolve the draft by tag with gh, then fetch its byte digests by ID.
+    const lookup = tryRun("gh", [
+      "release",
+      "view",
+      tag,
+      "--repo",
+      repo,
+      "--json",
+      "databaseId",
+      "--jq",
+      ".databaseId",
+    ]);
+    if (lookup.status !== 0) {
+      if (/^release not found\s*$/im.test(lookup.stderr)) return null;
+      throw new Error(`gh release view ${tag} failed\n${lookup.stderr}`);
+    }
+    const id = lookup.stdout.trim();
+    if (!/^[1-9]\d*$/.test(id)) throw new Error(`release ${tag} returned an invalid database ID`);
+    resource = `${releases}/${id}`;
+    result = tryRun("gh", ["api", resource]);
+  }
   if (result.status !== 0) {
-    if (/404|Not Found/i.test(result.stderr)) return null;
-    throw new Error(`gh api repos/${repo}/releases/tags/${tag} failed\n${result.stderr}`);
+    throw new Error(`gh api ${resource} failed\n${result.stderr}`);
   }
   const release = JSON.parse(result.stdout);
   return {

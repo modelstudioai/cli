@@ -1,4 +1,5 @@
 import { formatCommand } from "bailian-cli-core";
+import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 import { defineCommand, BailianError, ExitCode } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
 import {
@@ -172,7 +173,7 @@ export default defineCommand({
       if (!workspaceId) {
         textChunks.push(
           color.dim(
-            `Usage overview skipped · set --workspace-id or \`${formatCommand(identity, "config set workspace_id <id>")}\` to include it.`,
+            `Usage overview skipped · set --workspace-id or \`${formatCommand(identity, WORKSPACE_CONFIG_ARGS)}\` to include it.`,
           ) + "\n",
         );
       } else if (!overview) {
