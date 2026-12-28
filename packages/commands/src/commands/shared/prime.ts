@@ -1,5 +1,5 @@
 import { WORKSPACE_FLAG } from "./workspace.ts";
-import type { Client, FlagsDef } from "bailian-cli-core";
+import type { FlagsDef } from "bailian-cli-core";
 
 export const PRIME_FLAGS = {
   prime: {
@@ -26,11 +26,4 @@ export function validatePrimeFlags(flags: PrimeFlags): string | undefined {
     return "--prime requires an explicit --model.";
   }
   return undefined;
-}
-
-export function resolvePrimeEndpoint(
-  ctx: { client: Pick<Client, "baseUrl" | "baseUrlIsDefault"> },
-  path: string,
-): string {
-  return ctx.client.baseUrl + path;
 }

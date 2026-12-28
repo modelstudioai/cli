@@ -11,7 +11,8 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { resolvePrimeEndpoint, validatePrimeFlags } from "../src/commands/shared/prime.ts";
+import textChat from "../src/commands/text/chat.ts";
+import { validatePrimeFlags } from "../src/commands/shared/prime.ts";
 import videoGenerate from "../src/commands/video/generate.ts";
 
 describe("Prime command helpers", () => {
@@ -20,40 +21,9 @@ describe("Prime command helpers", () => {
     expect(validatePrimeFlags({ prime: false, workspaceId: "ws_test" })).toMatch(/--prime/);
     expect(validatePrimeFlags({ prime: true, model: "prime-model" })).toBeUndefined();
   });
-
-  test("默认 Base URL 下让提交与轮询共用 workspace host", () => {
-    const ctx = {
-      flags: { workspaceId: "ws_test" },
-      settings: {},
-      identity: { binName: "bl" },
-      client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", baseUrlIsDefault: false },
-    };
-
-    expect(
-      resolvePrimeEndpoint(ctx, "/api/v1/services/aigc/video-generation/video-synthesis"),
-    ).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
-    );
-    expect(resolvePrimeEndpoint(ctx, "/api/v1/tasks/task_test")).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/tasks/task_test",
-    );
-  });
-
-  test("显式 Base URL 优先，且不要求 workspace", () => {
-    const ctx = {
-      flags: {},
-      settings: {},
-      identity: { binName: "bl" },
-      client: { baseUrl: "https://example.test", baseUrlIsDefault: false },
-    };
-
-    expect(resolvePrimeEndpoint(ctx, "/compatible-mode/v1/chat/completions")).toBe(
-      "https://example.test/compatible-mode/v1/chat/completions",
-    );
-  });
 });
 
-describe("Prime video upload origins", () => {
+describe("Prime model endpoints", () => {
   const identity = {
     binName: "test-cli",
     version: "test",
@@ -71,6 +41,41 @@ describe("Prime video upload origins", () => {
     telemetry: false,
   };
   const workspaceOrigin = "https://ws_test.cn-beijing.maas.aliyuncs.com";
+  test.each([
+    workspaceOrigin,
+    "https://proxy.example.test",
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+  ])("chat preview uses the same client origin as model requests at %s", async (baseUrl) => {
+    const previewSettings = { ...settings, dryRun: true };
+    const client = new Client({
+      identity,
+      settings,
+      baseUrl,
+      apiCred: { token: "sk-prime-fixture", source: "config", baseUrl },
+    });
+    const result = vi.fn();
+    const context = {
+      identity,
+      settings,
+      client,
+      flags: { prime: true, model: "prime-model", message: "hello", noStream: true },
+      output: { result },
+    };
+    await textChat.run({ ...context, settings: previewSettings } as never);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const preview = result.mock.calls[0]?.[0];
+    expect(preview).toMatchObject({
+      endpoint: baseUrl + "/compatible-mode/v1/chat/completions",
+      request: { model: "prime-model" },
+    });
+    expect(client.lastResolvedOrigin).toBe(baseUrl);
+    fetchMock.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "ok" } }] }));
+    await textChat.run(context as never);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [input] = fetchMock.mock.calls[0]!;
+    expect(input instanceof Request ? input.url : String(input)).toBe(preview.endpoint);
+  });
+
   const policy = {
     upload_host: "https://uploads.example.test",
     upload_dir: "temporary",

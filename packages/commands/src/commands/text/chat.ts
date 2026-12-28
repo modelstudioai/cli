@@ -19,7 +19,7 @@ import {
   inspectResponsesStreamEvent,
   extractResponsesText,
 } from "./responses.ts";
-import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
+import { PRIME_FLAGS, validatePrimeFlags } from "../shared/prime.ts";
 import {
   BUILTIN_TOOL_NAMES,
   applyChatBuiltinTools,
@@ -429,11 +429,9 @@ export default defineCommand({
 
     const requestPath = flags.batch
       ? ctx.client.batchChatUrl()
-      : flags.prime
-        ? resolvePrimeEndpoint(ctx, chatPath())
-        : api === "responses"
-          ? responsesPath()
-          : chatPath();
+      : api === "responses"
+        ? responsesPath()
+        : chatPath();
 
     if (api === "responses" && "input" in body) {
       applyResponsesThinkingDefault(body, builtinTools, flags.enableThinking);
@@ -456,13 +454,7 @@ export default defineCommand({
           ...body,
           input: redactResponsesInput(preview.input),
         };
-        ctx.output.result(
-          flags.batch
-            ? { endpoint: requestPath, request: dryBody, timeout: settings.timeout }
-            : flags.prime
-              ? { endpoint: requestPath, request: dryBody }
-              : { request: dryBody },
-        );
+        ctx.output.result({ request: dryBody });
         return;
       }
 
@@ -527,8 +519,8 @@ export default defineCommand({
     if (api === "chat" && "messages" in body) {
       const dryRunResult = flags.batch
         ? { endpoint: requestPath, request: body, timeout: settings.timeout }
-        : flags.prime
-          ? { endpoint: requestPath, request: body }
+        : flags.prime && settings.dryRun
+          ? { endpoint: ctx.client.url(requestPath), request: body }
           : { request: body };
 
       await runChatCompletions({
