@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
-import { verifyStableRelease } from "./github-delivery.mjs";
+import { verifyVersionRelease } from "../lib/gh-release.mjs";
 import { previousPointers, checkPointers, publishCdn } from "./stable-pointers.mjs";
 
 const plan = { mode: "stable", version: "2.3.0", source: "a".repeat(40), tag: "v2.3.0", files: {} };
@@ -29,7 +29,7 @@ void test("seal only the reviewed draft with all nine archives and sums, tolerat
     }
     return release;
   };
-  const verify = (publish = true) => verifyStableRelease(plan, "example/cli", publish, gh);
+  const verify = (publish = true) => verifyVersionRelease(plan, "example/cli", { publish, gh });
   assert.throws(() => verify(false));
   for (const invalid of [
     { id: 1 },

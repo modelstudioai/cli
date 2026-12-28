@@ -2154,8 +2154,8 @@ test("Start routes trusted gate and receipt events without starting generation",
   ])
     expect(title).toContain(label);
   expect(start.on.repository_dispatch.types).toContain("agent-release-live");
-  expect(start.jobs.admission.if).toContain("github.event.action == 'agent-release-live'");
-  expect(start.jobs.admission.if).toContain("inputs.repair != ''");
+  expect(start.jobs.delivery.if).toContain("github.event.action == 'agent-release-live'");
+  expect(start.jobs.delivery.if).toContain("inputs.repair != ''");
   expect(start.jobs["publish-channel"].if).toContain("inputs.repair == ''");
   expect(start.jobs.plan.if).toContain("inputs.repair == ''");
   expect(start.jobs.signal.if).toContain(
@@ -2686,4 +2686,37 @@ test("only a major request can revise an unpublished draft of the same major", a
   expect(() => check("automatic")).toThrow();
   expect(() => check("legacy")).toThrow();
   expect(check("major")).toBe("2026-02-01");
+});
+
+test("single-runner recovery requires successful admission and every write skipped", async () => {
+  const { jobs, plan } = failedBeforeUpload();
+  const { parse } = await import("yaml");
+  const workflow = parse(
+    fs.readFileSync(new URL("../../.github/workflows/publish.yml", import.meta.url), "utf8"),
+  );
+  const steps = workflow.jobs.delivery.steps;
+  const build = steps.findIndex((step) => step.id === "build");
+  const records = steps.map((step, index) => ({
+    name: step.name ?? "Run " + step.uses,
+    conclusion: index < build ? "success" : index === build ? "failure" : "skipped",
+  }));
+  jobs.splice(
+    0,
+    jobs.length,
+    { ...jobs[1], name: workflow.jobs.delivery.name, steps: records },
+    jobs.at(-1),
+  );
+  expect(await plan()).toMatchObject({ base: nextBase });
+  for (const id of ["authorize", "bundle", "claim", "github", "oss", "npm", "cdn", "confirm"]) {
+    const record = records[steps.findIndex((step) => step.id === id)];
+    const previous = record.conclusion;
+    record.conclusion = "failure";
+    await expect(plan()).rejects.toThrow();
+    record.conclusion = previous;
+  }
+  records.splice(
+    steps.findIndex((step) => step.id === "npm"),
+    1,
+  );
+  await expect(plan()).rejects.toThrow();
 });

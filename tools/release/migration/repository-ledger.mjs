@@ -102,7 +102,7 @@ export function requireNpmGrants(state) {
   }
 }
 
-// The coordinator records the successful npm-write job separately from
+// The coordinator records the successful npm-write step separately from
 // the reservations, which can already exist before the first command runs.
 export function recordNpmSuccess(state, execution, writerExecution) {
   assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
@@ -174,7 +174,7 @@ export function requireOssExecution(state, id, execution) {
   );
 }
 
-// GitHub phase mutations are individually journalled. npm uses three jobs so
+// GitHub phase mutations are individually journalled. npm uses three phases so
 // its OIDC-enabled writer can only read grants allocated by the coordinator.
 export function grantsFor(ledger, id, phase, execution) {
   assert.ok(phase === "npm-plan" || phase === "npm-write");
