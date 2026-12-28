@@ -3,6 +3,7 @@ import {
   DoctorStatus,
   doctorChecks,
   formatCommand,
+  getAgentTargets,
   type DoctorCheckResult,
   type DoctorReport,
   type DoctorSubcheck,
@@ -581,6 +582,160 @@ function unjudgedEntries(
   return entries;
 }
 
+const ACCESS_LABELS: Record<string, string> = {
+  agent: "agent.skill",
+  "agent.links": "agent.skill",
+  "agent.mcp": "agent.mcp",
+};
+
+function isAccessCheck(report: DoctorReport, check: DoctorCheckResult): boolean {
+  return (
+    (report.command === "doctor" && (check.id === "agent" || check.id === "agent.mcp")) ||
+    (report.command === "doctor.agent" && (check.id === "agent.links" || check.id === "agent.mcp"))
+  );
+}
+
+function accessCheckRows(
+  check: DoctorCheckResult,
+  nameWidth: number,
+  width: number,
+  options: RenderOptions,
+  fullList: boolean,
+): string[] {
+  const { colorize, localize, binName } = options;
+  const label = ACCESS_LABELS[check.id]!;
+  const tag = colorize(padEnd(STATUS_TAG[check.status], TAG_WIDTH - 1), STATUS_TONE[check.status]);
+  const prefixWidth = CHECK_INDENT + TAG_WIDTH + nameWidth + 1;
+  const indent = " ".repeat(prefixWidth);
+  const budget = Math.max(width - prefixWidth, 12);
+  const chinese = localize({ "en-US": "en", "zh-CN": "zh" }) === "zh";
+  const list = (names: string[], sampleLimit: number): string => {
+    const limit = fullList ? names.length : sampleLimit;
+    const sample = names.slice(0, limit).join(chinese ? "、" : ", ");
+    const suffix = names.length > limit ? "\u2026" : "";
+    return chinese ? `（${sample}${suffix}）` : ` (${sample}${suffix})`;
+  };
+
+  let headline = bodyHeadline(check, localize);
+  const details: string[] = [];
+  const subchecks = check.subchecks ?? [];
+
+  if (check.id === "agent.links" && !check.subchecks) {
+    // A single-host report retains its host-specific details.
+    if (check.status !== DoctorStatus.Pass) {
+      for (const fact of check.evidence ?? []) {
+        if (fact !== headline) details.push(fact);
+      }
+    }
+  } else if (check.id === "agent" || check.id === "agent.links") {
+    const hostId = (sub: DoctorSubcheck) => sub.name.replace(/\.skill_link$/, "");
+    const attention = subchecks
+      .filter((sub) => sub.status === DoctorStatus.Fail || sub.status === DoctorStatus.Warn)
+      .sort((left, right) => {
+        const leftFailed = left.status === DoctorStatus.Fail ? 0 : 1;
+        const rightFailed = right.status === DoctorStatus.Fail ? 0 : 1;
+        return leftFailed - rightFailed || hostId(left).localeCompare(hostId(right));
+      })
+      .map(hostId);
+    if (attention.length > 0) {
+      headline =
+        localize({
+          "en-US": `Skill configurations of ${attention.length} host(s) need checking`,
+          "zh-CN": `${attention.length} 个宿主的技能配置需检查`,
+        }) + list(attention, 3);
+      if (!fullList) {
+        const command = binName ? `${binName} doctor agent` : "doctor agent";
+        details.push(
+          localize({
+            "en-US": `Full list: ${command}`,
+            "zh-CN": `完整列表：${command}`,
+          }),
+        );
+      }
+    } else if (check.status === DoctorStatus.Pass) {
+      const installed = subchecks.filter((sub) => sub.status === DoctorStatus.Pass).map(hostId);
+      headline =
+        localize({
+          "en-US": `Skill configurations of ${installed.length} host(s) are healthy`,
+          "zh-CN": `${installed.length} 个宿主的技能配置正常`,
+        }) + (installed.length > 0 ? list(installed, 3) : "");
+    } else if (check.status === DoctorStatus.Warn) {
+      headline = localize({
+        "en-US": "No Bailian skills installed for any agent",
+        "zh-CN": "尚未向任何 Agent 安装百炼技能",
+      });
+    }
+  } else {
+    const servers = check.structured?.servers;
+    const agents = check.structured?.agents;
+    if (
+      check.status === DoctorStatus.Pass &&
+      Array.isArray(servers) &&
+      servers.length > 0 &&
+      Array.isArray(agents)
+    ) {
+      const targets = new Map(getAgentTargets().map((target) => [target.id, target.displayName]));
+      const aliases: Record<string, string> = {
+        gemini: "gemini-cli",
+        "deepseek-harness": "dsh",
+      };
+      const names = agents.map((agent) => {
+        const id = String(agent);
+        return targets.get(aliases[id] ?? id) ?? id;
+      });
+      headline =
+        localize({
+          "en-US": `${servers.length} service(s) have consistent local configurations`,
+          "zh-CN": `${servers.length} 个服务的本地配置一致`,
+        }) +
+        (names.length > 0 ? list(names, 5) : "") +
+        localize({
+          "en-US": "; connectivity not tested",
+          "zh-CN": "；未测连通",
+        });
+    } else if (check.status !== DoctorStatus.Pass) {
+      const hiddenDetails = subchecks
+        .filter((sub) => isOfflinePlaceholder(check, sub))
+        .map((sub) => sub.detail);
+      for (const fact of check.evidence ?? []) {
+        if (fact !== headline && !hiddenDetails.includes(fact)) details.push(fact);
+      }
+    }
+  }
+
+  if (check.status === DoctorStatus.Unknown && check.reason) {
+    const reasonWord = localize(REASON_WORD[check.reason]);
+    if (!headline.includes(reasonWord)) headline += ` (${reasonWord})`;
+  }
+  const lines = wrapText(displayText(headline), budget, binName);
+  if (fullList && chinese) {
+    for (let index = 1; index < lines.length; index++) {
+      const current = lines[index]!;
+      if (!/^[、）]/u.test(current)) continue;
+      const previous = lines[index - 1]!;
+      const lastName = previous.match(/[^、（]+$/u)?.[0];
+      if (!lastName || lastName.length === previous.length) continue;
+      const punctuation = current.match(/^[、）]+/u)![0];
+      lines[index - 1] = previous.slice(0, -lastName.length);
+      lines[index] = lastName + current;
+      if (displayWidth(lines[index]!) > budget) {
+        lines[index - 1] = previous + punctuation;
+        lines[index] = current.slice(punctuation.length);
+      }
+    }
+  }
+  const first =
+    `${" ".repeat(CHECK_INDENT)}${tag} ${padEnd(label, nameWidth)} ${lines[0] ?? ""}`.trimEnd();
+  const rows = [first, ...lines.slice(1).map((line) => indent + line)];
+  for (const detail of details) {
+    rows.push(...wrapText(displayText(detail), budget, binName).map((line) => indent + line));
+  }
+  rows.push(
+    ...suggestionRows(check, options, budget).map((line) => indent + line.slice(DETAIL_INDENT)),
+  );
+  return rows;
+}
+
 /** Sections in first-seen order, so the check array owns the reading order. */
 function sectionOrder(checks: DoctorCheckResult[]): string[] {
   const seen: string[] = [];
@@ -643,7 +798,12 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
   const checks = doctorChecks(report);
   const width = Math.max(options.width && options.width > 0 ? options.width : 80, 48);
   const nameWidth = Math.min(
-    Math.max(...checks.map((check) => displayWidth(check.id)), MIN_NAME_WIDTH),
+    Math.max(
+      ...checks.map((check) =>
+        displayWidth(isAccessCheck(report, check) ? ACCESS_LABELS[check.id]! : check.id),
+      ),
+      MIN_NAME_WIDTH,
+    ),
     MAX_NAME_WIDTH,
   );
   const headlineBudget = width - CHECK_INDENT - TAG_WIDTH - 2 - nameWidth;
@@ -665,6 +825,12 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
   for (const section of sectionOrder(checks)) {
     rows.push(colorize(sectionTitle(section, localize), "bold"));
     for (const check of checks.filter((item) => (item.section ?? "") === section)) {
+      if (isAccessCheck(report, check)) {
+        rows.push(
+          ...accessCheckRows(check, nameWidth, width, options, report.command === "doctor.agent"),
+        );
+        continue;
+      }
       rows.push(checkRow(check, nameWidth, headlineBudget, options));
       rows.push(...detailRows(check, options, detailBudget, report.mode === "offline"));
     }

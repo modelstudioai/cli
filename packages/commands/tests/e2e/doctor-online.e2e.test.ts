@@ -798,7 +798,8 @@ describe("e2e: doctor", () => {
       expect(row.slice(2, 3)).toMatch(/^[\u2713\u26a0\u2717?]$/);
     }
     expect(statusRows.length).toBeGreaterThanOrEqual(OFFLINE_IDS.length);
-    for (const id of OFFLINE_IDS) expect(result.stdout).toContain(id);
+    for (const id of OFFLINE_IDS)
+      expect(result.stdout).toContain(id === "agent" ? "agent.skill" : id);
     expect(result.stdout).toMatch(/通过|ok/);
     expect(result.stdout).toContain("agent.mcp");
     expect(result.stdout).not.toMatch(/mcp_connectivity|mcp tools/);

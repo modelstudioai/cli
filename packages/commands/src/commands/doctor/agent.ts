@@ -317,7 +317,10 @@ export default defineCommand({
     if (status !== DoctorStatus.Pass) {
       Object.assign(
         linksCheck,
-        localizedSuggestion(localize, agentRepairSummary(scans, installCommand)),
+        localizedSuggestion(
+          localize,
+          agentRepairSummary(scans, installCommand, { omitBrokenHostNames: true }),
+        ),
       );
       linksCheck.suggestionRisk = agentRepairSummaryRisk(scans);
     }
