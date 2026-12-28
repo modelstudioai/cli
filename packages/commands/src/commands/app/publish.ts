@@ -24,8 +24,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Publishes the current agent draft via app-control 2.0. To publish a workflow, use `app workflow publish`.",
-      "zh-CN": "通过 app-control 2.0 发布智能体当前草稿。发布工作流请用 `app workflow publish`。",
+        "Publishes the current agent draft via app-control 2.0. To publish a workflow, use `flow-agent workflow publish`.",
+      "zh-CN":
+        "通过 app-control 2.0 发布智能体当前草稿。发布工作流请用 `flow-agent workflow publish`。",
     },
   ],
   exampleArgs: ["--app-id abc123", '--app-id abc123 --description "Release v2"'],

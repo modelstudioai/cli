@@ -36,7 +36,7 @@ export default defineCommand({
   exampleArgs: [
     "",
     {
-      "en-US": "--name customer service",
+      "en-US": '--name "customer service"',
       "zh-CN": "--name 客户服务",
     },
     "--page 2 --page-size 10",

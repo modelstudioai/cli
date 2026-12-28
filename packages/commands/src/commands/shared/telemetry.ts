@@ -202,7 +202,13 @@ export const TELEMETRY_LOG_TIME_FLAGS = {
       "zh-CN": "向前查询的小时数（默认：1）",
     },
   },
-  startTime: TELEMETRY_TIME_FLAGS.startTime,
+  startTime: {
+    ...TELEMETRY_TIME_FLAGS.startTime,
+    description: {
+      "en-US": "Range start (ISO date or ms epoch). Overrides --hours.",
+      "zh-CN": "开始时间（ISO 日期或毫秒时间戳），设置后覆盖 --hours",
+    },
+  },
   endTime: TELEMETRY_TIME_FLAGS.endTime,
 } satisfies FlagsDef;
 

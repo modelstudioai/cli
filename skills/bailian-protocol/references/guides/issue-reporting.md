@@ -78,7 +78,7 @@ These are **user**, **environment**, or **service business** errors. Give fix hi
 | **Content filter**         | Exit code **10** (CONTENT_FILTER)         | Content moderation blocked the request                                                                                                                               |
 | **Model not found**        | Message or `api_code`                     | `ModelNotFound`, `invalid_request_error` naming a bad model, HTTP 404 for model                                                                                      |
 | **Invalid API params**     | USAGE or service validation               | `InvalidParameter`, `invalid_request_error` for bad `--size`, `--format`, etc.                                                                                       |
-| **Free quota query**       | `bl usage free` business result           | Quota used up — not a CLI defect                                                                                                                                     |
+| **Free quota query**       | `bl benefit free-tier` business result    | Quota used up — not a CLI defect                                                                                                                                     |
 | **Obvious local env**      | Hint is sufficient                        | `ENOENT` / `EACCES`, wrong file path, disk full                                                                                                                      |
 | **Network (self-service)** | Exit code **6** (NETWORK) + clear hint    | DNS, proxy, TLS — user fixes `DASHSCOPE_BASE_URL`, proxy, or network                                                                                                 |
 | **Timeout (self-service)** | Exit code **5** (TIMEOUT) + hint works    | Increase `--timeout`, check `base_url` with `bl auth status`                                                                                                         |
@@ -115,7 +115,7 @@ Offer reporting when **none** of EXCLUDE applies **and** any of the following ho
 
 ### Before offering to report
 
-1. Follow [SKILL.md → Version & updates](../../SKILL.md#version--updates-after-provider-selection-before-the-first-bl-command) to align versions. Use `bl update` for an approved CLI upgrade, `bl skill update --source oss` to refresh installed OSS skills and `bl skill init` for missing skills.
+1. Follow [SKILL.md → Version & updates](../../SKILL.md#version--updates-after-provider-selection-before-the-first-bl-command) to align versions. Use `bl update` for an approved CLI upgrade, `bl skill update --source oss` to refresh installed OSS skills and the [shared hand-off rules](../../SKILL.md#family-routing--hand-offs) for a missing domain skill.
 2. Confirm `bl auth status` is healthy (for commands that need auth).
 3. Preserve existing output. If stderr was thin, use the safe diagnostic procedure below; retry is optional and is never a prerequisite for reporting an uncertain write.
 

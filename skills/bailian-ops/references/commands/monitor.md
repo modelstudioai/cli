@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group
@@ -225,7 +227,7 @@ bl monitor metrics --metric model_call_duration --agg p99 --model qwen3.6-plus -
 ```
 
 ```bash
-bl monitor metrics --metric model_call_count,model_call_failed_count --step 300 --start-time 2026-08-01
+bl monitor metrics --metric model_call_count,model_call_failed_count --step 3600 --days 1
 ```
 
 ```bash

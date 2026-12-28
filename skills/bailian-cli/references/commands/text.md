@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[PDF input](../guides/pdf-parsing.md) · [Structured output](../guides/structured-output.md) · [Batch Chat](../guides/batch-inference.md) · [Intent detection](../guides/intent-detection.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group

@@ -1,6 +1,6 @@
 # bailian-cli — AI 维护指南
 
-本文件是 AI agent 维护本仓库时的契约。每次进入项目先读这里,从"业务场景索引"挑一条,再进入对应 `docs/agents/*.md` 清单。
+本文件是 AI agent 维护本仓库时的契约。先从[业务场景索引](#业务场景索引)进入相关清单。
 
 ## 项目地图
 
@@ -10,7 +10,7 @@ monorepo 现在按"纯逻辑 → 运行时框架 → 命令库 → 产品入口"
 - `packages/runtime` — `bailian-cli-runtime`,通用 CLI 运行时:`createCli`、参数解析、registry/help、middleware、error handler、输出、pipeline、Command Pack host
 - `packages/commands` — `bailian-cli-commands`,可复用命令实现库,只导出 command,不决定产品路径
 - `packages/cli` — `bailian-cli`,完整 `bl` 产品入口;`src/commands.ts` 组装 `bl` 暴露的命令路径
-- `packages/kscli` — `knowledge-studio-cli`,Knowledge Studio 专用入口;`src/main.ts` 复用 commands 并重映射为 `kscli` 路径
+- `packages/kscli` — `knowledge-studio-cli`,Knowledge Studio 专用入口;`src/commands.ts` 复用 commands 并重映射为 `kscli` 路径
 - `packages/bailian-kb-dsh` — `bailian-kb-dsh`,**下游宿主适配层**(依赖方向朝外):百炼知识库的 DeepSeek Harness (dsh) 插件,消费 `bl` CLI 与知识库 API,不在上面这条分层链上;构建独立，版本与发布跟随 bailian-cli,见 [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)
 - `packages/bailian-memo-dsh` — `bailian-memo-dsh`,**下游宿主适配层**:百炼个人记忆 dsh 插件(dsh 0.2.1 Volatile Config / SettingsForms);身份在 `~/.bailian/personal-memory/config.json`;构建独立，版本与发布跟随 bailian-cli,见 [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)
 
@@ -20,7 +20,8 @@ monorepo 现在按"纯逻辑 → 运行时框架 → 命令库 → 产品入口"
 packages/cli/src/main.ts          # bl 入口,注入 binName/version/clientName/npmPackage
 packages/cli/src/commands.ts      # bl 产品命令 map,tools/generate-reference.ts 也读它
 packages/cli/src/command-pack-policy.ts # bl 的 Command Pack policy
-packages/kscli/src/main.ts        # kscli 入口和命令 map
+packages/kscli/src/main.ts        # kscli 入口和产品信息
+packages/kscli/src/commands.ts    # kscli 产品命令 map
 
 packages/commands/src/index.ts    # re-export 单个命令实现
 packages/commands/src/commands/   # defineCommand({ auth, flags, usageArgs, exampleArgs, run })
@@ -36,15 +37,6 @@ packages/core/src/config/          # ConfigFile / Settings / source 解析
 packages/core/src/auth/            # apiKey / console credential 解析与落盘
 packages/core/src/client/          # HTTP client / endpoints / console gateway
 ```
-
-### Skill 与命令手册
-
-`bl skill init` 安装 registry 中全部 `bailian-*`，包括共享协议 `bailian-protocol`。业务 Skill 执行前先读共享协议。安装器不强制 `companions`。入口 `bailian-cli` 负责路由，领域命令由所属 Skill 说明。
-
-- `skills/bailian-*/SKILL.md` 写触发条件、选用规则和按任务直达手册或指南的相对链接。仅 `metadata.version` 由工具同步。
-- `references/commands/` 放自动生成的命令手册。修改命令定义或归属后运行 `pnpm run sync:skill-assets`，提交生成结果。
-- `references/guides/` 放手写业务指南。静态模板放 `assets/`，可执行脚本放 `scripts/`。各目录按需创建。
-- 增删 Skill、修改路由和调整目录时，按 [Skill 维护清单](docs/agents/skill-change.md) 核对链接、安装包和稳定版发布名单。
 
 约定:
 
@@ -63,33 +55,35 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 
 ## 业务场景索引
 
-按当前任务从下表挑一条进入对应文档:
+按任务查阅下表。新增、修改或下线用户可见功能时，同时阅读 [Skill 维护清单](docs/agents/skill-change.md#功能开发时同步维护)。
 
-| 场景              | 何时进入                                                                    | 详见                                                                         |
-| ----------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 命令增删改        | 增加 / 删除 / 重命名 `bl xxx` 或入口命令路径                                | [docs/agents/command-add-remove.md](docs/agents/command-add-remove.md)       |
-| 测试维护与性能    | 新增/修改任意单测、输出契约测试或 E2E；选择 runner、fixture、计时方式       | [docs/agents/cli-e2e-tests.md](docs/agents/cli-e2e-tests.md)                 |
-| 测试隔离          | 单测/E2E 受本地 HOME、语言、系统目录干扰；统一隔离基建                      | [docs/agents/test-isolation.md](docs/agents/test-isolation.md)               |
-| 输出契约          | 新增输出、quiet/verbose、JSON 错误或流式输出                                | [docs/agents/output-contract.md](docs/agents/output-contract.md)             |
-| 批量压测          | 改/跑多能力并发压测、`test:stress`、fixtures                                | [docs/agents/stress-batch-tests.md](docs/agents/stress-batch-tests.md)       |
-| 选项变更          | 给已有命令加 `--flag` 或改默认值                                            | [docs/agents/command-flag-change.md](docs/agents/command-flag-change.md)     |
-| 模型上下架        | 增加新模型 / 改默认模型 / 废弃旧模型                                        | [docs/agents/model-add-remove.md](docs/agents/model-add-remove.md)           |
-| Skill 文案 / 路由 | 改 SKILL 路由、安装约定、hand-off、hub/领域边界                             | [docs/agents/skill-change.md](docs/agents/skill-change.md)                   |
-| 能力触达          | 改 protocol 能力清单 / reach 契约 / 领域 skill 引用；T1 tip 与 INSTALL 对齐 | [docs/agents/capability-reach.md](docs/agents/capability-reach.md)           |
-| 错误文案变更      | 改 `BailianError` 的 message 或 hint                                        | [docs/agents/error-hint-change.md](docs/agents/error-hint-change.md)         |
-| URL / 渠道变更    | 控制台域名 / 文档站 / 追踪参数                                              | [docs/agents/url-change.md](docs/agents/url-change.md)                       |
-| 埋点变更          | 改 AEM 命令事件、后端渠道 header、User-Agent                                | [docs/agents/telemetry-change.md](docs/agents/telemetry-change.md)           |
-| 鉴权扩展          | 加 OAuth / SSO / 换 token 来源                                              | [docs/agents/auth-change.md](docs/agents/auth-change.md)                     |
-| 配置项扩展        | 新 env var 或 `~/.bailian/config.json` 字段                                 | [docs/agents/config-add.md](docs/agents/config-add.md)                       |
-| Profile / 激活    | 改命名 Profile、预设或 `active_config`                                      | [docs/agents/config-profile-change.md](docs/agents/config-profile-change.md) |
-| 安装文档          | 改安装、鉴权、验证流程或线上 install 页面                                   | [docs/agents/install-doc-change.md](docs/agents/install-doc-change.md)       |
-| 发布              | channel / stable 发布到 npm（CI 驱动）                                      | [docs/agents/publish.md](docs/agents/publish.md)                             |
-| Change Log        | 发版说明 / 历史版本说明                                                     | [docs/agents/changelog-write.md](docs/agents/changelog-write.md)             |
-| 公开内容检查      | 公开前检查凭证、真实资源、内部文档及 Git 历史                               | [docs/agents/public-content-review.md](docs/agents/public-content-review.md) |
-| 工具链调整        | lint 规则 / 构建配置 / 依赖升级                                             | [docs/agents/lint-toolchain.md](docs/agents/lint-toolchain.md)               |
-| Command Pack      | 扩展包 / 白名单 / plugin 管理命令                                           | [docs/agents/command-pack.md](docs/agents/command-pack.md)                   |
-| dsh 插件          | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布       | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                       |
-| RL / OPD 沙箱     | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机   | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                       |
+| 场景           | 何时进入                                                                    | 详见                                                                           |
+| -------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 命令增删改     | 增加 / 删除 / 重命名 `bl xxx` 或入口命令路径                                | [docs/agents/command-add-remove.md](docs/agents/command-add-remove.md)         |
+| 测试维护与性能 | 新增/修改任意单测、输出契约测试或 E2E；选择 runner、fixture、计时方式       | [docs/agents/cli-e2e-tests.md](docs/agents/cli-e2e-tests.md)                   |
+| 测试隔离       | 单测/E2E 受本地 HOME、语言、系统目录干扰；统一隔离基建                      | [docs/agents/test-isolation.md](docs/agents/test-isolation.md)                 |
+| 输出契约       | 新增输出、quiet/verbose、JSON 错误或流式输出                                | [docs/agents/output-contract.md](docs/agents/output-contract.md)               |
+| 批量压测       | 改/跑多能力并发压测、`test:stress`、fixtures                                | [docs/agents/stress-batch-tests.md](docs/agents/stress-batch-tests.md)         |
+| 选项变更       | 给已有命令加 `--flag` 或改默认值                                            | [docs/agents/command-flag-change.md](docs/agents/command-flag-change.md)       |
+| 模型上下架     | 增加新模型 / 改默认模型 / 废弃旧模型                                        | [docs/agents/model-add-remove.md](docs/agents/model-add-remove.md)             |
+| Skill 维护     | 功能变更、任务路由、手写指南、命令手册或安装方式变更                        | [docs/agents/skill-change.md](docs/agents/skill-change.md)                     |
+| 能力触达       | 改 protocol 能力清单 / reach 契约 / 领域 skill 引用；T1 tip 与 INSTALL 对齐 | [docs/agents/capability-reach.md](docs/agents/capability-reach.md)             |
+| 错误文案变更   | 改 `BailianError` 的 message 或 hint                                        | [docs/agents/error-hint-change.md](docs/agents/error-hint-change.md)           |
+| URL / 渠道变更 | 控制台域名 / 文档站 / 追踪参数                                              | [docs/agents/url-change.md](docs/agents/url-change.md)                         |
+| 埋点变更       | 改 AEM 命令事件、后端渠道 header、User-Agent                                | [docs/agents/telemetry-change.md](docs/agents/telemetry-change.md)             |
+| 鉴权扩展       | 加 OAuth / SSO / 换 token 来源                                              | [docs/agents/auth-change.md](docs/agents/auth-change.md)                       |
+| 配置项扩展     | 新 env var 或 `~/.bailian/config.json` 字段                                 | [docs/agents/config-add.md](docs/agents/config-add.md)                         |
+| Profile / 激活 | 改命名 Profile、预设或 `active_config`                                      | [docs/agents/config-profile-change.md](docs/agents/config-profile-change.md)   |
+| 安装文档       | 改安装、鉴权、验证流程或线上 install 页面                                   | [docs/agents/install-doc-change.md](docs/agents/install-doc-change.md)         |
+| 发布           | channel / stable 发布到 npm（CI 驱动）                                      | [docs/agents/publish.md](docs/agents/publish.md)                               |
+| Change Log     | 发版说明 / 历史版本说明                                                     | [docs/agents/changelog-write.md](docs/agents/changelog-write.md)               |
+| 公开内容检查   | 公开前检查凭证、真实资源、内部文档及 Git 历史                               | [docs/agents/public-content-review.md](docs/agents/public-content-review.md)   |
+| 工具链调整     | lint 规则 / 构建配置 / 依赖升级                                             | [docs/agents/lint-toolchain.md](docs/agents/lint-toolchain.md)                 |
+| Command Pack   | 扩展包 / 白名单 / plugin 管理命令                                           | [docs/agents/command-pack.md](docs/agents/command-pack.md)                     |
+| dsh 插件       | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布       | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                         |
+| RL / OPD 沙箱  | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机   | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                         |
+| 分支合并评审   | 评估合并冲突、兼容性和用户影响                                              | [docs/agents/branch-merge-review.md](docs/agents/branch-merge-review.md)       |
+| 维护开发指南   | 增删场景、调整入口或跨文档引用                                              | [docs/agents/maintaining-agent-docs.md](docs/agents/maintaining-agent-docs.md) |
 
 如果当前任务无法对应任何场景,先按经验完成,然后**回来评估这是不是一类新场景** —— 是就新增 `docs/agents/<scenario>.md`,把清单沉淀下来。
 
@@ -127,7 +121,7 @@ CLI 只为「自己能权威解释的错误」发出语义化信号,服务端的
 
 ### 4. Console Gateway 命令必须声明鉴权域
 
-如果命令调用 Console Gateway,`defineCommand` 必须设置 `auth: "console"`。runtime 会基于 `CONSOLE_AUTH_FLAGS` 自动在 help 中展示 `--console-region`、`--console-site`、`--console-switch-agent`、`--workspace-id`,并由 `authStage` 解析/注入 console credential。命令不要重复声明这些凭证域 flag,也不要手动从 env/config 解析 token。
+需要 Console 凭证的命令声明 `auth: "console"`。账号级命令通过 `consoleScope: "account"` 排除 `--workspace-id`。凭证参数和解析交给 runtime，鉴权域选择及可选凭证见[鉴权扩展](docs/agents/auth-change.md)。
 
 ### 5. 禁止单字母变量命名
 

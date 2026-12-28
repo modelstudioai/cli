@@ -365,9 +365,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        'workload.json field reference (meaning + format). Full annotated example: bailian-finetune skill, "workload.json format".',
+        'For workload.json field definitions and rules for constructing each question type, see "workload.json format" in the bailian-finetune skill.',
       "zh-CN":
-        "workload.json 字段速查（含义 + 写法）。完整带注释示例见 bailian-finetune 技能「workload.json format」节。",
+        "workload.json 的字段定义和各类问题的构造规则见 bailian-finetune 技能的「workload.json format」节。",
     },
     {
       "en-US":

@@ -32,15 +32,14 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "The canvas config is a whole-document replacement of the draft. Export it first with `app workflow get --output-file`, edit, then save. Without --flow-version the current version is read from the server (requires a console token, also for --dry-run).",
+        "Saving replaces the entire draft. Export it with `flow-agent workflow get --app-id <id> --output-file <path> --output json` and pass the returned version as --flow-version when saving to detect concurrent edits. Omitting --flow-version reads the latest version from the server and requires Console credentials even for --dry-run.",
       "zh-CN":
-        "画布 config 为整幅替换草稿。建议先用 `app workflow get --output-file` 导出、编辑后再保存。不带 --flow-version 时从服务端读取当前版本（需要 console 凭证，--dry-run 同样需要）。",
+        "保存会替换整份草稿。先用 `flow-agent workflow get --app-id <id> --output-file <path> --output json` 导出，保存时将返回的 version 传给 --flow-version，以便发现并发修改。省略 --flow-version 会从服务端读取最新版本，即使 --dry-run 也需要 Console 凭证。",
     },
   ],
   exampleArgs: [
-    "--app-id abc123 --config-file ./canvas.json",
-    '--app-id abc123 --config-json \'{"nodes":[],"edges":[]}\'',
     "--app-id abc123 --config-file ./canvas.json --flow-version 5",
+    '--app-id abc123 --config-json \'{"nodes":[],"edges":[]}\' --flow-version 5 --dry-run',
   ],
   validate: (flags) => {
     const conflict = validateConfigFlags(flags);
@@ -60,7 +59,7 @@ export default defineCommand({
 
     let version = flags.flowVersion;
     if (version === undefined) {
-      const current = await fetchWorkflowCanvas(ctx.client, appCode);
+      const current = await fetchWorkflowCanvas(ctx, appCode);
       version = current.version;
     }
     const data = { appCode, config: JSON.stringify(canvas), version };
