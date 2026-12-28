@@ -106,7 +106,7 @@ async function invoke(command: AnyCommand, flags: Record<string, unknown>) {
   const language = "en-US";
   const settings = buildSettings({
     flags: { output: "json", ...flags },
-    file: { language, telemetry: false },
+    file: { language, telemetry: false, workspace_id: "ws-console" },
     env: {},
     configPath: join(isolated.configDir, "config.json"),
   });
@@ -159,7 +159,7 @@ function diagnostics(stderr: string): Record<string, unknown>[] {
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-test("returns the server payload verbatim plus precheck metadata", async () => {
+test("returns precheck metadata and omits the profile workspace from the request", async () => {
   const { stdout, exitCode } = await invoke(finetunePresetDatasets, { baseModel: "qwen3-8b" });
   expect(exitCode).toBe(0);
   expect(JSON.parse(stdout)).toEqual({

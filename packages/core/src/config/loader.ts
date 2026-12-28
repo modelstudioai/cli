@@ -469,6 +469,7 @@ export function buildSettings(s: ResolutionSources): Settings {
     defaultSpeechRecognitionModel: file.default_speech_recognition_model,
     defaultOmniModel: file.default_omni_model,
     workspaceId: resolveWorkspaceId(s),
+    explicitWorkspaceId: flags.workspaceId,
     consoleRegion: flags.consoleRegion || file.console_region || undefined,
     consoleSite: (flags.consoleSite as Settings["consoleSite"]) || file.console_site || undefined,
     consoleSwitchAgent: flags.consoleSwitchAgent || file.console_switch_agent || undefined,

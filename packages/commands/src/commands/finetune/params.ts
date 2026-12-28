@@ -105,7 +105,7 @@ export default defineCommand({
           ? { hyper_parameters: JSON.stringify(trainOptions) }
           : {}),
         ...(flags.lang ? { lang: flags.lang } : {}),
-        ...(settings.workspaceId ? { workspace_id: settings.workspaceId } : {}),
+        ...(settings.explicitWorkspaceId ? { workspace_id: settings.explicitWorkspaceId } : {}),
       };
       ctx.output.result(
         resultData,
@@ -128,7 +128,7 @@ export default defineCommand({
       paramType: flags.paramType || undefined,
       trainOptions,
       lang: flags.lang || undefined,
-      workspaceId: settings.workspaceId,
+      workspaceId: settings.explicitWorkspaceId,
     });
 
     const payload = { ...response, precheck: resolved.precheck };

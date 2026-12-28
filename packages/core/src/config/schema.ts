@@ -380,6 +380,8 @@ export interface Settings {
   defaultSpeechRecognitionModel?: string;
   defaultOmniModel?: string;
   workspaceId?: string;
+  /** Only --workspace-id may opt model requests into a workspace header. */
+  explicitWorkspaceId?: string;
   consoleRegion?: string;
   consoleSite?: "domestic" | "international";
   consoleSwitchAgent?: number;

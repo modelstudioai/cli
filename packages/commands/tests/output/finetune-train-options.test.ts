@@ -46,6 +46,7 @@ const CATALOG_MODELS = [
 
 let isolated: ReturnType<typeof enterIsolatedHome>;
 let schemaQueries: URLSearchParams[];
+let schemaWorkspaces: Array<string | null>;
 let consoleApis: string[];
 let consoleFailure: Error | undefined;
 let catalogQueries: string[];
@@ -55,6 +56,7 @@ let catalogFailure: Error | undefined;
 beforeEach(() => {
   isolated = enterIsolatedHome();
   schemaQueries = [];
+  schemaWorkspaces = [];
   consoleApis = [];
   consoleFailure = undefined;
   catalogQueries = [];
@@ -105,6 +107,7 @@ beforeEach(() => {
     // DashScope OpenAPI: the hyper-parameter schema GET.
     if (url.pathname === "/api/v1/fine-tunes/fine-tunes-params") {
       schemaQueries.push(url.searchParams);
+      schemaWorkspaces.push(new Headers(init?.headers).get("X-DashScope-WorkSpace"));
       return Response.json({
         output: {
           hyper_params: [
@@ -151,7 +154,7 @@ async function invoke(
   const settings = buildSettings({
     flags: { output: "json", dryRun: options.dryRun, ...flags },
     file: { language, telemetry: false },
-    env: {},
+    env: { BAILIAN_WORKSPACE_ID: "ws-console" },
     configPath: join(isolated.configDir, "config.json"),
   });
   const localize = (text: LocalizedText) => (typeof text === "string" ? text : text[language]);
@@ -213,6 +216,18 @@ function datasetPath(): string {
   );
   return path;
 }
+
+test.each([undefined, "ws-explicit"])(
+  "params sends only an explicit workspace header (flag %s)",
+  async (workspaceId) => {
+    const { exitCode, stderr } = await invoke(finetuneParams, {
+      baseModel: DYNAMIC_MODEL,
+      workspaceId,
+    });
+    expect(exitCode, stderr).toBe(0);
+    expect(schemaWorkspaces).toEqual([workspaceId ?? null]);
+  },
+);
 
 test("params completes omitted train options from the model defaults", async () => {
   const { stdout, exitCode } = await invoke(finetuneParams, { baseModel: DYNAMIC_MODEL });
@@ -279,6 +294,7 @@ test("create dry-run completes defaults so dynamic-option models work without fl
     { baseModel: DYNAMIC_MODEL, datasets: datasetPath(), trainingType: "cpt" },
     { dryRun: true },
   );
+  expect(schemaWorkspaces).toEqual([null]);
   expect(exitCode).toBe(0);
   const parsed = JSON.parse(stdout) as {
     body: { hyper_parameters: Record<string, unknown> };

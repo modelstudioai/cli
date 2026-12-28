@@ -87,7 +87,7 @@ export default defineCommand({
         ...(Object.keys(trainOptions).length > 0
           ? { hyper_parameters: JSON.stringify(trainOptions) }
           : {}),
-        ...(settings.workspaceId ? { workspace_id: settings.workspaceId } : {}),
+        ...(settings.explicitWorkspaceId ? { workspace_id: settings.explicitWorkspaceId } : {}),
       };
       ctx.output.result(
         resultData,
@@ -107,7 +107,7 @@ export default defineCommand({
       trainingType,
       version: flags.modelVersion || undefined,
       trainOptions,
-      workspaceId: settings.workspaceId,
+      workspaceId: settings.explicitWorkspaceId,
     });
 
     const payload = { ...response, precheck: resolved.precheck };

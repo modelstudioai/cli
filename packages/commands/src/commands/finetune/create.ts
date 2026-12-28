@@ -1179,7 +1179,7 @@ async function runCreate<F extends FlagsDef>(
       trainingType: profile.serverTrainingType,
       paramType: "hyper",
       trainOptions,
-      workspaceId: settings.workspaceId,
+      workspaceId: settings.explicitWorkspaceId,
     });
     parameterSchema = parameterResponse.output?.hyper_params ?? [];
     if (parameterSchema.length === 0) {
