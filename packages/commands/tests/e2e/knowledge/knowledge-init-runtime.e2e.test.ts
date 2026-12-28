@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,10 +18,22 @@ afterEach(async () => {
   );
 });
 
-async function setup(baseUrl = "") {
+async function setup(baseUrl = "", profile?: string) {
   const directory = await mkdtemp(join(tmpdir(), "init-runtime-"));
   directories.push(directory);
   const stateFile = join(directory, "state/init.json");
+  const endpoint = baseUrl || "https://ws-test.cn-beijing.maas.aliyuncs.com";
+  if (profile) {
+    await mkdir(join(directory, "config"));
+    await writeFile(
+      join(directory, "config", "config.json"),
+      JSON.stringify({
+        api_key: "fake-default-key",
+        base_url: "https://default.invalid",
+        [profile]: { api_key: "fake-project-key", base_url: endpoint },
+      }),
+    );
+  }
   const run = (args: string[] = [], failure = "") =>
     runNodeMain(
       fixture,
@@ -29,12 +41,11 @@ async function setup(baseUrl = "") {
         "knowledge",
         "init",
         ...(baseUrl ? ["--workspace-id", "ws-test"] : []),
-        "--base-url",
-        baseUrl || "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        ...(profile
+          ? ["--config", profile]
+          : ["--base-url", endpoint, "--api-key", "fake-test-key"]),
         "--state-file",
         stateFile,
-        "--api-key",
-        "fake-test-key",
         "--output",
         "json",
         "--quiet",
@@ -46,6 +57,7 @@ async function setup(baseUrl = "") {
           INIT_TEST_DIRECTORY: directory,
           INIT_TEST_FAILURE: failure,
           BAILIAN_CONFIG_DIR: join(directory, "config"),
+          DASHSCOPE_API_KEY: "",
           DASHSCOPE_BASE_URL: "",
           DO_NOT_TRACK: "1",
           HTTP_PROXY: "",
@@ -114,10 +126,15 @@ test("confirmed init uses the full runtime and reuses the same resources on a se
     args: [
       "--index-id",
       "index-test",
+      "--config",
+      "default",
       "--base-url",
       "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ],
   });
+  expect(first.stderr).toContain("KNOWLEDGE_TEMPORARY_KEY");
+  expect(first.stdout + first.stderr).not.toContain("fake-test-key");
+  expect(payload.nextSearch.args).toContain("default");
   expect(JSON.parse(await readFile(context.stateFile, "utf8"))).toMatchObject({
     phase: "verified",
   });
@@ -138,6 +155,24 @@ test("confirmed init uses the full runtime and reuses the same resources on a se
     RAG_PATHS.agentUpdate,
   ])
     expect(laterPaths).not.toContain(path);
+});
+
+test("init pins the selected Profile and gateway in every follow-up command", async () => {
+  const context = await setup("", "project-b");
+  const result = await context.run(["--yes"]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stderr).not.toContain("KNOWLEDGE_TEMPORARY_KEY");
+  expect(result.stderr + result.stdout).not.toContain("fake-project-key");
+  const payload = JSON.parse(result.stdout);
+  for (const action of [...payload.cleanup, payload.nextSearch]) {
+    const offset = action.args.indexOf("--config");
+    expect(action.args.slice(offset, offset + 4)).toEqual([
+      "--config",
+      "project-b",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    ]);
+  }
 });
 
 test("post-create failure retains billing diagnostics, cleanup paths and recovery checkpoint", async () => {
