@@ -9,6 +9,7 @@ import { realpathSync } from "node:fs";
 import { estimateTokens, type QueryMode } from "../shared/index.ts";
 import type { QueryResponse } from "../engine/context-engine.ts";
 import { excludedFromArchive, externalChatReference, localLogic, unsafeText } from "./privacy.ts";
+import { ordinaryArchiveText as ordinary } from "./privacy.ts";
 import { LocalMemoryIndex, tokenizeText } from "../store/bm25-index.ts";
 import { originalTurn } from "./origin.ts";
 import { UsageLedger, pctxWriter } from "./usage.ts";
@@ -93,6 +94,38 @@ export type Request = {
 };
 export type Item = { ref: string; text: string; source: string; score: number };
 type Detail = {
+  metrics?: {
+    id: string;
+    revision: number;
+    localMs: number;
+    cloudMs: number;
+    inspected: number;
+    misses: number;
+    fallback: boolean;
+    partial: boolean;
+    cutoff: string;
+    collect: number;
+    extras: number;
+    rank: number;
+    finish: number;
+    writeWait?: number;
+    extrasRecheck?: number;
+    cacheWrite?: number;
+    before: number;
+    remote: number;
+    legs?: QueryCloud;
+    dws?: string;
+    dwsId?: string;
+    pre?: number;
+    post?: number;
+    searchBudget?: number;
+    searchMs?: number;
+    dwsMs?: number;
+    searchSent?: boolean;
+    ranked: boolean;
+    writtenAtMs?: number;
+    prepared?: number;
+  };
   hookOutput?: number;
   dreamRefs?: string[];
   sessionTag?: string;
@@ -178,7 +211,7 @@ export function report(store: Catalog, host: string, row: Detail) {
       [row, ...(store.get<Detail[]>("recallStats", key) ?? [])].slice(0, 500),
     );
     if (row.channel === "automatic")
-      logRecall(store, "automatic_local", !!row.returned, row.reason, row.cached);
+      logRecall(store, "automatic_local", !!row.returned, row.reason, row.cached, row.metrics?.id);
   });
 }
 export function hookWritten(store: Catalog, host: string, trace: string, count: number) {
@@ -199,6 +232,7 @@ export function hookWritten(store: Catalog, host: string, trace: string, count: 
           store.put("dreamExposure", id, { ...event, written: true });
       }
       entry.hookOutput = count;
+      if (entry.metrics) entry.metrics.writtenAtMs = Math.round(performance.now());
       store.put("recallStats", key, rows);
     }
   });
@@ -217,13 +251,7 @@ export function recordSkip(store: Catalog, host: string, reason: string) {
     returned: 0,
   });
 }
-function ordinary(text: string, cfg: PctxConfig) {
-  return (
-    !excludedFromArchive(text, cfg) &&
-    !externalChatReference(text) &&
-    localLogic(text, cfg) === "ordinary"
-  );
-}
+
 function evidenceText(text: string, cfg: PctxConfig) {
   return (
     ordinary(text, cfg) &&
@@ -473,6 +501,7 @@ type Supplies = {
     project: string,
     proofs: ReadonlySet<string>,
     matches: (text: string) => boolean,
+    checks: ReturnType<Catalog["textChecks"]>,
   ) => Item[];
   cloud?: (
     proofs: Map<string, string>,
@@ -487,7 +516,7 @@ export function prepareRecall(
   req: Request,
   supply: Supplies = {},
 ) {
-  const start = Date.now(),
+  const start = performance.now(),
     { host, session } = req;
   const traceId = id();
   const receipt = session && cfg.v3?.detail ? traceId : undefined;
@@ -505,6 +534,26 @@ export function prepareRecall(
   };
   const permission = policy(store, host, cfg),
     { limits } = permission;
+  const metrics: NonNullable<Detail["metrics"]> = {
+    id: id(),
+    revision: 1,
+    localMs: limits.localMs,
+    cloudMs: limits.cloudMs,
+    inspected: 0,
+    misses: 0,
+    fallback: store.historyFallback,
+    partial: false,
+    cutoff: "",
+    collect: 0,
+    extras: 0,
+    rank: 0,
+    finish: 0,
+    before: Math.round(start),
+    remote: 0,
+    ranked: false,
+  };
+  detail.metrics = metrics;
+  const elapsed = (since: number) => Math.round(performance.now() - since);
   const ttl = limits.minutes * 60000;
   const active = !session;
   const requested = queryCloud(req);
@@ -517,7 +566,8 @@ export function prepareRecall(
       : permission.strategy;
   const install = store.get<{ token: string }>("hostInstall", host);
   const source = agentSource(host),
-    cwd = realpathSync(req.cwd),
+    requestedPath = req.cwd,
+    cwd = realpathSync(requestedPath),
     project = keyOf("project", store.scope, cwd);
   const parents = req.parents ?? [
     ...pathScopes(store, source, cwd),
@@ -606,48 +656,54 @@ export function prepareRecall(
   let privateTurn = false;
   let extrasHash: string | undefined;
   let ranked = false;
+  let skippedExtras = false;
+  const checks = store.textChecks();
+  let saveRanks: (() => void) | undefined;
+  let waitingSince = 0;
+  const localElapsed = () => (waitingSince || performance.now()) - start;
   function collect() {
+    const policyKey = keyOf("history-text-v1", cfg.controls?.sensitiveTerms);
+    const collectStart = performance.now();
+    const reserve = Math.min(20, limits.localMs / 5);
     let inspected = 0;
-    const rows = store.db
-      .prepare(
-        "SELECT id,value FROM records WHERE kind='hostMessage' AND json_extract(value,'$.project')=? AND json_extract(value,'$.host')=? AND json_extract(value,'$.role')='user'",
-      )
-      .iterate(project, host);
+    const projectScope = scopeId(store, source, host, cwd);
+    const rows = store.userHistory(project, host);
     for (const record of rows) {
-      inspected++;
-      if (Date.now() - start >= limits.localMs) {
-        detail.reason = "timeout";
-        return;
+      if (performance.now() - start >= limits.localMs - reserve) {
+        metrics.cutoff = "collect";
+        // Missing history might include the current privacy marker.
+        privateTurn = true;
+        break;
       }
+      inspected++;
       const row = JSON.parse(String(record.value)) as Message;
       if (
         !Array.isArray(row.parents) ||
-        !row.parents.includes(scopeId(store, source, host, cwd)) ||
+        !row.parents.includes(projectScope) ||
         !row.parents.includes(scopeId(store, source, host, row.id))
       )
         continue;
+      const sessionKey = keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision);
       const prior = store.get<{ since: number; cwd: string; logGeneration?: number }>(
         "hostSession",
-        keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision),
+        sessionKey,
       );
       const at = row.at ?? prior?.since;
       if (
         !prior ||
-        realpathSyncSafe(prior.cwd) !== cwd ||
+        // The identical request path was resolved on entry and is resolved
+        // again before delivery. Resolve every distinct spelling separately.
+        (prior.cwd !== requestedPath && realpathSyncSafe(prior.cwd) !== cwd) ||
         !at ||
         at > store.now() ||
         store.now() - at > 30 * 86400000
       )
         continue;
-      const finding = keyOf(store.scope, source, record.id, digest(row.text), row.parents);
+      const hash = digest(row.text);
+      const finding = keyOf(store.scope, source, record.id, hash, row.parents);
       const grant = access(store, source, [...row.parents, finding], undefined, rules);
       const decision = store.get<{ result: string }>("privacyRecord", finding);
-      if (
-        session &&
-        req.marker &&
-        row.version === req.marker &&
-        keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision) === session
-      ) {
+      if (session && req.marker && row.version === req.marker && sessionKey === session) {
         privateTurn ||=
           !grant.sync ||
           grant.private ||
@@ -663,7 +719,7 @@ export function prepareRecall(
       const proof = store.get<Evidence>("evidence", row.evidence);
       if (
         !proof ||
-        proof.hash !== digest(row.text) ||
+        proof.hash !== hash ||
         proof.source !== store.get("binding", keyOf("agent", record.id))
       )
         continue;
@@ -675,11 +731,11 @@ export function prepareRecall(
       // A valid parent proves project membership without making its raw text displayable.
       if (store.containsDwsCopy(row.text)) continue;
       proofs.set(proof.key, proof);
-      originals.set(String(record.id), keyOf(row));
+      originals.set(String(record.id), String(record.value));
       verdicts.set(finding, keyOf(decision));
       if (grant.sync && registry.check(proof.source, ["read"]).rights.includes("publish"))
         parentsForCloud.add(proof.key);
-      if (!evidenceText(row.text, cfg)) continue;
+      if (!checks.check(keyOf(policyKey, row.text), () => evidenceText(row.text, cfg))) continue;
       // Only break ties among literal local matches. Never turn history into
       // a query, a new candidate, or a cloud/cache key containing cleartext.
       if (
@@ -687,7 +743,7 @@ export function prepareRecall(
         req.marker &&
         row.version !== req.marker &&
         row.at &&
-        keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision) === session &&
+        sessionKey === session &&
         row.at > store.now() - ttl &&
         row.at > (recentTopic?.at ?? 0) &&
         terms.length <= 2 &&
@@ -720,12 +776,20 @@ export function prepareRecall(
         score: 0,
       });
     }
+    metrics.inspected = inspected;
+    metrics.misses = checks.misses;
+    metrics.fallback = store.historyFallback;
+    metrics.collect = elapsed(collectStart);
     diagnostics.unverifiedHistory = inspected - originals.size;
   }
   function rank() {
     if (ranked || detail.reason) return;
     ranked = true;
-    const extras = supply.extras?.(project, new Set(proofs.keys()), relevant) ?? [];
+    const extrasStart = performance.now();
+    skippedExtras = metrics.cutoff === "collect";
+    const extras = skippedExtras
+      ? []
+      : (supply.extras?.(project, new Set(proofs.keys()), relevant, checks) ?? []);
     extrasHash = keyOf(extras);
     for (const item of extras)
       if (
@@ -733,7 +797,15 @@ export function prepareRecall(
         (item.source === "dws" || !store.containsDwsCopy(item.text))
       )
         candidates.push({ ...item, text: item.text.slice(0, 800) });
+    metrics.extras = elapsed(extrasStart);
+    const rankStart = performance.now();
+    const localTime = () => localElapsed() + (waitingSince ? performance.now() - extrasStart : 0);
+    if (localTime() >= limits.localMs) metrics.cutoff ||= "extras";
     detail.candidates = candidates.length;
+    // A completed scan must rank all verified sources together. Truncating
+    // by insertion order here would exclude every late Dream match.
+    if (skippedExtras && !citation && candidates.length > 128) candidates.length = 128;
+    metrics.ranked = true;
     if (citation) {
       const match = candidates.find((item) => item.ref === citation);
       if (match) local.push(match);
@@ -804,15 +876,14 @@ export function prepareRecall(
       }
       ranks.sort((left, right) => right[1] - left[1]);
       for (const [index, score] of ranks) local.push({ ...candidates[index], score });
-      store.put("recallRanks", cache, { until: store.now() + ttl, ranks });
+      const until = store.now() + ttl;
+      saveRanks = () => store.put("recallRanks", cache, { until, ranks });
     }
     if (diagnostics.localRaw)
       diagnostics.localFiltered =
         Object.values(diagnostics.localRaw).reduce((sum, count) => sum + count, 0) - local.length;
-    if (Date.now() - start >= limits.localMs) {
-      local.length = 0;
-      detail.reason = "timeout";
-    }
+    metrics.rank = elapsed(rankStart);
+    if (localTime() >= limits.localMs) metrics.cutoff ||= "rank";
     detail.local = local.length;
   }
   const publishable = new Map<string, string>();
@@ -829,12 +900,19 @@ export function prepareRecall(
       local.length = 0;
     }
   }
+  metrics.prepared = elapsed(start);
+  waitingSince = performance.now();
   const term = active ? req.prompt : hookTerms(input.prompt ?? "");
   const originalTerm = active ? term : hookTerms(input.prompt ?? "", false);
   let allowDocuments = false;
   let cloud: Cloud | undefined;
   if (!detail.reason && !citation && strategy !== "local") {
-    if (!rights.sync || cfg.controls?.daily === "local" || permission.mode === "local")
+    if (
+      metrics.cutoff ||
+      !rights.sync ||
+      cfg.controls?.daily === "local" ||
+      permission.mode === "local"
+    )
       detail.cloud = "denied";
     else if (
       privateTurn ||
@@ -867,6 +945,7 @@ export function prepareRecall(
     requested &&
     !detail.reason &&
     !local.length &&
+    !metrics.cutoff &&
     rights.sync &&
     cfg.controls?.daily !== "local" &&
     permission.mode !== "local" &&
@@ -881,8 +960,9 @@ export function prepareRecall(
   }
   const valid = () =>
     version === stamp() &&
-    realpathSyncSafe(req.cwd) === cwd &&
-    [...originals].every(([object, hash]) => keyOf(store.get("hostMessage", object)) === hash) &&
+    req.cwd === requestedPath &&
+    realpathSyncSafe(requestedPath) === cwd &&
+    [...originals].every(([object, raw]) => store.rawValue("hostMessage", object) === raw) &&
     (!session ||
       !req.marker ||
       store.get<{ prompt: string }>("hostSession", session)?.prompt === req.marker) &&
@@ -900,19 +980,32 @@ export function prepareRecall(
   }
   function complete(remote: Item[]) {
     if (!ranked && !detail.reason) rank();
+    const finishing = performance.now();
     return store.atomic(() => {
+      metrics.writeWait = elapsed(finishing);
+      const extrasChanged = () => {
+        const began = performance.now();
+        const current = supply.extras?.(project, new Set(proofs.keys()), relevant, checks) ?? [];
+        metrics.extrasRecheck = elapsed(began);
+        return extrasHash !== keyOf(current);
+      };
       const items: Item[] = [];
       const refs = new Set(
         candidates.filter((item) => item.source === "dream").map((item) => item.ref),
       );
       if (
         !detail.reason &&
-        (!valid() ||
-          extrasHash !== keyOf(supply.extras?.(project, new Set(proofs.keys()), relevant) ?? []) ||
-          (remote.length && !cloud?.valid()))
+        (!valid() || (!skippedExtras && extrasChanged()) || (remote.length && !cloud?.valid()))
       )
         detail.reason = "denied";
       if (!detail.reason) {
+        // Cache writes share the existing final transaction. They must not
+        // contend for a writer while other hooks are still collecting.
+        const cacheStart = performance.now();
+        checks.flush();
+        saveRanks?.();
+        metrics.cacheWrite = elapsed(cacheStart);
+        metrics.fallback = store.historyFallback;
         diagnostics.local = countsBySource(local);
         diagnostics.invalid =
           diagnostics.duplicate =
@@ -1008,7 +1101,7 @@ export function prepareRecall(
           detail.reason = input.intent === "error" ? "error_hit" : (input.intent ?? "hit");
         else
           detail.reason ||=
-            detail.cloud === "timeout"
+            metrics.cutoff || detail.cloud === "timeout"
               ? "timeout"
               : detail.cloud === "error"
                 ? "error"
@@ -1056,6 +1149,8 @@ export function prepareRecall(
       const block = render(items, refs, receipt);
       detail.returned = items.length;
       detail.tokens = session ? estimateTokens(block) : 0;
+      metrics.finish = elapsed(finishing);
+      metrics.partial = !!metrics.cutoff && !!items.length;
       report(store, host, detail);
       const response: QueryResponse = {
         traceId,
@@ -1063,7 +1158,7 @@ export function prepareRecall(
         cloud: detail.reason === "denied" ? cloudState(mode, "denied") : status,
         mode,
         scopes: diagnostics.includePrivate ? ["default", "private"] : ["default"],
-        latencyMs: Date.now() - start,
+        latencyMs: elapsed(start),
         approxTokens: estimateTokens(block),
         items: items.map((item) =>
           item.source === "dingtalk"
@@ -1091,12 +1186,13 @@ export function prepareRecall(
   return {
     finish,
     async execute() {
+      const remoteStart = performance.now();
       const pending = allowDocuments
         ? supply.documents?.(
             term,
             active && req.dingtalkAI === true,
             valid,
-            active ? 6500 : 2800,
+            active ? 6500 : 4200,
             req.signal,
             !active,
           )
@@ -1104,6 +1200,17 @@ export function prepareRecall(
       async function done(remote: Item[] = []) {
         const output = (documents = await pending);
         if (output) diagnostics.dingtalk = output.stats;
+        metrics.remote = elapsed(remoteStart);
+        metrics.legs ??= { ...status };
+        metrics.dws = output?.stats.status;
+        metrics.dwsId = output?.stats.traceId;
+        metrics.pre = output?.stats.pre;
+        metrics.post = output?.stats.post;
+        metrics.searchBudget = output?.stats.searchBudget;
+        metrics.dwsMs = output?.stats.ms;
+        const search = output?.stats.docSearch ?? output?.stats.aiSearch;
+        metrics.searchMs = search?.ms;
+        metrics.searchSent = search?.sent;
         const result = finish(remote);
         if (output && detail.reason !== "denied") result.response.dingtalk = output.stats;
         return result;
@@ -1205,6 +1312,7 @@ export function prepareRecall(
           return done(hits);
         }
         const failure = detail.cloud === "timeout" || Date.now() >= deadline ? "timeout" : "denied";
+        metrics.legs = { ...status };
         detail.cloud = failure;
         Object.assign(status, cloudState(mode, failure));
       } catch {
@@ -1233,13 +1341,14 @@ export function logRecall(
   hit: boolean,
   reason?: string,
   cached?: boolean,
+  traceId?: string,
 ) {
   const span = id();
   new UsageLedger(store).record(
     {
       id: span,
       event: span,
-      traceId: span,
+      traceId: traceId ?? span,
       kind: "source",
       source: "hook",
       operation,

@@ -1,12 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-export const keyOf = (...parts: unknown[]) =>
-  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-export const digest = (data: string | Uint8Array) =>
-  createHash("sha256").update(data).digest("hex");
+export const keyOf = (...parts: unknown[]) => hash("sha256", JSON.stringify(parts));
+export const digest = (data: string | Uint8Array) => hash("sha256", data);
 export const id = () => randomUUID() as string;
 
 /** One database per trusted local principal and workspace. Transactions never span I/O. */
@@ -33,11 +31,94 @@ export class Catalog {
     CREATE INDEX IF NOT EXISTS by_source ON records(kind,json_extract(value,'$.source'));
     CREATE INDEX IF NOT EXISTS revision_hash ON records(json_extract(value,'$.hash')) WHERE kind='revision';
     CREATE INDEX IF NOT EXISTS by_state ON records(kind,json_extract(value,'$.state'),json_extract(value,'$.due'));`);
+    try {
+      this.db.exec(`CREATE INDEX IF NOT EXISTS history_scope ON records(
+        json_extract(value,'$.host'),json_extract(value,'$.project'),json_extract(value,'$.role'),id
+      ) WHERE kind='hostMessage';
+      CREATE TABLE IF NOT EXISTS recall_text (hash TEXT PRIMARY KEY, accepted INTEGER NOT NULL);`);
+    } catch {
+      // Older catalogs can still use the original query and direct checks.
+      this.historyFallback = true;
+    }
     if (!this.get("identity", "scope")) this.put("identity", "scope", this.scope);
     if (this.get("identity", "scope") !== this.scope) {
       this.close();
       throw Error("wrong_scope");
     }
+  }
+  historyFallback = false;
+  private historyReadsConfigured = false;
+  userHistory(project: string, host: string) {
+    if (!this.historyReadsConfigured && !this.db.isTransaction) {
+      // The proof walk performs many random reads across the same catalog.
+      // SQLite still controls snapshots and WAL visibility. This is only a
+      // connection-local upper bound on file-backed pages, not a heap cache.
+      try {
+        this.db.exec("PRAGMA mmap_size=134217728");
+      } catch {
+        // Builds without memory mapping keep the ordinary pager.
+      }
+      this.historyReadsConfigured = true;
+    }
+    const query = (index: string) =>
+      this.db.prepare(
+        `SELECT id,value FROM records ${index} WHERE kind='hostMessage' AND json_extract(value,'$.project')=? AND json_extract(value,'$.host')=? AND json_extract(value,'$.role')='user' ORDER BY id`,
+      );
+    if (!this.historyFallback) {
+      try {
+        return query("INDEXED BY history_scope").iterate(project, host);
+      } catch {
+        this.historyFallback = true;
+      }
+    }
+    return query("").iterate(project, host);
+  }
+  // Only immutable text decisions. No grants, message ids or raw text.
+  textChecks() {
+    const pending = new Map<string, boolean>();
+    const database = this.db;
+    let misses = 0;
+    let lookup: import("node:sqlite").StatementSync | undefined;
+    try {
+      if (!this.historyFallback)
+        lookup = database.prepare("SELECT accepted FROM recall_text WHERE hash=?");
+    } catch {
+      this.historyFallback = true;
+    }
+    return {
+      check(hash: string, evaluate: () => boolean) {
+        const known = pending.get(hash);
+        if (known !== undefined) return known;
+        try {
+          const found = lookup?.get(hash);
+          if (found) return found.accepted === 1;
+        } catch {
+          lookup = undefined;
+        }
+        misses++;
+        const accepted = evaluate();
+        if (lookup && pending.size < 8192) pending.set(hash, accepted);
+        return accepted;
+      },
+      get misses() {
+        return misses;
+      },
+      flush: () => {
+        if (!pending.size) return;
+        // Never upgrade the history reader's snapshot during iteration.
+        try {
+          this.atomic(() => {
+            const insert = database.prepare("INSERT OR IGNORE INTO recall_text VALUES (?,?)");
+            for (const [hash, accepted] of pending) insert.run(hash, Number(accepted));
+            database.exec(
+              "DELETE FROM recall_text WHERE rowid IN (SELECT rowid FROM recall_text ORDER BY rowid DESC LIMIT -1 OFFSET 8192)",
+            );
+          });
+        } catch {
+          this.historyFallback = true;
+        }
+      },
+    };
   }
   close() {
     this.db.close();
@@ -76,11 +157,18 @@ export class Catalog {
     ));
     return !!statement.get(hash);
   }
+  rawValue(kind: string, key: string) {
+    if (!this.lookup) {
+      this.lookup = this.db.prepare("SELECT value FROM records WHERE kind=? AND id=?");
+      // Avoid allocating a named row for each evidence/permission check.
+      this.lookup.setReturnArrays?.(true);
+    }
+    const row = this.lookup.get(kind, key);
+    return row ? String(row[0] ?? row.value) : undefined;
+  }
   get<Row>(kind: string, key: string): Row | undefined {
-    const row = (this.lookup ??= this.db.prepare(
-      "SELECT value FROM records WHERE kind=? AND id=?",
-    )).get(kind, key);
-    return row ? JSON.parse(String(row.value)) : undefined;
+    const raw = this.rawValue(kind, key);
+    return raw === undefined ? undefined : JSON.parse(raw);
   }
   require<Row>(kind: string, key: string): Row {
     const row = this.get<Row>(kind, key);

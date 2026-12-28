@@ -43,8 +43,13 @@ type Stats = {
   filtered: number;
   accepted: number;
   partial?: boolean;
+  sent?: boolean;
 };
 export type DwsStats = Partial<Record<Phase, Stats>> & {
+  traceId?: string;
+  pre?: number;
+  post?: number;
+  searchBudget?: number;
   status: string;
   round: "keyword" | "ai";
   returned: number;
@@ -170,6 +175,7 @@ export async function lookup(
     deadline = started + budget,
     traceId = randomUUID();
   const stats: DwsStats = {
+    traceId,
     round: supplement ? "ai" : "keyword",
     status: "denied",
     returned: 0,
@@ -225,27 +231,32 @@ export async function lookup(
         return false;
       }
     };
-    const verify = async () => {
-      const list = profiles.parse(
-        await invoke(
-          ["profile", "list", "-f", "json"],
-          Math.min(deadline, Date.now() + 850),
-          valid,
-          signal,
-        ),
-      );
-      const current = list.profiles.filter((entry) => entry.isOrgCurrent);
-      if (
-        list.currentProfile !== profile ||
-        current.length !== 1 ||
-        !current[0]?.isCurrent ||
-        current[0].status !== "active" ||
-        current[0].profile !== profile ||
-        current[0].corpId + ":" + current[0].userId !== profile
-      )
-        throw Error("denied");
+    const verify = async (stage: "pre" | "post") => {
+      const begin = performance.now();
+      try {
+        const list = profiles.parse(
+          await invoke(
+            ["profile", "list", "-f", "json"],
+            Math.min(deadline, Date.now() + 1250),
+            valid,
+            signal,
+          ),
+        );
+        const current = list.profiles.filter((entry) => entry.isOrgCurrent);
+        if (
+          list.currentProfile !== profile ||
+          current.length !== 1 ||
+          !current[0]?.isCurrent ||
+          current[0].status !== "active" ||
+          current[0].profile !== profile ||
+          current[0].corpId + ":" + current[0].userId !== profile
+        )
+          throw Error("denied");
+      } finally {
+        stats[stage] = Math.round(performance.now() - begin);
+      }
     };
-    await verify();
+    await verify("pre");
     async function phase(
       phaseName: Phase,
       args: string[],
@@ -257,10 +268,13 @@ export async function lookup(
       let requested = false;
       const counts: Stats = { status: "success", ms: 0, raw: 0, filtered: 0, accepted: 0 };
       stats[phaseName] = counts;
+      const reserve = budget > 2000 ? Math.min(1250, Math.max(950, (stats.pre ?? 0) + 120)) : 250;
+      const until = Math.min(deadline - reserve, startedAt + limit);
+      if (phaseName !== "keywordRead") stats.searchBudget = Math.max(0, until - startedAt);
       try {
         const data = await invoke(
           [...args, "--profile", profile, "--format", "json"],
-          Math.min(deadline - (budget > 2000 ? 950 : 250), startedAt + limit),
+          until,
           valid,
           signal,
           () => {
@@ -277,6 +291,7 @@ export async function lookup(
       } catch (error) {
         counts.status = state(error);
       }
+      counts.sent = requested;
       counts.ms = Date.now() - startedAt;
       counts.filtered = counts.raw - counts.accepted;
       const status =
@@ -480,7 +495,7 @@ export async function lookup(
       stats.status = "denied";
       return empty;
     }
-    await verify();
+    await verify("post");
     return {
       stats,
       items: [...documents.values()],

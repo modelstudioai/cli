@@ -79,6 +79,7 @@ type Review = {
   at: number;
   claimKey: string;
 };
+type TextChecks = ReturnType<import("./store.ts").Catalog["textChecks"]>;
 interface Origin {
   grant: string;
   notes: string[];
@@ -414,7 +415,11 @@ export class CloudDream {
     }
     return [...transient.values()];
   }
-  private read(note: Pick<Note, "journal" | "segment" | "hash"> & Partial<Note>, capture = false) {
+  private read(
+    note: Pick<Note, "journal" | "segment" | "hash"> & Partial<Note>,
+    capture = false,
+    checks?: TextChecks,
+  ) {
     try {
       const cfg = this.engine.getConfig();
       if (note.journal !== "dws" && this.store.hasDwsRevision(note.hash)) return;
@@ -474,7 +479,16 @@ export class CloudDream {
             text = row.text;
           }
           if (text && note.journal === "agent" && this.store.containsDwsCopy(text)) return;
-          return text && digest(text) === note.hash && !unsafe(text, cfg) ? text : undefined;
+          if (!text || digest(text) !== note.hash) return;
+          // Only memoize the pure content predicate after re-reading the
+          // source, grant, evidence, privacy verdict and copy restrictions.
+          const safe = checks
+            ? checks.check(
+                keyOf("dream-text-v1", cfg.controls?.sensitiveTerms, text),
+                () => !unsafe(text, cfg),
+              )
+            : !unsafe(text, cfg);
+          return safe ? text : undefined;
         }
       }
       if (!/^daily\/\d{4}-\d{2}-\d{2}\.md$/u.test(note.journal)) return;
@@ -535,18 +549,30 @@ export class CloudDream {
       return;
     }
   }
-  publicClaims(matches?: (text: string) => boolean) {
+  publicClaims(matches?: (text: string) => boolean, checks?: TextChecks) {
     if (!this.policy()) return [];
-    return this.store.all<Reference>("ref").flatMap((ref) => {
+    const claims: import("./recall.ts").Item[] = [];
+    // Keep one SQLite read snapshot for this synchronous pass. The final
+    // transaction opens a fresh pass and rechecks every origin.
+    for (const row of this.store.db
+      .prepare("SELECT value FROM records WHERE kind='ref'")
+      .iterate()) {
+      const ref = JSON.parse(String(row.value)) as Reference;
       if (
         ref.kind !== "knowledge" ||
         (matches && !this.store.get<string[]>("dreamClaims", ref.key)?.some(matches))
       )
-        return [];
-      return this.projectClaims(ref);
-    });
+        continue;
+      claims.push(...this.projectClaims(ref, checks));
+    }
+    return claims;
   }
-  projectReferences(host: string, project: string, matches?: (text: string) => boolean) {
+  projectReferences(
+    host: string,
+    project: string,
+    matches?: (text: string) => boolean,
+    checks?: TextChecks,
+  ) {
     const grant = this.policy()?.grant;
     const results: import("./recall.ts").Item[] = [];
     if (!grant) return results;
@@ -578,7 +604,7 @@ export class CloudDream {
         continue;
       }
     }
-    results.push(...this.publicClaims(matches));
+    results.push(...this.publicClaims(matches, checks));
     return results;
   }
   readMarker?: (marker: string, remote: string) => Promise<string[]>;
@@ -679,7 +705,12 @@ export class CloudDream {
       notes.every((note) => this.permitted(note))
     );
   }
-  private reusableNote(note: Note, preview = false, allowConfirmation = false) {
+  private reusableNote(
+    note: Note,
+    preview = false,
+    allowConfirmation = false,
+    checks?: TextChecks,
+  ) {
     const finding = note.parents?.at(-1);
     if (!finding || note.state === "excluded" || (note.confirmation && !allowConfirmation))
       return false;
@@ -709,17 +740,17 @@ export class CloudDream {
       )
         return false;
     }
-    if (!this.read(note)) return false;
+    if (!this.read(note, false, checks)) return false;
     if (!proof) return !note.confirmation && note.journal.startsWith("daily/");
     return note.journal === "agent" || note.journal === "dws";
   }
-  projectClaims(ref: Reference) {
+  projectClaims(ref: Reference, checks?: TextChecks) {
     try {
       const origin = this.store.get<Origin>("dreamOrigin", ref.source);
       if (
         !origin?.notes.every((id) => {
           const note = this.store.require<Note>("dreamNote", id);
-          return note.grant === origin.grant && this.reusableNote(note);
+          return note.grant === origin.grant && this.reusableNote(note, false, false, checks);
         })
       )
         return [];

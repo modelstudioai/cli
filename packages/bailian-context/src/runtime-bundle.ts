@@ -354,10 +354,11 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
             read: (work) => engine.recallRead(work),
             live,
             documents: engine.documents,
-            extras: (project, _proofs, matches) => [
+            extras: (project, _proofs, matches, checks) => [
               ...(request.publicOnly
-                ? (archive.cloudDream?.publicClaims(matches) ?? [])
-                : (archive.cloudDream?.projectReferences(request.host, project, matches) ?? [])),
+                ? (archive.cloudDream?.publicClaims(matches, checks) ?? [])
+                : (archive.cloudDream?.projectReferences(request.host, project, matches, checks) ??
+                  [])),
               ...(!request.session &&
               request.includePrivate === true &&
               config.scopes.profiles[request.host]?.includes("private")

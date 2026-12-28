@@ -1,4 +1,4 @@
-import { access, agentSource } from "./source-policy.ts";
+import { access, agentSource, readPolicy } from "./source-policy.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { Catalog, keyOf, digest } from "./store.ts";
@@ -12,7 +12,7 @@ export const recallRanges = {
   results: [5, 1, 20],
   tokens: [1500, 64, 6000],
   minutes: [15, 1, 60],
-  localMs: [300, 10, 2000],
+  localMs: [450, 10, 2000],
   cloudMs: [1500, 50, 5000],
 } as const;
 type Policy = { mode?: string; chat?: string; documents?: string; recall?: string } & Partial<
@@ -81,6 +81,9 @@ export function policy(
   }
   const modes = ["local", "search", "manual", "auto"];
   const global = automation(cfg);
+  // Evaluate both capabilities against one freshly read policy per call.
+  const rules = readPolicy(store);
+  const agent = access(store, agentSource(host), [], undefined, rules);
   const mode = modes[Math.min(modes.indexOf(global), modes.indexOf(value.mode ?? global))];
   const allowed =
     cfg.scopes.default === "default" &&
@@ -92,23 +95,20 @@ export function policy(
     override: value,
     limits,
     strategy:
-      !allowed ||
-      value.chat === "off" ||
-      value.recall === "off" ||
-      !access(store, agentSource(host)).collect
+      !allowed || value.chat === "off" || value.recall === "off" || !agent.collect
         ? "off"
         : mode === "local" ||
             value.recall === "local" ||
             value.recall === "on" ||
-            !access(store, agentSource(host)).sync ||
+            !agent.sync ||
             cfg.controls?.daily === "local"
           ? "local"
           : (value.recall ?? "smart"),
     mode,
-    chat: allowed && value.chat !== "off" && access(store, agentSource(host)).collect,
+    chat: allowed && value.chat !== "off" && agent.collect,
     documents:
       allowed &&
-      access(store, "agents.documents").sync &&
+      access(store, "agents.documents", [], undefined, rules).sync &&
       mode === "auto" &&
       value.documents !== "off" &&
       documentAuto(cfg, "agent"),

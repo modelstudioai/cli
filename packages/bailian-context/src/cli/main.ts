@@ -417,7 +417,7 @@ Usage:
   pctx connect skill [--dir <path>] | pctx connect mcp  安装技能或输出配置 / skill or MCP config
   pctx disconnect <host>  停止新增采集，保留历史 / keep history
   pctx agents [doctor|repair] [host]  检查或修复 / inspect or repair
-  pctx permissions --host <host> [--mode local|search|manual|auto] [--chat on|off] [--documents on|off] [--recall off|local|smart|parallel] [--results 5 --tokens 1500 --minutes 15 --localMs 300 --cloudMs 1500] [--inherit]
+  pctx permissions --host <host> [--mode local|search|manual|auto] [--chat on|off] [--documents on|off] [--recall off|local|smart|parallel] [--results 5 --tokens 1500 --minutes 15 --localMs 450 --cloudMs 1500] [--inherit]
     Smart searches locally then online. Parallel runs both together. Authorized hooks send short extracted topics even on local hits.
     智能模式先查本地再查云端，并行模式同时检索。获准时即使本地命中也会发送精简主题词。
   pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>] [--home <dir>]

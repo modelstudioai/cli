@@ -226,7 +226,7 @@ export class Registry {
   verify(evidence: Evidence, rights: Right[] = ["read"]) {
     const stored = this.store.require<Evidence>("evidence", evidence.key);
     if (
-      keyOf(stored) !== keyOf(evidence) ||
+      JSON.stringify(stored) !== JSON.stringify(evidence) ||
       this.store.get("withdrawn", evidence.key) ||
       !(stored.until > this.store.now())
     )

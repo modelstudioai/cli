@@ -57,6 +57,124 @@ function fixture() {
   const request = { host, cwd, prompt: "Atlas 上次的导出规则是什么" };
   return { cwd, host, store, open, cfg, send, proof, request, text };
 }
+it("bounds persisted checks and retains cross-project public extras without reading project history", () => {
+  const { store, cfg, request, host } = fixture();
+  const batch = store.textChecks();
+  for (let index = 0; index < 8192; index++) batch.check(keyOf(index), () => false);
+  batch.flush();
+  const next = store.textChecks();
+  next.check(keyOf(8192), () => true);
+  next.flush();
+  expect(store.db.prepare("SELECT count(*) total FROM recall_text").get()?.total).toBe(8192);
+  expect(store.textChecks().check(keyOf(0), () => true)).toBe(true);
+  const result = prepareRecall(
+    store,
+    cfg,
+    { ...request, publicOnly: true, cloud: false },
+    {
+      extras: () => [
+        { ref: "public", text: "Atlas 导出规则为公开示例", score: 0, source: "dream" },
+      ],
+    },
+  ).finish();
+  expect(result.response.items.map((item) => item.id)).toEqual(["public"]);
+  expect(recallStats(store, host).recent[0].metrics?.inspected).toBe(0);
+});
+it("reuses text verdicts across connections but invalidates on sensitive terms and supports legacy reads", () => {
+  const { store, cfg, open, request, host } = fixture();
+  const other = open();
+  const run = (catalog: Catalog) =>
+    prepareRecall(catalog, cfg, { ...request, cloud: false }).finish().response.items;
+  expect(run(store)).toHaveLength(1);
+  expect(run(other)).toHaveLength(1);
+  expect(recallStats(other, host).recent[0].metrics).toMatchObject({ inspected: 1, misses: 0 });
+  cfg.controls = { ...cfg.controls!, sensitiveTerms: ["大小写"] };
+  expect(run(other)).toEqual([]);
+  expect(recallStats(other, host).recent[0].metrics?.misses).toBe(1);
+  other.db.exec("DROP INDEX history_scope; DROP TABLE recall_text");
+  expect(other.historyFallback).toBe(false);
+  expect(run(other)).toEqual([]);
+  expect(other.historyFallback).toBe(true);
+  expect(run(open())).toEqual([]);
+});
+it("ranks late Dream matches after a complete scan even when extras exhaust the budget", () => {
+  const { store, cfg, request, host } = fixture();
+  policy(store, host, cfg, { localMs: 10 });
+  const earlier = Array.from({ length: 194 }, (_, index) => ({
+    ref: "agent-" + index,
+    source: "agent",
+    text: "单列导出应当核对编号" + index,
+    score: 0,
+  }));
+  const dream = { ref: "late", source: "dream", text: "单列模板导出应当保留字段", score: 0 };
+  let tick = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => tick);
+  const cloud = vi.fn();
+  const run = (delay: number) =>
+    prepareRecall(
+      store,
+      cfg,
+      { ...request, prompt: "单列 模板", cloud: true },
+      {
+        cloud,
+        extras: () => {
+          tick += delay;
+          return [...earlier, dream];
+        },
+      },
+    );
+  try {
+    const partial = run(11).finish().response.items;
+    expect(partial[0].id).toBe("late");
+    expect(cloud).not.toHaveBeenCalled();
+    expect(recallStats(store, host).recent[0].metrics).toMatchObject({
+      cutoff: "extras",
+      partial: true,
+    });
+    expect(run(0).finish().response.items).toEqual(partial);
+    const changed = run(11);
+    dream.text = "已变更";
+    expect(changed.finish().response.items).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+it("keeps verified matches on a local deadline and distinguishes deadline misses from empty results", () => {
+  const { store, cfg, request, host, proof } = fixture();
+  policy(store, host, cfg, { localMs: 10 });
+  let tick = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => tick);
+  try {
+    const run = (prompt: string) =>
+      prepareRecall(
+        store,
+        cfg,
+        { ...request, prompt, cloud: false },
+        {
+          extras: () => {
+            tick += 12;
+            return [];
+          },
+        },
+      );
+    expect(run("单列 模板").finish().response.items).toHaveLength(1);
+    expect(recallStats(store, host).recent[0].metrics).toMatchObject({
+      localMs: 10,
+      partial: true,
+      cutoff: "extras",
+    });
+    expect(run("溪谷 栈桥").finish().response.items).toEqual([]);
+    expect(recallStats(store, host).recent[0].reason).toBe("timeout");
+    prepareRecall(store, cfg, { ...request, prompt: "溪谷 栈桥", cloud: false }).finish();
+    expect(recallStats(store, host).recent[0].reason).toBe("no_match");
+    const pending = run("单列 模板");
+    new Registry(store).withdraw(proof.key);
+    expect(pending.finish().response.items).toEqual([]);
+    expect(recallStats(store, host).recent[0].reason).toBe("denied");
+  } finally {
+    clock.mockRestore();
+  }
+});
 it("admits one literal bigram through active and hook recall and rechecks cached proof", () => {
   const { store, cfg, request, proof, send, text } = fixture();
   const lookup = () => prepareRecall(store, cfg, { ...request, prompt: "单列 模板", cloud: false });

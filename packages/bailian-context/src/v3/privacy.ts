@@ -29,7 +29,7 @@ export function credentialRisk(raw: string) {
     )
   )
     return true;
-  return /-----BEGIN [^\n]*PRIVATE KEY-----|(?:sk-[\w-]{14,}|LTAI\w{12,}|AKIA[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+)|\b(?:Bearer|Basic)\s+[\w+/=.-]{6,}|[a-z][a-z0-9+.-]*:\/\/[^/\s]+:[^/\s]+@|(?:^|[^\w])(?:authorization|cookie|client[_-]?secret|secret[_-]?key|api[_-]?key|password|access[_-]?key[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|x-oss-signature|signature|密码|密钥|口令|访问令牌)["']?\s*[:=]/iu.test(
+  return /-----BEGIN [^\n]*PRIVATE KEY-----|(?:sk-[\w-]{14,}|LTAI\w{12,}|AKIA[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+)|\b(?:Bearer|Basic)\s+[\w+/=.-]{6,}|(?<![a-z])[a-z][a-z0-9+.-]*:\/\/[^/\s]+:[^/\s]+@|(?:^|[^\w])(?:authorization|cookie|client[_-]?secret|secret[_-]?key|api[_-]?key|password|access[_-]?key[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|x-oss-signature|signature|密码|密钥|口令|访问令牌)["']?\s*[:=]/iu.test(
     text,
   );
 }
@@ -44,9 +44,10 @@ export function unsafeText(raw: string, cfg?: PctxConfig) {
     /(?:未(?:公开|披露|发布)|尚未披露|内部|底价|保密).{0,32}(?:定价|价格|报价|折扣|营收|财报|薪资|成本|预算)|(?:报价|底价|薪酬|薪资|工资|财报).{0,32}(?:未公开|未披露|待讨论|未发布|不公开)/u.test(
       text,
     ) ||
-    /(?<!\d)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\d)|(?<!\d)\d{17}[\dx](?!\d)|(?:银行卡|卡号|身份证|家庭住址|病史|病历|工资|薪资|验证码)\s*[:=为是]?\s*[\d\p{L}]{2,}|[\w.+%-]{1,128}@[\w.-]{1,190}\.[a-z]{2,}\b/iu.test(
+    /(?<!\d)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\d)|(?<!\d)\d{17}[\dx](?!\d)|(?:银行卡|卡号|身份证|家庭住址|病史|病历|工资|薪资|验证码)\s*[:=为是]?\s*[\d\p{L}]{2,}/iu.test(
       text,
     ) ||
+    (text.includes("@") && /[\w.+%-]{1,128}@[\w.-]{1,190}\.[a-z]{2,}\b/iu.test(text)) ||
     /\bBearer\s+\S+|(?:cookie|client[_-]?secret|secret[_-]?key|密钥|口令|访问令牌)["']?\s*[:=]|https?:\/\/[^/\s]+:[^/\s]+@/iu.test(
       text,
     ) ||
@@ -80,6 +81,21 @@ export function restrictedFact(text: string) {
   return hardRestriction(text);
 }
 export function localLogic(text: string, cfg: PctxConfig): "private" | "ordinary" | "pending" {
+  return classifyText(text, cfg, () => unsafeText(text, cfg));
+}
+
+// Apply both policies but compute their common unsafeText predicate once.
+export function ordinaryArchiveText(text: string, cfg: PctxConfig) {
+  const unsafe = unsafeText(text, cfg);
+  return (
+    !unsafe &&
+    !archiveRestriction(text) &&
+    !externalChatReference(text) &&
+    classifyText(text, cfg, () => unsafe) === "ordinary"
+  );
+}
+
+function classifyText(text: string, cfg: PctxConfig, unsafe: () => boolean) {
   if (matchesSensitive(text, cfg)) return "private";
   const normalized = fold(text);
   if (
@@ -98,7 +114,7 @@ export function localLogic(text: string, cfg: PctxConfig): "private" | "ordinary
     );
     return "10x98765432"[checksum % 11] === identity[17] ? "private" : "pending";
   }
-  if (unsafeText(text, cfg)) return "private";
+  if (unsafe()) return "private";
   return "ordinary";
 }
 

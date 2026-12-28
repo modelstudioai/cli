@@ -58,8 +58,11 @@ const identity={profile:"corp:user",corpId:"corp",userId:"user",status:"active",
 const node={nodeId:"node1234",url:"https://alidocs.dingtalk.com/i/nodes/node1234",docType:"adoc",name:"导出测试",title:"文档主题候选"};
 if(mode==="private")node.isPrivate=true;
 if(mode==="restricted")node.canShare=false;
-if(args[0]==="profile")console.log(JSON.stringify({success:true,currentProfile:identity.profile,profiles:[identity,...(mode==="ambiguous"?[identity]:[])]}));
-else if(mode==="slowDoc" && args[1]==="+search")setTimeout(()=>console.log(JSON.stringify({status:"success",complete:true,documents:[node]})),1530);
+if(mode==="postMismatch" && args[0]==="profile" && fs.existsSync(root+"/searched"))identity.userId="changed";
+if(mode==="postMismatch" && args[1]==="+search")fs.writeFileSync(root+"/searched","1");
+if(mode==="slowProfile" && args[0]==="profile")setTimeout(()=>console.log(JSON.stringify({success:true,currentProfile:identity.profile,profiles:[identity,...(mode==="ambiguous"?[identity]:[])]})),920);
+else if(args[0]==="profile")console.log(JSON.stringify({success:true,currentProfile:identity.profile,profiles:[identity,...(mode==="ambiguous"?[identity]:[])]}));
+else if((mode==="slowDoc"||mode==="slowProfile") && args[1]==="+search")setTimeout(()=>console.log(JSON.stringify({status:"success",complete:true,documents:[node]})),1900);
 else if(mode==="timeout"||(mode==="slowAI"&&args[0]==="aisearch"))setTimeout(()=>{},12000);
 else if(mode==="denied"){console.error("403 forbidden");process.exitCode=1}
 else if(args[1]==="+fetch")console.log(JSON.stringify({status:"success",target:{canonicalId:node.nodeId,product:"doc"},content:{matches:[{content:"导出合成正文"}]}}));
@@ -305,6 +308,16 @@ try {
     invokeAgy("PreInvocation", first),
   ]);
   assert.equal(next.filter((output) => output.includes("<pctx_recall>")).length, 1);
+  for (const mode of ["slowProfile", "postMismatch", "ambiguous"]) {
+    writeFileSync(join(cwd, "mode"), mode);
+    const before = readFileSync(calls, "utf8").length;
+    const result = await invokeAgy("SessionStart", first, { conversationId: "profile-" + mode });
+    const invoked = readFileSync(calls, "utf8").slice(before);
+    assert.equal(result.includes("导出测试"), mode === "slowProfile");
+    assert.equal(invoked.includes("+search"), mode !== "ambiguous");
+    assert.equal(invoked.split('"profile"').length - 1, mode === "ambiguous" ? 1 : 2);
+    assert.ok(!/aisearch|fetch/.test(invoked));
+  }
   writeFileSync(join(cwd, "mode"), "timeout");
   const began = Date.now();
   const timeoutResult = await invokeAgy("SessionStart", first, {
