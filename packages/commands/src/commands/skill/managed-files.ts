@@ -15,8 +15,12 @@ import { getSkillsDir, type SkillLockFile } from "bailian-cli-core";
 import { present } from "./targets.ts";
 
 /** Stage each path on its own filesystem and keep every original until the ledger is committed. */
-export function commitTargets(targets: { path: string; source?: string }[], commit: () => void) {
+export function commitTargets<Result>(
+  targets: { path: string; source?: string }[],
+  commit: () => Result,
+) {
   const transactions: { path: string; directory: string; backup: string; promoted: boolean }[] = [];
+  let result: Result;
   try {
     for (const { path, source } of targets) {
       if (!source && !present(path)) continue;
@@ -33,7 +37,7 @@ export function commitTargets(targets: { path: string; source?: string }[], comm
         transaction.promoted = true;
       }
     }
-    commit();
+    result = commit();
   } catch (error) {
     const errors: unknown[] = [];
     for (const { path, directory, backup, promoted } of transactions.reverse()) {
@@ -56,6 +60,7 @@ export function commitTargets(targets: { path: string; source?: string }[], comm
       // A host may hold the backup open. The lock and active paths are already committed.
     }
   }
+  return result;
 }
 
 export function commitTarget(path: string, source: string | undefined, commit: () => void) {

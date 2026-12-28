@@ -452,7 +452,15 @@ export function linkSkillToAgents(
         results.push({ agent: agent.id, path: linkPath, mode: "symlink" });
       } catch {
         // No symlink permission (typical: Windows non-Developer Mode) → fall back to copy
-        cpSync(target, linkPath, { recursive: true });
+        // Claim a new directory exclusively. Never merge into a path created by
+        // someone else, or leave a partial copy blocking restoration of the old one.
+        mkdirSync(linkPath);
+        try {
+          cpSync(target, linkPath, { recursive: true });
+        } catch (error) {
+          rmSync(linkPath, { recursive: true, force: true });
+          throw error;
+        }
         results.push({ agent: agent.id, path: linkPath, mode: "copy" });
       }
     } catch (err) {

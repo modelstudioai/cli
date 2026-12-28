@@ -1,6 +1,6 @@
 import { observeRegistry } from "./update-check.ts";
-import { existsSync, lstatSync, readlinkSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   BailianError,
   fanOutSkillToAgents,
@@ -14,6 +14,7 @@ import {
   writeSkillLock,
   type AgentTarget,
   type CommandContext,
+  type SkillInstallRecord,
   type SkillLockEntry,
   type SkillsIndex,
   type LinkResult,
@@ -24,8 +25,12 @@ import type { SkillAddPackages } from "./mcp-dependencies.ts";
 import { formatTable } from "bailian-cli-runtime";
 import { canonicalSkillPath, planFanoutLinks, summarizeAgents } from "./dry-run-plan.ts";
 import {
+  checkAgentRoot,
   checkContent,
   fanoutAgents,
+  guardSkillTargets,
+  hasContentHash,
+  isRegistryLink,
   otherSourcePaths,
   present,
   selectedEntries,
@@ -41,13 +46,13 @@ function checkRegistryTargets(
   entry: SkillLockEntry | undefined,
   agents: AgentTarget[],
   reservedPaths: Set<string>,
-  preview = false,
+  action: "add" | "update" | "remove",
+  preview: boolean,
 ) {
   if (!validName(name)) throw new BailianError("Invalid skill name / Skill 名称无效");
   const canonical = canonicalSkillPath(name);
   if (reservedPaths.has(resolve(canonical)))
     throw new BailianError(`SOURCE_CONFLICT: ${canonical}`);
-  checkContent(canonical, entry);
   const allowed = new Map(
     getAgentTargets().map((agent) => [resolve(agent.skillsDir, name), agent.id]),
   );
@@ -57,29 +62,56 @@ function checkRegistryTargets(
     ...agents.map((agent) => join(agent.skillsDir, name)),
     ...planUnlinkSkillFromAgents(name),
   ]);
-  for (const path of paths) {
-    if (reservedPaths.has(resolve(path))) throw new BailianError(`SOURCE_CONFLICT: ${path}`);
-    const agent = allowed.get(path);
-    if (!agent) throw new BailianError(`INVALID_TARGET: ${path}`);
-    if (!present(path)) continue;
-    const stat = lstatSync(path);
-    if (stat.isSymbolicLink() && resolve(dirname(path), readlinkSync(path)) === resolve(canonical))
-      continue;
-    // Include legacy recorded placeholders in the link preview.
-    if (
-      preview &&
-      recorded.has(path) &&
-      stat.isFile() &&
-      !/^sha256:[0-9a-f]{64}$/.test(entry?.contentHash ?? "")
-    )
-      continue;
-    try {
-      checkContent(path, recorded.has(path) ? entry : undefined);
-    } catch (error) {
-      if (!(error instanceof BailianError)) throw error;
-      return { agent, path, error };
+  const preserveLinks = new Set<string>();
+  function verify() {
+    checkContent(canonical, entry);
+    for (const path of paths) {
+      if (reservedPaths.has(resolve(path))) throw new BailianError(`SOURCE_CONFLICT: ${path}`);
+      const agent = allowed.get(path);
+      if (!agent) throw new BailianError(`INVALID_TARGET: ${path}`);
+      if (action === "update") checkAgentRoot(path, canonical);
+      if (!present(path)) continue;
+      if (isRegistryLink(path, canonical, action === "update" ? entry : undefined)) {
+        preserveLinks.add(path);
+        continue;
+      }
+      // Include legacy recorded placeholders in the removal preview.
+      if (
+        action === "remove" &&
+        preview &&
+        recorded.has(path) &&
+        lstatSync(path).isFile() &&
+        !hasContentHash(entry)
+      )
+        continue;
+      try {
+        checkContent(path, recorded.has(path) ? entry : undefined);
+      } catch (error) {
+        if (!(error instanceof BailianError)) throw error;
+        return { agent, path, error };
+      }
     }
   }
+  const conflict = verify();
+  if (conflict || action !== "update" || preview) return { conflict };
+  const assertCanonicalUnchanged = guardSkillTargets([canonical]);
+  const assertAgentsUnchanged = guardSkillTargets(paths);
+  const copies = agents
+    .map((agent) => ({ path: join(agent.skillsDir, name) }))
+    .filter(({ path }) => recorded.has(path) && !preserveLinks.has(path) && present(path));
+  return {
+    options: {
+      preserveLinks,
+      copies,
+      assertAgentsUnchanged,
+      beforeSwap: () => {
+        const changed = verify();
+        if (changed) throw changed.error;
+        assertCanonicalUnchanged();
+        assertAgentsUnchanged();
+      },
+    },
+  };
 }
 
 function agentResult(link: { agent: string; path: string }, reason: string, outcome?: LinkResult) {
@@ -92,6 +124,38 @@ function agentResult(link: { agent: string; path: string }, reason: string, outc
     reason: failed ? "LINK_FAILED" : reason,
     ...(failed && { message: outcome.reason }),
   };
+}
+
+class RegistryLinkFailure extends BailianError {
+  constructor(readonly links: LinkResult[]) {
+    super(`LINK_FAILED: ${links[0]!.reason ?? links[0]!.path}`);
+  }
+}
+
+// The installer keeps the canonical backup until this returns. Keep the old
+// fallback copies on their own filesystems for the same interval.
+function commitRegistryUpdate(
+  copies: { path: string }[],
+  preserved: ReadonlySet<string>,
+  fanOut: () => SkillInstallRecord,
+  save: (record: SkillInstallRecord) => void,
+) {
+  return commitTargets(copies, () => {
+    const record = fanOut();
+    try {
+      const failed = record.linkResults.filter((link) => link.mode === "skipped");
+      if (failed.length) throw new RegistryLinkFailure(failed);
+      save(record);
+      return record;
+    } catch (error) {
+      // Only remove paths just created by this fan-out. Existing links, including
+      // unrecorded ones, still point at the canonical directory during rollback.
+      for (const link of record.linkResults)
+        if (link.mode !== "skipped" && !preserved.has(link.path))
+          rmSync(link.path, { recursive: true, force: true });
+      throw error;
+    }
+  });
 }
 
 export async function runRegistryLifecycle(
@@ -166,7 +230,14 @@ export async function runRegistryLifecycle(
         // A staged add already ran this check during preparation.
         preview || !staged ? ctx.output : undefined,
       );
-      const conflict = checkRegistryTargets(name, locked, targets, reservedPaths, preview);
+      const { conflict, options } = checkRegistryTargets(
+        name,
+        locked,
+        targets,
+        reservedPaths,
+        action,
+        preview,
+      );
       if (conflict) {
         if (action !== "update") throw conflict.error;
         // Preflight stops before fan-out. Only the blocked destination has a result.
@@ -278,6 +349,14 @@ export async function runRegistryLifecycle(
           agent_results: links.map((link) => agentResult(link, reason)),
         };
       }
+      const save = (record: SkillInstallRecord) => {
+        const skills = {
+          ...lock.skills,
+          [name]: { ...record.lockEntry, sourceLocation: getSkillRegistryBaseUrl() },
+        };
+        writeSkillLock({ ...lock, skills });
+        lock.skills = skills;
+      };
       const record = await installSkillWithFanout(
         name,
         entry,
@@ -285,13 +364,16 @@ export async function runRegistryLifecycle(
         locked?.links,
         undefined,
         packageRoot,
+        options && {
+          beforeSwap: options.beforeSwap,
+          preserveLinks: options.preserveLinks,
+          commit(fanOut) {
+            options.assertAgentsUnchanged();
+            return commitRegistryUpdate(options.copies, options.preserveLinks, fanOut, save);
+          },
+        },
       );
-      const skills = {
-        ...lock.skills,
-        [name]: { ...record.lockEntry, sourceLocation: getSkillRegistryBaseUrl() },
-      };
-      writeSkillLock({ ...lock, skills });
-      lock.skills = skills;
+      if (!options) save(record);
       const agent_results = record.linkResults.map((link) => agentResult(link, reason, link));
       const failure = agent_results.find((row) => row.status === "failed");
       if (failure) firstError ??= new BailianError(failure.message ?? failure.reason);
@@ -306,6 +388,13 @@ export async function runRegistryLifecycle(
     } catch (error) {
       const caught = error instanceof Error ? error : new Error(String(error));
       firstError ??= caught;
+      if (caught instanceof RegistryLinkFailure)
+        return {
+          name,
+          status: "failed",
+          reason: "LINK_FAILED",
+          agent_results: caught.links.map((link) => agentResult(link, "LINK_FAILED", link)),
+        };
       return { name, status: "failed", reason: caught.message };
     }
   });

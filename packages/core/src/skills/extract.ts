@@ -204,6 +204,8 @@ function cleanupBackup(backup: string): void {
 export interface AtomicSwapOptions {
   /** Test seam; defaults to enabled only on Windows. */
   allowInPlaceFallback?: boolean;
+  /** Complete dependent writes synchronously while the previous directory can still be restored. */
+  afterSwap?: () => void;
 }
 
 /**
@@ -225,8 +227,6 @@ export function atomicSwap(tmpDir: string, destDir: string, options: AtomicSwapO
       try {
         reconcileDirectoryContents(destDir, backup);
         reconcileDirectoryContents(tmpDir, destDir);
-        cleanupBackup(backup);
-        return;
       } catch (fallbackError) {
         try {
           if (existsSync(backup)) reconcileDirectoryContents(backup, destDir);
@@ -238,6 +238,15 @@ export function atomicSwap(tmpDir: string, destDir: string, options: AtomicSwapO
           { cause: fallbackError },
         );
       }
+      try {
+        options.afterSwap?.();
+      } catch (commitError) {
+        reconcileDirectoryContents(backup, destDir);
+        cleanupBackup(backup);
+        throw commitError;
+      }
+      cleanupBackup(backup);
+      return;
     }
   }
   try {
@@ -245,6 +254,14 @@ export function atomicSwap(tmpDir: string, destDir: string, options: AtomicSwapO
   } catch (error) {
     // Swap failed → roll back the old directory to avoid leaving a hole
     if (existsSync(backup) && !existsSync(destDir)) renameSync(backup, destDir);
+    throw error;
+  }
+  try {
+    options.afterSwap?.();
+  } catch (error) {
+    // Leave the rejected package in staging for the caller's usual cleanup.
+    renameSync(destDir, tmpDir);
+    if (existsSync(backup)) renameSync(backup, destDir);
     throw error;
   }
   // Best-effort cleanup: the swap already succeeded, so a backup deletion failure

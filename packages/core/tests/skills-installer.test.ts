@@ -6,13 +6,16 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildTarBr } from "./helpers/skill-archive.ts";
+import { withIsolatedHome } from "./helpers/isolation.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { BailianError } from "../src/errors/base.ts";
 import type { AgentTarget } from "../src/skills/agents.ts";
@@ -23,15 +26,19 @@ import { downloadSkillAsset, fetchSkillsIndex } from "../src/skills/registry.ts"
 
 /** rmSync wrapped in a spy so tests can simulate host deletion guards (e.g. safe-delete) */
 const fsMocks = vi.hoisted(() => ({
+  cpSync: vi.fn(),
+  symlinkSync: vi.fn(),
   renameSync: vi.fn(),
   rmSync: vi.fn(),
 }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+  fsMocks.cpSync.mockImplementation(actual.cpSync);
+  fsMocks.symlinkSync.mockImplementation(actual.symlinkSync);
   fsMocks.renameSync.mockImplementation(actual.renameSync);
   fsMocks.rmSync.mockImplementation(actual.rmSync);
-  return { ...actual, renameSync: fsMocks.renameSync, rmSync: fsMocks.rmSync };
+  return { ...actual, ...fsMocks };
 });
 
 /** Run in an isolated temp config dir, restore env afterwards. */
@@ -102,6 +109,31 @@ test("installer: blocked Windows root rename falls back to in-place reconciliati
   expect(existsSync(join(destDir, "stale"))).toBe(false);
   expect(readdirSync(root).filter((entry) => entry.includes(".old-"))).toEqual([]);
   rmSync(root, { recursive: true, force: true });
+});
+
+test("installer: blocked Windows rename restores the old files on commit failure", async () => {
+  await withIsolatedHome(async (home) => {
+    const dest = join(home, "demo");
+    const next = join(home, "staged");
+    mkdirSync(dest);
+    mkdirSync(next);
+    writeFileSync(join(dest, "SKILL.md"), "old");
+    writeFileSync(join(next, "SKILL.md"), "new");
+    fsMocks.renameSync.mockImplementationOnce(() => {
+      throw Object.assign(new Error("directory is locked"), { code: "EPERM" });
+    });
+    expect(() =>
+      atomicSwap(next, dest, {
+        allowInPlaceFallback: true,
+        afterSwap() {
+          expect(readFileSync(join(dest, "SKILL.md"), "utf8")).toBe("new");
+          throw new Error("lock write failed");
+        },
+      }),
+    ).toThrow("lock write failed");
+    expect(readFileSync(join(dest, "SKILL.md"), "utf8")).toBe("old");
+    expect(readdirSync(home).filter((entry) => entry.includes(".old-"))).toEqual([]);
+  });
 });
 
 test("installer: tar-slip entry → rejected and canonical not written", async () => {
@@ -258,6 +290,99 @@ test("fanout install: downloads, links agents, and builds lock entry with merged
     });
     expect(record.lockEntry.links).toContain(linkPath);
     expect(record.lockEntry.links).toContain(orphanPath);
+  });
+});
+
+test.each(["download", "prepared"])(
+  "fanout install: a rejected pre-swap check preserves the original and cleans up (%s)",
+  async (source) => {
+    await withIsolatedHome(async (home) => {
+      const agent = fakeAgent("claude-code", home);
+      const canonical = join(getSkillsDir(), "demo");
+      mkdirSync(canonical, { recursive: true });
+      writeFileSync(join(canonical, "SKILL.md"), "user edit");
+      const files = { "SKILL.md": VALID_SKILL_MD };
+      const prepared = source === "prepared" ? join(home, "prepared") : undefined;
+      if (prepared) {
+        mkdirSync(prepared);
+        writeFileSync(join(prepared, "SKILL.md"), VALID_SKILL_MD);
+      } else stubAssetDownload(await buildTarBr(files));
+      const beforeSwap = vi.fn(() => {
+        expect(readFileSync(join(canonical, "SKILL.md"), "utf8")).toBe("user edit");
+        throw new Error("local changes");
+      });
+      await expect(
+        installSkillWithFanout(
+          "demo",
+          { contentHash: expectedHashOf(files) },
+          [agent],
+          [],
+          undefined,
+          prepared,
+          { beforeSwap },
+        ),
+      ).rejects.toThrow("local changes");
+      expect(beforeSwap).toHaveBeenCalledOnce();
+      expect(readdirSync(getSkillsDir())).toEqual(["demo"]);
+      expect(readFileSync(join(canonical, "SKILL.md"), "utf8")).toBe("user edit");
+      expect(existsSync(agent.skillsDir)).toBe(false);
+    });
+  },
+);
+
+test("fanout install: preserved links see the update without acquiring new ownership", async () => {
+  await withIsolatedHome(async (home) => {
+    const outer = fakeAgent("claude-code", home);
+    const middle = fakeAgent("universal", home);
+    const fresh = fakeAgent("cursor", home);
+    const canonical = join(getSkillsDir(), "demo");
+    const shared = join(middle.skillsDir, "demo");
+    const external = join(outer.skillsDir, "demo");
+    mkdirSync(canonical, { recursive: true });
+    writeFileSync(join(canonical, "SKILL.md"), "old");
+    mkdirSync(middle.skillsDir, { recursive: true });
+    mkdirSync(outer.skillsDir, { recursive: true });
+    symlinkSync(canonical, shared, "junction");
+    symlinkSync(shared, external, "junction");
+    const original = readlinkSync(external);
+    const files = { "SKILL.md": VALID_SKILL_MD };
+    stubAssetDownload(await buildTarBr(files));
+    const record = await installSkillWithFanout(
+      "demo",
+      { contentHash: expectedHashOf(files) },
+      [outer, fresh, middle],
+      [shared],
+      undefined,
+      undefined,
+      { preserveLinks: new Set([external, shared]) },
+    );
+    expect(readlinkSync(external)).toBe(original);
+    expect(readFileSync(join(external, "SKILL.md"), "utf8")).toBe(VALID_SKILL_MD);
+    expect(record.linkedAgents).toEqual([outer.id, fresh.id, middle.id]);
+    expect(record.linkResults.map((result) => result.path)).toEqual([
+      external,
+      join(fresh.skillsDir, "demo"),
+      shared,
+    ]);
+    expect(record.lockEntry.links).toEqual([join(fresh.skillsDir, "demo"), shared]);
+  });
+});
+
+test("fanout install: a failed copy fallback leaves no partial agent directory", async () => {
+  await withIsolatedHome(async (home) => {
+    const agent = fakeAgent("cursor", home);
+    stubAssetDownload(await buildTarBr({ "SKILL.md": VALID_SKILL_MD }));
+    fsMocks.symlinkSync.mockImplementationOnce(() => {
+      throw new Error("symlinks disabled");
+    });
+    fsMocks.cpSync.mockImplementationOnce((_source, destination) => {
+      mkdirSync(destination, { recursive: true });
+      writeFileSync(join(destination, "partial"), "unfinished");
+      throw new Error("out of space");
+    });
+    const record = await installSkillWithFanout("demo", {}, [agent]);
+    expect(record.linkResults).toMatchObject([{ mode: "skipped", reason: "out of space" }]);
+    expect(readdirSync(agent.skillsDir)).toEqual([]);
   });
 });
 

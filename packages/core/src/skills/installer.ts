@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import {
@@ -31,6 +31,11 @@ export interface InstalledSkill {
   meta: SkillMeta;
 }
 
+interface SwapHooks {
+  beforeSwap?: () => void;
+  afterSwap?: () => void;
+}
+
 function assertSafeName(name: string): void {
   if (!isSafeSkillName(name)) {
     throw new BailianError(
@@ -47,12 +52,14 @@ export async function installSkillFromBuffer(
   tarBrBuffer: Buffer,
   expectedContentHash?: string,
   windowsPathRoots?: string[],
+  hooks?: SwapHooks,
 ): Promise<InstalledSkill> {
   return installSkillFromSource(
     name,
     (directory) => extractTarBr(tarBrBuffer, directory),
     expectedContentHash,
     windowsPathRoots,
+    hooks,
   );
 }
 
@@ -61,6 +68,7 @@ async function installSkillFromSource(
   extract: (directory: string) => void | Promise<void>,
   expectedContentHash?: string,
   windowsPathRoots?: string[],
+  hooks?: SwapHooks,
 ): Promise<InstalledSkill> {
   assertSafeName(name);
   const skillsDir = getSkillsDir();
@@ -92,7 +100,8 @@ async function installSkillFromSource(
       }
     }
     const meta = validateSkillDir(tmpDir, name);
-    atomicSwap(tmpDir, dest);
+    hooks?.beforeSwap?.();
+    atomicSwap(tmpDir, dest, { afterSwap: hooks?.afterSwap });
     return { name, path: dest, meta };
   } finally {
     // Best-effort cleanup: on failure paths this must not mask the original error,
@@ -111,6 +120,7 @@ export async function installSkill(
   entry: SkillIndexEntry,
   downloadAttempts?: number,
   windowsPathRoots?: string[],
+  hooks?: SwapHooks,
 ): Promise<InstalledSkill> {
   if (entry.compression && entry.compression !== "tar.br") {
     throw new BailianError(
@@ -120,7 +130,7 @@ export async function installSkill(
     );
   }
   const buffer = await downloadSkillAsset(name, entry, downloadAttempts);
-  return installSkillFromBuffer(name, buffer, entry.contentHash, windowsPathRoots);
+  return installSkillFromBuffer(name, buffer, entry.contentHash, windowsPathRoots, hooks);
 }
 
 /** Remove the skill directory under canonical; returns whether it was actually deleted (dir absent → false) */
@@ -158,6 +168,19 @@ export interface SkillInstallRecord {
   linkResults: LinkResult[];
 }
 
+function preservedLinkResult(agent: string, path: string, canonical: string): LinkResult {
+  try {
+    if (
+      lstatSync(path).isSymbolicLink() &&
+      relative(realpathSync.native(path), realpathSync.native(canonical)) === ""
+    )
+      return { agent, path, mode: "symlink" };
+  } catch {
+    // A removed or inaccessible link no longer exposes this installation.
+  }
+  return { agent, path, mode: "skipped", reason: `MODIFIED_CONFLICT: ${path}` };
+}
+
 /**
  * Full install workflow for one skill: install into canonical, fan out to agents, and build
  * the lock entry recording the merged links ledger. Callers decide how to persist the lock
@@ -174,23 +197,68 @@ export async function installSkillWithFanout(
   recordedLinks: string[] = [],
   downloadAttempts?: number,
   preparedDirectory?: string,
+  options?: {
+    /** Recheck ownership synchronously after archive validation and immediately before replacement. */
+    beforeSwap?: () => void;
+    /** Verified symlinks which should follow this update without being recreated or adopted. */
+    preserveLinks?: ReadonlySet<string>;
+    /** Run fan-out and persist the lock together, before discarding the previous package. */
+    commit?: (fanOut: () => SkillInstallRecord) => SkillInstallRecord;
+  },
 ): Promise<SkillInstallRecord> {
   const windowsPathRoots =
     process.platform === "win32"
       ? [join(getSkillsDir(), name), ...agents.map((agent) => join(agent.skillsDir, name))]
       : undefined;
+  const fanOut = () =>
+    linkInstalledSkill(name, entry, agents, recordedLinks, options?.preserveLinks);
+  let committed: SkillInstallRecord | undefined;
+  const commit = options?.commit;
+  const hooks = {
+    beforeSwap: options?.beforeSwap,
+    afterSwap: commit
+      ? () => {
+          committed = commit(fanOut);
+        }
+      : undefined,
+  };
   if (preparedDirectory)
     await installSkillFromSource(
       name,
       (directory) => cpSync(preparedDirectory, directory, { recursive: true }),
       entry.contentHash,
       windowsPathRoots,
+      hooks,
     );
-  else await installSkill(name, entry, downloadAttempts, windowsPathRoots);
-  const fanout = fanOutSkillToAgents(name, agents, recordedLinks);
+  else await installSkill(name, entry, downloadAttempts, windowsPathRoots, hooks);
+  return committed ?? fanOut();
+}
+
+function linkInstalledSkill(
+  name: string,
+  entry: SkillIndexEntry,
+  agents: AgentTarget[],
+  recordedLinks: string[],
+  preserved?: ReadonlySet<string>,
+): SkillInstallRecord {
+  // Unvisited paths keep their original ownership in the ledger. Merge the
+  // preserved links back into the agent report only, in the caller's order.
+  const targets = preserved?.size
+    ? agents.filter((agent) => !preserved.has(join(agent.skillsDir, name)))
+    : agents;
+  const fanout = fanOutSkillToAgents(name, targets, recordedLinks);
+  let nextResult = 0;
+  const linkResults = preserved?.size
+    ? agents.map((agent) => {
+        const path = join(agent.skillsDir, name);
+        return preserved.has(path)
+          ? preservedLinkResult(agent.id, path, join(getSkillsDir(), name))
+          : fanout.results[nextResult++]!;
+      })
+    : fanout.results;
   return {
     lockEntry: buildSkillLockEntry(entry, fanout.links),
-    linkedAgents: fanout.linkedAgents,
-    linkResults: fanout.results,
+    linkedAgents: linkResults.filter((link) => link.mode !== "skipped").map((link) => link.agent),
+    linkResults,
   };
 }

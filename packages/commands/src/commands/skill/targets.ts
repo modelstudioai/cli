@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import {
   BailianError,
   computeDirContentHash,
@@ -295,11 +295,106 @@ export function targetForEntry(key: string, entry: SkillLockEntry): Target {
 export function present(path: string) {
   return !!lstatSync(path, { throwIfNoEntry: false });
 }
+
+export function hasContentHash(entry?: SkillLockEntry) {
+  return /^sha256:[0-9a-f]{64}$/.test(entry?.contentHash ?? "");
+}
+
+// A symlink on the agent's parent can make the alleged copy the canonical
+// directory itself. Never move it aside or replace it with a link to itself.
+export function checkAgentRoot(path: string, canonical: string) {
+  const root = dirname(path);
+  if (!existsSync(root)) return;
+  if (
+    relative(realpathSync.native(root), realpathSync.native(dirname(canonical))) === "" ||
+    traversesSkillPath(root, canonical, "entry")
+  )
+    throw new BailianError(`INVALID_TARGET: ${path}`);
+}
+
+// realpath gives the endpoint, but loses the intermediate entries that an update
+// might replace. Expand one component at a time so even "link/.." follows link first.
+export function traversesSkillPath(path: string, target: string, mode: "entry" | "contents") {
+  if (!present(path)) return false;
+  const parent = dirname(target);
+  const entry = join(existsSync(parent) ? realpathSync.native(parent) : parent, basename(target));
+  let current = "";
+  const pending: string[] = [];
+  function expand(raw: string) {
+    const { root } = parse(raw);
+    if (root) current = root;
+    const parts = raw.slice(root.length).split(process.platform === "win32" ? /[\\/]/ : "/");
+    pending.push(...parts.filter((part) => part && part !== ".").reverse());
+  }
+  expand(resolve(path));
+  let hops = 0;
+  while (pending.length) {
+    const part = pending.pop()!;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+    if (mode === "contents" && relative(current, entry) === "") return true;
+    const next = join(current, part);
+    if (mode === "entry" && relative(next, entry) === "") return true;
+    const stat = lstatSync(next, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isSymbolicLink()) current = next;
+    else {
+      // Bound cycles, including links with a growing suffix (link -> link/subdir).
+      if (++hops > 64) return false;
+      expand(readlinkSync(next));
+    }
+  }
+  return false;
+}
+
+// Indirect links may follow an update only when the backing files can be verified.
+// Never use their destination as proof of ownership for add or remove.
+export function isRegistryLink(path: string, canonical: string, update?: SkillLockEntry) {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  try {
+    const raw = readlinkSync(path);
+    const direct = relative(resolve(dirname(path), raw), canonical) === "";
+    if (!present(canonical)) {
+      // Only a missing final component is repairable. Don't collapse a broken
+      // intermediate component (e.g. missing/../name) before checking its parent.
+      if (!direct) return false;
+      const target = isAbsolute(raw) ? raw : `${dirname(path)}${sep}${raw}`;
+      const parent = realpathSync.native(dirname(target));
+      const root = realpathSync.native(dirname(canonical));
+      return relative(join(parent, basename(target)), join(root, basename(canonical))) === "";
+    }
+    if (!direct && (!update || update.installedPath || !hasContentHash(update))) return false;
+    if (relative(realpathSync.native(path), realpathSync.native(canonical)) !== "") return false;
+    // The replacement can remove any child, even one followed immediately by "..".
+    return !update || !traversesSkillPath(path, canonical, "contents");
+  } catch {
+    return false;
+  }
+}
+
+// Content checks alone allow missing paths (repair) and equivalent symlinks. During
+// a download neither disappearance nor replacement should authorize a new write.
+export function guardSkillTargets(paths: Iterable<string>) {
+  function identity(path: string) {
+    const stat = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+    if (!stat) return;
+    return `${stat.dev}:${stat.ino}:${stat.ctimeNs}`;
+  }
+  const original = new Map(Array.from(paths, (path) => [path, identity(path)] as const));
+  return () => {
+    for (const [path, previous] of original) {
+      if (identity(path) !== previous) throw new BailianError(`MODIFIED_CONFLICT: ${path}`);
+    }
+  };
+}
+
 export function checkContent(path: string, entry?: SkillLockEntry) {
   if (!present(path)) return;
   if (!entry) throw new BailianError(`UNTRACKED_CONFLICT: ${path}`);
   if (!lstatSync(path).isDirectory()) throw new BailianError(`MODIFIED_CONFLICT: ${path}`);
-  if (entry.contentHash && /^sha256:[0-9a-f]{64}$/.test(entry.contentHash)) {
+  if (hasContentHash(entry)) {
     function checkTree(directory: string) {
       for (const item of readdirSync(directory, { withFileTypes: true })) {
         if (item.isDirectory()) checkTree(join(directory, item.name));

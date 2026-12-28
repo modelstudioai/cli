@@ -4,13 +4,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import * as core from "bailian-cli-core";
 import { httpTransport } from "bailian-cli-core";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -29,6 +30,10 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+function ossSkillMd(name: string) {
+  return `---\nname: ${name}\ndescription: Public fixture\n---\n`;
+}
+
 function fixture(workspaceId?: string) {
   const apiOrigin = workspaceId ? `https://${workspaceId}.cn-beijing.maas.aliyuncs.com` : origin;
   const home = realpathSync(mkdtempSync(join(tmpdir(), "bl-skill-lifecycle-")));
@@ -44,6 +49,7 @@ function fixture(workspaceId?: string) {
     ossNames: ["reader"],
     ossHash: undefined as string | undefined,
     ossRemoteId: undefined as string | undefined,
+    onOssDownload: undefined as (() => void) | undefined,
     active: new Set<string>(["ready"]),
   };
   function publishOssRevision(installed: string) {
@@ -112,8 +118,9 @@ function fixture(workspaceId?: string) {
         (candidate) => url.pathname === `/${candidate}/skill.tar.br`,
       );
       if (name) {
+        state.onOssDownload?.();
         const files = {
-          "SKILL.md": `---\nname: ${name}\ndescription: Public fixture\n---\n`,
+          "SKILL.md": ossSkillMd(name),
           ...(state.manifest !== undefined && { "mcp-config.json": state.manifest }),
         };
         return new Response(Buffer.from(await buildTarBr(files)));
@@ -1218,6 +1225,439 @@ test("bulk OSS installation activates a shared dependency once and identifies bo
   expect(requests.filter((path) => path.endsWith(".tar.br"))).toHaveLength(2);
 });
 
+async function initLegacySkill() {
+  const scenario = fixture();
+  const { home, state, run, requests, publishOssRevision } = scenario;
+  const name = "bailian-gen";
+  const canonical = join(home, "config", "skills", name);
+  const lock = join(dirname(canonical), "skill-lock.json");
+  const direct = join(home, ".agents", "skills", name);
+  const outer = join(home, ".claude", "skills", name);
+  // Recreate skills add's global directory and relative agent link before running init.
+  mkdirSync(direct, { recursive: true });
+  writeFileSync(join(direct, "SKILL.md"), ossSkillMd(name));
+  mkdirSync(dirname(outer), { recursive: true });
+  symlinkSync(
+    process.platform === "win32" ? direct : relative(dirname(outer), direct),
+    outer,
+    "junction",
+  );
+  state.ossNames = [name];
+  state.ossHash = core.computeDirContentHash(direct);
+  const initialized = await run(["init"]);
+  expect(initialized.exitCode, initialized.stderr).toBe(0);
+  expect(realpathSync(outer)).toBe(canonical);
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills[name]).toMatchObject({
+    contentHash: state.ossHash,
+    links: [direct],
+  });
+  requests.length = 0;
+  publishOssRevision(canonical);
+  return { ...scenario, name, canonical, lock, direct, outer };
+}
+
+test("legacy OSS update preserves the unrecorded skills add link after init", async () => {
+  const { name, state, run, requests, lock, direct, outer } = await initLegacySkill();
+  const before = readFileSync(lock);
+  const target = readlinkSync(outer);
+  const preview = await run(["update", "--name", name, "--dry-run"]);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  const expected = {
+    reason: "UPDATED",
+    agent_results: expect.arrayContaining([
+      expect.objectContaining({ agent: "claude-code", installed_path: outer, reason: "UPDATED" }),
+      expect.objectContaining({ agent: "universal", installed_path: direct, reason: "UPDATED" }),
+    ]),
+  };
+  expect(JSON.parse(preview.stdout).results[0]).toMatchObject(expected);
+  expect(requests).toEqual(["/index.json"]);
+  expect(readFileSync(lock)).toEqual(before);
+  expect(readlinkSync(outer)).toBe(target);
+  expect(existsSync(join(outer, "mcp-config.json"))).toBe(false);
+  const updated = await run(["update", "--source", "oss"]);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(JSON.parse(updated.stdout).results[0]).toMatchObject(expected);
+  expect(readlinkSync(outer)).toBe(target);
+  expect(readFileSync(join(outer, "mcp-config.json"), "utf8")).toBe("{}");
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills[name]).toMatchObject({
+    contentHash: state.ossHash,
+    links: [direct],
+  });
+  const again = await run(["update", "--all"]);
+  expect(again.exitCode, again.stderr).toBe(0);
+  expect(JSON.parse(again.stdout).results[0].reason).toBe("UP_TO_DATE");
+
+  const list = ["list", "--name", name];
+  const installed = await run(list);
+  expect(installed.exitCode, installed.stderr).toBe(0);
+  expect(JSON.parse(installed.stdout).skills).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ installed_path: direct, status: "installed" }),
+      expect.objectContaining({ installed_path: outer, status: "untracked" }),
+    ]),
+  );
+  const remove = ["remove", "--name", name];
+  const plan = await run([...remove, "--dry-run"]);
+  expect(plan.exitCode, plan.stderr).toBe(0);
+  expect(JSON.parse(plan.stdout).skills[0].links).toEqual([direct]);
+  expect(realpathSync(outer)).toBe(realpathSync(direct));
+  const removed = await run(remove);
+  expect(removed.exitCode, removed.stderr).toBe(0);
+  expect(lstatSync(direct, { throwIfNoEntry: false })).toBeUndefined();
+  expect(readlinkSync(outer)).toBe(target);
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills[name]).toBeUndefined();
+  const after = await run(list);
+  expect(after.exitCode, after.stderr).toBe(0);
+  expect(JSON.parse(after.stdout).skills).toMatchObject([{ status: "not-installed" }]);
+});
+
+test("legacy OSS update with --agent --diff only updates the selected recorded link", async () => {
+  const { run, name, state, lock, canonical, direct, outer } = await initLegacySkill();
+  const ledger = JSON.parse(readFileSync(lock, "utf8"));
+  ledger.skills[name].links.push(outer);
+  writeFileSync(lock, JSON.stringify(ledger));
+  const updated = await run(["update", "--name", name, "--agent", "claude-code", "--diff"]);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(JSON.parse(updated.stdout).results).toMatchObject([
+    {
+      installed_path: outer,
+      reason: "UPDATED",
+      diff: { added: ["mcp-config.json"], removed: [], modified: [] },
+    },
+  ]);
+  expect(realpathSync(direct)).toBe(canonical);
+  expect(core.computeDirContentHash(canonical)).toBe(ledger.skills[name].contentHash);
+  expect(lstatSync(outer).isDirectory()).toBe(true);
+  expect(core.computeDirContentHash(outer)).toBe(state.ossHash);
+  const records = JSON.parse(readFileSync(lock, "utf8")).skills;
+  expect(records[name].links).toEqual([direct]);
+  expect(Object.values(records)).toContainEqual(
+    expect.objectContaining({
+      installedPath: outer,
+      agent: "claude-code",
+      contentHash: state.ossHash,
+    }),
+  );
+});
+
+test.each([false, true])(
+  "legacy OSS update keeps a recorded three-hop chain intact (diff=%s)",
+  async (diff) => {
+    const { name, home, run, lock, canonical, direct, outer, state } = await initLegacySkill();
+    const third = join(home, ".cursor", "skills", name);
+    mkdirSync(dirname(third), { recursive: true });
+    symlinkSync(outer, third, "junction");
+    const links = [third, outer, direct];
+    const ledger = JSON.parse(readFileSync(lock, "utf8"));
+    ledger.skills[name].links = links;
+    writeFileSync(lock, JSON.stringify(ledger));
+    const targets = links.map((path) => readlinkSync(path));
+    const before = readFileSync(lock);
+    const args = diff ? ["update", "--all", "--diff"] : ["update", "--name", name];
+    const preview = await run([...args, "--dry-run"]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(readFileSync(lock)).toEqual(before);
+    expect(core.computeDirContentHash(canonical)).toBe(ledger.skills[name].contentHash);
+    const updated = await run(args);
+    expect(updated.exitCode, updated.stderr).toBe(0);
+    if (diff) {
+      expect(JSON.parse(updated.stdout).results).toContainEqual(
+        expect.objectContaining({
+          installed_path: third,
+          diff: { added: ["mcp-config.json"], removed: [], modified: [] },
+        }),
+      );
+    }
+    expect(links.map((path) => readlinkSync(path))).toEqual(targets);
+    expect(realpathSync(third)).toBe(canonical);
+    expect(core.computeDirContentHash(third)).toBe(state.ossHash);
+    const installed = JSON.parse(readFileSync(lock, "utf8")).skills[name];
+    expect(installed.contentHash).toBe(state.ossHash);
+    expect(installed.links.sort()).toEqual(links.sort());
+  },
+);
+
+test.each(["file", "link", "link with diff", "retarget outer", "remove link"])(
+  "legacy OSS update preserves edits made during download (%s)",
+  async (edit) => {
+    const { run, state, home, name, lock, canonical, outer, direct } = await initLegacySkill();
+    const retarget = edit === "retarget outer";
+    if (!retarget) rmSync(outer);
+    const before = readFileSync(lock);
+    const file = join(canonical, "SKILL.md");
+    const original = readFileSync(file, "utf8");
+    state.onOssDownload = () => {
+      if (edit === "file") writeFileSync(file, "edited locally");
+      else if (retarget) {
+        rmSync(outer);
+        symlinkSync(canonical, outer, "junction");
+      } else {
+        rmSync(direct);
+        if (edit !== "remove link") symlinkSync(home, direct, "junction");
+      }
+    };
+    const args = ["update", "--name", name];
+    if (edit === "link with diff") args.push("--diff");
+    const updated = await run(args);
+    expect(updated.exitCode, updated.stderr).toBe(1);
+    expect(JSON.parse(updated.stdout).results[0].reason).toBe("MODIFIED_CONFLICT");
+    expect(readFileSync(lock)).toEqual(before);
+    expect(existsSync(join(canonical, "mcp-config.json"))).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(edit === "file" ? "edited locally" : original);
+    if (edit === "remove link")
+      expect(lstatSync(direct, { throwIfNoEntry: false })).toBeUndefined();
+    else expect(realpathSync(direct)).toBe(edit === "file" || retarget ? canonical : home);
+    if (retarget) expect(realpathSync(outer)).toBe(canonical);
+  },
+);
+
+test.each(["external", "another skill", "dangling", "loop", "directory", "no hash"])(
+  "legacy OSS update rejects an untracked target (%s) without writes",
+  async (kind) => {
+    const { run, name, home, canonical, outer, lock, requests } = await initLegacySkill();
+    const previous = core.computeDirContentHash(canonical);
+    if (kind === "no hash") {
+      const ledger = JSON.parse(readFileSync(lock, "utf8"));
+      delete ledger.skills[name].contentHash;
+      writeFileSync(lock, JSON.stringify(ledger));
+    } else {
+      rmSync(outer);
+      if (kind === "directory") {
+        mkdirSync(outer);
+        writeFileSync(join(outer, "SKILL.md"), "personal");
+      } else {
+        const other = join(dirname(canonical), "bailian-other");
+        if (kind === "another skill") mkdirSync(other);
+        const target = kind === "loop" ? outer : kind === "external" ? home : other;
+        symlinkSync(target, outer, "junction");
+      }
+    }
+    const before = readFileSync(lock);
+    const original = kind === "directory" ? undefined : readlinkSync(outer);
+    for (const flags of [["--dry-run"], []]) {
+      const result = await run(["update", "--name", name, ...flags]);
+      expect(result.exitCode, result.stderr).toBe(1);
+      expect(JSON.parse(result.stdout).results[0].reason).toBe("UNTRACKED_CONFLICT");
+      expect(readFileSync(lock)).toEqual(before);
+      expect(core.computeDirContentHash(canonical)).toBe(previous);
+      if (original) expect(readlinkSync(outer)).toBe(original);
+      else expect(readFileSync(join(outer, "SKILL.md"), "utf8")).toBe("personal");
+    }
+    expect(requests).toEqual(["/index.json", "/index.json"]);
+  },
+);
+
+test("legacy OSS update never adopts unregistered aliases found by the unlink scan", async () => {
+  const { run, name, canonical, outer, lock } = await initLegacySkill();
+  const alias = join(dirname(canonical), "alias");
+  symlinkSync(canonical, alias, "junction");
+  rmSync(outer);
+  symlinkSync(alias, outer, "junction");
+  const target = readlinkSync(outer);
+  const before = readFileSync(lock);
+  const result = await run(["update", "--name", name, "--agent", "claude-code"]);
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(readlinkSync(outer)).toBe(target);
+  expect(readFileSync(lock)).toEqual(before);
+});
+
+test.each(["SOURCE_MISMATCH", "SOURCE_CONFLICT", "INVALID_TARGET", "MODIFIED_CONFLICT"])(
+  "legacy OSS update keeps ownership checks on recorded links (%s)",
+  async (reason) => {
+    const { run, name, canonical, outer, lock, home } = await initLegacySkill();
+    const ledger = JSON.parse(readFileSync(lock, "utf8"));
+    const entry = ledger.skills[name];
+    entry.links.push(outer);
+    if (reason === "SOURCE_MISMATCH") entry.sourceLocation = "https://other.example.test";
+    if (reason === "SOURCE_CONFLICT")
+      ledger.skills.store = { sourceType: "openapi", installedPath: outer };
+    if (reason === "INVALID_TARGET") entry.links.push(join(home, "unmanaged", name));
+    if (reason === "MODIFIED_CONFLICT") entry.contentHash = "sha256:invalid";
+    writeFileSync(lock, JSON.stringify(ledger));
+    const before = readFileSync(lock);
+    const hash = core.computeDirContentHash(canonical);
+    for (const flags of [[], ["--diff"]]) {
+      const result = await run(["update", "--name", name, ...flags]);
+      expect(result.exitCode, result.stderr).toBe(1);
+      expect(JSON.parse(result.stdout).results[0].reason).toBe(reason);
+      expect(readFileSync(lock)).toEqual(before);
+      expect(core.computeDirContentHash(outer)).toBe(hash);
+    }
+  },
+);
+
+test("legacy OSS update cannot detach an intermediate link for just one agent", async () => {
+  const { run, name, canonical, outer, direct, lock } = await initLegacySkill();
+  const before = readFileSync(lock);
+  for (const flags of [["--dry-run"], []]) {
+    const result = await run(["update", "--name", name, "--agent", "universal", ...flags]);
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
+    expect(readFileSync(lock)).toEqual(before);
+    expect(realpathSync(outer)).toBe(canonical);
+    expect(realpathSync(direct)).toBe(canonical);
+  }
+});
+
+test.each(["before update", "during download"])(
+  "legacy OSS update protects a multi-hop dependent created %s",
+  async (when) => {
+    const { run, home, name, canonical, outer, lock, state } = await initLegacySkill();
+    const cursor = join(home, ".cursor", "skills", name);
+    const bridge = join(home, "intermediate");
+    mkdirSync(dirname(cursor), { recursive: true });
+    symlinkSync(process.platform === "win32" ? outer : relative(home, outer), bridge, "junction");
+    const attachCursor = () => symlinkSync(bridge, cursor, "junction");
+    const ledger = JSON.parse(readFileSync(lock, "utf8"));
+    ledger.skills[name].links.push(outer, cursor);
+    writeFileSync(lock, JSON.stringify(ledger));
+    const before = readFileSync(lock);
+    const args = ["update", "--name", name, "--agent", "claude-code"];
+    if (when === "during download") state.onOssDownload = attachCursor;
+    else {
+      attachCursor();
+      const preview = await run([...args, "--dry-run"]);
+      expect(preview.exitCode, preview.stderr).toBe(1);
+      expect(JSON.parse(preview.stdout).results[0].reason).toBe("SHARED_TARGET");
+      expect(readFileSync(lock)).toEqual(before);
+    }
+    const result = await run(args);
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
+    expect(readFileSync(lock)).toEqual(before);
+    expect(realpathSync(cursor)).toBe(canonical);
+    expect(core.computeDirContentHash(outer)).toBe(ledger.skills[name].contentHash);
+  },
+);
+
+test("legacy OSS update ignores unrelated stale roots only for a single agent", async () => {
+  const { run, home, name, canonical, outer, direct, lock, state } = await initLegacySkill();
+  rmSync(outer);
+  const stale = join(home, "previous-config", "skills", name);
+  mkdirSync(stale, { recursive: true });
+  writeFileSync(join(stale, "SKILL.md"), "personal");
+  const ledger = JSON.parse(readFileSync(lock, "utf8"));
+  ledger.skills[name].links.push(stale);
+  writeFileSync(lock, JSON.stringify(ledger));
+  const before = readFileSync(lock);
+  const args = ["update", "--name", name];
+  const group = await run([...args, "--diff"]);
+  expect(group.exitCode, group.stderr).toBe(1);
+  expect(JSON.parse(group.stdout).results[0].reason).toBe("INVALID_TARGET");
+  expect(readFileSync(lock)).toEqual(before);
+  const selected = await run([...args, "--agent", "universal"]);
+  expect(selected.exitCode, selected.stderr).toBe(0);
+  expect(JSON.parse(selected.stdout).results).toMatchObject([
+    { installed_path: direct, reason: "UPDATED" },
+  ]);
+  expect(core.computeDirContentHash(direct)).toBe(state.ossHash);
+  expect(core.computeDirContentHash(canonical)).toBe(ledger.skills[name].contentHash);
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills[name].links).toEqual([stale]);
+  expect(readFileSync(join(stale, "SKILL.md"), "utf8")).toBe("personal");
+  const again = await run([...args, "--agent", "universal"]);
+  expect(again.exitCode, again.stderr).toBe(0);
+  expect(JSON.parse(again.stdout).results).toMatchObject([{ reason: "UP_TO_DATE" }]);
+});
+
+test("legacy OSS update refuses a parent alias that makes an agent copy the canonical directory", async () => {
+  const { run, name, canonical, outer, direct, lock } = await initLegacySkill();
+  rmSync(outer);
+  rmSync(dirname(direct), { recursive: true });
+  symlinkSync(dirname(canonical), dirname(direct), "junction");
+  const before = readFileSync(lock);
+  for (const flags of [[], ["--diff"], ["--agent", "universal"]]) {
+    const result = await run(["update", "--name", name, ...flags]);
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(JSON.parse(result.stdout).results[0].reason).toBe("INVALID_TARGET");
+    expect(readFileSync(lock)).toEqual(before);
+    expect(lstatSync(canonical).isDirectory()).toBe(true);
+    expect(realpathSync.native(direct)).toBe(canonical);
+  }
+});
+
+test("a single agent update cannot switch another agent attached to a previously detached copy", async () => {
+  const { run, name, home, canonical, outer, direct, lock, state } = await initLegacySkill();
+  rmSync(outer);
+  const args = ["update", "--name", name, "--agent", "universal"];
+  const detached = await run(args);
+  expect(detached.exitCode, detached.stderr).toBe(0);
+  const before = readFileSync(lock);
+  const cursor = join(home, ".cursor", "skills", name);
+  mkdirSync(dirname(dirname(cursor)), { recursive: true });
+  symlinkSync(dirname(direct), dirname(cursor), "junction");
+  state.manifest = undefined;
+  state.ossHash = core.computeDirContentHash(canonical);
+  const result = await run(args);
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
+  expect(readFileSync(lock)).toEqual(before);
+  expect(readFileSync(join(cursor, "mcp-config.json"), "utf8")).toBe("{}");
+});
+
+test("legacy OSS update restores a missing backing directory only for an explicit direct link", async () => {
+  const { run, name, canonical, direct, outer, lock, state } = await initLegacySkill();
+  rmSync(canonical, { recursive: true });
+  const before = readFileSync(lock);
+  const blocked = await run(["update", "--name", name]);
+  expect(JSON.parse(blocked.stdout).results[0].reason).toBe("UNTRACKED_CONFLICT");
+  expect(readFileSync(lock)).toEqual(before);
+  rmSync(outer);
+  if (process.platform !== "win32") {
+    // Lexical normalization alone hides the missing path component.
+    symlinkSync(`${dirname(canonical)}/missing/../${name}`, outer, "dir");
+    const broken = await run(["update", "--name", name]);
+    expect(JSON.parse(broken.stdout).results[0].reason).toBe("UNTRACKED_CONFLICT");
+    expect(readFileSync(lock)).toEqual(before);
+    rmSync(outer);
+  }
+  const restored = await run(["update", "--name", name]);
+  expect(restored.exitCode, restored.stderr).toBe(0);
+  expect(realpathSync(direct)).toBe(canonical);
+  expect(core.computeDirContentHash(direct)).toBe(state.ossHash);
+});
+
+test.each(["main", "copy"])("legacy OSS update protects modified files in the %s", async (kind) => {
+  const { run, name, canonical, direct, lock, requests } = await initLegacySkill();
+  if (kind === "copy") {
+    rmSync(direct);
+    mkdirSync(direct);
+    writeFileSync(join(direct, "SKILL.md"), ossSkillMd(name));
+  }
+  const file = join(kind === "copy" ? direct : canonical, "notes.txt");
+  writeFileSync(file, "local changes");
+  const before = readFileSync(lock);
+  for (const flags of [[], ["--diff"]]) {
+    const result = await run(["update", "--name", name, ...flags]);
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(JSON.parse(result.stdout).results[0].reason).toBe("MODIFIED_CONFLICT");
+    expect(readFileSync(file, "utf8")).toBe("local changes");
+    expect(readFileSync(lock)).toEqual(before);
+  }
+  expect(requests).toEqual(["/index.json", "/index.json"]);
+});
+
+test("legacy OSS update isolates a modified skill in the same batch", async () => {
+  const { run, name, state, canonical, outer, lock } = await initLegacySkill();
+  const other = "bailian-other";
+  const directory = join(dirname(canonical), other);
+  mkdirSync(directory);
+  writeFileSync(join(directory, "SKILL.md"), "user content");
+  const ledger = JSON.parse(readFileSync(lock, "utf8"));
+  const original = { ...ledger.skills[name], links: [] };
+  ledger.skills[other] = original;
+  writeFileSync(lock, JSON.stringify(ledger));
+  state.ossNames.push(other);
+  const result = await run(["update", "--all"]);
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(JSON.parse(result.stdout).results).toMatchObject([
+    { code: name, reason: "UPDATED" },
+    { code: other, reason: "MODIFIED_CONFLICT" },
+  ]);
+  expect(core.computeDirContentHash(outer)).toBe(state.ossHash);
+  expect(readFileSync(join(directory, "SKILL.md"), "utf8")).toBe("user content");
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills[other]).toEqual(original);
+});
+
 test("legacy OSS previews and repairs only missing agent links, then reports a noop", async () => {
   const { home, state, run, invoke, requests } = fixture();
   const canonical = join(home, "config", "skills", "reader");
@@ -1337,6 +1777,80 @@ test("OSS update shows each agent's link failure and the next preflight conflict
   expect(readFileSync(blocked, "utf8")).toBe("user content");
   expect(lstatSync(healthy).isSymbolicLink()).toBe(true);
 });
+
+// POSIX preserves the literal ".." in a symlink. Windows junctions normalize it on creation.
+test.runIf(process.platform !== "win32").each(["direct", "bridge", "unrecorded"])(
+  "legacy OSS update rejects a link that relies on an old package directory (%s)",
+  async (kind) => {
+    const { home, name, canonical, direct, outer, run, lock, requests } = await initLegacySkill();
+    const before = readFileSync(lock);
+    mkdirSync(join(canonical, "references"));
+    const path = kind === "unrecorded" ? outer : direct;
+    rmSync(path);
+    const target = `${canonical}/references/..`;
+    if (kind !== "direct") symlinkSync(target, join(home, "bridge"), "dir");
+    symlinkSync(kind === "direct" ? target : join(home, "bridge"), path, "dir");
+    expect(realpathSync.native(outer)).toBe(canonical);
+    const link = readlinkSync(path);
+    const original = readFileSync(join(outer, "SKILL.md"));
+    for (const flags of [[], ["--diff"]]) {
+      for (const mode of [["--dry-run"], []]) {
+        const result = await run(["update", "--name", name, ...flags, ...mode]);
+        expect(result.exitCode, result.stderr).toBe(1);
+        expect(JSON.parse(result.stdout).results[0].reason).toBe(
+          kind === "unrecorded" ? "UNTRACKED_CONFLICT" : "MODIFIED_CONFLICT",
+        );
+        expect(readFileSync(lock)).toEqual(before);
+        expect(readlinkSync(path)).toBe(link);
+        expect(readFileSync(join(outer, "SKILL.md"))).toEqual(original);
+        expect(existsSync(join(canonical, "mcp-config.json"))).toBe(false);
+      }
+    }
+    expect(requests.every((path) => path === "/index.json")).toBe(true);
+  },
+);
+
+test.each(["writing the lock", "linking an agent"])(
+  "legacy OSS update restores the installation if %s fails",
+  async (failure) => {
+    const { name, home, run, lock, canonical, direct, outer } = await initLegacySkill();
+    const previous = core.computeDirContentHash(canonical);
+    const fresh = join(home, ".cursor", "skills", name);
+    mkdirSync(dirname(fresh), { recursive: true });
+    const copy = join(home, ".qoder", "skills", name);
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(join(copy, "SKILL.md"), readFileSync(join(canonical, "SKILL.md")));
+    const ledger = JSON.parse(readFileSync(lock, "utf8"));
+    ledger.skills[name].links.push(copy);
+    writeFileSync(lock, JSON.stringify(ledger));
+    const before = readFileSync(lock);
+    if (failure === "writing the lock") {
+      vi.spyOn(core, "writeSkillLock").mockImplementationOnce(() => {
+        throw new Error("fixture lock write failed");
+      });
+    } else {
+      // A dangling skills root passes the missing-target check, but cannot receive a link.
+      mkdirSync(join(home, ".trae"));
+      symlinkSync(join(home, "missing"), join(home, ".trae", "skills"), "junction");
+    }
+    const result = await run(["update", "--name", name]);
+    expect(result.exitCode).toBe(1);
+    if (failure === "writing the lock")
+      expect(result.stderr).toContain("fixture lock write failed");
+    else
+      expect(JSON.parse(result.stdout).results[0]).toMatchObject({
+        reason: "LINK_FAILED",
+        agent_results: [{ agent: "trae", reason: "LINK_FAILED" }],
+      });
+    expect(readFileSync(lock)).toEqual(before);
+    expect(core.computeDirContentHash(canonical)).toBe(previous);
+    expect(realpathSync.native(outer)).toBe(canonical);
+    expect(realpathSync.native(direct)).toBe(canonical);
+    expect(lstatSync(copy).isDirectory()).toBe(true);
+    expect(core.computeDirContentHash(copy)).toBe(previous);
+    expect(lstatSync(fresh, { throwIfNoEntry: false })).toBeUndefined();
+  },
+);
 
 test("legacy OSS removal restores the canonical package, symlink, fallback copy and ledger on commit failure", async () => {
   const { home, run, requests } = fixture();

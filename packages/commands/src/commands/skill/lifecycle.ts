@@ -1,11 +1,12 @@
 import { observeRegistry } from "./update-check.ts";
-import { existsSync, lstatSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   BailianError,
   ExitCode,
   fetchSkillsIndex,
+  getAgentTargets,
   getSkillLockPath,
   getSkillRegistryBaseUrl,
   getSkillsDir,
@@ -29,11 +30,14 @@ import {
   saveCache,
 } from "./managed-files.ts";
 import {
+  checkAgentRoot,
   checkContent,
   checkProjectRoot,
   entrySelector,
+  guardSkillTargets,
   installedSource,
   installTargets,
+  isRegistryLink,
   otherSourcePaths,
   present,
   preserveQwenWorkSkill,
@@ -41,6 +45,7 @@ import {
   selectedNames,
   skillSource,
   targetForEntry,
+  traversesSkillPath,
   validName,
   type Selection,
   type SkillSource,
@@ -89,7 +94,7 @@ interface Result {
   [key: string]: unknown;
 }
 
-function destinations(key: string, entry: SkillLockEntry, flags: Selection): Destination[] {
+function destinations(key: string, entry: SkillLockEntry, flags: Selection, action: Action) {
   const primary = targetForEntry(key, entry);
   const targets: Destination[] = [{ target: primary, key, entry }];
   if (!entry.installedPath) {
@@ -97,8 +102,15 @@ function destinations(key: string, entry: SkillLockEntry, flags: Selection): Des
     for (const path of new Set([...(entry.links ?? []), ...planUnlinkSkillFromAgents(key)])) {
       const root = dirname(resolve(path));
       const target = roots.get(root);
-      if (target?.agent && resolve(path) === join(root, key))
-        targets.unshift({ target: { root, ...target }, key, entry, link: true });
+      if (flags.agent && flags.agent !== "all" && target?.agent !== flags.agent) continue;
+      const valid = target?.agent && resolve(path) === join(root, key);
+      if (
+        action === "update" &&
+        installedSource(entry) === "oss" &&
+        (!valid || target.scope !== primary.scope || (entry.canonicalName ?? key) !== key)
+      )
+        throw new BailianError(`INVALID_TARGET: ${path}`);
+      if (valid) targets.unshift({ target: { root, ...target }, key, entry, link: true });
     }
   }
   return targets.filter(
@@ -106,15 +118,50 @@ function destinations(key: string, entry: SkillLockEntry, flags: Selection): Des
   );
 }
 
-function verifyDestination(path: string, name: string, dest: Destination) {
+function verifyDestination(
+  path: string,
+  name: string,
+  dest: Destination,
+  ossUpdate?: "shared" | "single",
+) {
   checkProjectRoot(dest.target);
-  if (dest.link && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+  if (dest.link) {
     const canonical = join(getSkillsDir(), name);
-    if (resolve(dirname(path), readlinkSync(path)) === resolve(canonical))
-      return checkContent(canonical, dest.entry);
-    throw new BailianError(`MODIFIED_CONFLICT: ${path}`);
+    if (ossUpdate) checkAgentRoot(path, canonical);
+    // A single-agent update converts a link to a standalone copy. An indirect
+    // link discovered by the unlink scan is not permission to replace it.
+    const allowIndirect =
+      ossUpdate === "shared" ||
+      (ossUpdate === "single" && dest.entry?.links?.some((link) => resolve(link) === path));
+    if (isRegistryLink(path, canonical, allowIndirect ? dest.entry : undefined)) {
+      // A shared update already validates the backing directory as a target.
+      if (ossUpdate !== "shared") checkContent(canonical, dest.entry);
+      return canonical;
+    }
   }
   checkContent(path, dest.entry);
+  return path;
+}
+
+// Detaching an intermediate link would also switch other agents to the new copy.
+function checkDependents(
+  path: string,
+  name: string,
+  selected: string,
+  localize: Context["localize"],
+) {
+  if (
+    getAgentTargets().some(
+      (agent) =>
+        agent.id !== selected && traversesSkillPath(join(agent.skillsDir, name), path, "entry"),
+    )
+  )
+    throw new BailianError(
+      localize({
+        "en-US": `SHARED_TARGET: Another agent links to ${path}. Update without --agent.`,
+        "zh-CN": `SHARED_TARGET: 其他 Agent 也链接到 ${path}，请去掉 --agent 后更新。`,
+      }),
+    );
 }
 
 export async function runSkillLifecycle(
@@ -227,26 +274,48 @@ export async function runSkillLifecycle(
       return packages.get(revisionKey)!;
     }
     // A legacy canonical directory backs all its symlinks. Validate them before changing it.
+    const updatingOss = action === "update" && source === "oss";
     const sharedLinks = new Set<Destination>();
+    let recheckGroup: (() => void) | undefined;
     if (known && !known.installedPath && targets.some((dest) => !dest.link)) {
+      const group = new Map<Destination, string>();
+      const name = known.canonicalName ?? targets[0]!.key!;
       for (const dest of targets) {
-        const name = dest.entry!.canonicalName ?? dest.key!;
         const path = join(dest.target.root, name);
         try {
-          verifyDestination(path, name, dest);
+          if (reservedPaths.has(resolve(path))) throw new BailianError(`SOURCE_CONFLICT: ${path}`);
+          const backing = verifyDestination(path, name, dest, updatingOss ? "shared" : undefined);
+          group.set(dest, path);
           // --diff uses the per-target lifecycle. Compare and replace the backing
           // directory once, keeping its verified symlinks attached to it.
-          if (
-            action === "update" &&
-            dest.link &&
-            lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
-          )
-            sharedLinks.add(dest);
+          if (action === "update" && backing !== path) sharedLinks.add(dest);
         } catch (error) {
           if (action !== "update") throw error;
           failure(id, error, dest.target, path);
           return;
         }
+      }
+      // An unrecorded alias can depend on a directory that disappears on
+      // replacement. Inspect it without adopting it as an installation target.
+      const managed = new Set(group.values());
+      const checkAliases = () => {
+        for (const agent of getAgentTargets()) {
+          const path = join(agent.skillsDir, name);
+          if (
+            !managed.has(path) &&
+            traversesSkillPath(path, join(getSkillsDir(), name), "contents")
+          )
+            throw new BailianError(`UNTRACKED_CONFLICT: ${path}`);
+        }
+      };
+      if (updatingOss) checkAliases();
+      if (updatingOss && !ctx.settings.dryRun) {
+        const assertUnchanged = guardSkillTargets(group.values());
+        recheckGroup = () => {
+          assertUnchanged();
+          checkAliases();
+          for (const [dest, path] of group) verifyDestination(path, name, dest, "shared");
+        };
       }
     }
     for (const dest of targets) {
@@ -297,7 +366,10 @@ export async function runSkillLifecycle(
           )
         )
           continue;
-        if (nameKnown) verifyDestination(path, name, { ...dest, entry: owned });
+        const destination = { ...dest, entry: owned };
+        const verify = () =>
+          verifyDestination(path, name, destination, updatingOss ? "single" : undefined);
+        const backing = nameKnown && !recheckGroup ? verify() : path;
         const unchanged =
           !!owned &&
           existsSync(join(path, "SKILL.md")) &&
@@ -306,6 +378,24 @@ export async function runSkillLifecycle(
             : !!revision?.oss?.contentHash && owned.contentHash === revision.oss.contentHash);
         const current =
           action !== "remove" && unchanged && (action !== "add" || pinned === owned?.pinnedVersion);
+        if (
+          updatingOss &&
+          dest.target.scope === "user" &&
+          flags.agent &&
+          flags.agent !== "all" &&
+          !current
+        ) {
+          const selected = flags.agent;
+          checkDependents(path, name, selected, ctx.localize);
+          if (!ctx.settings.dryRun) {
+            const assertUnchanged = guardSkillTargets([path, backing]);
+            recheckGroup = () => {
+              assertUnchanged();
+              checkDependents(path, name, selected, ctx.localize);
+              verify();
+            };
+          }
+        }
         if (staged) {
           if (!artifact && !(current && owned?.contentHash?.startsWith("sha256:")))
             artifact = await loadPackage();
@@ -318,7 +408,7 @@ export async function runSkillLifecycle(
           diff = current
             ? { added: [], removed: [], modified: [] }
             : artifact || existsSync(next)
-              ? fileDiff(path, artifact?.root ?? next)
+              ? fileDiff(backing, artifact?.root ?? next)
               : {
                   available: false,
                   download_required: true,
@@ -379,8 +469,12 @@ export async function runSkillLifecycle(
             lock.skills = skills;
           };
           try {
-            // A user may have edited the destination while the download was in flight.
-            verifyDestination(path, name, { ...dest, entry: owned });
+            // Check all shared targets before the first write, including links
+            // which stay attached and therefore have no commit of their own.
+            if (recheckGroup) {
+              recheckGroup();
+              recheckGroup = undefined;
+            } else verify();
             if (action === "remove" && !present(path)) commit();
             else commitTarget(path, nextEntry ? artifact!.root : undefined, commit);
           } catch (error) {
@@ -426,7 +520,9 @@ export async function runSkillLifecycle(
               entrySelector(key, entry) === id &&
               (!entry.projectRoot || entry.projectRoot === process.cwd()),
           );
-          const locations = existing.flatMap(([key, entry]) => destinations(key, entry, flags));
+          const locations = existing.flatMap(([key, entry]) =>
+            destinations(key, entry, flags, action),
+          );
           await processSkill(
             id,
             source,
@@ -443,9 +539,17 @@ export async function runSkillLifecycle(
       for (const [key, entry] of entries) {
         const id = entrySelector(key, entry);
         try {
-          const targets = destinations(key, entry, flags);
+          const targets = destinations(key, entry, flags, action);
           // Legacy OSS records store their agents in links, not on the entry.
-          if (action === "update" && requested === "all" && !targets.length) continue;
+          if (
+            action === "update" &&
+            !targets.length &&
+            (requested === "all" ||
+              entries.some(
+                ([otherKey, other]) => other.installedPath && entrySelector(otherKey, other) === id,
+              ))
+          )
+            continue;
           await processSkill(id, installedSource(entry), targets, entry.pinnedVersion);
         } catch (error) {
           failure(id, error);
