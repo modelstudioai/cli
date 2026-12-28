@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.30.0] - 2026-12-28
+
+### Diagnostics
+
+- [Added] **Local checkup**: New `bl doctor` checks PATH, version, compatibility, config and credential presence offline; `bl doctor agent [--host <id>]` checks skill links and managed MCP registrations. No network, no writes.
+- [Added] **Credential verification**: `bl doctor auth [--type api-key|console|openapi]` verifies credentials online with read-only, non-billable probes; it never refreshes tokens or writes config. OpenAPI credentials are reported as not verified.
+- [Added] **Account evidence**: `bl doctor account [--model <model>]` reads identity, workspaces, free-tier quota, plan usage and team seats read-only. Console fields need an existing session; one failed field does not hide the rest.
+- [Added] **Script-readable reports**: JSON `findings[]` carries fixed `id`, `status` and `reasonCode`. Exit 1 only means a top-level `fail`; exit 0 does not mean every check passed — `unknown` is unverified.
+
+### Agent integration
+
+- [Changed] **Codex credential isolation (Breaking change)**: `bl config agent --agent codex` no longer writes the key into Codex's global `~/.codex/auth.json`; it now uses a provider-only credential file. Re-run the command to migrate; existing configs keep working until then.
+- [Changed] **Codex version requirement (Breaking change)**: The default responses protocol now requires Codex >= 0.118.0 and Node.js on PATH; detected older versions are rejected. Legacy Codex <= 0.80.0 can use `--wire-api chat`.
+- [Fixed] **Project-local Codex binaries**: Version detection no longer executes `codex` found inside the project or via relative PATH entries (symlink targets included); such installs are treated as unknown.
+
 ## [2.29.0] - 2026-12-28
 
 ### Skills

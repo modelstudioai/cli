@@ -6,6 +6,21 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.30.0] - 2026-12-28
+
+### 诊断
+
+- [新增] **本机体检**：新增 `bl doctor` 离线检查 PATH、版本、兼容性、配置与凭证存在性；`bl doctor agent [--host <id>]` 检查技能软链与托管 MCP 注册。不联网、不写文件。
+- [新增] **凭证核验**：`bl doctor auth [--type api-key|console|openapi]` 用只读、不计费探针在线核验凭证，不刷新令牌、不写配置；OpenAPI 凭证暂标记为未核验。
+- [新增] **账号证据**：`bl doctor account [--model <model>]` 只读查看账号身份、工作空间、免费额度、套餐用量与团队席位；控制台字段需已持有会话，单项失败不影响其余字段。
+- [新增] **脚本判读报告**：JSON `findings[]` 提供固定 `id`、`status`、`reasonCode`。仅顶层 `fail` 退出码为 1；退出 0 不代表全部通过，`unknown` 表示未核验。
+
+### Agent 接入
+
+- [变更] **Codex 凭证隔离（不兼容变更）**：`bl config agent --agent codex` 不再把密钥写入 Codex 全局 `~/.codex/auth.json`，改存 provider 专用凭证文件。重跑该命令完成迁移，旧配置重配前不受影响。
+- [变更] **Codex 版本要求（不兼容变更）**：默认 responses 协议现要求 Codex ≥ 0.118.0 且 PATH 中有 Node.js，检测到旧版会报错；旧版 Codex ≤ 0.80.0 可改用 `--wire-api chat`。
+- [修复] **不再执行项目内 Codex**：版本探测不再执行项目目录或相对 PATH 条目中的 `codex`（含符号链接目标），此类安装按版本未知处理。
+
 ## [2.29.0] - 2026-12-28
 
 ### Skills
