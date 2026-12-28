@@ -31,34 +31,60 @@ function uidModuleUrl(): string {
 async function runEnsureUidChildren(count: number): Promise<string[]> {
   const script = `
     import { ensureUid } from ${JSON.stringify(uidModuleUrl())};
+    const start = new Promise((resolve) => process.stdin.once("data", resolve));
+    process.stdout.write("ready\\n");
+    await start;
     process.stdout.write(String(ensureUid() ?? ""));
   `;
   const tsxLoader = import.meta.resolve("tsx");
-  const run = () =>
-    new Promise<string>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        ["--import", tsxLoader, "--input-type=module", "-e", script],
-        {
-          env: { ...process.env },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
-      let out = "";
-      let err = "";
+  // Open the gate only after every child has loaded the real filesystem implementation.
+  const children = Array.from({ length: count }, () => {
+    const child = spawn(
+      process.execPath,
+      ["--import", tsxLoader, "--input-type=module", "-e", script],
+      {
+        env: { ...process.env },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    let out = "";
+    let err = "";
+    const ready = new Promise<void>((resolve, reject) => {
       child.stdout.on("data", (chunk: Buffer) => {
         out += chunk.toString();
+        if (out.startsWith("ready\n")) resolve();
       });
       child.stderr.on("data", (chunk: Buffer) => {
         err += chunk.toString();
       });
       child.on("error", reject);
       child.on("close", (code) => {
-        if (code === 0) resolve(out);
+        if (!out.startsWith("ready\n")) reject(new Error(`child exited ${code}: ${err || out}`));
+      });
+    });
+    const result = new Promise<string>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) resolve(out.slice("ready\n".length));
         else reject(new Error(`child exited ${code}: ${err || out}`));
       });
     });
-  return Promise.all(Array.from({ length: count }, () => run()));
+    return { child, ready, result };
+  });
+  try {
+    const [ids] = await Promise.all([
+      Promise.all(children.map(({ result }) => result)),
+      Promise.all(children.map(({ ready }) => ready)).then(() => {
+        for (const { child } of children) child.stdin.end("\n");
+      }),
+    ]);
+    return ids;
+  } finally {
+    for (const { child } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
+    await Promise.allSettled(children.map(({ result }) => result));
+  }
 }
 
 test("first call writes a UUID v4 and later calls return the same value", () => {
@@ -105,6 +131,27 @@ test("keeps an ID already published by another process", () => {
   expect(ensureUid()).toBe(existing);
 });
 
+test("commits the ID selected by a process that stopped before writing the canonical file", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const pending = `${getUidPath()}.pending`;
+  mkdirSync(pending);
+  writeFileSync(join(pending, id), "");
+
+  expect(ensureUid()).toBe(id);
+  expect(loadUid()).toBe(id);
+  expect(existsSync(pending)).toBe(false);
+});
+
+test("can initialize after an interrupted cleanup left an empty pending directory", () => {
+  const pending = `${getUidPath()}.pending`;
+  mkdirSync(pending);
+  const id = ensureUid();
+
+  expect(id).toMatch(UUID_V4);
+  expect(loadUid()).toBe(id);
+  expect(existsSync(pending)).toBe(false);
+});
+
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "returns undefined without throwing when the directory is not writable",
   () => {
@@ -129,7 +176,7 @@ test.skipIf(process.platform === "win32")(
 test("leaves no temporary files behind", () => {
   ensureUid();
   const names = readdirSync(iso.configDir);
-  expect(names.filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  expect(names.filter((name) => name.startsWith(`${UID_FILE_NAME}.`))).toEqual([]);
   expect(names).toContain(UID_FILE_NAME);
 });
 
@@ -153,22 +200,23 @@ test("telemetry disabled does not create the uid file", async () => {
   expect(existsSync(getUidPath())).toBe(false);
 });
 
-test("eight concurrent first runs leave one valid on-disk ID", async () => {
+test("eight concurrent first runs all return the same UUID stored on disk", async () => {
   const ids = await runEnsureUidChildren(8);
   const finalId = readFileSync(getUidPath(), "utf8").trim();
   expect(finalId).toMatch(UUID_V4);
-  // Lock-free temp+rename: each process returns its own id; disk keeps the last rename.
-  expect(ids.every((id) => UUID_V4.test(id))).toBe(true);
-  expect(ids).toContain(finalId);
-  expect(readdirSync(iso.configDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  expect(new Set(ids)).toEqual(new Set([finalId]));
+  expect(readdirSync(iso.configDir).filter((name) => name.startsWith(`${UID_FILE_NAME}.`))).toEqual(
+    [],
+  );
 });
 
-test("eight concurrent repairs of an invalid file leave one valid on-disk ID", async () => {
+test("eight concurrent repairs all return the same UUID stored on disk", async () => {
   writeFileSync(getUidPath(), "not-a-uuid\n");
   const ids = await runEnsureUidChildren(8);
   const finalId = readFileSync(getUidPath(), "utf8").trim();
   expect(finalId).toMatch(UUID_V4);
-  expect(ids.every((id) => UUID_V4.test(id))).toBe(true);
-  expect(ids).toContain(finalId);
-  expect(readdirSync(iso.configDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  expect(new Set(ids)).toEqual(new Set([finalId]));
+  expect(readdirSync(iso.configDir).filter((name) => name.startsWith(`${UID_FILE_NAME}.`))).toEqual(
+    [],
+  );
 });

@@ -11,7 +11,11 @@ import {
   httpTransport,
 } from "../src/index.ts";
 
-function client(baseUrl = "https://example.test", baseUrlIsDefault = false) {
+function client(
+  baseUrl = "https://example.test",
+  baseUrlIsDefault = false,
+  baseUrlFromFlag?: boolean,
+) {
   return new Client({
     identity: {
       binName: "test-cli",
@@ -31,6 +35,7 @@ function client(baseUrl = "https://example.test", baseUrlIsDefault = false) {
     },
     baseUrl,
     baseUrlIsDefault,
+    baseUrlFromFlag,
     apiCred: { token: "offline-test-only", baseUrl, source: "flag" },
   });
 }
@@ -185,6 +190,15 @@ describe("Batch 请求接缝", () => {
     expect(resolveBatchChatEndpoint(client())).toBe(
       "https://example.test/compatible-mode/v1/chat/completions",
     );
+  });
+  test("Batch 只覆盖本次请求，普通调用与服务默认地址仍沿用工作空间", () => {
+    const workspace = "https://wsv1-demo.cn-beijing.maas.aliyuncs.com";
+    const service = client(workspace, false, false);
+    expect(resolveBatchChatEndpoint(service)).toBe(
+      "https://batch.dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    );
+    expect(service.url("/chat")).toBe(workspace + "/chat");
+    expect(service.url("/chat", () => "https://default.example.test")).toBe(workspace + "/chat");
   });
   test("默认国际站不能被 Batch 默认地址遮蔽", () => {
     expect(() =>

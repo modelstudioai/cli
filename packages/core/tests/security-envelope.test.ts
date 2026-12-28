@@ -1,5 +1,7 @@
 import { expect, test } from "vite-plus/test";
-import { parseSecurityBody } from "../src/client/security.ts";
+import { isDashScopeGateway, parseSecurityBody } from "../src/client/security.ts";
+import { PRE_DASHSCOPE_HOST } from "../src/config/control-plane.ts";
+import { REGIONS } from "../src/config/schema.ts";
 import { BailianError } from "../src/errors/base.ts";
 import { ExitCode } from "../src/errors/codes.ts";
 
@@ -115,4 +117,16 @@ test("HTTP 200 failure envelope without DataV2 is not treated as a bare payload"
 test("rejects a non-JSON body with the content type", () => {
   const error = catchError(() => parseSecurityBody("<html>gateway</html>", "text/html"));
   expect(error.message).toContain("non-JSON");
+});
+
+test("isDashScopeGateway covers online REGIONS and the BAILIAN_PRE rewrite host", () => {
+  for (const origin of Object.values(REGIONS)) {
+    expect(isDashScopeGateway(origin)).toBe(true);
+    expect(isDashScopeGateway(`${origin}/`)).toBe(true);
+  }
+  expect(isDashScopeGateway(`https://${PRE_DASHSCOPE_HOST}`)).toBe(true);
+  expect(isDashScopeGateway(`https://${PRE_DASHSCOPE_HOST}/`)).toBe(true);
+  expect(isDashScopeGateway("https://mock.security.test")).toBe(false);
+  expect(isDashScopeGateway("https://ws-a.cn-beijing.maas.aliyuncs.com")).toBe(false);
+  expect(isDashScopeGateway("https://ws-a.cn-beijing.pre-maas.aliyuncs.com")).toBe(false);
 });

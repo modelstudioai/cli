@@ -95,3 +95,13 @@ test("session diagnostics redact every environment value while preserving names 
   expect(decoded).toContain("[REDACTED]");
   expect(decoded).not.toContain("private-value");
 });
+
+test("session diagnostics redact complete standalone API keys even with a short first segment", () => {
+  const messages = [
+    "task-id: sk-abc.part_2.signature!",
+    "sk-abcdefgh1234.part-two and sk-sp-plan-id",
+  ];
+  expect(redactSensitiveValues({ messages })).toEqual({
+    messages: ["task-id: [REDACTED]!", "[REDACTED] and [REDACTED]"],
+  });
+});

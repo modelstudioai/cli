@@ -1,24 +1,25 @@
 import { httpTransport } from "../src/client/transport.ts";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { withIsolatedHome } from "./helpers/isolation.ts";
+import { buildTarBr } from "./helpers/skill-archive.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { maybeSyncWikiData } from "../src/advisor/sync.ts";
 import { readSkillLock } from "../src/skills/lock.ts";
 
-// A real system-wide Codex/ZCode installation must not change this fixture's
-// one-agent fan-out expectation. Ordinary temporary-home files remain real.
-vi.mock("fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("fs")>();
-  return {
-    ...actual,
-    existsSync: (path: Parameters<typeof actual.existsSync>[0]) =>
-      path === "/etc/codex" || path === "/Applications/ZCode.app" ? false : actual.existsSync(path),
-  };
-});
-
 const WIKI_SKILL_NAME = "bailian-docs-llm-wiki";
 const CONTENT_HASH = `sha256:${"a".repeat(64)}`;
+
+/** Same fingerprint rule as core skills/extract.ts computeDirContentHash */
+function expectedHashOf(files: Record<string, string>): string {
+  const hash = createHash("sha256");
+  for (const rel of Object.keys(files).sort()) {
+    hash.update(rel);
+    hash.update(Buffer.from(files[rel]));
+  }
+  return `sha256:${hash.digest("hex")}`;
+}
 
 /** Stub the registry fetch to serve a wiki entry with the given fingerprint */
 function stubRegistryIndex() {
@@ -64,40 +65,67 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("advisor sync: hash-hit backfills fan-out links missing from postinstall lock entry", async () => {
+test("advisor sync: hash-hit neither fans out nor rewrites the lock", async () => {
   await withIsolatedHome(async (home) => {
     seedPostinstallState(process.env.BAILIAN_CONFIG_DIR!);
     mkdirSync(join(home, ".claude"), { recursive: true });
+    const lockPath = join(process.env.BAILIAN_CONFIG_DIR!, "skills", "skill-lock.json");
+    const lockBefore = readFileSync(lockPath, "utf-8");
     const fetchMock = stubRegistryIndex();
 
     const updated = await maybeSyncWikiData();
 
-    // Content unchanged → no data update, but the fan-out gap is repaired
+    // Content unchanged → only the throttle state moves on; agent dirs and lock stay untouched
     expect(updated).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const locked = readSkillLock().skills[WIKI_SKILL_NAME];
-    expect(locked?.links).toEqual([join(home, ".claude", "skills", WIKI_SKILL_NAME)]);
+    expect(readFileSync(lockPath, "utf-8")).toBe(lockBefore);
+    expect(existsSync(join(home, ".claude", "skills", WIKI_SKILL_NAME))).toBe(false);
 
-    // Second run: fresh throttle + links already recorded → no fetch, no rewrite
+    // Second run: fresh throttle → no fetch
     await maybeSyncWikiData();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
-test("advisor sync: hash-hit keeps an existing links array untouched", async () => {
+test("advisor sync: content change updates the canonical copy without agent fan-out", async () => {
   await withIsolatedHome(async (home) => {
     seedPostinstallState(process.env.BAILIAN_CONFIG_DIR!);
-    // Upgrade the lock entry to "already fanned out" shape
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    // A link recorded by an explicit `bl skill add` must survive the silent refresh
     const existingLink = join(home, ".claude", "skills", WIKI_SKILL_NAME);
     const lockPath = join(process.env.BAILIAN_CONFIG_DIR!, "skills", "skill-lock.json");
     const lockContent = JSON.parse(readFileSync(lockPath, "utf-8"));
     lockContent.skills[WIKI_SKILL_NAME].links = [existingLink];
     writeFileSync(lockPath, JSON.stringify(lockContent));
-    mkdirSync(join(home, ".claude"), { recursive: true });
-    stubRegistryIndex();
 
-    await maybeSyncWikiData();
+    const files = {
+      "SKILL.md": "---\nname: wiki\ndescription: docs\n---\n",
+      "models/models.jsonl": "{}\n",
+    };
+    const nextHash = expectedHashOf(files);
+    const archive = await buildTarBr(files);
+    const fetchMock = vi.fn(async (input: Request | string | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.endsWith("/index.json")
+        ? Response.json({
+            skills: {
+              [WIKI_SKILL_NAME]: {
+                contentHash: nextHash,
+                publishedAt: "2026-08-02 10:00:00",
+              },
+            },
+          })
+        : new Response(new Uint8Array(archive));
+    });
+    vi.spyOn(httpTransport, "fetch").mockImplementation(fetchMock);
 
-    expect(readSkillLock().skills[WIKI_SKILL_NAME]?.links).toEqual([existingLink]);
+    const updated = await maybeSyncWikiData();
+
+    expect(updated).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const locked = readSkillLock().skills[WIKI_SKILL_NAME];
+    expect(locked?.contentHash).toBe(nextHash);
+    expect(locked?.links).toEqual([existingLink]);
+    expect(existsSync(join(home, ".claude", "skills", WIKI_SKILL_NAME))).toBe(false);
   });
 });

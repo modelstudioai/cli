@@ -3,7 +3,6 @@ import {
   getApiKeyLoginKind,
   KNOWN_MODEL_BASE_URLS,
   normalizeModelBaseUrl,
-  ORDINARY_WORKSPACE_REGIONS,
   requestJson,
   type ApiKeyLoginKind,
   type AuthPersistPatch,
@@ -45,7 +44,7 @@ interface ApiKeyValidationCandidate {
 export interface ApiKeyValidationOptions {
   explicitBaseUrl?: string;
   storedBaseUrl?: string;
-  workspaceId?: string;
+  workspaceOrigin?: string;
 }
 
 export interface ApiKeyValidationResult {
@@ -123,16 +122,8 @@ export function apiKeyValidationCandidates(
     }
   }
 
-  if (options.workspaceId && kinds.includes("ordinary")) {
-    for (const region of ORDINARY_WORKSPACE_REGIONS) {
-      addCandidate(
-        candidates,
-        seenUrls,
-        `https://${options.workspaceId}.${region}.maas.aliyuncs.com`,
-        "ordinary",
-      );
-    }
-  }
+  if (options.workspaceOrigin && kinds.includes("ordinary"))
+    addCandidate(candidates, seenUrls, options.workspaceOrigin, "ordinary");
 
   for (const kind of kinds) {
     for (const baseUrl of KNOWN_MODEL_BASE_URLS[kind]) {

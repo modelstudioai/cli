@@ -2,16 +2,13 @@ import {
   defineCommand,
   BailianError,
   ExitCode,
-  generateCLIAccessToken,
-  callConsoleGateway,
   effectiveConsoleGatewayConfig,
   preOpenApiHostsForSite,
   requirePreConsoleGateway,
+  prepareBailianControl,
   createBailianControlUser,
   listBailianControlWorkspaces,
   resetBailianControlPolicies4Agent,
-  type ConsoleGatewayTarget,
-  type FlagsDef,
   type CommandContext,
 } from "bailian-cli-core";
 
@@ -22,30 +19,6 @@ const API = {
   commodityOrderInfo: "zeldaEasy.bailian-commerce.bill.postpaidCommodityOrderInfo",
   buyCommodity: "zeldaEasy.bailian-commerce.bill.buyPostpaidCommodity",
 } as const;
-
-const FLAGS = {
-  accessKeyId: {
-    type: "string",
-    valueHint: "<id>",
-    description: { "en-US": "Alibaba Cloud Access Key ID", "zh-CN": "阿里云 Access Key ID" },
-  },
-  accessKeySecret: {
-    type: "string",
-    valueHint: "<secret>",
-    description: {
-      "en-US": "Alibaba Cloud Access Key Secret",
-      "zh-CN": "阿里云 Access Key Secret",
-    },
-  },
-  securityToken: {
-    type: "string",
-    valueHint: "<token>",
-    description: {
-      "en-US": "Alibaba Cloud STS Security Token (optional)",
-      "zh-CN": "阿里云 STS Security Token（可选）",
-    },
-  },
-} satisfies FlagsDef;
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_POLL_ATTEMPTS = 20;
@@ -82,12 +55,34 @@ export default defineCommand({
     "en-US": "Initialize Bailian workspace and activate postpaid services",
     "zh-CN": "初始化百炼 Workspace 并开通后付费服务",
   },
-  auth: "none",
-  usageArgs: "--access-key-id <id> --access-key-secret <secret> [--security-token <token>]",
-  flags: FLAGS,
-  exampleArgs: ["--access-key-id LTAIxxxxx --access-key-secret xxxxx"],
+  auth: "openapi",
+  risk: {
+    level: "high",
+    reason: "billing",
+    message: {
+      "en-US":
+        "This initializes the workspace, configures user permissions, and may activate postpaid services.",
+      "zh-CN": "此操作将初始化工作空间、配置用户权限，并可能开通后付费服务。",
+    },
+  },
+  usageArgs: "[flags]",
+  exampleArgs: ["--dry-run", "--yes", "--access-key-id <id> --access-key-secret <secret> --yes"],
+  notes: [
+    {
+      "en-US":
+        "Use --dry-run to preview or --yes to execute. Uses the selected OpenAPI credentials (AK/SK or Aliyun OAuth) unless you pass an explicit key pair.",
+      "zh-CN":
+        "使用 --dry-run 预览，执行时需加 --yes。默认使用当前的 OpenAPI 凭证（AK/SK 或阿里云 OAuth），也可显式传入 AK/SK。",
+    },
+    {
+      "en-US":
+        "For production OAuth, configure --bailiancontrol-host at login. If signed out of Console, exchanging stored OpenAPI credentials signs you back in.",
+      "zh-CN":
+        "使用线上 OAuth 时，登录时需配置 --bailiancontrol-host。若尚未登录控制台，使用已保存的 OpenAPI 凭证换取 Token 后会自动登录控制台。",
+    },
+  ],
   async run(ctx) {
-    const { settings, flags } = ctx;
+    const { settings, client } = ctx;
     const pre = settings.preControlPlane;
     const gateway = effectiveConsoleGatewayConfig(settings);
     const consoleTarget = { region: gateway.consoleRegion, site: gateway.consoleSite };
@@ -115,7 +110,10 @@ export default defineCommand({
           {
             step: 0,
             api: "GenerateCLIAccessToken",
-            description: "Generate CLI access token from AK/SK",
+            description: ctx.localize({
+              "en-US": "Obtain a Console token using the selected OpenAPI credentials if needed",
+              "zh-CN": "按需使用所选 OpenAPI 凭证获取控制台令牌",
+            }),
           },
           {
             step: 1,
@@ -162,47 +160,8 @@ export default defineCommand({
       return;
     }
 
-    const { accessKeyId, accessKeySecret } = flags;
-    if (!accessKeyId || !accessKeySecret) {
-      throw new BailianError(
-        "workspace init requires --access-key-id and --access-key-secret.",
-        ExitCode.USAGE,
-      );
-    }
-    const securityToken = flags.securityToken || undefined;
-
-    // Step 0: Exchange AK/SK for a temporary CLI access token used by console calls.
-    const tokenResp = await generateCLIAccessToken({
-      identity: ctx.identity,
-      settings: { ...settings, consoleRegion: gateway.consoleRegion },
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-      baseUrl: ctx.client.baseUrl,
-      accessKeyId,
-      accessKeySecret,
-      securityToken,
-    });
-    const accessToken: string | undefined = tokenResp.cliAccessToken;
-    if (!accessToken) {
-      throw new BailianError("Failed to generate CLI access token from AK/SK.", ExitCode.GENERAL);
-    }
-
-    const target: ConsoleGatewayTarget = {
-      region: gateway.consoleRegion,
-      site: gateway.consoleSite,
-      ...(gateway.consoleSwitchAgent != null ? { switchAgent: gateway.consoleSwitchAgent } : {}),
-      token: accessToken,
-    };
-
-    const callApi = (api: string, data: Record<string, unknown> = {}) =>
-      callConsoleGateway(
-        target,
-        settings.timeout,
-        { api, data },
-        {
-          debug: (diagnostic) => ctx.output.debug(diagnostic),
-          preControlPlane: pre,
-        },
-      );
+    const bailianControlAuth = prepareBailianControl(client, gateway.consoleRegion);
+    const callApi = (api: string) => client.console(api, {});
 
     // Step 1: Check login info
     ctx.output.info({
@@ -222,21 +181,11 @@ export default defineCommand({
       ctx.output.info({ "en-US": "Workspace already initialized.", "zh-CN": "工作空间已初始化。" });
     }
 
-    // Step 3: Create console user via BailianControl OpenAPI (AK/SK signed)
+    // Step 3: Create console user via BailianControl OpenAPI
     const uid = loginData?.aliyun?.uid;
     if (typeof uid !== "string" || uid.length === 0) {
       throw new BailianError("Console login info did not include aliyun.uid.", ExitCode.GENERAL);
     }
-    const bailianControlAuth = {
-      identity: ctx.identity,
-      settings,
-      debug: (diagnostic: Parameters<typeof ctx.output.debug>[0]) => ctx.output.debug(diagnostic),
-      baseUrl: ctx.client.baseUrl,
-      regionId: gateway.consoleRegion,
-      accessKeyId,
-      accessKeySecret,
-      securityToken,
-    };
 
     try {
       await createBailianControlUser({
@@ -291,7 +240,7 @@ export default defineCommand({
   },
 });
 
-type ApiCall = (api: string, data?: Record<string, unknown>) => Promise<any>;
+type ApiCall = (api: string) => Promise<unknown>;
 type OutputContext = Pick<CommandContext, "output" | "localize" | "settings">;
 interface ReadyResult {
   status: "ready";

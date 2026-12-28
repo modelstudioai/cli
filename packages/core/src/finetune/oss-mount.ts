@@ -12,6 +12,14 @@ import type { FineTuneDatasetDescriptor } from "./types.ts";
 /** Region used for every mount when no region flag is given. */
 export const DEFAULT_OSS_MOUNT_REGION = "cn-beijing";
 
+/**
+ * Qwen-Audio-TTS OSS mounts only support Wulanchabu buckets (official guide).
+ * The audio create command defaults `--oss-region` to this value and rejects
+ * any other region for the qwen-audio-tts family; the text-command default
+ * above is left untouched.
+ */
+export const TTS_OSS_MOUNT_REGION = "cn-wulanchabu";
+
 /** Scheme that marks a dataset entry as an OSS mount. */
 const OSS_MOUNT_SCHEME = /^oss:\/\//i;
 

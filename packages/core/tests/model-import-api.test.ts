@@ -11,13 +11,13 @@ import {
   type Client,
 } from "../src/index.ts";
 
-function mockClient(response: unknown = {}) {
+function mockClient(response: unknown = {}, baseUrl?: string) {
   const requestJson = vi.fn<Client["requestJson"]>().mockResolvedValue(response);
-  return { client: { requestJson } as unknown as Client, requestJson };
+  return { client: { requestJson, baseUrl } as unknown as Client, requestJson };
 }
 
 describe("custom model import API", () => {
-  test("maps create, get, list, and delete endpoints", async () => {
+  test("maps create, get, list, and delete onto the cn-beijing public host", async () => {
     const { client, requestJson } = mockClient();
     await createCustomModelImport(client, {
       model_name: "qwen3-32b",
@@ -34,14 +34,15 @@ describe("custom model import API", () => {
     });
     await deleteCustomModelImport(client, "job /?#");
 
+    const base = "https://dashscope.aliyuncs.com/api/v1/custom_models/import";
     expect(requestJson.mock.calls.map(([options]) => [options.method, options.path])).toEqual([
-      ["POST", "https://dashscope.aliyuncs.com/api/v1/custom_models/import"],
-      ["GET", "https://dashscope.aliyuncs.com/api/v1/custom_models/import/job%20%2F%3F%23"],
+      ["POST", base],
+      ["GET", `${base}/job%20%2F%3F%23`],
       [
         "GET",
-        "https://dashscope.aliyuncs.com/api/v1/custom_models/import?page_no=2&page_size=20&status=RUNNING&model_name=qwen3-32b-offline-20240101-abc1",
+        `${base}?page_no=2&page_size=20&status=RUNNING&model_name=qwen3-32b-offline-20240101-abc1`,
       ],
-      ["DELETE", "https://dashscope.aliyuncs.com/api/v1/custom_models/import/job%20%2F%3F%23"],
+      ["DELETE", `${base}/job%20%2F%3F%23`],
     ]);
     expect(requestJson.mock.calls[0]?.[0].body).toEqual({
       model_name: "qwen3-32b",
@@ -59,6 +60,46 @@ describe("custom model import API", () => {
       method: "GET",
       signal: undefined,
     });
+  });
+});
+
+describe("custom model import API — Singapore region", () => {
+  const SG_PUBLIC = "https://dashscope-intl.aliyuncs.com";
+  const SG_WORKSPACE = "https://ws-abc.ap-southeast-1.maas.aliyuncs.com";
+  const base = "https://dashscope-intl.aliyuncs.com/api/v1/custom_models/import";
+
+  test("uses the public intl host and underscore path for a Singapore endpoint", async () => {
+    const { client, requestJson } = mockClient({}, SG_PUBLIC);
+    await createCustomModelImport(client, {
+      model_name: "qwen3-14b",
+      source: "oss",
+      weight_type: "lora",
+      storage_info: { bucket_name: "my-model-bucket", object_key: "models/qwen3-14b-lora/" },
+    });
+    await getCustomModelImport(client, "job-1");
+    await listCustomModelImports(client, { pageNo: 1, pageSize: 10 });
+    await deleteCustomModelImport(client, "job-1");
+
+    expect(requestJson.mock.calls.map(([options]) => [options.method, options.path])).toEqual([
+      ["POST", base],
+      ["GET", `${base}/job-1`],
+      ["GET", `${base}?page_no=1&page_size=10`],
+      ["DELETE", `${base}/job-1`],
+    ]);
+  });
+
+  test("a Singapore workspace baseUrl still routes to the public intl host (workspace host 404s)", async () => {
+    const { client, requestJson } = mockClient({}, SG_WORKSPACE);
+    await getCustomModelImport(client, "job-2");
+    expect(requestJson.mock.calls[0]?.[0].path).toBe(`${base}/job-2`);
+  });
+
+  test("a cn-beijing baseUrl keeps the public cn host and underscore path", async () => {
+    const { client, requestJson } = mockClient({}, "https://dashscope.aliyuncs.com");
+    await getCustomModelImport(client, "job-3");
+    expect(requestJson.mock.calls[0]?.[0].path).toBe(
+      "https://dashscope.aliyuncs.com/api/v1/custom_models/import/job-3",
+    );
   });
 });
 

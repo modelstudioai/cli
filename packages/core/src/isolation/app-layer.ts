@@ -9,6 +9,7 @@
 import { rmSync } from "node:fs";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
+import { redactApiKeys } from "../utils/token.ts";
 import { buildSandboxEnv, prepareTaskHome } from "./env.ts";
 import type { ITaskDirLayout } from "./paths.ts";
 import { DEFAULT_PROXY_POLICY, startWhitelistProxy, withEndpointDomain } from "./proxy.ts";
@@ -38,10 +39,10 @@ export interface IIsolatedRunInput {
 
 /** 日志脱敏：OSS 签名参数与 API Key。 */
 export function sanitizeSecrets(text: string): string {
-  return text
+  const sanitized = text
     .replace(/OSSAccessKeyId=[^&\s"']+/g, "OSSAccessKeyId=***")
-    .replace(/Signature=[^&\s"']+/g, "Signature=***")
-    .replace(/sk-[A-Za-z0-9]+/g, "sk-***");
+    .replace(/Signature=[^&\s"']+/g, "Signature=***");
+  return redactApiKeys(sanitized, "sk-***");
 }
 
 function buildSpec(input: IIsolatedRunInput): IIsolationSpec {

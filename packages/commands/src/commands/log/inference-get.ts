@@ -16,7 +16,7 @@ import {
 } from "./shared.ts";
 import { LIST_INFERENCE_LOGS_API } from "./inference-list.ts";
 
-const ORIGIN_LOG_API = "zeldaEasy.bailian-telemetry.model.getModelOriginLog";
+export const ORIGIN_LOG_API = "zeldaEasy.bailian-telemetry.model.getModelOriginLog";
 
 export default defineTelemetryCommand({
   description: {
@@ -27,6 +27,13 @@ export default defineTelemetryCommand({
   usageArgs: "--request-id <id> [flags]",
   flags: {
     ...TELEMETRY_LOG_TIME_FLAGS,
+    hours: {
+      ...TELEMETRY_LOG_TIME_FLAGS.hours,
+      description: {
+        "en-US": "Hours to look back (default window: 15 days)",
+        "zh-CN": "向前查询的小时数（默认窗口：15 天）",
+      },
+    },
     requestId: {
       type: "string",
       valueHint: "<id>",
@@ -63,8 +70,8 @@ export default defineTelemetryCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;
-    // A single request may sit far back; default window is 24h here.
-    const { startTime, endTime } = resolveTimeRange(flags, 1);
+    // A single request may sit far back; default window is 15 days here.
+    const { startTime, endTime } = resolveTimeRange(flags, 15);
 
     const baseReqDTO: Record<string, unknown> = {
       ...(settings.workspaceId

@@ -35,19 +35,24 @@ test("Sandbox reference contains every registered Sandbox command only in its ow
     .sort();
   expect(expectedCommands.length).toBeGreaterThan(0);
 
-  const reference = readFileSync(join(sandboxSkillDirectory, "reference/sandbox.md"), "utf8");
+  const reference = readFileSync(
+    join(sandboxSkillDirectory, "references/commands/sandbox.md"),
+    "utf8",
+  );
   const documentedCommands = [...reference.matchAll(/^### `([^`]+)`/gm)]
     .map((match) => match[1])
     .sort();
   expect(documentedCommands).toEqual(expectedCommands);
 
-  const index = readFileSync(join(sandboxSkillDirectory, "reference/index.md"), "utf8");
+  const index = readFileSync(join(sandboxSkillDirectory, "references/commands/index.md"), "utf8");
   for (const commandPath of expectedCommands) {
     expect(index).toContain(`\`${commandPath}\``);
   }
-  expect(existsSync(join(repositoryRoot, "skills/bailian-cli/reference/sandbox.md"))).toBe(false);
+  expect(
+    existsSync(join(repositoryRoot, "skills/bailian-cli/references/commands/sandbox.md")),
+  ).toBe(false);
   const hubIndex = readFileSync(
-    join(repositoryRoot, "skills/bailian-cli/reference/index.md"),
+    join(repositoryRoot, "skills/bailian-cli/references/commands/index.md"),
     "utf8",
   );
   expect(hubIndex).not.toContain("`bl sandbox ");

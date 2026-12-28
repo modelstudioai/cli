@@ -24,6 +24,8 @@ const MAX_RECORDED_ORIGINS = 8;
  * through `request({ path })` without recording it.
  */
 export interface RequestSignals {
+  recordAccountUid?(plane: "console" | "openapi", uid: string | undefined): void;
+  accountUid?(plane: "console" | "openapi"): string | undefined;
   /** Distinct origins in first-seen order, capped for inspection only. */
   readonly origins: readonly string[];
   /** Distinct service planes touched, in first-seen order. */
@@ -44,6 +46,7 @@ export function createRequestSignals(): RequestSignals {
   const origins = new Set<string>();
   const planes = new Set<ServicePlane>();
   let lastOrigin: string | undefined;
+  const accounts = new Map<"console" | "openapi", string | null>();
   return {
     get origins(): readonly string[] {
       return [...origins];
@@ -69,6 +72,13 @@ export function createRequestSignals(): RequestSignals {
     },
     productSite(): ProductSite | undefined {
       return productSiteOf(planes);
+    },
+    recordAccountUid(plane, uid) {
+      const recorded = accounts.get(plane);
+      accounts.set(plane, recorded === undefined || recorded === uid ? (uid ?? null) : null);
+    },
+    accountUid(plane) {
+      return accounts.get(plane) ?? undefined;
     },
   };
 }

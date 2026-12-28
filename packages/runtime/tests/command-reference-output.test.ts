@@ -48,7 +48,7 @@ test.each(["text", "json"] as const)(
     const result = render(error, format);
     expect(result.exitCode).toBe(ExitCode.AUTH);
     const hint = format === "json" ? JSON.parse(result.stderr).error.hint : result.stderr;
-    expect(hint).toContain("Run `aliyun bl auth login --console`.");
+    expect(hint).toContain("Run `aliyun bl auth login --oauth`.");
     expect(hint).not.toContain("auth status");
     expect(hint).not.toContain("--api-key");
     if (format === "json") expect(result.stderr.trim().split("\n")).toHaveLength(1);
@@ -122,9 +122,11 @@ test.each(["bl", "aliyun bl"])(
       return JSON.parse(stderr).error.hint as string;
     });
     expect(hints).toHaveLength(5);
-    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login\`.`);
+    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login --api-key <your-key>\`.`);
+    expect(hints[0]).not.toContain("auth login --oauth");
     expect(hints[0]).toContain(`${commandPrefix} auth status`);
     expect(hints[0]).toContain("Get API Key:");
+    expect(hints[1]).toContain(`Run \`${commandPrefix} auth login --oauth\`.`);
     expect(hints[1]).toContain(
       `or run \`${commandPrefix} auth login --open-api\` then paste your AccessKey.`,
     );
@@ -135,8 +137,9 @@ test.each(["bl", "aliyun bl"])(
     expect(hints[3]).toBe(
       "Set both ALIBABA_CLOUD_ACCESS_KEY_ID and ALIBABA_CLOUD_ACCESS_KEY_SECRET, or unset the partial env vars.",
     );
+    expect(hints[4]).toContain(`Run \`${commandPrefix} auth login --oauth\`.`);
     expect(hints[4]).toContain(
-      `Save a complete pair with \`${commandPrefix} auth login --open-api --access-key-id <id> --access-key-secret <secret>\``,
+      `Or save a complete pair with \`${commandPrefix} auth login --open-api --access-key-id <id> --access-key-secret <secret>\``,
     );
     expect(hints[4]).toContain(`\`${commandPrefix} auth login --open-api\` for the setup guide`);
     expect(hints.slice(1).join("\n")).not.toContain("auth status");
@@ -218,19 +221,18 @@ test.each([
       );
       expect(hint).toContain("`--access-key-id`");
       expect(hint).toContain("`--access-key-secret`");
+      const oauth = `bl auth login --oauth --config ${preProfile.name}`;
       const login = `bl auth login --open-api --access-key-id <id> --access-key-secret <secret> --config ${preProfile.name}`;
       expect(hint).toContain(
         preProfile.language === "zh-CN"
-          ? `如需保存这对凭据，请运行 \`${login}\`。`
-          : `To save the pair, run \`${login}\`.`,
+          ? `或运行 \`${oauth}\`。如需保存静态 AccessKey，请运行 \`${login}\`。`
+          : `Or run \`${oauth}\`. To save a static pair, run \`${login}\`.`,
       );
-      expect(hint).not.toMatch(
-        /BAILIAN_ACCESS_KEY_|ALIBABA_CLOUD_|auth login --open-api(?: --config [\w-]+)?`/u,
-      );
+      expect(hint).not.toMatch(/BAILIAN_ACCESS_KEY_|ALIBABA_CLOUD_/u);
       expect(result.stderr).not.toContain("fixture-");
     } else {
       expect(hint).toBe(
-        `Set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${binName} auth login --open-api\` then paste your AccessKey.`,
+        `Run \`${binName} auth login --oauth\`. Or set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${binName} auth login --open-api\` then paste your AccessKey.`,
       );
     }
   } finally {
@@ -270,7 +272,7 @@ test("Console errors carry complete hints before ordinary business wrapping", as
         }
         expect(failure).toBeDefined();
         expect(failure!.hint).toBe(
-          "Run `aliyun bl auth login --console` to sign in or refresh your console session.",
+          "Run `aliyun bl auth login --oauth` to sign in or refresh your console session.",
         );
         const wrapped = new BailianError(
           failure!.message,
@@ -280,7 +282,7 @@ test("Console errors carry complete hints before ordinary business wrapping", as
         );
         const result = render(wrapped, "json");
         const hint = JSON.parse(result.stderr).error.hint;
-        expect(hint).toContain("aliyun bl auth login --console");
+        expect(hint).toContain("aliyun bl auth login --oauth");
         expect(hint).toContain("Partial result retained.");
         expect(hint).not.toContain("auth status");
         expect(JSON.stringify(wrapped)).not.toContain("{{commandPrefix}}");

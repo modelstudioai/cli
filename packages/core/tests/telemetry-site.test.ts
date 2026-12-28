@@ -104,21 +104,49 @@ test("default model baseUrl is a fallback, not positive domestic", () => {
   ).toEqual({ site: "international", siteReason: "positive-international" });
 });
 
-test("openapi classifies model-domain baseUrl, not ACS hosts", () => {
-  expect(
-    resolveTelemetrySite({
-      auth: "openapi",
-      baseUrl: "https://dashscope-intl.aliyuncs.com",
-      baseUrlIsDefault: false,
-    }),
-  ).toEqual({ site: "international", siteReason: "positive-international" });
-
-  // ACS hosts must not be passed as baseUrl; if they were, they fall back as unknown→domestic
+test("openapi does not infer a POP site from a configured baseUrl alone", () => {
   expect(
     resolveTelemetrySite({
       auth: "openapi",
       baseUrl: "https://modelstudio.ap-southeast-1.aliyuncs.com",
       baseUrlIsDefault: false,
+    }),
+  ).toEqual({ site: "domestic", siteReason: "unknown-host" });
+});
+
+test.each([
+  ["modelstudio.cn-beijing.aliyuncs.com", "domestic", "positive-domestic"],
+  ["modelstudio.ap-southeast-1.aliyuncs.com", "international", "positive-international"],
+  ["bailiancontrol.ap-southeast-1.aliyuncs.com", "international", "positive-international"],
+  ["openapi-mcp.cn-hongkong.aliyuncs.com", "international", "positive-international"],
+  ["modelstudio.aliyuncs.com", "domestic", "unknown-host"],
+  ["modelstudio.unknown-region.aliyuncs.com", "domestic", "unknown-host"],
+  ["modelstudio.ap-southeast-1.aliyuncs.com.example.org", "domestic", "unknown-host"],
+])("openapi uses the actual regional endpoint %s", (host, site, siteReason) => {
+  expect(
+    resolveTelemetrySite({
+      auth: "openapi",
+      lastResolvedOrigin: "https://" + host,
+      baseUrl: "https://dashscope-intl.aliyuncs.com",
+    }),
+  ).toEqual({ site, siteReason });
+});
+
+test("a fixed product site outranks the OpenAPI endpoint", () => {
+  expect(
+    resolveTelemetrySite({
+      auth: "openapi",
+      productSite: "domestic",
+      lastResolvedOrigin: "https://modelstudio.ap-southeast-1.aliyuncs.com",
+    }),
+  ).toEqual({ site: "domestic", siteReason: "product-domestic" });
+});
+
+test("apiKey does not use OpenAPI endpoint classification", () => {
+  expect(
+    resolveTelemetrySite({
+      auth: "apiKey",
+      lastResolvedOrigin: "https://modelstudio.ap-southeast-1.aliyuncs.com",
     }),
   ).toEqual({ site: "domestic", siteReason: "unknown-host" });
 });

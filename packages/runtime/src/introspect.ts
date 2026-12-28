@@ -2,11 +2,11 @@ import {
   formatCommand,
   buildCommandInvocation,
   renderCommandText,
-  GLOBAL_FLAGS,
   MODEL_AUTH_FLAGS,
-  CONSOLE_AUTH_FLAGS,
+  credentialFlagDefs,
   OPENAPI_AUTH_FLAGS,
   ExitCode,
+  visibleGlobalFlags,
   type AuthRequirement,
   type CommandRisk,
   type FlagDef,
@@ -23,6 +23,8 @@ export interface CommandSchemaNode {
   path: readonly string[];
   description: LocalizedText;
   auth: AuthRequirement;
+  conditionalAuth?: AuthRequirement[];
+  consoleScope?: "account";
   usage: string;
   flags: Record<string, FlagDef>;
   notes: readonly LocalizedText[];
@@ -72,6 +74,7 @@ function flagsSchema(definitions: FlagsDef, identity: Identity): Record<string, 
               ? { implicitValue: definition.implicitValue }
               : {}),
             ...(definition.choices ? { choices: [...definition.choices] } : {}),
+            ...(definition.caseInsensitiveChoices ? { caseInsensitiveChoices: true } : {}),
           },
     ]),
   );
@@ -95,27 +98,39 @@ export function buildCommandSchema(
   path: readonly string[] = [],
 ): CommandSchema {
   const invocation = buildCommandInvocation(identity, path);
+  const entries = registry.entries(path);
+  const accountOnly =
+    entries.length > 0 && entries.every(({ command }) => command.consoleScope === "account");
+  // A leaf scope exposes only the global flags that command accepts.
+  const leafCommand =
+    entries.length === 1 && entries[0]!.path.join(" ") === path.join(" ")
+      ? entries[0]!.command
+      : undefined;
   return {
     schema_version: 1,
     bin: invocation.bin,
     version: identity.version,
     scope: invocation.path,
     exitCodes: ExitCode,
-    globalFlags: flagsSchema(GLOBAL_FLAGS, identity),
+    globalFlags: flagsSchema(visibleGlobalFlags(leafCommand), identity),
     credentialFlags: {
       apiKey: flagsSchema(MODEL_AUTH_FLAGS, identity),
-      console: flagsSchema(CONSOLE_AUTH_FLAGS, identity),
+      console: flagsSchema(
+        credentialFlagDefs({ auth: "console", consoleScope: accountOnly ? "account" : undefined }),
+        identity,
+      ),
       openapi: flagsSchema(OPENAPI_AUTH_FLAGS, identity),
       none: {},
     },
-    commands: registry
-      .entries(path)
+    commands: entries
       .map(({ path: commandPath, command }): CommandSchemaNode => {
         const prefix = formatCommand(identity, commandPath.join(" "));
         return {
           path: buildCommandInvocation(identity, commandPath).path,
           description: localizedCommandText(command.description, identity),
           auth: command.auth,
+          ...(command.requiresOpenApi ? { conditionalAuth: ["openapi" as const] } : {}),
+          ...(command.consoleScope ? { consoleScope: command.consoleScope } : {}),
           usage: `${prefix}${command.usageArgs ? ` ${command.usageArgs}` : ""}`,
           flags: flagsSchema({ ...command.flags, ...confirmationFlagDefs(command) }, identity),
           notes: (command.notes ?? []).map((note) => localizedCommandText(note, identity)),

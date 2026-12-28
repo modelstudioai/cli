@@ -83,6 +83,8 @@ test("GET / follows the launch Profile language", async () => {
     expect(() => new Script(inlineScript ?? "")).not.toThrow();
     expect(chinese.text).toContain("'Content-Type': 'application/json'");
     expect(chinese.text).not.toContain("Content-类型");
+    expect(inlineScript).toContain("textInput.value = strVal;");
+    expect(inlineScript).toContain("textInput.placeholder = FIELD_DEFAULTS[key]");
 
     await writeConfigFile({ language: "en-US" });
     const english = await httpJson(port, "GET", `/?token=${TOKEN}`);
@@ -204,16 +206,24 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
     expect(res.json.enums.console_site).toEqual(["domestic", "international"]);
     expect(res.json.booleanKeys).toContain("telemetry");
     expect(res.json.booleanKeys).toContain("watermark");
-    // Default field hints are surfaced as prefilled values in the UI.
+    // Defaults are available as placeholders without being stored in the Profile.
+    expect(res.json.default.default_video_model).toBeUndefined();
+    expect(res.json.default.base_url).toBeUndefined();
+    expect(res.json.fieldDefaults).toMatchObject({
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
+    });
     expect(res.json.fieldDefaults.default_image_model).toBe("qwen-image-3.0");
-    expect(res.json.fieldDefaults.default_text_model).toBe("qwen3.8-max");
+    expect(res.json.fieldDefaults.default_text_model).toBe("qwen4-max");
     expect(res.json.fieldDefaults.output_dir).toContain("bailian-output");
     expect(res.json.fieldDefaults.timeout).toBe("300");
     expect(res.json.fieldDefaults.base_url).toBe("https://dashscope.aliyuncs.com");
     // Per-category model catalog (click-to-fill suggestions) is exposed too.
     expect(res.json.modelCatalog.default_image_model[0]).toMatchObject({ id: "qwen-image-3.0" });
-    expect(res.json.modelCatalog.default_video_model.map((m: { id: string }) => m.id)).toContain(
-      "happyhorse-1.1-i2v",
+    expect(res.json.modelCatalog.default_video_model[0]).toMatchObject({ id: "happywan" });
+    expect(res.json.modelCatalog.default_image_to_video_model).toContainEqual(
+      expect.objectContaining({ id: "happyhorse-1.1-i2v" }),
     );
     expect(
       res.json.modelCatalog.default_speech_recognition_model.map(
@@ -239,6 +249,53 @@ test("GET /api/auth/status 无 bridge 时返回未认证；login/logout 返回 4
     const logout = await httpJson(port, "POST", `/api/auth/logout?token=${TOKEN}`);
     expect(logout.status).toBe(400);
   });
+});
+
+test("POST /api/auth/login: 启动预检失败时返回 400 而非 started:true", async () => {
+  const saved = process.env.BAILIAN_CONFIG_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "bl-ui-login-fail-"));
+  process.env.BAILIAN_CONFIG_DIR = dir;
+  const authBridge = {
+    status: () => ({
+      authenticated: false,
+      methods: { apiKey: false, console: false, openapi: false },
+      modelApiKey: { configured: false },
+      primary: null,
+    }),
+    startOAuthLogin: async () => {
+      throw new Error(
+        "Set BAILIAN_PRE_CONSOLE_GATEWAY to the confirmed domestic pre-release CLI gateway.",
+      );
+    },
+    startConsoleLogin: async () => {
+      throw new Error("console preflight failed");
+    },
+    logout: async () => false,
+  };
+  const server = createConfigUiServer(TOKEN, makeConfigStore(), undefined, authBridge);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = addr && typeof addr === "object" ? addr.port : 0;
+  try {
+    const oauth = await httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, {
+      body: { method: "oauth" },
+    });
+    expect(oauth.status).toBe(400);
+    expect(oauth.json.started).toBeUndefined();
+    expect(oauth.json.error).toMatch(/BAILIAN_PRE_CONSOLE_GATEWAY/);
+
+    const consoleLogin = await httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, {
+      body: { method: "console" },
+    });
+    expect(consoleLogin.status).toBe(400);
+    expect(consoleLogin.json.started).toBeUndefined();
+    expect(consoleLogin.json.error).toMatch(/console preflight failed/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (saved === undefined) delete process.env.BAILIAN_CONFIG_DIR;
+    else process.env.BAILIAN_CONFIG_DIR = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("鉴权：错误 token 401、非 loopback Host 403", async () => {

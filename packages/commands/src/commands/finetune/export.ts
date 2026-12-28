@@ -41,6 +41,12 @@ export default defineCommand({
       "zh-CN":
         "必须先执行此操作，`deploy <modality> create` 才能使用 Checkpoint。任务达到 SUCCEEDED 后，平台可能自动导出最佳 Checkpoint；对于非最佳 Checkpoint，显式导出是标准方式。",
     },
+    {
+      "en-US":
+        "Checkpoint export is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.",
+      "zh-CN":
+        "Checkpoint 导出在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域（北京 dashscope.aliyuncs.com / 新加坡 dashscope-intl.aliyuncs.com）。请使用同地域的 API Key。",
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;

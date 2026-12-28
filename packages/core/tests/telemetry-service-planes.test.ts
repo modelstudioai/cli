@@ -144,9 +144,15 @@ test("overridable planes carry no product verdict", () => {
   }
 });
 
-test("custom model import maps to the domestic plane", () => {
+test("custom model import is region-aware (follows the host)", () => {
   expect(classifyServicePlane(customModelImportEndpoint())?.key).toBe("custom-model-import");
-  expect(classifyServicePlane(customModelImportJobEndpoint("job-one"))?.site).toBe("domestic");
+  expect(classifyServicePlane(customModelImportEndpoint())?.site).toBe("follow");
+  expect(classifyServicePlane(customModelImportJobEndpoint("job-one"))?.key).toBe(
+    "custom-model-import",
+  );
+  expect(
+    classifyServicePlane(customModelImportEndpoint("https://dashscope-intl.aliyuncs.com"))?.key,
+  ).toBe("custom-model-import");
 });
 
 /**
@@ -159,7 +165,6 @@ test("domestic planes are only ever built on mainland hosts", () => {
     knowledgeSearchEndpoint(workspaceId),
     knowledgeChatEndpoint(workspaceId),
     memoryEndpoint(workspaceId, memoryAddAsyncPath()),
-    customModelImportEndpoint(),
   ];
   for (const requestUrl of mainlandUrls) {
     const plane = classifyServicePlane(requestUrl);

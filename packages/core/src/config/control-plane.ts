@@ -11,6 +11,13 @@ export const PRE_ALIYUN_OAUTH_BASE_URL = "https://pre-oauth-cn-shanghai.aliyun.c
 export const PRE_MODEL_STUDIO_HOST = "modelstudio-pre.aliyuncs.com";
 export const PRE_BAILIAN_CONTROL_HOST = "bailiancontrol-pre.aliyuncs.com";
 
+/** Public DashScope host under BAILIAN_PRE. */
+export const PRE_DASHSCOPE_HOST = "pre-dashscope.aliyuncs.com";
+/** Batch Chat host under BAILIAN_PRE (`pre-batch.dashscope…`). */
+export const PRE_BATCH_DASHSCOPE_HOST = "pre-batch.dashscope.aliyuncs.com";
+export const ONLINE_BATCH_DASHSCOPE_HOST = "batch.dashscope.aliyuncs.com";
+export const ONLINE_BATCH_DASHSCOPE_ORIGIN = `https://${ONLINE_BATCH_DASHSCOPE_HOST}`;
+
 const PRE_CONSOLE_ORIGIN = "https://pre-bailian.console.aliyun.com";
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
 
@@ -237,4 +244,58 @@ export function validatePreAliyunProfile(profile: Omit<AliyunOAuthProfile, "sess
       "Aliyun OAuth profile endpoints do not match the pre-release control plane. / 阿里云 OAuth 配置端点与预发控制面不匹配。",
     );
   }
+}
+
+/** Online workspace MaaS origin; Client rewrites to `pre-maas` under BAILIAN_PRE. */
+export function workspaceMaaSOrigin(workspaceId: string, region = "cn-beijing"): string {
+  return `https://${workspaceId}.${region}.maas.aliyuncs.com`;
+}
+
+/**
+ * Map online DashScope / MaaS hostnames onto the pre-release forms.
+ * Idempotent for hosts that are already pre; unknown hosts are left unchanged.
+ */
+export function rewriteHostnameForPre(hostname: string): string {
+  const host = hostname.toLowerCase();
+  if (
+    host === PRE_DASHSCOPE_HOST ||
+    host === PRE_BATCH_DASHSCOPE_HOST ||
+    host.endsWith(".pre-maas.aliyuncs.com")
+  ) {
+    return host;
+  }
+  if (host === ONLINE_BATCH_DASHSCOPE_HOST) return PRE_BATCH_DASHSCOPE_HOST;
+  // TODO(pre-intl-dashscope): map intl/us/regional DashScope to a dedicated
+  // international pre inference host when that endpoint exists; today they
+  // share PRE_DASHSCOPE_HOST with domestic.
+  if (
+    host === "dashscope.aliyuncs.com" ||
+    host === "dashscope-us.aliyuncs.com" ||
+    host === "dashscope-intl.aliyuncs.com" ||
+    /^[a-z0-9-]+\.dashscope\.aliyuncs\.com$/i.test(host)
+  ) {
+    return PRE_DASHSCOPE_HOST;
+  }
+  const maasMatch = /^(.*)\.maas\.aliyuncs\.com$/i.exec(host);
+  if (maasMatch?.[1]) return `${maasMatch[1]}.pre-maas.aliyuncs.com`;
+  return host;
+}
+
+/** Rewrite the hostname of a URL/origin for BAILIAN_PRE; path/query/hash preserved. */
+export function rewriteUrlForPre(urlString: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return urlString;
+  }
+  const nextHost = rewriteHostnameForPre(parsed.hostname);
+  if (nextHost === parsed.hostname.toLowerCase()) return urlString;
+  parsed.hostname = nextHost;
+  let result = parsed.toString();
+  // URL.toString() may add a trailing slash for origin-only URLs.
+  if (!urlString.endsWith("/") && result.endsWith("/") && parsed.pathname === "/") {
+    result = result.slice(0, -1);
+  }
+  return result;
 }

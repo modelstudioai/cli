@@ -50,6 +50,42 @@ function stringField(value: unknown): string | undefined {
   return undefined;
 }
 
+function isFailedLayer(layer: Record<string, unknown>): boolean {
+  const errorCode = stringField(layer.errorCode);
+  return (
+    layer.success === false ||
+    layer.successResponse === false ||
+    layer.failed === true ||
+    (layer.success !== true &&
+      layer.successResponse !== true &&
+      errorCode !== undefined &&
+      errorCode !== "0" &&
+      errorCode !== "200")
+  );
+}
+
+function failureCode(layer: Record<string, unknown>): string | undefined {
+  return (
+    stringField(layer.errorCode) ??
+    (layer.success === false || layer.failed === true ? stringField(layer.code) : undefined)
+  );
+}
+
+/** Inspect only the transport and its result. The result's data is business state. */
+export function nestedConsoleFailure(
+  raw: Record<string, unknown>,
+  matches: (code: string) => boolean,
+) {
+  const outer = isRecord(raw.data) ? raw.data : raw;
+  const transport = outer.DataV2;
+  if (!isRecord(transport)) return;
+  for (const layer of [transport.data, transport]) {
+    if (!isRecord(layer) || !isFailedLayer(layer)) continue;
+    const code = failureCode(layer);
+    if (code && matches(code)) return { layer, code };
+  }
+}
+
 /**
  * Read the known Console protocol layers, not arbitrary business `data` fields.
  * Unlike the legacy unwrapResponse, failures are checked before discarding the
@@ -83,19 +119,7 @@ export function unwrapConsoleResponse(raw: unknown): unknown {
         )
       : [],
   );
-  const failedLayers = layers.filter((layer) => {
-    const errorCode = stringField(layer.errorCode);
-    return (
-      layer.success === false ||
-      layer.successResponse === false ||
-      layer.failed === true ||
-      (layer.success !== true &&
-        layer.successResponse !== true &&
-        errorCode !== undefined &&
-        errorCode !== "0" &&
-        errorCode !== "200")
-    );
-  });
+  const failedLayers = layers.filter(isFailedLayer);
   if (failedLayers.length > 0 || failedRet.length > 0) {
     const innerFirst = [...failedLayers].reverse();
     const message =
@@ -104,13 +128,7 @@ export function unwrapConsoleResponse(raw: unknown): unknown {
         .find(Boolean) ??
       (failedRet.join("; ") ||
         "Console service failed without a message. / Console 服务失败，未提供错误消息。");
-    const apiCode = innerFirst
-      .map(
-        (layer) =>
-          stringField(layer.errorCode) ??
-          (layer.success === false || layer.failed === true ? stringField(layer.code) : undefined),
-      )
-      .find(Boolean);
+    const apiCode = innerFirst.map(failureCode).find(Boolean);
     const requestId = layers
       .map((layer) => stringField(layer.requestId) ?? stringField(layer.request_id))
       .find(Boolean);

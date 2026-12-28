@@ -10,7 +10,7 @@ import {
   resolveTimeRange,
 } from "../shared/telemetry.ts";
 
-const LIST_API = "zeldaEasy.bailian-telemetry.platform-model.listModelStatisticData";
+export const LIST_API = "zeldaEasy.bailian-telemetry.platform-model.listModelStatisticData";
 
 const SORT_FIELDS = [
   "modelAndWorkspaceId",

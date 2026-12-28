@@ -69,12 +69,26 @@ function seedCanonicalSkill(name: string): string {
   return dir;
 }
 
+test("QwenWork is detected separately from Qwen Code and preserves standalone skills", async () => {
+  await withIsolatedHome(async (home) => {
+    const local = join(home, ".qwenworkcn", "skills", "demo");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "SKILL.md"), "local");
+    const agents = detectInstalledAgents();
+    expect(agents.map((agent) => agent.id)).toEqual(["qwenwork"]);
+    expect(linkSkillToAgents("demo", agents)).toMatchObject([
+      { agent: "qwenwork", path: local, mode: "skipped" },
+    ]);
+    expect(readFileSync(join(local, "SKILL.md"), "utf8")).toBe("local");
+  });
+});
+
 test("agents: registry mirrors upstream agent list minus non-symlinkable agents", async () => {
   await withIsolatedHome(async (home) => {
     const ids = getAgentTargets().map((agent) => agent.id);
     expect(ids).toContain("universal");
     expect(ids).toContain("universal-xdg");
-    expect(getAgentTargets()).toHaveLength(68);
+    expect(getAgentTargets()).toHaveLength(69);
     // eve (no global dir, upstream forces direct writes) and promptscript (project-only)
     // cannot participate in global symlink fan-out
     expect(ids).not.toContain("eve");

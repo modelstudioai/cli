@@ -10,12 +10,23 @@ import { getSkillsDir } from "./loader.ts";
 
 /** Max bytes returned by read_file to protect the context window. */
 const MAX_READ_BYTES = 64 * 1024;
+/** Default / max lines returned by a line-targeted read_file window. */
+const DEFAULT_READ_LINES = 120;
+const MAX_READ_LINES = 400;
 
 export interface ReadFileResult {
   ok: boolean;
   content?: string;
   error?: string;
   truncated?: boolean;
+  /** 1-based first line of the returned content (set for line-targeted reads). */
+  startLine?: number;
+}
+
+/** Optional 1-based line window for read_file; omitted = read from the file head. */
+export interface ReadRange {
+  startLine?: number;
+  lineCount?: number;
 }
 
 /**
@@ -25,8 +36,9 @@ export interface ReadFileResult {
 function resolveInSandbox(
   pathInput: string,
   basePath?: string,
+  rootDir?: string,
 ): { resolved?: string; error?: string } {
-  const skillsRoot = realpathSafe(getSkillsDir());
+  const skillsRoot = realpathSafe(rootDir ?? getSkillsDir());
   if (!skillsRoot) return { error: "skills directory not found" };
 
   // Resolve relative to the skill's basePath if provided, otherwise to skills root
@@ -81,8 +93,9 @@ export function sandboxedSearch(
   pathInput: string,
   pattern: string,
   basePath?: string,
+  rootDir?: string,
 ): SearchFileResult {
-  const { resolved, error } = resolveInSandbox(pathInput, basePath);
+  const { resolved, error } = resolveInSandbox(pathInput, basePath, rootDir);
   if (error || !resolved) return { ok: false, error: error ?? "resolve failed" };
   const needle = pattern.toLowerCase();
   try {
@@ -110,18 +123,38 @@ export function sandboxedSearch(
  * Read a file within the skills sandbox.
  * @param pathInput - relative (to basePath or skills root) or absolute path
  * @param basePath - the active skill's base directory for relative resolution
+ * @param rootDir - sandbox root override (defaults to the global skills dir)
+ * @param range - optional 1-based line window; omitted reads from the file head
  */
-export function sandboxedReadFile(pathInput: string, basePath?: string): ReadFileResult {
-  const { resolved, error } = resolveInSandbox(pathInput, basePath);
+export function sandboxedReadFile(
+  pathInput: string,
+  basePath?: string,
+  rootDir?: string,
+  range?: ReadRange,
+): ReadFileResult {
+  const { resolved, error } = resolveInSandbox(pathInput, basePath, rootDir);
   if (error || !resolved) return { ok: false, error: error ?? "resolve failed" };
 
   try {
     const stat = statSync(resolved);
     if (!stat.isFile()) return { ok: false, error: "not a regular file" };
-    const buf = readFileSync(resolved);
-    const truncated = buf.length > MAX_READ_BYTES;
-    const content = buf.subarray(0, MAX_READ_BYTES).toString("utf-8");
-    return { ok: true, content, truncated };
+    const fullText = readFileSync(resolved, "utf-8");
+    let content = fullText;
+    let startLine = 1;
+    if (range?.startLine !== undefined && range.startLine > 1) {
+      const lines = fullText.split("\n");
+      const startIndex = Math.min(Math.max(range.startLine - 1, 0), lines.length);
+      const requested = range.lineCount ?? DEFAULT_READ_LINES;
+      const count = Math.min(Math.max(requested, 1), MAX_READ_LINES);
+      startLine = startIndex + 1;
+      content = lines.slice(startIndex, startIndex + count).join("\n");
+    }
+    const byteLength = Buffer.byteLength(content, "utf-8");
+    const truncated = byteLength > MAX_READ_BYTES;
+    if (truncated) {
+      content = Buffer.from(content, "utf-8").subarray(0, MAX_READ_BYTES).toString("utf-8");
+    }
+    return { ok: true, content, truncated, startLine };
   } catch (err) {
     return { ok: false, error: (err as Error).message };
   }

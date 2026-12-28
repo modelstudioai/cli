@@ -92,7 +92,7 @@ cli（产品入口）
 ### F. 注册与文档
 
 - [ ] 四步登记：实现文件 → `commands/src/index.ts` re-export → `cli/src/commands.ts` map → `commands/tests/e2e/topic-routes.ts`（FINETUNE_ROUTES）
-- [ ] reference 按一级命令组生成：RL/OPD/runtime 均属 `finetune` 组，自动并入 `skills/bailian-finetune/reference/finetune.md`，`GROUP_OWNER_SKILL` 无需改；跑 `pnpm run sync:skill-assets`，勿手改生成物
+- [ ] reference 按一级命令组生成：RL/OPD/runtime 均属 `finetune` 组，自动并入 `skills/bailian-finetune/references/commands/finetune.md`，`GROUP_OWNER_SKILL` 无需改；跑 `pnpm run sync:skill-assets`，勿手改生成物
 - [ ] 拥有方 `skills/bailian-finetune/SKILL.md` 路由表补意图；hub `bailian-cli` 不抄领域明细
 - [ ] README.md / README.zh.md 与 packages/cli 两份保持一致（release 强校验）
 
@@ -110,7 +110,7 @@ cli（产品入口）
 - ✗ 删负向测试或放宽 doctor 必过项来"提速" → 破坏安全底线
 - ✗ 把授权查询失败当作未开通去 enable → 撒谎；应记 UNKNOWN（角色缺失只引导手动授权，不创建）
 - ✗ authorize 跨开另一种训练模式（RL 开了 OPD）→ 违反只开请求目标
-- ✗ 手改 `skills/*/reference/*.md` → 下次 generate 覆盖
+- ✗ 手改 `skills/*/references/commands/*.md` → 下次 generate 覆盖
 - ✗ 在注释/文档引用仓外私有设计文档的章节号/文件名 → 开源读者无上下文，注释须自解释
 - ✗ 把运行时初始化摊回外围（在 `executeRl` 里直接 resolveRuntime + 组装命令）→ 违背黑盒边界，初始化须在 `sandbox.ts` 内部
 - ✗ 臆造下载 URL/SHA256，或把稳定运行时构建塞进发版流水线 → 求稳解耦，下载源与哈希取自官方、一次下载长期缓存

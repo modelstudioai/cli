@@ -1,5 +1,5 @@
 import http from "node:http";
-import { createInterface } from "node:readline";
+import { createInterface, type Key } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import {
   ALIYUN_AUTHORIZATION_URL,
@@ -60,6 +60,12 @@ export interface AliyunOAuthLoginDeps {
   writeStderr?: (text: string) => void;
   openBrowser?: (url: string) => void | Promise<void>;
   onAuthUrl?: (url: string) => void | Promise<void>;
+  /**
+   * Fires once the login flow is ready to accept credentials: local callback
+   * port bound (browser flow) or paste prompt ready (--no-browser). Config UI
+   * waits for this before reporting started.
+   */
+  onListening?: () => void | Promise<void>;
   stdin?: Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 }
 
@@ -380,6 +386,12 @@ async function receiveManualCode(
   reader.on("SIGINT", onAbort);
   // Readline would restore echo before trying to suspend, even if the shell cannot suspend us.
   reader.on("SIGTSTP", onAbort);
+  // TERM=dumb still emits keypress but readline omits SIGTSTP. Listen only
+  // on this prompt's private stream, never on shared stdin or piped input.
+  const onKeypress = (_text: string, key: Key) => {
+    if (!finished && key.ctrl && key.name === "z") onAbort();
+  };
+  if (hiddenInput && process.platform !== "win32") callbackInput.on("keypress", onKeypress);
   reader.on("close", onClose);
   input.on("error", onClose);
   input.on("end", onEnd);
@@ -425,6 +437,7 @@ async function receiveManualCode(
       void Promise.resolve()
         .then(() => deps.onAuthUrl!(authUrl))
         .catch(onClose);
+    if (deps.onListening) await deps.onListening();
     return { code: await completion, redirectUri };
   } finally {
     finished = true;
@@ -435,6 +448,7 @@ async function receiveManualCode(
     input.off("close", onEnd);
     input.off("error", onClose);
     input.pause();
+    callbackInput.off("keypress", onKeypress);
     reader.close();
     callbackInput.destroy();
     writeStderr("\n");
@@ -578,6 +592,8 @@ async function receiveCode(
             })}\n`,
           );
       });
+    // Port is bound; config UI may report started. Still awaiting the callback below.
+    if (deps.onListening) await deps.onListening();
     return { code: await completion, redirectUri };
   } finally {
     finished = true;
@@ -758,13 +774,17 @@ export async function runAliyunOAuthLogin(
       site: profileSite(profile),
       gateway: profile.console_gateway,
     };
-    await validateConsoleAccessToken({ ...target, token: cliAccessToken }, settings, { signal });
+    const accountUid = await validateConsoleAccessToken(
+      { ...target, token: cliAccessToken },
+      settings,
+      { identity: deps.identity, signal },
+    );
     assertActive(signal, deps);
     // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
     session.consoleTokens = { [consoleCredentialKey(target)]: { token: cliAccessToken } };
     profile.access_token_expires_at = session.accessTokenExpiresAt;
     profile.sts_expires_at = session.sts.expiresAt;
-    await deps.authStore.loginAliyun(profile, session);
+    await deps.authStore.loginAliyun(profile, session, settings.telemetry ? accountUid : undefined);
     saved = true;
     deps.output.result(
       { authenticated: true, method: "aliyun", config, console: true, openapi: true },

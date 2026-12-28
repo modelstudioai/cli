@@ -199,7 +199,7 @@ settings 里的 `disableSkillShellExecution` 可以关掉这个功能，开启�
 1. 我们的 `metadata.version` 符合规范，但没有宿主读取 `version`，各宿主忽略的方式不同。Claude Code 文档说 `metadata` "doesn't act on its contents"；Codex 的 `SkillFrontmatterMetadata` 会解析 `metadata`，但只取 `short-description`，`version` 和 `requires` 被 serde 静默丢弃，不报错也不警告；Cline 和 OpenCode 把 frontmatter 白名单写死。目前这个字段只有人和我们自己的工具会看。
 2. 宿主装载 skill 都是复制文件或 clone，版本感知放在 plugin/marketplace 层。我们用 `bl skill init` 自己做安装，所以能在安装器里做宿主做不到的检查。
 3. 本仓库已有两处可以复用：`bailian-protocol` 负责的「版本预检」，以及 `packages/runtime/src/middleware.ts` 里的 update middleware。
-4. 按 `skill-change.md`，纳入 Git 的 `reference/` 不写包版本号（channel 发布会临时 bump 成带时间戳的 beta 版本，否则每次发布都会产生生成物 diff）。把版本写进生成物的方案都要避开这条。
+4. 按 `skill-change.md`，纳入 Git 的 `references/commands/` 不写包版本号（channel 发布会临时 bump 成带时间戳的 beta 版本，否则每次发布都会产生生成物 diff）。把版本写进生成物的方案都要避开这条。
 
 下面 4 个方向可以组合使用。
 
@@ -253,7 +253,7 @@ settings 里的 `disableSkillShellExecution` 可以关掉这个功能，开启�
 
 优点：比版本串可靠，能发现用户本地改动、安装中途失败、漏装 `bailian-protocol` 这些我们遇到过的问题；可以和 `metadata.version` 配合使用；不依赖宿主功能。
 
-风险：需要额外的状态文件，也要保证生成结果稳定。`reference/` 生成物在 channel 发布时会临时带上 beta 版本号，哈希计算必须排除含版本号的内容，否则每次发布所有文件都会被判为漂移。
+该方案需要额外的状态文件。channel 发布临时修改包版本号，生成到 `references/commands/` 的命令手册应保持版本无关，避免无内容变化时哈希漂移。
 
 ### 建议
 

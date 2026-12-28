@@ -3,7 +3,7 @@ import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telem
 import { renderBoxTable } from "bailian-cli-runtime";
 import { ensureAlertReady, extractAlertPage } from "./shared.ts";
 
-const LIST_TEMPLATES_API = "zeldaEasy.bailian-telemetry.alertTemplate.listAlertTemplates";
+export const LIST_TEMPLATES_API = "zeldaEasy.bailian-telemetry.alertTemplate.listAlertTemplates";
 
 interface AlertCondition {
   alertMetric?: string;

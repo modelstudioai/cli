@@ -76,16 +76,45 @@ which bl   # Windows: where.exe bl
 
 ## 3. 鉴权（安装后必做才能调 API）
 
-### 推荐：浏览器登录（控制台会话）
+### 推荐：阿里云 OAuth
 
-1. 执行 `bl auth status --output json`，判断是否已配置。
-2. 若未配置，在**用户本机终端**执行 `bl auth login --console`（国际站执行 `bl auth login --console --console-site international`）；需要时会自动创建普通 API Key。
-3. 如果使用 Token Plan 等订阅计划，不能使用 `--console`，请执行 `bl auth login --api-key <API_KEY>`。
+1. 执行 `bl auth status --output json`，判断是否已配置所需凭证。
+2. 若未配置，在**用户本机终端**执行 `bl auth login --oauth`（国际站执行 `bl auth login --oauth --console-site international`）。
+3. 已有普通 API Key，或使用 Token Plan 等订阅计划时，执行 `bl auth login --api-key <API_KEY>`。
 4. 登录成功后执行 `bl auth status --output json` 确认；汇报时只使用 masked 字段，**禁止**回显完整凭据。
+5. SSH / 容器 / CI 等无浏览器或无人值守场景，见下方「无浏览器环境鉴权」。
+
+### 兼容：控制台浏览器登录
+
+仍可用 `bl auth login --console`（国际站加 `--console-site international`）；需要时会自动创建普通 API Key。订阅计划不能走 `--console`，请用 `--api-key`。
+
+### 无浏览器环境鉴权
+
+两种用法，按场景选择：
+
+1. **无人值守（管控 / OpenAPI）**：通过环境变量注入静态 AK/SK，不打开浏览器。
+
+```bash
+export BAILIAN_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
+export BAILIAN_ACCESS_KEY_SECRET="YOUR_ACCESS_KEY_SECRET"
+# 使用临时 STS 凭证时，额外设置：
+# export BAILIAN_SECURITY_TOKEN="YOUR_SECURITY_TOKEN"
+# 也可使用 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN
+bl auth status --output json
+```
+
+2. **OAuth 跨设备授权**：本机无浏览器时，在原终端运行 `bl auth login --oauth --no-browser`，在有浏览器的设备打开打印出的授权链接并完成授权，再把地址栏中**完整回调 URL**（含 `code` 与 `state`）粘回同一个 CLI 会话。这不是设备码登录，也不是无人值守 CI 鉴权。
+
+```bash
+bl auth login --oauth --no-browser
+# 国际站：bl auth login --oauth --no-browser --console-site international
+```
+
+AccessKey 浏览器引导页也可用 `--no-browser` 只打印链接与后续配置命令：`bl auth login --open-api --no-browser`。
 
 ### Agent 安全约束
 
-- **禁止**把真实 API Key 写入仓库、日志、Skill、聊天记录的可公开部分。
+- **禁止**把真实 API Key / AccessKey 写入仓库、日志、Skill、聊天记录的可公开部分。
 - CI / 非交互环境：显式传入必填参数并使用 `--output json` 获取机器可读结果；如需纯文本输出，设置 `NO_COLOR=1`。通过密钥管理或环境变量注入，勿在脚本中硬编码 Key。
 
 ---

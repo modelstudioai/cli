@@ -9,6 +9,7 @@ import {
   callTokenPlanApi,
   prepareTokenPlanRequest,
   requireWorkspaceId,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -47,6 +48,7 @@ export default defineCommand({
       "zh-CN": "--account-id acc_123 --workspace-id ws_456 --description '开发密钥'",
     },
   ],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     const { identity, settings, flags } = ctx;
     const format = settings.output;

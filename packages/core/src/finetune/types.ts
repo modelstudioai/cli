@@ -16,6 +16,12 @@ export interface FineTuneHyperParameters {
   /** Train/validation split ratio when no validation file is provided. */
   split?: number;
   lr_scheduler_type?: string;
+  /**
+   * Qwen-Audio-TTS (qwen-audio-*-tts-*) only: language-model epochs, integer
+   * 5–15 (default 5). The family's `fm_epoch` is fixed at 50 and must NOT be
+   * sent in the request.
+   */
+  lm_epoch?: number;
   /** Future-compat: arbitrary additional fields are forwarded as-is. */
   [k: string]: unknown;
 }
@@ -90,6 +96,12 @@ export interface CreateFineTuneRequest {
   training_datasets?: FineTuneDatasetDescriptor[];
   /** Validation dataset entries, in the same shape as training_datasets. */
   validation_datasets?: FineTuneDatasetDescriptor[];
+  /**
+   * Qwen-Audio-TTS only: evaluation set entries (`{"text","language"}` JSONL
+   * read from an OSS mount, at most 100 records). Only `oss_mount` sources are
+   * accepted; sent instead of `validation_datasets` for this family.
+   */
+  evaluation_datasets?: FineTuneDatasetDescriptor[];
   /** OPD (pg_opd): MTU charge type / spec / capacity. */
   resource_config?: FineTuneResourceConfig;
 }
@@ -209,6 +221,8 @@ export interface FineTuneJob {
   teacher_model?: string;
   training_datasets?: FineTuneDatasetDescriptor[];
   validation_datasets?: FineTuneDatasetDescriptor[];
+  /** Qwen-Audio-TTS readback: evaluation datasets mounted from OSS. */
+  evaluation_datasets?: FineTuneDatasetDescriptor[];
   mtu_spec_code?: string;
   mtu_capacity?: number;
   /** Server-side timestamps (DashScope uses snake_case `create_time` / `end_time`). */

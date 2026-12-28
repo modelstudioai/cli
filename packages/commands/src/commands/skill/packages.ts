@@ -18,7 +18,7 @@ import {
   requestCatalog,
   type CatalogSkill,
 } from "./catalog.ts";
-import { validName } from "./targets.ts";
+import { validName, type SkillSource } from "./targets.ts";
 
 type Context = Pick<CommandContext, "client" | "localize" | "settings">;
 export async function cloudCatalog(ctx: Context) {
@@ -57,7 +57,7 @@ export async function cloudCatalog(ctx: Context) {
 
 export interface Revision {
   id: string;
-  source: "oss" | "cloud";
+  source: SkillSource;
   version?: string;
   description?: string;
   oss?: SkillIndexEntry;
@@ -93,7 +93,7 @@ export async function cloudRevision(
         "zh-CN": `Skill 版本 ${version} 的状态为 ${reply.data.status}。`,
       }),
     );
-  return { id, version, source: "cloud", description: skill.description, versionPath };
+  return { id, version, source: "store", description: skill.description, versionPath };
 }
 export async function unpackRevision(ctx: Context, revision: Revision, scratch: string) {
   let root = join(scratch, "package");

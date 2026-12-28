@@ -197,16 +197,16 @@ export type RagBatchUpdateTagResponse = RagConnectorResponse<Record<string, unkn
 export interface RagAgentConfig {
   agent_policy?: string;
   agent_model?: string;
-  enable_session_file?: string;
-  enable_refusal?: string;
-  enable_anti_leak?: string;
-  enable_rich_text?: string;
-  enable_citation?: string;
+  enable_session_file?: boolean;
+  enable_refusal?: boolean;
+  enable_anti_leak?: boolean;
+  enable_rich_text?: boolean;
+  enable_citation?: boolean;
   temperature?: number;
   max_num_llm_calls?: number;
   max_completion_tokens?: number;
   session_file_max_parse_length?: number;
-  enable_kb_router?: string;
+  enable_kb_router?: boolean;
   kb_router_model?: string;
   // Fields the server returns in the beta draft config; typed so read-merge-write
   // round-trips them without a passthrough warning. Observed value kinds, not docs.

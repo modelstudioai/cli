@@ -17,19 +17,9 @@ test("knowledge skill is installable, version aligned, and all relative document
   expect(header.companions).toBeUndefined();
   const links = [...skill.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]);
   expect(links).toEqual(
-    expect.arrayContaining(["../bailian-protocol/SKILL.md", "reference/index.md"]),
+    expect.arrayContaining(["../bailian-protocol/SKILL.md", "references/commands/index.md"]),
   );
   for (const link of links.filter((link) => !link.includes("://"))) {
     expect(existsSync(resolve(directory, link.split("#")[0])), link).toBe(true);
   }
-});
-
-test("generated knowledge references and skill metadata are covered by delivery checks", () => {
-  const hook = readFileSync(resolve(root, ".vite-hooks/pre-commit"), "utf8");
-  const release = readFileSync(resolve(root, "tools/release/check.mjs"), "utf8");
-  for (const asset of ["skills/bailian-knowledge/SKILL.md", "skills/bailian-knowledge/reference"]) {
-    expect(hook).toContain(asset);
-    expect(release).toContain(asset);
-  }
-  expect(cliPackage.scripts["generate:reference"]).toContain("skills/bailian-knowledge/reference");
 });

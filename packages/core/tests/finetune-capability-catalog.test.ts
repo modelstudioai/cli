@@ -5,6 +5,7 @@ import {
   fetchModelCapability,
   fetchModelList,
   fetchModelListAll,
+  findModelCapability,
   findModelByName,
   listSupportedTrainingTypes,
   modelSupportsTrainingType,
@@ -76,6 +77,15 @@ test("fetchModelListAll carries the supports scope across every page", async () 
   expect(all.map((model) => model.model)).toEqual(["a", "b", "c"]);
   expect(inputs).toHaveLength(2);
   for (const input of inputs) expect(input.supports).toEqual({ fineTune: true });
+});
+
+test("findModelCapability uses the provided caller and matches only the exact training model", async () => {
+  const { call, inputs } = recordingCall({
+    total: 2,
+    list: [{ model: "qwen3-8b-v2" }, { model: "qwen3-8b" }],
+  });
+  expect((await findModelCapability(call, "qwen3-8b"))?.model).toBe("qwen3-8b");
+  expect(inputs[0]?.supports).toEqual({ fineTune: true });
 });
 
 test("fetchModelCapability queries the trainable catalog and resolves training types", async () => {

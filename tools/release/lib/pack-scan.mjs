@@ -1,6 +1,6 @@
-import { mkdtempSync, renameSync, rmSync } from "fs";
+import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, dirname, join } from "path";
 
 import { PACKAGES, readPackageJson } from "./packages.mjs";
 import { pnpmPack } from "./npm.mjs";
@@ -13,10 +13,12 @@ function extractTarball(tarball, tempDir, key) {
   return extractDir;
 }
 
-export function packAndScan({ log, packages }) {
+export function packAndScan({ log, packages, archiveDir }) {
   const pkgs = packages ?? PACKAGES;
   const tempDir = mkdtempSync(join(tmpdir(), "bailian-release-"));
   try {
+    if (archiveDir && existsSync(archiveDir)) throw new Error("Archive destination already exists");
+    const scanned = [];
     for (const pkg of pkgs) {
       const json = readPackageJson(pkg);
       log(`packing ${pkg.name}@${json.version}`);
@@ -28,6 +30,16 @@ export function packAndScan({ log, packages }) {
 
       log(`gitleaks ${pkg.name}`);
       run("gitleaks", ["detect", "--source", extractDir, "--no-git", "--redact"]);
+      scanned.push(tarball);
+    }
+    if (archiveDir) {
+      const staging = mkdtempSync(join(dirname(archiveDir), ".scanned-"));
+      try {
+        for (const file of scanned) copyFileSync(file, join(staging, basename(file)));
+        renameSync(staging, archiveDir);
+      } finally {
+        rmSync(staging, { recursive: true, force: true });
+      }
     }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });

@@ -68,7 +68,7 @@ describe("e2e: search web", () => {
       };
     }>(stdout);
     expect(data.endpoint).toMatch(/\/chat\/completions$/);
-    expect(data.request?.model).toBe("qwen3.8-max");
+    expect(data.request?.model).toBe("qwen4-max");
     expect(data.request?.messages).toEqual([{ role: "user", content: "干跑校验" }]);
     expect(data.request?.enable_search).toBe(true);
     expect(data.request?.stream).toBe(false);
@@ -153,7 +153,7 @@ describe("e2e: search web", () => {
       request?: { model?: string; enable_search?: boolean };
     }>(stdout);
     expect(data.endpoint).toMatch(/\/chat\/completions$/);
-    expect(data.request?.model).toBe("qwen3.8-max");
+    expect(data.request?.model).toBe("qwen4-max");
     expect(data.request?.enable_search).toBe(true);
   });
 

@@ -74,7 +74,11 @@ export function consoleRecoveryHint(
   localize: Localize = english,
 ): string {
   if (aliyun) return aliyunRecoveryHint(commandPrefix, configName, localize);
-  return `Run \`${recoveryCommand(commandPrefix, "auth login --console", configName)}\` to sign in or refresh your console session.`;
+  const command = recoveryCommand(commandPrefix, "auth login --oauth", configName);
+  return localize({
+    "en-US": `Run \`${command}\` to sign in or refresh your console session.`,
+    "zh-CN": `请运行 \`${command}\` 登录或刷新控制台会话。`,
+  });
 }
 
 /** Native DashScope code for free-tier-only exhaustion (not TPS/TPM insufficient_quota). */
@@ -145,22 +149,33 @@ export function errorHint(
         });
       case "aliyun-oauth-session":
       case "missing-aliyun-session":
+      case "invalid-aliyun-session":
       case "aliyun-refresh-uncertain":
-        return options.hasCommand?.("auth")
+        return options.hasCommand?.("auth login")
           ? aliyunRecoveryHint(commandPrefix, configName, localize)
           : localize({
               "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
               "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
             });
       case "missing-api-key":
-        hint = `Set DASHSCOPE_API_KEY, pass --api-key, or run \`${recoveryCommand(commandPrefix, "auth login", configName)}\`.`;
-        break;
+        // OAuth does not provision inference keys; prefer explicit API key setup.
+        return [
+          `Set DASHSCOPE_API_KEY, pass --api-key, or run \`${recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName)}\`.`,
+          recoveryCommand(commandPrefix, "auth status", configName),
+          localize({
+            "en-US": `Get API Key: ${API_KEY_PAGE}`,
+            "zh-CN": `获取 API Key：${API_KEY_PAGE}`,
+          }),
+        ].join("\n");
       case "missing-console-token":
-        return `Run \`${recoveryCommand(commandPrefix, "auth login --console", configName)}\`.`;
+        return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\`.`;
+      case "unverified-console-renewal":
+        return hint ?? consoleRecoveryHint(commandPrefix, configName, false, localize);
       case "expired-console-session":
-        return consoleRecoveryHint(commandPrefix, configName);
+        return hint ?? consoleRecoveryHint(commandPrefix, configName, false, localize);
       case "missing-openapi-pair":
       case "incomplete-openapi-config": {
+        const oauthLogin = recoveryCommand(commandPrefix, "auth login --oauth", configName);
         const loginWithPair =
           "auth login --open-api --access-key-id <id> --access-key-secret <secret>";
         if (options.preControlPlane) {
@@ -173,20 +188,30 @@ export function errorHint(
           if (!options.hasCommand?.("auth login")) return passPair;
           const login = recoveryCommand(commandPrefix, loginWithPair, configName);
           return `${passPair} ${localize({
-            "en-US": `To save the pair, run \`${login}\`.`,
-            "zh-CN": `如需保存这对凭据，请运行 \`${login}\`。`,
+            "en-US": `Or run \`${oauthLogin}\`. To save a static pair, run \`${login}\`.`,
+            "zh-CN": `或运行 \`${oauthLogin}\`。如需保存静态 AccessKey，请运行 \`${login}\`。`,
           })}`;
         }
         const guide = recoveryCommand(commandPrefix, "auth login --open-api", configName);
         if (error.reason === "missing-openapi-pair") {
-          return `Set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${guide}\` then paste your AccessKey.`;
+          return `Run \`${oauthLogin}\`. Or set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${guide}\` then paste your AccessKey.`;
         }
-        return `Save a complete pair with \`${recoveryCommand(commandPrefix, loginWithPair, configName)}\`, or run \`${guide}\` for the setup guide.`;
+        return `Run \`${oauthLogin}\`. Or save a complete pair with \`${recoveryCommand(commandPrefix, loginWithPair, configName)}\`, or run \`${guide}\` for the setup guide.`;
       }
       case "incomplete-openapi-flag":
       case "incomplete-openapi-env":
         return hint;
     }
+  }
+  if (
+    error.api?.apiCode &&
+    /^(?:InvalidApiKey|invalid_api_key)(?:\.|$)/iu.test(error.api.apiCode)
+  ) {
+    const login = recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName);
+    return localize({
+      "en-US": `Configure a valid Dash API Key with \`${login}\`, DASHSCOPE_API_KEY, or --api-key.`,
+      "zh-CN": `请通过 \`${login}\`、DASHSCOPE_API_KEY 或 --api-key 配置有效的 Dash API Key。`,
+    });
   }
   // Append free-tier recovery before the AUTH-only early return so GENERAL
   // service errors (and async paths that already set a hint) still get guidance.
@@ -204,7 +229,9 @@ export function errorHint(
   if (
     hint &&
     [
+      "auth login --oauth",
       "auth login --console",
+      "auth login --api-key",
       "auth login --open-api",
       "--access-key-id",
       "ALIBABA_CLOUD_ACCESS_KEY_",

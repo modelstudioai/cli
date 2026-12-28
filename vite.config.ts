@@ -65,7 +65,26 @@ export default defineConfig({
       {
         // 普通业务命令只依赖 settings/flags/client；持久化和管理能力按命令族开放。
         files: ["packages/commands/src/commands/**/*.ts"],
-        rules: { "no-restricted-properties": restrictCommandCapabilities() },
+        rules: {
+          "no-restricted-properties": restrictCommandCapabilities(),
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "bailian-cli-core",
+                  importNames: [
+                    "callConsoleGateway",
+                    "anonymousConsoleCall",
+                    "fetchModelCapability",
+                  ],
+                  message:
+                    "Use client.console or client.consoleAnonymous so Zelda receives the CLI identity. For training models, pass the catalog caller to findModelCapability.",
+                },
+              ],
+            },
+          ],
+        },
       },
       {
         files: ["packages/commands/src/commands/config/**/*.ts"],
@@ -96,6 +115,15 @@ export default defineConfig({
         // request/requestJson 通道），凭证经 exportApiCredential 注入,与
         // managed-agent/_engine 的嵌入式 SDK 委托同属受控例外。
         files: ["packages/commands/src/commands/advisor/**/*.ts"],
+        rules: {
+          "no-restricted-properties": restrictCommandCapabilities("exportApiCredential"),
+        },
+      },
+      {
+        // doctor 的进程内工具调用需要把父命令已解析的凭证委托给捕获型 dispatch，
+        // 且其规划/合成 LLM client 与 advisor 同属自带 OpenAI 兼容客户端（不经过
+        // core 的 request/requestJson 通道）的受控例外；仅限 shared.ts 装配层。
+        files: ["packages/commands/src/commands/doctor/shared.ts"],
         rules: {
           "no-restricted-properties": restrictCommandCapabilities("exportApiCredential"),
         },

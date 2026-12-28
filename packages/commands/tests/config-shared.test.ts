@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { resolveKey, validateAndCoerce } from "../src/commands/config/shared.ts";
+import { resolveKey, UI_BOOLEAN_KEYS, validateAndCoerce } from "../src/commands/config/shared.ts";
 
 test("api-key-capabilities alias accepts comma-separated leaf capabilities", () => {
   expect(resolveKey("api-key-capabilities")).toBe("api_key_capabilities");
@@ -38,4 +38,11 @@ test("watermark config accepts only boolean text and stores a boolean", () => {
   expect(validateAndCoerce("watermark", "false")).toBe(false);
   expect(validateAndCoerce("watermark", "TRUE")).toBe(true);
   expect(() => validateAndCoerce("watermark", "yes")).toThrow(/true or false/i);
+});
+
+test("skill_fanout config accepts only boolean text and stores a boolean", () => {
+  expect(validateAndCoerce("skill_fanout", "false")).toBe(false);
+  expect(validateAndCoerce("skill-fanout", "TRUE")).toBe(true);
+  expect(() => validateAndCoerce("skill_fanout", "yes")).toThrow(/true or false/i);
+  expect(UI_BOOLEAN_KEYS.has("skill_fanout")).toBe(true);
 });

@@ -1,6 +1,6 @@
 import { defineCommand, getCustomModelImport } from "bailian-cli-core";
 
-import { IMPORT_JOB_ID_FLAGS, PUBLIC_DASHSCOPE_NOTE, buildImportJobOutput } from "./shared.ts";
+import { IMPORT_JOB_ID_FLAGS, IMPORT_ENDPOINT_NOTE, buildImportJobOutput } from "./shared.ts";
 
 export default defineCommand({
   defaultOutput: "json",
@@ -13,7 +13,7 @@ export default defineCommand({
   flags: IMPORT_JOB_ID_FLAGS,
   exampleArgs: ["--job-id 937b-xxxx", "--job-id 937b-xxxx --output json"],
   notes: [
-    PUBLIC_DASHSCOPE_NOTE,
+    IMPORT_ENDPOINT_NOTE,
     {
       "en-US":
         "FAILED jobs include the server-provided error_code verbatim; the CLI does not translate it.",

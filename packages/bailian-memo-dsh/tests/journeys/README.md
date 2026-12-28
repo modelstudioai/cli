@@ -5,7 +5,7 @@ These tests exercise production hooks and tools inside a **controlled host harne
 Run sequentially after CLI J1–J5:
 
 ```sh
-BAILIAN_MEMORY_JOURNEYS=1 BAILIAN_MEMORY_CURATOR_MODEL=qwen3.8-max pnpm exec vp test packages/bailian-memo-dsh/tests/journeys --maxWorkers=1
+BAILIAN_MEMORY_JOURNEYS=1 BAILIAN_MEMORY_CURATOR_MODEL=qwen4-max pnpm exec vp test packages/bailian-memo-dsh/tests/journeys --maxWorkers=1
 ```
 
 Repository test setup loads `.env`; required keys are `DASHSCOPE_API_KEY` and `BAILIAN_WORKSPACE_ID`. Values are never printed. J8 requires an explicit `BAILIAN_MEMORY_CURATOR_MODEL`. Without one it writes BLOCKED evidence and skips instead of counting deterministic output as live curation.

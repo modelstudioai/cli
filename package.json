@@ -28,6 +28,7 @@
   },
   "dependencies": {},
   "devDependencies": {
+    "cross-spawn": "catalog:",
     "tsx": "catalog:",
     "vite-plus": "catalog:",
     "yaml": "catalog:"

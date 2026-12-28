@@ -2,9 +2,10 @@ import { readServiceMutationField } from "./service-response.ts";
 // service group, 7 commands: the static group covers help/missing-args/dry-run per
 // command; the live group runs the full lifecycle (create → scalar update → get
 // assertion → search --agent-version beta smoke → deploy → copy → delete×2).
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ragEndpoint, RAG_PATHS, type RagAgentGetResponse } from "bailian-cli-core";
 import { describe, expect, test } from "vite-plus/test";
 import {
   isKbAdminE2EReady,
@@ -65,18 +66,19 @@ describe("e2e: knowledge service list", () => {
   });
 
   test("--status 非法值报 USAGE (2)", async () => {
-    const { exitCode } = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
+    const { exitCode, stderr } = await runCommandInProcess(KNOWLEDGE_SERVICE_ROUTES, [
       "knowledge",
       "service",
       "list",
       "--scene",
       "chat",
       "--status",
-      "online",
+      "deleted",
       "--workspace-id",
       "ws_test",
     ]);
     expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/draft.*deployed.*edited/);
   });
 
   test("--page-size 101 报 USAGE (2)", async () => {
@@ -719,6 +721,103 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
   }, 300_000);
 });
 
+describe.skipIf(!isKbAdminE2EReady())("e2e: agent_config boolean switches (live)", () => {
+  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
+
+  async function serviceCommand(...args: string[]) {
+    const result = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
+      "knowledge",
+      "service",
+      ...args,
+      "--workspace-id",
+      workspaceId,
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    return result.stdout;
+  }
+
+  test.for<{ scene: string; switches: Record<string, boolean> }>([
+    {
+      scene: "chat",
+      switches: {
+        enable_anti_leak: false,
+        enable_citation: true,
+        enable_refusal: false,
+        enable_rich_text: true,
+        enable_session_file: false,
+      },
+    },
+    { scene: "search", switches: { enable_kb_router: false } },
+  ])(
+    "$scene create and update round-trip native booleans",
+    { timeout: 120_000 },
+    async ({ scene, switches }, context) => {
+      const directory = mkdtempSync(join(tmpdir(), "svc-booleans-"));
+      context.onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+      const configFile = join(directory, "agent-config.json");
+      const baseConfig = scene === "search" ? { kb_router_model: "qwen3.7-plus" } : {};
+      writeFileSync(configFile, JSON.stringify({ ...baseConfig, ...switches }));
+      const created = await serviceCommand(
+        "create",
+        "--name",
+        `e2e-bool-${scene}-${Date.now()}`,
+        "--scene",
+        scene,
+        "--config-file",
+        configFile,
+      );
+      const agentId = readServiceMutationField(created, "agent_id");
+      context.onTestFinished(async () => {
+        await serviceCommand("delete", "--agent-id", agentId, "--yes");
+        const listed = await serviceCommand("list", "--scene", scene, "--agent-id", agentId);
+        expect(readServiceIds(listed)).toEqual([]);
+      });
+
+      async function assertBetaConfig(expected: Record<string, boolean>) {
+        // The CLI normalizes legacy strings. Inspect the wire response independently.
+        const raw = await fetch(ragEndpoint(workspaceId, RAG_PATHS.agentGet), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${process.env.DASHSCOPE_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ agent_id: agentId, agent_version: "beta" }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        expect(raw.status).toBe(200);
+        const wire = (await raw.json()) as RagAgentGetResponse;
+        const cli = parseStdoutJson<RagAgentGetResponse>(
+          await serviceCommand("get", "--agent-id", agentId, "--agent-version", "beta"),
+        );
+        for (const response of [wire, cli]) {
+          const draft = response.data?.agent_details?.find(
+            (detail) => detail.agent_version === "beta",
+          );
+          expect(draft?.agent_config).toMatchObject(expected);
+        }
+      }
+
+      await assertBetaConfig(switches);
+      const flipped = Object.fromEntries(
+        Object.entries(switches).map(([field, enabled]) => [field, !enabled]),
+      );
+      if (scene === "chat") {
+        const flags = Object.entries(flipped).flatMap(([field, enabled]) => [
+          `--${field.replaceAll("_", "-")}`,
+          String(enabled),
+        ]);
+        await serviceCommand("update", "--agent-id", agentId, ...flags);
+      } else {
+        writeFileSync(configFile, JSON.stringify({ ...baseConfig, ...flipped }));
+        await serviceCommand("update", "--agent-id", agentId, "--config-file", configFile);
+      }
+      await assertBetaConfig(flipped);
+    },
+  );
+});
+
 // Live parameter coverage: every write parameter gets a read-back assertion
 // via `service get --output json`. Read-back fields are confirmed present in
 // the get response by the existing lifecycle test and service detail rendering.
@@ -1065,7 +1164,39 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
       }>(publishedGetRun.stdout);
       expect(publishedData.data?.agent_details?.[0]?.agent_version_desc).toBe("published-v1-desc");
 
-      // ── delete → P1: list --status deleted ──
+      // An edit to the beta configuration of a published agent makes it discoverable as edited.
+      const editDraft = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
+        "knowledge",
+        "service",
+        "update",
+        "--agent-id",
+        agentId,
+        "--temperature",
+        "0.43",
+        "--workspace-id",
+        workspaceId,
+      ]);
+      expect(editDraft.exitCode, editDraft.stderr).toBe(0);
+      const listEdited = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
+        "knowledge",
+        "service",
+        "list",
+        "--scene",
+        "chat",
+        "--status",
+        "edited",
+        "--agent-id",
+        agentId,
+        "--workspace-id",
+        workspaceId,
+        "--output",
+        "json",
+      ]);
+      expect(listEdited.exitCode, listEdited.stderr).toBe(0);
+      expect(
+        parseStdoutJson<{ data: { rows: unknown[] } }>(listEdited.stdout).data.rows,
+      ).toMatchObject([{ agent_id: agentId, agent_status: "edited" }]);
+
       const deleteRun = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
         "knowledge",
         "service",
@@ -1084,8 +1215,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "list",
         "--scene",
         "chat",
-        "--status",
-        "deleted",
         "--agent-id",
         agentId,
         "--workspace-id",
@@ -1095,11 +1224,7 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "json",
       ]);
       expect(listDeletedRun.exitCode, listDeletedRun.stderr).toBe(0);
-      // 软验证: deleted 状态下 agent 应出现在列表中;
-      // 若服务端不返回 deleted 列表则仅验证不报错
-      if (readServiceIds(listDeletedRun.stdout).length > 0) {
-        expect(readServiceIds(listDeletedRun.stdout)).toContain(agentId);
-      }
+      expect(readServiceIds(listDeletedRun.stdout)).toEqual([]);
     } finally {
       // 兜底清理
       if (agentId) {

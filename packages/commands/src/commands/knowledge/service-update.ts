@@ -1,4 +1,9 @@
-import { updateKnowledgeService, getKnowledgeService } from "./operations/service.ts";
+import {
+  AGENT_BOOLEAN_FIELDS,
+  getKnowledgeService,
+  normalizeLegacyAgentBooleans,
+  updateKnowledgeService,
+} from "./operations/service.ts";
 import { readFileSync } from "node:fs";
 import {
   defineCommand,
@@ -7,7 +12,7 @@ import {
   BailianError,
   ExitCode,
   type Client,
-  type CommandOutput,
+  type CommandContext,
   type FlagsDef,
   type RagAgentConfig,
 } from "bailian-cli-core";
@@ -150,18 +155,19 @@ function collectScalarConfig(flags: UpdateFlags): Partial<RagAgentConfig> {
   if (flags.model !== undefined) scalar.agent_model = flags.model;
   if (flags.temperature !== undefined) scalar.temperature = flags.temperature;
   if (flags.maxLlmCalls !== undefined) scalar.max_num_llm_calls = flags.maxLlmCalls;
-  if (flags.enableSessionFile !== undefined) scalar.enable_session_file = flags.enableSessionFile;
-  if (flags.enableRefusal !== undefined) scalar.enable_refusal = flags.enableRefusal;
-  if (flags.enableAntiLeak !== undefined) scalar.enable_anti_leak = flags.enableAntiLeak;
-  if (flags.enableRichText !== undefined) scalar.enable_rich_text = flags.enableRichText;
-  if (flags.enableCitation !== undefined) scalar.enable_citation = flags.enableCitation;
+  if (flags.enableSessionFile !== undefined)
+    scalar.enable_session_file = flags.enableSessionFile === "true";
+  if (flags.enableRefusal !== undefined) scalar.enable_refusal = flags.enableRefusal === "true";
+  if (flags.enableAntiLeak !== undefined) scalar.enable_anti_leak = flags.enableAntiLeak === "true";
+  if (flags.enableRichText !== undefined) scalar.enable_rich_text = flags.enableRichText === "true";
+  if (flags.enableCitation !== undefined) scalar.enable_citation = flags.enableCitation === "true";
   return scalar;
 }
 
 /** --config-file: read JSON + structural/enum/range validation; unknown fields warn but pass through */
 export function parseConfigFile(
   filePath: string,
-  output: Pick<CommandOutput, "warning">,
+  ctx: Pick<CommandContext, "output" | "localize">,
 ): RagAgentConfig {
   let raw: string;
   try {
@@ -184,23 +190,19 @@ export function parseConfigFile(
     throw new BailianError("--config-file must contain a JSON object.", ExitCode.USAGE);
   }
   const config = parsed as RagAgentConfig;
-  validateConfigValues(config, output);
+  normalizeLegacyAgentBooleans(config);
+  validateConfigValues(config, ctx);
   return config;
 }
 
 const KNOWN_CONFIG_KEYS = new Set([
   "agent_policy",
   "agent_model",
-  "enable_session_file",
-  "enable_refusal",
-  "enable_anti_leak",
-  "enable_rich_text",
-  "enable_citation",
+  ...AGENT_BOOLEAN_FIELDS,
   "temperature",
   "max_num_llm_calls",
   "max_completion_tokens",
   "session_file_max_parse_length",
-  "enable_kb_router",
   "kb_router_model",
   "user_system_prompt",
   "anti_leak_prompt",
@@ -219,8 +221,19 @@ const KNOWN_CONFIG_KEYS = new Set([
 /** Enum/range validation + behavioral warnings, per the agent_config contract */
 export function validateConfigValues(
   config: RagAgentConfig,
-  output: Pick<CommandOutput, "warning">,
+  { output, localize }: Pick<CommandContext, "output" | "localize">,
 ): void {
+  for (const field of AGENT_BOOLEAN_FIELDS) {
+    if (config[field] !== undefined && typeof config[field] !== "boolean") {
+      throw new BailianError(
+        localize({
+          "en-US": `agent_config.${field} must be true or false.`,
+          "zh-CN": `agent_config.${field} 必须为 true 或 false。`,
+        }),
+        ExitCode.USAGE,
+      );
+    }
+  }
   if (config.agent_policy !== undefined && !["turbo", "agentic"].includes(config.agent_policy)) {
     throw new BailianError("agent_policy must be turbo or agentic", ExitCode.USAGE);
   }
@@ -393,7 +406,7 @@ export default defineCommand({
     let agentConfig: RagAgentConfig | undefined;
     if (flags.configFile !== undefined) {
       // dry-run also reads the file and validates (rehearsal semantics)
-      agentConfig = parseConfigFile(flags.configFile, ctx.output);
+      agentConfig = parseConfigFile(flags.configFile, ctx);
     } else if (Object.keys(scalarConfig).length > 0) {
       if (settings.dryRun) {
         // dry-run does not issue the read-merge request; show the scalar delta with a placeholder note
@@ -403,7 +416,7 @@ export default defineCommand({
         // then merge (hidden from the user)
         const currentConfig = await fetchBetaConfig(ctx.client, workspaceId, flags.agentId);
         agentConfig = { ...currentConfig, ...scalarConfig };
-        validateConfigValues(agentConfig, ctx.output);
+        validateConfigValues(agentConfig, ctx);
       }
     }
 

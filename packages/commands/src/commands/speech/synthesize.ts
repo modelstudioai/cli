@@ -310,9 +310,9 @@ const SYNTHESIZE_FLAGS = {
     valueHint: "<voice>",
     description: {
       "en-US":
-        "Voice ID. Use --list-voices for the selected model (e.g. qwen-audio-3.1-tts-flash/plus, qwen-audio-3.0-tts-plus/flash, cosyvoice-v3-flash); for v3.5-flash provide a clone/design voice ID",
+        "Required for synthesis. Use --list-voices for the selected model (e.g. qwen-audio-3.1-tts-flash/plus, qwen-audio-3.0-tts-plus/flash, cosyvoice-v3-flash). For v3.5-flash use a clone/design ID",
       "zh-CN":
-        "音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-3.1-tts-flash/plus、qwen-audio-3.0-tts-plus/flash、cosyvoice-v3-flash）；使用 v3.5-flash 时需提供复刻/设计音色 ID",
+        "合成语音时必填的音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-3.1-tts-flash/plus、qwen-audio-3.0-tts-plus/flash、cosyvoice-v3-flash）；使用 v3.5-flash 时需提供复刻/设计音色 ID",
     },
   },
   listVoices: {
@@ -420,7 +420,7 @@ export default defineCommand({
     "zh-CN": "将文本合成为语音",
   },
   auth: "apiKey",
-  usageArgs: "--text <text> [flags]",
+  usageArgs: "(--list-voices | (--text <text> | --text-file <path>) --voice <voice>) [flags]",
   flags: SYNTHESIZE_FLAGS,
   exampleArgs: [
     {
@@ -447,7 +447,7 @@ export default defineCommand({
       "en-US": '--text "Hello world" --voice <voice_id> --language en',
       "zh-CN": '--text "你好，世界" --voice <voice_id> --language zh',
     },
-    "--text-file script.txt --out speech.wav --voice <voice_id>",
+    "--text-file script.txt --format wav --out speech.wav --voice <voice_id>",
     {
       "en-US": '--text "Today is a good day" --voice <voice_id> --instruction "Use a gentle tone"',
       "zh-CN": '--text "今天天气很好" --voice <voice_id> --instruction "使用温柔的语气"',
@@ -676,14 +676,63 @@ async function handleNonStreamMode(
   body: DashScopeTTSRequest,
   flags: SynthesizeFlags,
 ): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () =>
+      controller.abort(
+        new BailianError(
+          `Audio synthesis timed out after ${settings.timeout}s. / 音频合成在 ${settings.timeout} 秒后超时。`,
+          ExitCode.TIMEOUT,
+        ),
+      ),
+    settings.timeout * 1000,
+  );
+  const pending: Promise<unknown>[] = [];
+  const track = <Result>(operation: Promise<Result>): Promise<Result> => {
+    pending.push(operation);
+    return operation;
+  };
+  try {
+    await synthesizeAndDownload(
+      client,
+      commandOutput,
+      settings,
+      body,
+      flags,
+      controller.signal,
+      track,
+    );
+  } catch (error) {
+    // Cancel peer requests/downloads without replacing the original failure.
+    const reason = controller.signal.aborted ? controller.signal.reason : error;
+    controller.abort(reason);
+    await Promise.allSettled(pending);
+    throw reason;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function synthesizeAndDownload(
+  client: Client,
+  commandOutput: CommandOutput,
+  settings: Settings,
+  body: DashScopeTTSRequest,
+  flags: SynthesizeFlags,
+  signal: AbortSignal,
+  track: <Result>(operation: Promise<Result>) => Promise<Result>,
+): Promise<void> {
   const concurrent = getConcurrency(flags);
 
   const results = await runConcurrent(concurrent, commandOutput, () =>
-    client.requestJson<DashScopeTTSResponse>({
-      path: speechSynthesizePath(),
-      method: "POST",
-      body,
-    }),
+    track(
+      client.requestJson<DashScopeTTSResponse>({
+        path: speechSynthesizePath(),
+        method: "POST",
+        body,
+        signal,
+      }),
+    ),
   );
 
   const audioUrls = results.map((result) => result.output?.audio?.url).filter(Boolean) as string[];
@@ -709,9 +758,11 @@ async function handleNonStreamMode(
     return { url: audioUrl, destPath: destPath! };
   });
 
-  const saved = await downloadParallel(items, downloadFile, {
-    quiet: settings.quiet || settings.output === "json",
-  });
+  const saved = await downloadParallel(
+    items,
+    (url, destPath, options) => track(downloadFile(url, destPath, { ...options, signal })),
+    { quiet: settings.quiet || settings.output === "json" },
+  );
 
   if (saved.length === 1) {
     const expiresAt = results[0]!.output?.audio?.expires_at;

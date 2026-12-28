@@ -4,6 +4,8 @@
 
 > **通用约定**（鉴权、Workspace ID、全局参数、输出格式、危险操作确认、Dry-run 模式）请参阅 [总览文档](knowledge-cli-guide.md#通用约定)。
 
+创建和更新服务时，`agent_config` 中的开关使用 JSON 布尔值，例如 `{"enable_citation": true, "enable_refusal": false}`。问答场景的开关包括 `enable_anti_leak`、`enable_citation`、`enable_refusal`、`enable_rich_text` 和 `enable_session_file`，检索场景使用 `enable_kb_router`。这些字段均可省略。旧配置文件中的 `"true"` 和 `"false"` 会在发送前转为布尔值。
+
 ---
 
 #### `bl knowledge service list`
@@ -18,20 +20,20 @@ bl knowledge service list --scene <chat|search> [flags]
 
 **参数**
 
-| 参数                     | 类型   | 必填 | 说明                                                    |
-| ------------------------ | ------ | ---- | ------------------------------------------------------- |
-| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）              |
-| `--status <status>`      | string | 否   | 按状态过滤：`draft`、`deployed`（含 edited）、`deleted` |
-| `--name <text>`          | string | 否   | 按服务名称模糊过滤                                      |
-| `--agent-id <id>`        | string | 否   | 按精确 agent ID 过滤                                    |
-| `--index-id <id>`        | string | 否   | 按关联知识库 ID 过滤                                    |
-| `--page-number <n>`      | number | 否   | 页码（默认：1）                                         |
-| `--page-size <n>`        | number | 否   | 每页条数（默认：10，最大 100）                          |
+| 参数                     | 类型   | 必填 | 说明                                        |
+| ------------------------ | ------ | ---- | ------------------------------------------- |
+| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）  |
+| `--status <status>`      | string | 否   | 按状态过滤：`draft`、`deployed` 或 `edited` |
+| `--name <text>`          | string | 否   | 按服务名称模糊过滤                          |
+| `--agent-id <id>`        | string | 否   | 按精确 agent ID 过滤                        |
+| `--index-id <id>`        | string | 否   | 按关联知识库 ID 过滤                        |
+| `--page-number <n>`      | number | 否   | 页码（默认：1）                             |
+| `--page-size <n>`        | number | 否   | 每页条数（默认：10，最大 100）              |
 
 **参数约束**
 
 - `--scene` 只能是 `chat` 或 `search`
-- `--status` 只能是 `draft`、`deployed`、`deleted`
+- `--status` 支持草稿 `draft`、已发布 `deployed`、发布后修改过草稿的 `edited`。删除服务后，可按 `--agent-id` 查询并确认结果为空。
 - `--page-size` 范围 1-100
 
 **输出**
@@ -107,7 +109,7 @@ Version 1:
 
 quiet 模式：仅隐藏过程提示，保留所选格式的完整最终结果；程序解析请使用 `--output json` 并读取对应字段。
 
-json 模式：返回 API 原始响应。
+JSON 输出在 `data.agent_details[].agent_config` 中返回各版本的配置。上述六个开关的值为 `true` 或 `false`，CLI 读取旧版本配置时也会将这六项中的字符串布尔值转为布尔值。
 
 **注意事项**
 
@@ -138,12 +140,13 @@ bl knowledge service create --name <text> --scene <chat|search> [flags]
 
 **参数**
 
-| 参数                     | 类型   | 必填 | 说明                                              |
-| ------------------------ | ------ | ---- | ------------------------------------------------- |
-| `--name <text>`          | string | 是   | 服务名称（最多 200 字符，同一场景下工作区内唯一） |
-| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）        |
-| `--description <text>`   | string | 建议 | 这个服务能回答什么、给谁用（最多 1000 字符）      |
-| `--index-id <id>`        | string | 否   | 绑定此知识库；其他配置使用服务端默认值            |
+| 参数                     | 类型   | 必填 | 说明                                                  |
+| ------------------------ | ------ | ---- | ----------------------------------------------------- |
+| `--name <text>`          | string | 是   | 服务名称（最多 200 字符，同一场景下工作区内唯一）     |
+| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）            |
+| `--description <text>`   | string | 建议 | 这个服务能回答什么、给谁用（最多 1000 字符）          |
+| `--index-id <id>`        | string | 否   | 绑定此知识库，其余配置使用服务端默认值                |
+| `--config-file <path>`   | string | 否   | 完整的 `agent_config` JSON 文件，与 `--index-id` 互斥 |
 
 **参数约束**
 
@@ -166,7 +169,7 @@ json 模式：返回 API 原始响应。
 
 **注意事项**
 
-- 不指定 `--index-id` 时，服务端使用默认 agent 配置。
+- `--index-id` 和 `--config-file` 都省略时，使用服务端默认配置。
 - beta 草稿可通过 search/chat 的 `--agent-version beta` 测试，部署后才生效。
 - 需要工作区的知识库创建权限。
 

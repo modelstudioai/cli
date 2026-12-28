@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runNodeMain } from "e2e/runner";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { stringify } from "yaml";
-import { commandsPackageRoot, parseStdoutJson } from "./helpers.ts";
+import { parse, stringify } from "yaml";
+import { commandsPackageRoot, parseStdoutJson, runCommandInProcess } from "./helpers.ts";
 import type { E2eRouteExports } from "./topic-routes.ts";
 
 const ROUTES: E2eRouteExports = {
@@ -51,10 +51,20 @@ function setup(origin: string) {
     JSON.stringify({ api_key: "test-mcp-tools-key", base_url: `${origin}${API_PATH}` }),
   );
   writeFileSync(join(directory, ".env"), "\n");
+  const configPath = join(directory, "agents.yaml");
+  const baseUrl = `${origin}${API_PATH}`;
+  writeFileSync(
+    configPath,
+    stringify({
+      version: "1",
+      providers: { bailian: { base_url: baseUrl } },
+      defaults: { provider: "bailian" },
+    }),
+  );
   return {
     directory,
-    baseUrl: `${origin}${API_PATH}`,
-    configPath: join(directory, "agents.yaml"),
+    baseUrl,
+    configPath,
     env: {
       BAILIAN_CONFIG_DIR: directory,
       AGENTS_CONFIG_PATH: join(directory, "provider-config.json"),
@@ -220,15 +230,6 @@ describe("e2e: managed-agent MCP defaults without placeholder tool configs (loca
   test("agent create --mcp sends the market server with every tool enabled", async () => {
     const { origin, received } = await gateway();
     const environment = setup(origin);
-    writeFileSync(
-      environment.configPath,
-      stringify({
-        version: "1",
-        providers: { bailian: { base_url: environment.baseUrl } },
-        defaults: { provider: "bailian" },
-      }),
-    );
-
     const created = await run(
       [
         "agent",
@@ -257,4 +258,76 @@ describe("e2e: managed-agent MCP defaults without placeholder tool configs (loca
     expect(mutations[0]).toMatchObject({ path: `${API_PATH}/agents` });
     expectMcpToolkit(mutations[0]!.body, []);
   });
+});
+
+test("agent create and YAML apply bind, switch and remove a knowledge retrieval service", async () => {
+  const { origin, received } = await gateway();
+  const environment = setup(origin);
+  const runAgentCommand = (args: string[]) =>
+    runCommandInProcess(ROUTES, ["managed-agent", ...args, "--output", "json"], environment.env, {
+      cwd: environment.directory,
+    });
+  const expectAgentWrite = (path: string, knowledgeApplicationId?: string) => {
+    const mutations = received.splice(0).filter((request) => request.method === "POST");
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]!.path).toBe(path);
+    const body = mutations[0]!.body;
+    expectMcpToolkit(body, []);
+    const tools = body.tools as Array<{ type: string; configs: Array<{ name: string }> }>;
+    const builtin = tools.filter((tool) => tool.type === "builtin_toolkit");
+    expect(builtin).toHaveLength(1);
+    const configs = builtin[0]!.configs;
+    expect(configs).toContainEqual(expect.objectContaining({ name: "bash", enabled: true }));
+    expect(configs.filter((config) => config.name === "search_knowledgebases")).toEqual(
+      knowledgeApplicationId
+        ? [
+            expect.objectContaining({
+              enabled: true,
+              params: { knowledge_application_id: knowledgeApplicationId },
+            }),
+          ]
+        : [],
+    );
+  };
+
+  const created = await runAgentCommand([
+    "agent",
+    "create",
+    "--name",
+    "support",
+    "--model",
+    "qwen3.8-max",
+    "--instructions",
+    "Use product documentation.",
+    "--tool",
+    "bash",
+    "--mcp",
+    MCP_SERVER,
+    "--knowledge-application-id",
+    "aid-docs",
+    "--yes",
+  ]);
+  expect(created.exitCode, created.stderr).toBe(0);
+  expect(parseStdoutJson(created.stdout)).toMatchObject({
+    agent: { knowledge_application_id: "aid-docs" },
+  });
+  expectAgentWrite(`${API_PATH}/agents`, "aid-docs");
+
+  const project = parse(readFileSync(environment.configPath, "utf8"));
+  expect(project.agents.support.knowledge_application_id).toBe("aid-docs");
+  project.agents.support.knowledge_application_id = "aid-guides";
+  writeFileSync(environment.configPath, stringify(project));
+  const updated = await runAgentCommand(["apply", "--yes"]);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expectAgentWrite(`${API_PATH}/agents/${AGENT_ID}`, "aid-guides");
+
+  const repeated = await runAgentCommand(["apply", "--yes"]);
+  expect(repeated.exitCode, repeated.stderr).toBe(0);
+  expect(received.splice(0).filter((request) => request.method === "POST")).toEqual([]);
+
+  delete project.agents.support.knowledge_application_id;
+  writeFileSync(environment.configPath, stringify(project));
+  const removed = await runAgentCommand(["apply", "--yes"]);
+  expect(removed.exitCode, removed.stderr).toBe(0);
+  expectAgentWrite(`${API_PATH}/agents/${AGENT_ID}`);
 });

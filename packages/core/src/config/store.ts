@@ -40,6 +40,7 @@ export function makeConfigStore(
         (current) => {
           const existing = { ...current } as Record<string, unknown>;
           for (const [key, value] of Object.entries(patch)) {
+            if (key === "base_url") delete existing._model_key_origin;
             if (value === undefined) delete existing[key];
             else existing[key] = key === "base_url" ? normalizeModelBaseUrl(value) : value;
           }
@@ -53,7 +54,10 @@ export function makeConfigStore(
       await mutateConfigFile(
         (current) => {
           const existing = { ...current };
-          for (const key of keys) delete existing[key];
+          for (const key of keys) {
+            if (key === "base_url") delete existing._model_key_origin;
+            delete existing[key];
+          }
           return existing;
         },
         configName,

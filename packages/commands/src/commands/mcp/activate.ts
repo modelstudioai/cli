@@ -1,4 +1,5 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { defineCommand } from "bailian-cli-core";
 import {
   batchServerFlag,
@@ -27,6 +28,7 @@ export default defineCommand<typeof flags, LifecyclePlan>({
     "zh-CN": "开通官方 MCP 服务，或使用已保存的配置启用自定义服务",
   },
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   flags,
   usageArgs: "--server <code,...> [--no-browser] [--dry-run]",
   exampleArgs: ["--server mcp-example,mcp-weather --dry-run", "--server mcp-example"],

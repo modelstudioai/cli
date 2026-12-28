@@ -1,4 +1,8 @@
-import { classifyModelHost, hostnameOf } from "../config/model-endpoints.ts";
+import {
+  classifyModelHost,
+  classifyWorkspaceRegion,
+  hostnameOf,
+} from "../config/model-endpoints.ts";
 import type { AuthRequirement } from "../types/command.ts";
 
 export type TelemetrySite = "domestic" | "international";
@@ -63,7 +67,8 @@ export function telemetryRemoteTarget(site: TelemetrySite): TelemetryRemoteTarge
  * URL is configured (issue #349). Console keeps the account-site axis because
  * for that gateway the account site *is* the product site. Only when there is
  * no product verdict do user-side signals decide: consoleSite for console,
- * model host/region for apiKey/openapi, OR of both for none.
+ * the recorded POP origin for openapi, model host/region for apiKey and as an
+ * OpenAPI fallback, or Console and model signals for none.
  */
 export function resolveTelemetrySite(input: ResolveTelemetrySiteInput): TelemetrySiteResolution {
   if (input.auth === "console") {
@@ -84,14 +89,14 @@ export function resolveTelemetrySite(input: ResolveTelemetrySiteInput): Telemetr
   }
 
   if (input.auth === "apiKey" || input.auth === "openapi") {
-    return classifyFromModelOrigin(input);
+    return classifyFromRequestOrigin(input);
   }
 
   // auth: none — OR
   if (input.consoleSite === "international") {
     return { site: "international", siteReason: "positive-international" };
   }
-  const modelResolution = classifyFromModelOrigin(input);
+  const modelResolution = classifyFromRequestOrigin(input);
   if (modelResolution.site === "international") {
     return modelResolution;
   }
@@ -101,19 +106,27 @@ export function resolveTelemetrySite(input: ResolveTelemetrySiteInput): Telemetr
   return modelResolution;
 }
 
-function classifyFromModelOrigin(input: ResolveTelemetrySiteInput): TelemetrySiteResolution {
+function classifyFromRequestOrigin(input: ResolveTelemetrySiteInput): TelemetrySiteResolution {
   const baseHost = hostnameOf(input.baseUrl);
   const originHost = hostnameOf(input.lastResolvedOrigin);
+  // A regional POP host describes the business request. A configured model
+  // base URL alone cannot establish that an OpenAPI request used that region.
+  const openApiRegion =
+    input.auth === "openapi"
+      ? originHost?.match(/^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-z0-9-]+)\.aliyuncs\.com$/)?.[1]
+      : undefined;
   // A recorded origin that is simply the shared base URL carries no signal
   // beyond `baseUrl`, so it must not promote a built-in default into a positive
   // user choice. Only a *different* origin — an absolute workspace URL or a
   // service-supplied default — outranks the base URL here.
   const distinctOriginHost = originHost && originHost !== baseHost ? originHost : undefined;
   const host = distinctOriginHost ?? (input.baseUrlIsDefault ? undefined : baseHost);
-  if (!host) {
+  if (!host && !openApiRegion) {
     return { site: "domestic", siteReason: "default-fallback" };
   }
-  const classification = classifyModelHost(host);
+  const classification = openApiRegion
+    ? classifyWorkspaceRegion(openApiRegion)
+    : classifyModelHost(host);
   switch (classification) {
     case "domestic":
       return { site: "domestic", siteReason: "positive-domestic" };

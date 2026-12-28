@@ -13,8 +13,7 @@ export const MEMORY_WORKSPACE_NOTE = {
 };
 
 /**
- * Memory library scope. Every memory API accepts it and falls back to the
- * account's default library, so it stays optional on every command.
+ * Optional library scope for operations that support the account's default library.
  */
 export const MEMORY_LIBRARY_FLAG = {
   libraryId: {

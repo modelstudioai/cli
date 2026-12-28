@@ -142,6 +142,7 @@ async function invoke(
         localize,
         client: {
           usesTokenPlanConnection: () => false,
+          usesTokenPlanEndpoint: () => false,
           url: (path: string) => `https://fixture.invalid${path}`,
           connectBailianMcp: connect,
         },

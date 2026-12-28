@@ -44,8 +44,9 @@ const CREATE_FLAGS = {
     type: "string",
     valueHint: "<plan>",
     description: {
-      "en-US": "Billing plan: lora (default, Token-billed) | ptu (throughput reservation) | mu",
-      "zh-CN": "计费方案：lora（默认，按 Token 计费）| ptu（吞吐预留）| mu",
+      "en-US": "Plan: lora (text/image default) | ptu (reserved throughput) | mu (audio default)",
+      "zh-CN":
+        "计费方案：lora（文本和图像默认，按 Token 计费）| ptu（吞吐预留）| mu（语音默认，按模型单元计费）",
     },
   },
   deploySpec: {
@@ -129,6 +130,12 @@ const CREATE_NOTES = [
       "Plan defaults to `lora` (Token-billed) for text/image and `mu` (model-unit-billed) for audio (CosyVoice TTS). Pass --plan to override.",
     "zh-CN":
       "文本和图片部署默认使用 `lora`（按 Token 计费），音频（CosyVoice TTS）默认使用 `mu`（按模型单元计费）。可通过 --plan 覆盖。",
+  },
+  {
+    "en-US":
+      "Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.",
+    "zh-CN":
+      "地域可用性：`lora`（按 Token 计费）与 `ptu`（吞吐预留）在华北2（北京）和新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）开放；`mu`（模型单元）仅支持华北2（北京）。音频 TTS 部署默认 `mu`，因此仅限北京。请求会跟随 Profile 端点的地域。",
   },
   {
     "en-US":

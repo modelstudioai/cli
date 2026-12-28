@@ -184,8 +184,19 @@ function writeChecksums(outdir, artifacts) {
   writeFileSync(join(outdir, "SHA256SUMS"), `${lines.join("\n")}\n`);
 }
 
-/** Write the rolling channel manifest (`latest.json` / `sync-release.json`) with per-platform zip + optional tar.gz. */
-function writeChannelManifest(outdir, version, artifacts, mode) {
+/**
+ * Write the rolling channel manifest (`latest.json` / `sync-release.json`)
+ * with per-platform zip + optional tar.gz. Exported so the reuse path in
+ * binary-release.mjs can reconstruct it from verified published assets
+ * (`releasedAt` then comes from the release, not the rebuild clock).
+ */
+export function writeChannelManifest(
+  outdir,
+  version,
+  artifacts,
+  mode,
+  releasedAt = new Date().toISOString(),
+) {
   const channel = rollingManifestChannelId(mode);
   const assets = Object.fromEntries(
     artifacts.map((item) => {
@@ -205,7 +216,7 @@ function writeChannelManifest(outdir, version, artifacts, mode) {
     name: "bailian-cli",
     channel,
     version,
-    releasedAt: new Date().toISOString(),
+    releasedAt,
     assets,
   };
   const name = rollingManifestFileName(mode);

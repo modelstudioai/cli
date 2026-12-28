@@ -7,6 +7,7 @@ import {
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
+import { runAliyunOAuthLogin } from "./aliyun.ts";
 import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 
 /** Read-only auth snapshot the config UI account widget renders. bl stores no
@@ -15,6 +16,8 @@ import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 export interface AuthUiStatus {
   authenticated: boolean;
   methods: { apiKey: boolean; console: boolean; openapi: boolean };
+  /** Model API key state, shown separately from console / OAuth login. */
+  modelApiKey: { configured: boolean; masked?: string };
   primary: "console" | "apiKey" | "openapi" | null;
   environment?: "pre";
   region?: string;
@@ -30,8 +33,18 @@ export interface AuthUiStatus {
  */
 export interface AuthUiBridge {
   status(): AuthUiStatus;
-  /** Start browser-based console login (fire-and-forget; UI polls status). */
-  startConsoleLogin(): void;
+  /**
+   * Start Aliyun OAuth login. Resolves once the local callback port is listening
+   * (or the --no-browser paste prompt is ready); rejects on startup / bind
+   * failure so the UI must not show "waiting for login". Later callback
+   * failures are warned only.
+   */
+  startOAuthLogin(): Promise<void>;
+  /**
+   * Start console browser login (compatible fallback). Same startup contract as
+   * {@link startOAuthLogin}.
+   */
+  startConsoleLogin(): Promise<void>;
   /** Log out of the bound profile; pre-release leaves model credentials intact. */
   logout(): Promise<boolean>;
 }
@@ -41,13 +54,23 @@ export function makeAuthUiBridge(ctx: {
   identity: Identity;
   settings: Settings;
   authStore: AuthStore;
-  output: Pick<CommandOutput, "info" | "warning" | "debug">;
+  output: Pick<CommandOutput, "info" | "warning" | "debug" | "result">;
   localize?: (text: LocalizedText) => string;
 }): AuthUiBridge {
   const { identity, settings, authStore, localize, output } = ctx;
   const pre = settings.preControlPlane !== undefined;
-  const warnLoginFailure = (error: unknown) => {
+  const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
+    if (kind === "oauth") {
+      output.warning({
+        message: {
+          "en-US": `OAuth login failed: ${message}. Try console browser login (compatible) or auth login --api-key.`,
+          "zh-CN": `OAuth 登录失败：${message}。可改用控制台浏览器登录（兼容）或 auth login --api-key。`,
+        },
+        code: "OAUTH_LOGIN_FAILED",
+      });
+      return;
+    }
     output.warning({
       message: {
         "en-US": `Console login failed: ${message}`,
@@ -56,6 +79,45 @@ export function makeAuthUiBridge(ctx: {
       code: "CONSOLE_LOGIN_FAILED",
     });
   };
+
+  /**
+   * Wait until the login flow reports the callback listener is ready. Preflight
+   * / bind failures reject the login promise before onListening and surface
+   * here; later callback failures are warned only.
+   */
+  async function launchLogin(
+    kind: "oauth" | "console",
+    start: (notifyListening: () => void) => Promise<void>,
+  ): Promise<void> {
+    let notifyListening!: () => void;
+    const listening = new Promise<void>((resolve) => {
+      notifyListening = resolve;
+    });
+    let loginPromise: Promise<void>;
+    try {
+      loginPromise = start(notifyListening);
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    try {
+      const outcome = await Promise.race([
+        listening.then(() => "listening" as const),
+        loginPromise.then(
+          () => "completed" as const,
+          (error: unknown) => {
+            throw error;
+          },
+        ),
+      ]);
+      if (outcome === "completed") return;
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    void loginPromise.catch((error) => warnLoginFailure(kind, error));
+  }
+
   return {
     status() {
       const a = authStore.describe();
@@ -78,6 +140,10 @@ export function makeAuthUiBridge(ctx: {
       return {
         authenticated: methods.apiKey || methods.console || methods.openapi,
         methods,
+        modelApiKey: {
+          configured: methods.apiKey,
+          ...(a.apiKey ? { masked: maskToken(a.apiKey.token) } : {}),
+        },
         primary,
         ...(pre ? { environment: "pre" as const } : {}),
         region:
@@ -89,22 +155,32 @@ export function makeAuthUiBridge(ctx: {
         masked,
       };
     },
+    startOAuthLogin() {
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("oauth", (notifyListening) =>
+        runAliyunOAuthLogin({
+          identity,
+          settings,
+          authStore,
+          localize,
+          output,
+          onListening: notifyListening,
+        }),
+      );
+    },
     startConsoleLogin() {
       const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
-      // Keep launch Profile and environment bound for the entire callback. The UI only polls for completion.
-      try {
-        void runConsoleLogin(
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("console", (notifyListening) =>
+        runConsoleLogin(
           origin,
           { identity, settings, authStore, localize, output },
           {
             needApiKey: !pre && !authStore.stored().apiKey,
+            onListening: notifyListening,
           },
-        ).catch(warnLoginFailure);
-      } catch (error) {
-        // Endpoint preflight failures are synchronous; never tell the UI login was started.
-        warnLoginFailure(error);
-        throw error;
-      }
+        ),
+      );
     },
     logout() {
       return authStore.logout("all");

@@ -1425,6 +1425,44 @@ describe.skipIf(!rlLiveReady)("e2e: finetune rl (live, opt-in)", () => {
 
 // OPD submission creates billed jobs and stays manual-acceptance only; the
 // read-only parameter query is the representative live integration here.
+describe("e2e: finetune rl region availability", () => {
+  const INTL_BASE_URL = ["--base-url", "https://dashscope-intl.aliyuncs.com"];
+
+  test("rl get on an international endpoint fails fast with the cn-beijing constraint (2)", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "rl",
+      "get",
+      "--job-id",
+      "rl-job-example",
+      ...DUMMY_KEY,
+      ...INTL_BASE_URL,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/cn-beijing/);
+    expect(stderr).toMatch(/RL/);
+  });
+
+  test("rl get dry-run still previews on an international endpoint (guard is execution-only)", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "rl",
+      "get",
+      "--job-id",
+      "rl-job-example",
+      "--dry-run",
+      ...DUMMY_KEY,
+      ...INTL_BASE_URL,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson<{ action: string }>(stdout).action).toBe("finetune.rl.get");
+  });
+});
+
 describe.skipIf(!isDashScopeE2EReady())("e2e: finetune opd params (live, read-only)", () => {
   test("opd params returns the pg_opd hyper schema for qwen3.5-9b", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(

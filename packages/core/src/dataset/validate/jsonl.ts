@@ -26,7 +26,7 @@ import type {
   DatasetSchema,
 } from "./types.ts";
 import { makeIssue, pickSampleLines } from "./common.ts";
-import { pickRecordSchema } from "./schemas/index.ts";
+import { RECORD_SCHEMAS, pickRecordSchema } from "./schemas/index.ts";
 import type { RecordSchemaSession } from "./schemas/types.ts";
 
 interface QuickScanResult {
@@ -217,6 +217,26 @@ export const jsonlValidator: ValidatorSpec = {
 
     const errors = deep.issues.filter((i) => i.severity === "error");
     const warnings = deep.issues.filter((i) => i.severity === "warning");
+
+    // File-wide record-count cap (e.g. tts-eval's documented 100-record
+    // limit). Uses the full quickScan count — the deep check is sampled and
+    // would undercount. Only meaningful for explicit schemas: auto-detected
+    // specs never carry maxRecords (tts-eval's detect is false by design).
+    if (opts.schema !== undefined) {
+      const spec = RECORD_SCHEMAS.find((s) => s.name === opts.schema);
+      const totalRecords = quick.totalLines - quick.blankLines;
+      if (spec?.maxRecords !== undefined && totalRecords > spec.maxRecords) {
+        errors.push(
+          makeIssue(
+            "error",
+            "RECORD_LIMIT_EXCEEDED",
+            `Schema "${spec.name}" accepts at most ${spec.maxRecords} record(s); found ${totalRecords}. ` +
+              `Trim the file before uploading.`,
+          ),
+        );
+      }
+    }
+
     return {
       valid: errors.length === 0,
       format: "jsonl",

@@ -245,6 +245,7 @@ export function getAgentTargets(): AgentTarget[] {
     simple("qoder", "Qoder", ".qoder"),
     simple("qoder-cn", "Qoder CN", ".qoder-cn"),
     simple("qwen-code", "Qwen Code", ".qwen"),
+    simple("qwenwork", "QwenWork", ".qwenworkcn"),
     simple("reasonix", "Reasonix", ".reasonix"),
     simple("rovodev", "Rovo Dev", ".rovodev"),
     simple("roo", "Roo Code", ".roo"),
@@ -430,7 +431,7 @@ export function linkSkillToAgents(
           // Copy-fallback artifact from a previous install → replace so updates
           // reach agents that have no symlink permission
           rmSync(linkPath, { recursive: true, force: true });
-        } else if (isForeignSkillDir(linkPath)) {
+        } else if (agent.id !== "qwenwork" && isForeignSkillDir(linkPath)) {
           // A real directory containing SKILL.md — a skill installed by another
           // tool (e.g. `npx skills add`) or predating bl's symlink management.
           // Replace with our symlink so future updates propagate automatically.

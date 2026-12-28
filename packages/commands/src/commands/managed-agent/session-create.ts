@@ -47,8 +47,8 @@ const SESSION_CREATE_FLAGS = {
     type: "string",
     valueHint: "<names>",
     description: {
-      "en-US": "Override memory stores with comma-separated YAML keys",
-      "zh-CN": "使用逗号分隔的 YAML key 覆盖 Memory Store",
+      "en-US": "Override memory bindings with comma-separated YAML keys for builtin Memory Stores",
+      "zh-CN": "用逗号分隔的内置记忆 YAML key 覆盖记忆挂载",
     },
   },
   title: {
@@ -67,6 +67,7 @@ export default defineCommand({
   exampleArgs: [
     "--agent assistant --environment_variables LOG_LEVEL=info --environment_variables FEATURE_FLAG=on",
     '--agent assistant --resource \'{"type":"memory_store","memory_store":"notes","access":"read_only"}\'',
+    '--agent assistant --resource \'{"type":"memory_library","memory_store_id":"library_example","entity_id":"customer_001"}\'',
     "",
     "--agent assistant",
     {
@@ -77,14 +78,15 @@ export default defineCommand({
   notes: CREDENTIALS_NOTE,
   async validate(flags) {
     parseEnvironmentVariables(flags.environment_variables);
-    await readSessionResources(flags.resource);
+    await readSessionResources(flags.resource, parseMemoryStores(flags.memoryStores));
   },
   async run(ctx) {
     const { settings, flags } = ctx;
 
     const file = flags.file ?? "agents.yaml";
     const environmentVariables = parseEnvironmentVariables(flags.environment_variables);
-    const resources = await readSessionResources(flags.resource);
+    const memoryStores = parseMemoryStores(flags.memoryStores);
+    const resources = await readSessionResources(flags.resource, memoryStores);
 
     if (settings.dryRun) {
       ctx.output.result({
@@ -94,7 +96,7 @@ export default defineCommand({
           environment: flags.environment,
           environment_variables: redactEnvironmentVariables(environmentVariables),
           vault: flags.vault,
-          memory_stores: parseMemoryStores(flags.memoryStores),
+          memory_stores: memoryStores,
           resources,
           title: flags.title,
         },
@@ -112,7 +114,7 @@ export default defineCommand({
           environment: flags.environment,
           environmentVariables,
           vault: flags.vault,
-          memoryStores: parseMemoryStores(flags.memoryStores),
+          memoryStores,
           resources,
           title: flags.title,
         });

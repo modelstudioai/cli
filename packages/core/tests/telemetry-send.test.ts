@@ -18,16 +18,33 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-test("constructor uid reaches send config without replacing built-in device_id", () => {
-  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
-  const tracker = new Tracker({ pid: "fixture-pid", uid: id }) as unknown as {
-    getConfig(key: string): unknown;
-    _getSendConfig(): Record<string, unknown>;
+test("a UID change flushes the last batch before switching between account and device only", () => {
+  const deviceId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const tracker = new Tracker({ pid: "fixture-pid", device_id: deviceId });
+  const internals = tracker as unknown as {
+    _send(event: Record<string, string>): void;
+    _sendAll(): void;
   };
-  expect(tracker.getConfig("uid")).toBe(id);
-  expect(tracker._getSendConfig().uid).toBe(id);
-  expect(tracker.getConfig("device_id")).toMatch(/^[0-9a-f]{32}$/);
-  expect(tracker._getSendConfig().device_id).toBe(tracker.getConfig("device_id"));
+  const send = vi.spyOn(tracker, "send").mockResolvedValue(undefined);
+  tracker.setConfig("uid", "123456789012345678");
+  internals._send({ name: "account-one" });
+  tracker.setConfig("uid", "223456789012345678");
+  internals._send({ name: "account-two" });
+  tracker.setConfig("uid", "");
+  internals._send({ name: "device-only" });
+  internals._sendAll();
+  const batches = send.mock.calls.map(([body]) => new URLSearchParams(body));
+  expect(batches.map((batch) => batch.get("uid"))).toEqual([
+    "123456789012345678",
+    "223456789012345678",
+    null,
+  ]);
+  expect(batches.map((batch) => batch.get("device_id"))).toEqual(Array(3).fill(deviceId));
+  expect(batches.map((batch) => new URLSearchParams(batch.get("msg")!).get("name"))).toEqual([
+    "account-one",
+    "account-two",
+    "device-only",
+  ]);
 });
 
 test("telemetry uses the bounded transport without a separate DNS preflight", async () => {

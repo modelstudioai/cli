@@ -102,7 +102,6 @@ describe.skipIf(!isKbAdminE2EReady() || process.env.BAILIAN_E2E_SYNC_CONTRACT !=
           "CLI sync contract probe; safe to delete",
           "--doc-id",
           seedId,
-          "--yes",
         ]);
         fixture.indexId = created.data?.pipelineId;
         fixture.jobId = created.data?.ingestionId;

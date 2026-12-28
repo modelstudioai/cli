@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vite-plus/test";
+import { httpTransport } from "bailian-cli-core";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { parseStdoutJson, runCommandHelp, runCommandInProcess } from "./helpers.ts";
 import { CMODEL_ROUTES } from "./topic-routes.ts";
 
@@ -226,5 +227,102 @@ describe("e2e: cmodel", () => {
     expect(data.action).toBe("cmodel.baseModels");
     expect(data.consoleRegion).toBe("cn-beijing");
     expect(data.consoleSite).toBe("domestic");
+  });
+});
+
+describe("e2e: cmodel region-aware routing", () => {
+  const DUMMY_KEY = ["--api-key", "e2e-dummy-key"];
+
+  /** Capture the routed URL while returning a minimal successful import job. */
+  function spyImportFetch() {
+    return vi.spyOn(httpTransport, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            output: {
+              job_id: "job-1",
+              model_name: "qwen3-14b-offline-20260101-abc1",
+              display_name: "my-lora",
+              source: "OSS",
+              status: "SUCCESSED",
+              gmt_create: "2026-01-01T00:00:00.000+00:00",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    );
+  }
+
+  test("cmodel get on a Singapore endpoint routes to the public intl underscore path", async () => {
+    const fetchSpy = spyImportFetch();
+    try {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(CMODEL_ROUTES, [
+        "cmodel",
+        "get",
+        "--job-id",
+        "job-1",
+        ...DUMMY_KEY,
+        "--base-url",
+        "https://dashscope-intl.aliyuncs.com",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://dashscope-intl.aliyuncs.com/api/v1/custom_models/import/job-1",
+      );
+      expect(parseStdoutJson<{ job_id: string }>(stdout).job_id).toBe("job-1");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("cmodel get on a cn-beijing endpoint keeps the public cn underscore path", async () => {
+    const fetchSpy = spyImportFetch();
+    try {
+      const { stderr, exitCode } = await runCommandInProcess(CMODEL_ROUTES, [
+        "cmodel",
+        "get",
+        "--job-id",
+        "job-1",
+        ...DUMMY_KEY,
+        "--base-url",
+        "https://dashscope.aliyuncs.com",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://dashscope.aliyuncs.com/api/v1/custom_models/import/job-1",
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("cmodel get dry-run previews on a Singapore endpoint without network", async () => {
+    const fetchSpy = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("Network disabled for cmodel dry-run E2E"));
+    try {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(CMODEL_ROUTES, [
+        "cmodel",
+        "get",
+        "--job-id",
+        "job-1",
+        "--dry-run",
+        ...DUMMY_KEY,
+        "--base-url",
+        "https://dashscope-intl.aliyuncs.com",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(parseStdoutJson<{ action: string }>(stdout).action).toBe("cmodel.get");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

@@ -12,6 +12,7 @@ import {
   appendCommonQueryParams,
   callTokenPlanApi,
   prepareTokenPlanRequest,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -79,6 +80,7 @@ export default defineCommand({
   usageArgs: "[flags]",
   flags: LIST_SEATS_FLAGS,
   exampleArgs: ["", "--page-size 20 --status NORMAL", "--query-assigned true --seat-type standard"],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;

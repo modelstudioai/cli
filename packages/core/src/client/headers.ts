@@ -27,15 +27,20 @@ export const DASHSCOPE_SERVICE_HEADER = "X-Dashscope-Service";
 
 export type TrackingIdentity = Pick<Identity, "binName" | "version">;
 
-export function sourceConfig(identity: TrackingIdentity): string {
-  return JSON.stringify({
+/** Shared by the DashScope header and the Console gateway's cornerstoneParam.cli. */
+export function buildSourceConfig(identity: TrackingIdentity) {
+  return {
     channel: CHANNEL,
     tags: {
       t1: "public",
       t2: identity.binName,
       t3: identity.version,
     },
-  });
+  };
+}
+
+export function sourceConfig(identity: TrackingIdentity): string {
+  return JSON.stringify(buildSourceConfig(identity));
 }
 
 /**

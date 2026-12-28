@@ -1,7 +1,6 @@
 import {
   BailianError,
   ExitCode,
-  anonymousConsoleCall,
   defineCommand,
   fetchModelDetail,
   formatCommand,
@@ -195,9 +194,7 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;
-    const call = anonymousConsoleCall(settings, {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    });
+    const call = ctx.client.consoleAnonymous;
 
     if (settings.dryRun) {
       ctx.output.result({

@@ -1,8 +1,18 @@
-import { normalizeModelBaseUrl } from "./model-base-url.ts";
+import type { AuthExchangeCooldown } from "../auth/exchange.ts";
+import {
+  modelKeyOriginBinding,
+  normalizeModelBaseUrl,
+  workspaceEndpointOrigin,
+} from "./model-base-url.ts";
 import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { UsageError } from "../errors/base.ts";
+import {
+  normalizeAccountUid,
+  parseTelemetryAccount,
+  type TelemetryAccount,
+} from "./telemetry-account.ts";
 
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
@@ -56,6 +66,27 @@ export interface ConfigFile {
   console_region?: string;
   console_switch_agent?: number;
   telemetry?: boolean;
+  /** When false, `bl skill init/add/update` only installs into ~/.bailian/skills and never
+   * links skills into detected agents. Default true. */
+  skill_fanout?: boolean;
+  /** Internal, session-bound telemetry identity. */
+  _telemetry_account?: TelemetryAccount;
+  _telemetry_openapi?: TelemetryAccount;
+  /** Proof for concurrent automatic renewal only. Never used to select the next signer. */
+  _console_token_signer?: string;
+  _model_key_request?: string;
+  _rejected_console_tokens?: string[];
+  _auth_exchange_cooldowns?: Record<string, AuthExchangeCooldown>;
+  _model_key_origin?: {
+    origin: typeof REGIONS.cn | typeof REGIONS.intl;
+    binding: string;
+    workspaceId?: string;
+    workspaceOrigin?: string;
+    /** Only a public URL selected by login may yield to workspace discovery. */
+    autoDetectedBaseUrl?: true;
+    /** Keep the workspace where login validated the public host across other lookups. */
+    publicWorkspaceId?: string;
+  };
 }
 
 export const CONFIG_FILE_KEYS = [
@@ -85,6 +116,14 @@ export const CONFIG_FILE_KEYS = [
   "console_region",
   "console_switch_agent",
   "telemetry",
+  "skill_fanout",
+  "_telemetry_account",
+  "_telemetry_openapi",
+  "_console_token_signer",
+  "_model_key_request",
+  "_rejected_console_tokens",
+  "_auth_exchange_cooldowns",
+  "_model_key_origin",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
@@ -219,6 +258,86 @@ export function parseConfigFile(
   if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
     out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
+  if (typeof obj.skill_fanout === "boolean") out.skill_fanout = obj.skill_fanout;
+  if (
+    out.access_token &&
+    typeof obj._console_token_signer === "string" &&
+    /^[a-f0-9]{64}$/u.test(obj._console_token_signer)
+  )
+    out._console_token_signer = obj._console_token_signer;
+  if (
+    !out.api_key &&
+    typeof obj._model_key_request === "string" &&
+    /^[a-f0-9-]{36}$/u.test(obj._model_key_request)
+  )
+    out._model_key_request = obj._model_key_request;
+  if (Array.isArray(obj._rejected_console_tokens)) {
+    const rejected = obj._rejected_console_tokens
+      .filter(
+        (value): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value),
+      )
+      .slice(-16);
+    if (rejected.length) out._rejected_console_tokens = rejected;
+  }
+  const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
+  if (telemetryAccount) out._telemetry_account = telemetryAccount;
+
+  if (obj._auth_exchange_cooldowns && typeof obj._auth_exchange_cooldowns === "object") {
+    const cooldowns: Record<string, AuthExchangeCooldown> = {};
+    for (const [binding, value] of Object.entries(obj._auth_exchange_cooldowns)) {
+      if (!/^[a-f0-9]{64}$/u.test(binding) || value === null || typeof value !== "object") continue;
+      const { until, reason } = value as Partial<AuthExchangeCooldown>;
+      if (
+        typeof until === "number" &&
+        Number.isSafeInteger(until) &&
+        (reason === "timeout" || reason === "connection" || reason === "rateLimit")
+      )
+        cooldowns[binding] = { until, reason };
+    }
+    if (Object.keys(cooldowns).length) out._auth_exchange_cooldowns = cooldowns;
+  }
+  const keyOrigin = obj._model_key_origin as
+    | Partial<NonNullable<ConfigFile["_model_key_origin"]>>
+    | undefined;
+  if (
+    out.api_key &&
+    keyOrigin?.binding === modelKeyOriginBinding(out.api_key) &&
+    (keyOrigin.origin === REGIONS.cn || keyOrigin.origin === REGIONS.intl)
+  )
+    out._model_key_origin = {
+      origin: keyOrigin.origin,
+      binding: keyOrigin.binding,
+      ...(keyOrigin.autoDetectedBaseUrl === true && out.base_url === keyOrigin.origin
+        ? { autoDetectedBaseUrl: true }
+        : {}),
+      ...(typeof keyOrigin.publicWorkspaceId === "string" &&
+      /^[a-zA-Z0-9_-]+$/.test(keyOrigin.publicWorkspaceId)
+        ? { publicWorkspaceId: keyOrigin.publicWorkspaceId }
+        : {}),
+      ...(typeof keyOrigin.workspaceId === "string" &&
+      /^[a-zA-Z0-9_-]+$/.test(keyOrigin.workspaceId)
+        ? {
+            workspaceId: keyOrigin.workspaceId,
+            workspaceOrigin: workspaceEndpointOrigin(
+              keyOrigin.workspaceOrigin,
+              keyOrigin.origin === REGIONS.cn ? "cn-beijing" : "ap-southeast-1",
+            ),
+          }
+        : {}),
+    };
+  const openApiAccount = obj._telemetry_openapi as Partial<TelemetryAccount> | undefined;
+  if (
+    typeof openApiAccount?.binding === "string" &&
+    /^[a-f0-9]{64}$/u.test(openApiAccount.binding)
+  ) {
+    const uid = normalizeAccountUid(openApiAccount.uid);
+    if (uid) out._telemetry_openapi = { binding: openApiAccount.binding, uid };
+    else if (Number.isSafeInteger(openApiAccount.retryAfter))
+      out._telemetry_openapi = {
+        binding: openApiAccount.binding,
+        retryAfter: openApiAccount.retryAfter,
+      };
+  }
 
   return out;
 }
@@ -279,6 +398,11 @@ export interface Settings {
   quiet: boolean;
   dryRun: boolean;
   telemetry: boolean;
+  /**
+   * Whether `bl skill init/add/update` may link skills into detected agents (file `skill_fanout`).
+   * Absent means enabled.
+   */
+  skillFanout?: boolean;
   /** Per-invocation business source label (--biz-from) for usage analytics; not persisted. */
   bizFrom?: string;
 }

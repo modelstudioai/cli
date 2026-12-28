@@ -21,7 +21,7 @@ test("generated references distinguish runtime high-risk confirmation from scope
 
   for (const skillDirectory of readdirSync(skillsRoot, { withFileTypes: true })) {
     if (!skillDirectory.isDirectory()) continue;
-    const referenceDirectory = join(skillsRoot, skillDirectory.name, "reference");
+    const referenceDirectory = join(skillsRoot, skillDirectory.name, "references", "commands");
 
     let referenceFiles: string[];
     try {

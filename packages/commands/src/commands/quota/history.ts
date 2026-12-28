@@ -4,7 +4,7 @@ import { ansi } from "bailian-cli-runtime";
 import { displayWidth, padEnd } from "bailian-cli-runtime";
 import { formatNumber } from "../shared/format.ts";
 
-const HISTORY_API = "zeldaEasy.broadscope-platform.modelInstance.listModelLimitApplications";
+export const HISTORY_API = "zeldaEasy.broadscope-platform.modelInstance.listModelLimitApplications";
 
 interface LimitApplicationItem {
   gmtCreate: string;

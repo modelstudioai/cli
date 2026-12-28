@@ -9,7 +9,7 @@ import {
   type ProviderSessionInfo,
 } from "@openagentpack/sdk";
 import { sanitizeSessionEvents } from "@openagentpack/sdk/session-events";
-import { defineCommand } from "bailian-cli-core";
+import { defineCommand, redactApiKeys } from "bailian-cli-core";
 import { API_TARGET_FLAGS } from "./_engine/api-helpers.ts";
 import { buildAgentRuntime, CREDENTIALS_NOTE } from "./_engine/config-loader.ts";
 import { withStdoutProtected } from "./_engine/console-capture.ts";
@@ -127,17 +127,16 @@ const SENSITIVE_ASSIGNMENT = new RegExp(
 );
 const AUTHORIZATION_VALUE = /\b(authorization\s*:\s*)(?:bearer\s+)?[^\s,;]+/gi;
 const BEARER_TOKEN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
-const API_KEY_LITERAL = /\bsk-[A-Za-z0-9_-]{8,}\b/g;
 
 function redactSensitiveText(value: string): string {
-  return value
+  const sanitized = value
     .replace(SENSITIVE_URL_PARAMETER, "$1[REDACTED]")
     .replace(SENSITIVE_DOUBLE_QUOTED_VALUE, "$1[REDACTED]$2")
     .replace(SENSITIVE_SINGLE_QUOTED_VALUE, "$1[REDACTED]$2")
     .replace(SENSITIVE_ASSIGNMENT, "$1[REDACTED]")
     .replace(AUTHORIZATION_VALUE, "$1[REDACTED]")
-    .replace(BEARER_TOKEN, "$1[REDACTED]")
-    .replace(API_KEY_LITERAL, "[REDACTED]");
+    .replace(BEARER_TOKEN, "$1[REDACTED]");
+  return redactApiKeys(sanitized);
 }
 
 export function redactSensitiveValues(value: unknown): unknown {

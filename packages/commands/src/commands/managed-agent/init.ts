@@ -33,7 +33,7 @@ environments:
 agents:
   ${options.agentName}:
     description: "General-purpose assistant"
-    model: qwen3.8-max
+    model: qwen4-max
     instructions: |
       You are a helpful assistant.
     environment: dev

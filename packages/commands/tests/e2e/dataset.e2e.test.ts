@@ -354,6 +354,73 @@ describe("e2e: dataset high-risk confirmation", () => {
   });
 });
 
+// `dataset validate` is keyless (skipDefaultApiKeySetup), so TTS-schema
+// coverage runs offline regardless of credentials.
+describe("e2e: dataset validate — TTS schemas (keyless)", () => {
+  test("dataset validate --schema tts 校验 user_data 布局 ZIP 并输出 WAV 时长统计", async () => {
+    // The wrapped Qwen-Audio-TTS layout: user_data/data.jsonl + train/*.wav.
+    const file = join(e2eFixturesDir, "tts-train.zip");
+    const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [
+      "dataset",
+      "validate",
+      "--file",
+      file,
+      "--schema",
+      "tts",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      valid: boolean;
+      format: string;
+      stats: { totalRecords?: number; audioSeconds?: number; wavCount?: number };
+    }>(stdout);
+    expect(data.valid).toBe(true);
+    expect(data.format).toBe("zip");
+    expect(data.stats.totalRecords).toBe(2);
+    // Header-based estimate: two 900 s clips @16 kHz mono 16-bit.
+    expect(data.stats.audioSeconds).toBe(1800);
+    expect(data.stats.wavCount).toBe(2);
+  });
+
+  test("dataset validate --schema tts-eval 校验评测集 JSONL", async () => {
+    const file = join(e2eFixturesDir, ".dataset-tts-eval.jsonl");
+    const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [
+      "dataset",
+      "validate",
+      "--file",
+      file,
+      "--schema",
+      "tts-eval",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{ valid: boolean; stats: { totalRecords?: number } }>(stdout);
+    expect(data.valid).toBe(true);
+    expect(data.stats.totalRecords).toBe(2);
+  });
+
+  test("dataset validate --schema tts-eval 超过 100 条记录报 RECORD_LIMIT_EXCEEDED", async () => {
+    const file = join(e2eFixturesDir, ".dataset-tts-eval-overflow.jsonl");
+    const { stdout, exitCode } = await runCommandE2e(DATASET_ROUTES, [
+      "dataset",
+      "validate",
+      "--file",
+      file,
+      "--schema",
+      "tts-eval",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).not.toBe(0);
+    const data = parseStdoutJson<{ valid: boolean; errors: { code: string }[] }>(stdout);
+    expect(data.valid).toBe(false);
+    expect(data.errors.map((issue) => issue.code)).toContain("RECORD_LIMIT_EXCEEDED");
+  });
+});
+
 describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (DashScope)", () => {
   test("dataset list --output json 返回结构化结果", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [

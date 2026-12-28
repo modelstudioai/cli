@@ -93,6 +93,12 @@ export default defineSkillCommand<typeof flags, SkillAddPackages | undefined>({
   notes: [
     {
       "en-US":
+        "On international sites, --name and --all install public OSS skills without checking or activating MCP dependencies. Use --with-mcp false to suppress the warning.",
+      "zh-CN":
+        "国际站通过 --name 或 --all 安装公开 OSS Skill 时会跳过 MCP 依赖检查和开通。指定 --with-mcp false 可关闭此提示。",
+    },
+    {
+      "en-US":
         "Use --dry-run to inspect the selected package versions and preview MCP activation. Installation activates inactive dependencies and may incur charges. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.",
       "zh-CN":
         "用 --dry-run 查看所选版本声明的依赖及开通计划。安装时会开通未启用的依赖，可能产生费用。公开 OSS 包可免鉴权安装，检查其 MCP 服务需要百炼 API Key。只安装 Skill 可用 --with-mcp false。",

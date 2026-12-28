@@ -1,15 +1,14 @@
 import {
   defineCommand,
-  taskPath,
   resolveOutputDir,
   generateFilename,
   stripUndefined,
+  type CommandContext,
   type CommandOutput,
   type Client,
   type DashScopeImageRequest,
   type DashScopeImageSyncResponse,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   type FlagsDef,
   type ParsedFlags,
   type Settings,
@@ -27,7 +26,8 @@ import {
   buildImageEditArgs,
   parseAigcImageResults,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, activationNote } from "../shared/model-activation.ts";
 import { downloadFile } from "bailian-cli-runtime";
 import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
 import { resolveImageSize } from "bailian-cli-runtime";
@@ -195,6 +195,7 @@ export default defineCommand({
     },
   ],
   notes: [
+    activationNote("Wan"),
     {
       "en-US":
         'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.',
@@ -346,11 +347,8 @@ export default defineCommand({
 
     const concurrent = getConcurrency(flags);
 
-    if (route.useSync) {
-      await handleSyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
-    } else {
-      await handleAsyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
-    }
+    const handle = route.useSync ? handleSyncMode : handleAsyncMode;
+    await handle(ctx, route.path, body, flags, concurrent).catch(onModelError(ctx.localize, model));
   },
 });
 
@@ -417,14 +415,13 @@ async function handleAutoMcpMode(
 }
 
 async function handleSyncMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
+  ctx: Pick<CommandContext, "client" | "output" | "settings" | "localize">,
   path: string,
   body: DashScopeImageRequest,
   flags: EditFlags,
   concurrent: number,
 ): Promise<void> {
+  const { client, output: commandOutput, settings } = ctx;
   const results = await runConcurrent(concurrent, commandOutput, () =>
     client.requestJson<DashScopeImageSyncResponse>({
       path,
@@ -447,14 +444,13 @@ async function handleSyncMode(
 }
 
 async function handleAsyncMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
+  ctx: Pick<CommandContext, "client" | "output" | "settings" | "localize">,
   path: string,
   body: DashScopeImageRequest,
   flags: EditFlags,
   concurrent: number,
 ): Promise<void> {
+  const { client, output: commandOutput, settings } = ctx;
   const responses = await runConcurrent(
     concurrent,
     commandOutput,
@@ -475,23 +471,13 @@ async function handleAsyncMode(
   }
 
   const pollInterval = flags.pollInterval ?? 3;
-  const pollPromises = taskIds.map((taskId) =>
-    poll<DashScopeTaskResponse>(client, {
-      output: commandOutput,
-      url: client.url(taskPath(taskId)),
-      intervalSec: pollInterval,
-      timeoutSec: settings.timeout,
-      isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-      isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-      getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-      getErrorMessage: (data) => {
-        const output = (data as DashScopeTaskResponse).output;
-        return output.message || output.code || undefined;
-      },
-    }),
+  const results = await Promise.all(
+    taskIds.map((taskId) =>
+      pollDashScopeTask(ctx, taskId, {
+        pollInterval,
+      }),
+    ),
   );
-
-  const results = await Promise.all(pollPromises);
   const imageUrls = results.flatMap((result) => collectTaskImageUrls(result.output));
 
   if (imageUrls.length === 0) {

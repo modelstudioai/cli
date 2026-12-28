@@ -28,6 +28,8 @@ export {
 };
 export type { RunCliResult };
 
+export { hasOpenApiSeedCredential } from "e2e/isolation";
+
 export {
   isBailianE2EEnabled,
   isBailianE2EMediaEnabled,
@@ -133,6 +135,15 @@ export async function runConsoleCommandE2e(
   return runCommandE2e(routes, args, envOverrides, { seedCredentials: true });
 }
 
+/** OpenAPI live: isolate and seed the host OAuth STS credential (never the refresh token). */
+export async function runOpenApiCommandE2e(
+  routes: E2eRouteExports,
+  args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
+): Promise<RunCliResult> {
+  return runCommandE2e(routes, args, envOverrides, { seedCredentials: true });
+}
+
 /**
  * Offline opt-in: real createCli in-process with e2e/isolation.
  * Falls back to a subprocess when NODE_OPTIONS or HTTP(S)_PROXY is set.
@@ -141,7 +152,7 @@ export async function runCommandInProcess(
   routes: E2eRouteExports,
   args: string[],
   envOverrides: NodeJS.ProcessEnv = {},
-  options: Pick<CommandE2eRunOptions, "cwd"> = {},
+  options: Pick<CommandE2eRunOptions, "cwd"> & { modelKeyProvisioning?: boolean } = {},
 ): Promise<RunCliResult> {
   const environment = { ...process.env, ...envOverrides };
   if (
@@ -159,7 +170,11 @@ export async function runCommandInProcess(
     return await runInProcess(
       () =>
         withHarnessUpdateFixture(() =>
-          createCli(commands, { ...E2E_HARNESS_IDENTITY, ...E2E_HARNESS_CLI_OPTIONS }).run(args),
+          createCli(commands, {
+            ...E2E_HARNESS_IDENTITY,
+            ...E2E_HARNESS_CLI_OPTIONS,
+            modelKeyProvisioning: options.modelKeyProvisioning,
+          }).run(args),
         ),
       args,
       { cwd: options.cwd ?? commandsPackageRoot, env: isolated.env, entrypoint: harnessMainTs },

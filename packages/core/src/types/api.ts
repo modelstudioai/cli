@@ -7,7 +7,19 @@ export interface ChatMessage {
 
 export type ChatMessageContent =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } }
+  /**
+   * `min_pixels` / `max_pixels` are documented as siblings of `type` and
+   * `image_url` on the OpenAI-compatible chat API (not nested inside
+   * `image_url`, and not request-level). Bounds differ per model generation,
+   * so they stay optional and unvalidated here: the service rejects values
+   * outside the selected model's documented range.
+   */
+  | {
+      type: "image_url";
+      image_url: { url: string };
+      min_pixels?: number;
+      max_pixels?: number;
+    }
   | { type: "input_audio"; input_audio: { data: string; format?: string } }
   | { type: "audio_url"; audio_url: { url: string } }
   | { type: "video"; video: string[] }
@@ -51,6 +63,7 @@ export interface ChatRequest {
   enable_thinking?: boolean;
   thinking_budget?: number;
   enable_search?: boolean;
+  enable_code_interpreter?: boolean;
   modalities?: string[];
   audio?: { voice: string; format?: string };
   stream_options?: { include_usage?: boolean };
@@ -120,9 +133,19 @@ export interface StreamChunk {
 
 // ---- Responses (OpenAI Compatible) ----
 
+/** Responses multimodal content parts (distinct from Chat Completions image_url parts). */
+export type ResponsesInputContent =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string };
+
+export interface ResponsesInputMessage {
+  role: "system" | "user" | "assistant";
+  content: string | ResponsesInputContent[];
+}
+
 export interface ResponsesRequest {
   model: string;
-  input: ChatMessage[];
+  input: string | Array<ChatMessage | ResponsesInputMessage>;
   max_output_tokens?: number;
   temperature?: number;
   top_p?: number;
@@ -154,6 +177,91 @@ export interface ResponsesStreamEvent {
   type: string;
   delta?: string;
   [key: string]: unknown;
+}
+
+// ---- Text embeddings (OpenAI Compatible) ----
+
+export interface TextEmbeddingRequest {
+  model: string;
+  input: string[];
+  dimensions?: number;
+  encoding_format?: "float" | "base64";
+}
+
+export interface TextEmbeddingResponse {
+  object?: string;
+  data: Array<{
+    object?: string;
+    embedding: number[];
+    index: number;
+  }>;
+  model?: string;
+  usage?: Record<string, unknown>;
+  /** OpenAI-compatible responses often use `id` instead of `request_id`. */
+  id?: string;
+  request_id?: string;
+}
+
+// ---- Multimodal embeddings (DashScope native) ----
+
+export type MultimodalEmbeddingContent = { text: string } | { image: string } | { video: string };
+
+export interface MultimodalEmbeddingRequest {
+  model: string;
+  input: {
+    contents: MultimodalEmbeddingContent[];
+  };
+  parameters?: {
+    dimension?: number;
+    enable_fusion?: boolean;
+  };
+}
+
+export interface MultimodalEmbeddingResponse {
+  output: {
+    embeddings: Array<{
+      embedding: number[];
+      index?: number;
+      type?: string;
+    }>;
+  };
+  usage?: Record<string, unknown>;
+  request_id?: string;
+}
+
+// ---- Rerank (DashScope native) ----
+
+export type RerankDocumentInput = string | { text: string } | { image: string } | { video: string };
+
+export type RerankQueryInput = string | { image: string };
+
+export interface RerankRequest {
+  model: string;
+  input: {
+    query: RerankQueryInput;
+    documents: RerankDocumentInput[];
+  };
+  parameters?: {
+    top_n?: number;
+    return_documents?: boolean;
+    instruct?: string;
+    /** qwen3-vl video frame sampling rate in (0, 5]. */
+    fps?: number;
+  };
+}
+
+export interface RerankResultItem {
+  index: number;
+  relevance_score: number;
+  document?: unknown;
+}
+
+export interface RerankResponse {
+  output: {
+    results: RerankResultItem[];
+  };
+  usage?: Record<string, unknown>;
+  request_id?: string;
 }
 
 // ---- Image (DashScope) ----
@@ -208,6 +316,87 @@ export interface DashScopeImageSyncResponse {
   request_id: string;
 }
 
+// ---- Native OCR (DashScope multimodal-generation) ----
+
+/**
+ * Built-in OCR tasks accepted by `parameters.ocr_options.task` on the native
+ * multimodal-generation endpoint. The OpenAI-compatible chat completions API
+ * has no equivalent parameter and can only imitate a task through a prompt.
+ */
+export type OcrBuiltinTask =
+  | "advanced_recognition"
+  | "key_information_extraction"
+  | "table_parsing"
+  | "document_parsing"
+  | "formula_recognition"
+  | "text_recognition"
+  | "multi_lan";
+
+/** Word-level geometry produced by `advanced_recognition`. */
+export interface OcrWordsInfo {
+  text?: string;
+  /** Corner coordinates: [x1, y1, x2, y2, x3, y3, x4, y4]. */
+  location?: number[];
+  /** Oriented box: [center_x, center_y, width, height, angle]. */
+  rotate_rect?: number[];
+}
+
+/**
+ * Structured task payload. Only `key_information_extraction` and
+ * `advanced_recognition` return it; the other tasks answer with plain text,
+ * HTML or LaTeX inside `content[].text`. Unknown keys are preserved so a
+ * service-side field addition does not fail parsing.
+ */
+export interface OcrResult {
+  /** Extracted field name to value mapping. */
+  kv_result?: Record<string, unknown>;
+  /** Recognized words with their geometry. */
+  words_info?: OcrWordsInfo[];
+  [key: string]: unknown;
+}
+
+export interface NativeOcrRequest {
+  model: string;
+  input: {
+    messages: Array<{
+      role: "user";
+      content: Array<{
+        /** Image URL, `oss://` temporary URL or Base64 data URI. */
+        image?: string;
+        /** User instruction; combined with a task only on qwen3.5-ocr. */
+        text?: string;
+        /** Documented per model generation; forwarded without local bound checks. */
+        min_pixels?: number;
+        max_pixels?: number;
+      }>;
+    }>;
+  };
+  parameters: {
+    ocr_options: { task: OcrBuiltinTask };
+  };
+}
+
+/**
+ * Synchronous native response envelope. It is intentionally *not* shaped like
+ * a chat completion: `choices` lives under `output`, which is why callers must
+ * branch on OCR mode when parsing.
+ */
+export interface NativeOcrResponse {
+  output: {
+    choices: Array<{
+      finish_reason: string;
+      message: {
+        role: "assistant";
+        content: Array<{ text?: string; ocr_result?: OcrResult }>;
+      };
+    }>;
+  };
+  usage?: Record<string, unknown>;
+  request_id?: string;
+  code?: string;
+  message?: string;
+}
+
 // ---- Video (DashScope) ----
 
 export interface DashScopeVideoRequest {
@@ -231,6 +420,7 @@ export interface DashScopeVideoRequest {
     }>;
   };
   parameters?: {
+    reference_task_type?: "auto";
     resolution?: string;
     ratio?: string;
     duration?: number;
@@ -251,6 +441,7 @@ export interface DashScopeVideoRefRequest {
     }>;
   };
   parameters?: {
+    reference_task_type?: "reference";
     resolution?: string;
     ratio?: string;
     duration?: number;
@@ -410,6 +601,76 @@ export type MemoryPlanVersion = "pro" | "lite";
 
 /** 记忆节点类型：observation 事实记忆 / skill 技能记忆。 */
 export type MemoryType = "observation" | "skill";
+
+export interface MemoryLibraryUpdate {
+  name?: string;
+  description?: string;
+}
+
+export interface MemoryLibraryCreate extends MemoryLibraryUpdate {
+  name: string;
+}
+
+export interface MemoryLibrary extends MemoryLibraryCreate {
+  memory_library_id: string;
+  is_default: boolean;
+  observation_count?: number;
+  skill_count?: number;
+  memory_entity_count?: number;
+  user_profile_count?: number;
+}
+
+export interface MemoryRuleUpdate extends MemoryLibraryUpdate {
+  memory_library_id?: string;
+  plan_version?: MemoryPlanVersion;
+  extract_scene?: MemoryExtractScene;
+  support_multi_modal?: boolean;
+  instruction_type?: "default" | "custom" | "";
+  custom_instruction?: string;
+  expired_in_days?: number;
+  auto_refresh?: boolean;
+}
+
+export interface MemoryRuleCreate extends MemoryRuleUpdate {
+  name: string;
+  memory_type?: MemoryType;
+}
+
+export interface MemoryRule extends MemoryRuleUpdate {
+  project_id: string;
+  memory_library_id: string;
+  name: string;
+  memory_type: MemoryType;
+  is_default: boolean;
+}
+
+export interface MemoryEntity {
+  memory_library_id: string;
+  entity_id: string;
+  type: string;
+  observation_count?: number;
+  skill_count?: number;
+  profile_count?: number;
+  created_time?: string;
+  updated_time?: string;
+}
+
+export interface MemoryPage {
+  request_id: string;
+  page_num: number;
+  page_size: number;
+  total: number;
+}
+
+export interface MemoryLibraryList extends MemoryPage {
+  memory_libraries: MemoryLibrary[];
+}
+export interface MemoryRuleList extends MemoryPage {
+  memory_projects: MemoryRule[];
+}
+export interface MemoryEntityList extends MemoryPage {
+  memory_entities: MemoryEntity[];
+}
 
 export interface MemoryAddRequest {
   user_id: string;
@@ -1017,6 +1278,18 @@ export interface DashScopeTaskResponse {
     }>;
     // Some models return results array
     results?: Array<{ url: string }>;
+    // HappyShrimp returns MP3 and WAV links, with optional lyrics.
+    audio_url?: string;
+    raw_audio_url?: string;
+    title?: string;
+    lyrics?: string;
+    timed_lyrics?: Array<{
+      text: string;
+      start_ms: number;
+      end_ms: number;
+      confidence?: number;
+      estimated?: boolean;
+    }>;
     // Video generation returns video_url
     video_url?: string;
     // video-style-transform returns output_video_url

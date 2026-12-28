@@ -45,6 +45,32 @@ test.each(["chat", "search"])(
     });
   },
 );
+test("get returns boolean switches for current and legacy versions", async () => {
+  const result = vi.fn();
+  const requestJson = vi.fn().mockResolvedValue({
+    data: {
+      agent_details: [
+        { agent_version: "beta", agent_config: { enable_kb_router: true } },
+        {
+          agent_version: "1",
+          agent_config: { enable_kb_router: "false", kb_router_model: "model" },
+        },
+        { agent_version: "2", agent_config: {} },
+      ],
+    },
+  });
+  await get.run({
+    flags: { agentId: "agent-test", workspaceId: "ws_test" },
+    settings: { output: "json" },
+    output: { result },
+    client: { requestJson },
+  } as unknown as Parameters<typeof get.run>[0]);
+  expect(result.mock.calls[0]![0].data.agent_details).toEqual([
+    { agent_version: "beta", agent_config: { enable_kb_router: true } },
+    { agent_version: "1", agent_config: { enable_kb_router: false, kb_router_model: "model" } },
+    { agent_version: "2", agent_config: {} },
+  ]);
+});
 test("service text surfaces per-index and hybrid rerank config", async () => {
   const writes: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {

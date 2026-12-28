@@ -38,13 +38,23 @@ export interface ValidateOpts {
   /**
    * Model identifier (`--model`) forwarded for schema-agnostic cross-checks —
    * e.g. the video validator uses it to verify a `kf2v` model is paired with
-   * first+last-frame data. Optional: absent for bare file-id flows.
+   * first+last-frame data, and the zip validator grades the TTS 30-minute
+   * duration gate (error for the qwen-audio-tts family, warning otherwise).
+   * Optional: absent for bare file-id flows.
    */
   model?: string;
 }
 
 /** The schemas a `.jsonl` record can be validated against. */
-export type DatasetSchema = "chatml" | "dpo" | "cpt" | "decision" | "tts" | "image" | "video";
+export type DatasetSchema =
+  | "chatml"
+  | "dpo"
+  | "cpt"
+  | "decision"
+  | "tts"
+  | "tts-eval"
+  | "image"
+  | "video";
 
 export type ValidationSeverity = "error" | "warning";
 
@@ -69,6 +79,10 @@ export interface ValidationStats {
   bytes?: number;
   /** Wall time spent in the scan (ms). */
   durationMs?: number;
+  /** Estimated total WAV audio seconds (TTS ZIP validation, header-based). */
+  audioSeconds?: number;
+  /** WAV file count observed (TTS ZIP validation). */
+  wavCount?: number;
 }
 
 export interface ValidationResult {

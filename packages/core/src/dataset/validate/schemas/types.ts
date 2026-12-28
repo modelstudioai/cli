@@ -44,4 +44,10 @@ export interface RecordSchemaSpec {
    * bounded by the sampling cap). Schemas without cross-record rules omit it.
    */
   createSession?(): RecordSchemaSession;
+  /**
+   * Optional file-wide record-count cap. When set, the JSONL validator
+   * reports an error once the full quickScan count exceeds it (e.g. tts-eval's
+   * documented 100-record limit) — the sampled deep check would undercount.
+   */
+  maxRecords?: number;
 }

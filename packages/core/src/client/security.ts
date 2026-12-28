@@ -1,3 +1,4 @@
+import { PRE_DASHSCOPE_HOST } from "../config/control-plane.ts";
 import { REGIONS } from "../config/schema.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
@@ -12,14 +13,17 @@ const SECURITY_ERROR_HINTS: Record<string, string> = {
   "12000094": "Alert query failed — treat as no data",
 };
 
-/** The public DashScope gateway origins — the default model base URLs. */
-const DASHSCOPE_GATEWAY_ORIGINS = new Set<string>(Object.values(REGIONS));
+/** Public DashScope gateway origins (online REGIONS + BAILIAN_PRE rewrite). */
+const DASHSCOPE_GATEWAY_ORIGINS = new Set<string>([
+  ...Object.values(REGIONS),
+  `https://${PRE_DASHSCOPE_HOST}`,
+]);
 
 /**
  * Whether an origin is a public DashScope gateway. The security commands derive
  * their per-workspace AgentStudio host by default, so a base URL that is just
- * the DashScope gateway is the default and is ignored; any other origin
- * (pre-release / private / mock) is treated as an explicit host override.
+ * the DashScope gateway (including the pre-release rewrite) is ignored; any
+ * other origin (private / mock / explicit workspace) is treated as an override.
  */
 export function isDashScopeGateway(origin: string): boolean {
   return DASHSCOPE_GATEWAY_ORIGINS.has(origin.replace(/\/+$/, ""));

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 import { existsSync } from "node:fs";
-import { executeIsolatedRun, type IIsolatedRunInput } from "../src/isolation/app-layer.ts";
+import {
+  executeIsolatedRun,
+  sanitizeSecrets,
+  type IIsolatedRunInput,
+} from "../src/isolation/app-layer.ts";
 import { createTaskDir, type ITaskDirLayout } from "../src/isolation/paths.ts";
 import type { IIsolationAdapter } from "../src/isolation/types.ts";
 import { withIsolatedHome } from "./helpers/isolation.ts";
@@ -84,4 +88,13 @@ describe("executeIsolatedRun task-dir lifecycle", () => {
       ).rejects.toThrow(/not supported/);
     });
   });
+});
+
+test("isolated stdout and stderr hide entire keys without changing task IDs or punctuation", () => {
+  expect(sanitizeSecrets("task-id: [sk-abc_def.part-2.sig], sk-sp-plan.token.")).toBe(
+    "task-id: [sk-***], sk-***.",
+  );
+  expect(sanitizeSecrets("OSSAccessKeyId=fixture&Signature=fixture&key=sk-legacy")).toBe(
+    "OSSAccessKeyId=***&Signature=***&key=sk-***",
+  );
 });

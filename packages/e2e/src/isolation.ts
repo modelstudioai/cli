@@ -11,9 +11,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   AGENT_ENV_KEYS,
+  DEFAULT_NPM_REGISTRY,
   SKIP_HOST_AGENTS_ENV,
   buildSources,
-  consoleCredentialKey,
+  cachedOAuthConsoleToken,
   getConfigPath,
   profileSite,
   type AliyunOAuthProfile,
@@ -26,7 +27,8 @@ export { ISO_ROOT_ENV, ISO_ROOT_KEY };
 
 /**
  * Console fields copied into isolated config when seedCredentials is on.
- * DashScope / OpenAPI credentials stay in `.env` / process env.
+ * DashScope keys and static AK/SK stay in `.env` / process env; the OAuth
+ * OpenAPI STS is seeded separately by readOpenApiSeed.
  */
 const SEED_KEYS = [
   "access_token",
@@ -44,6 +46,37 @@ const CRITICAL_ENVS = new Set([
   "XDG_CONFIG_HOME",
   SKIP_HOST_AGENTS_ENV,
 ]);
+
+/** Host npm registry env that must not leak into isolated CLI / unit runs. */
+export const NPM_REGISTRY_ENV_KEYS = [
+  "npm_config_registry",
+  "NPM_CONFIG_REGISTRY",
+  "npm_config_userconfig",
+  "NPM_CONFIG_USERCONFIG",
+  "npm_config_globalconfig",
+  "NPM_CONFIG_GLOBALCONFIG",
+  "npm_config_prefix",
+  "NPM_CONFIG_PREFIX",
+] as const;
+
+function pinIsolatedNpmRegistryEnv(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  overrides: NodeJS.ProcessEnv = {},
+): void {
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
+    if (!(key in overrides)) delete env[key];
+  }
+  if (!("npm_config_registry" in overrides) && !("NPM_CONFIG_REGISTRY" in overrides)) {
+    env.npm_config_registry = DEFAULT_NPM_REGISTRY;
+  }
+  if (!("npm_config_userconfig" in overrides) && !("NPM_CONFIG_USERCONFIG" in overrides)) {
+    env.npm_config_userconfig = join(home, ".npmrc");
+  }
+  if (!("npm_config_globalconfig" in overrides) && !("NPM_CONFIG_GLOBALCONFIG" in overrides)) {
+    env.npm_config_globalconfig = join(home, "global.npmrc");
+  }
+}
 
 /** Create this run's isolation parent (globalSetup once). Teardown must delete the returned path. */
 export function createIsolationSessionRoot(): string {
@@ -101,22 +134,17 @@ export interface WithIsolatedHomeOptions {
 function readCachedConsoleToken(
   configPath: string,
   profile: AliyunOAuthProfile,
-  file: ConfigFile,
 ): string | undefined {
   try {
     const sessionPath = join(dirname(configPath), "oauth", `${profile.session_ref}.json`);
     const envelope = JSON.parse(readFileSync(sessionPath, "utf8")) as {
       session?: AliyunOAuthSession;
     };
-    const consoleTokens = envelope.session?.consoleTokens;
-    if (!consoleTokens) return undefined;
-    const key = consoleCredentialKey({
+    const cached = cachedOAuthConsoleToken(envelope.session?.consoleTokens, {
       region: profile.console_region,
       site: profileSite(profile),
-      switchAgent: file.console_switch_agent,
       gateway: profile.console_gateway,
     });
-    const cached = consoleTokens[key];
     if (!cached?.token) return undefined;
     if (cached.expiresAt !== undefined && cached.expiresAt <= Date.now() + 30_000) return undefined;
     return cached.token;
@@ -142,7 +170,6 @@ function readConsoleSeed(): Partial<ConfigFile> {
       const cachedToken = readCachedConsoleToken(
         sources.configPath ?? getConfigPath(sources.preControlPlane),
         profile,
-        file,
       );
       if (cachedToken) {
         seed.access_token = cachedToken;
@@ -162,17 +189,77 @@ export function hasConsoleSeedCredential(): boolean {
   return typeof seed.access_token === "string" && seed.access_token.length > 0;
 }
 
+/**
+ * Read the host OAuth OpenAPI STS credential (read-only, sync). Only an
+ * unexpired cached STS is seeded and the refresh token is never copied, so an
+ * isolated run can never rotate the host login.
+ */
+function readOpenApiSeed():
+  | { profile: AliyunOAuthProfile; session: AliyunOAuthSession }
+  | undefined {
+  try {
+    const sources = buildSources({});
+    const profile = sources.file.aliyun_oauth;
+    if (!profile?.openapi_enabled) return undefined;
+    const sessionPath = join(
+      dirname(sources.configPath ?? getConfigPath(sources.preControlPlane)),
+      "oauth",
+      `${profile.session_ref}.json`,
+    );
+    const envelope = JSON.parse(readFileSync(sessionPath, "utf8")) as {
+      session?: AliyunOAuthSession;
+    };
+    const session = envelope.session;
+    if (!session?.sts || session.refreshPending) return undefined;
+    if (session.sts.expiresAt <= Date.now() + 60_000) return undefined;
+    return { profile, session };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether seedCredentials yields a usable OAuth OpenAPI STS credential. */
+export function hasOpenApiSeedCredential(): boolean {
+  return readOpenApiSeed() !== undefined;
+}
+
+function writeOpenApiSeed(
+  configDir: string,
+  seed: { profile: AliyunOAuthProfile; session: AliyunOAuthSession },
+): void {
+  const directory = join(configDir, "oauth");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const reference = seed.profile.session_ref.toLowerCase();
+  writeFileSync(
+    join(directory, `${reference}.json`),
+    JSON.stringify({
+      reference,
+      session: {
+        accessToken: "",
+        refreshToken: "",
+        accessTokenExpiresAt: seed.session.accessTokenExpiresAt,
+        configurationFingerprint: seed.session.configurationFingerprint,
+        sts: seed.session.sts,
+      },
+    }),
+    { encoding: "utf8", mode: 0o600 },
+  );
+}
+
 /** Write isolated config: force en-US, no output preference; optionally seed console fields. */
 function writeIsolatedConfig(configDir: string, seedCredentials: boolean): void {
   mkdirSync(configDir, { recursive: true });
+  const openApiSeed = seedCredentials ? readOpenApiSeed() : undefined;
   const body: ConfigFile = {
     language: "en-US",
     ...(seedCredentials ? readConsoleSeed() : {}),
+    ...(openApiSeed ? { aliyun_oauth: openApiSeed.profile } : {}),
   };
   writeFileSync(join(configDir, "config.json"), `${JSON.stringify(body, null, 2)}\n`, {
     encoding: "utf8",
     mode: 0o600,
   });
+  if (openApiSeed) writeOpenApiSeed(configDir, openApiSeed);
 }
 
 function nonEmptyEnv(value: string | undefined): string | undefined {
@@ -223,6 +310,9 @@ export function enterIsolatedHome(options: WithIsolatedHomeOptions = {}): Isolat
   for (const key of AGENT_ENV_KEYS) {
     saved[key] = process.env[key];
   }
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
+    saved[key] = process.env[key];
+  }
 
   const root = mkIsolationTemp("home-");
   mkdirSync(join(root, "home"), { recursive: true });
@@ -239,6 +329,7 @@ export function enterIsolatedHome(options: WithIsolatedHomeOptions = {}): Isolat
   for (const key of AGENT_ENV_KEYS) {
     delete process.env[key];
   }
+  pinIsolatedNpmRegistryEnv(process.env, home);
 
   return {
     home,
@@ -357,6 +448,7 @@ export function buildIsolatedCliEnv(options: BuildIsolatedCliEnvOptions = {}): I
     env[SKIP_HOST_AGENTS_ENV] = "1";
   }
 
+  pinIsolatedNpmRegistryEnv(env, home, overrides);
   assignEnvOverrides(env, overrides);
   return {
     env,

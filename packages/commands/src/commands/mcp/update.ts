@@ -1,4 +1,5 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { BailianError, defineCommand, ExitCode } from "bailian-cli-core";
 import {
   buildServerBody,
@@ -23,6 +24,7 @@ export default defineCommand<typeof flags, ServerWrite>({
     "zh-CN": "更新自定义 MCP 服务的基本信息或替换完整配置",
   },
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   flags,
   usageArgs:
     "--server <code> [--name <text>] [--description <text>] [--mcp-type <type> --mcp-config <json|path>] [flags]",

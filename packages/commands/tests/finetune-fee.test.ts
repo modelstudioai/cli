@@ -1,4 +1,5 @@
 import {
+  Client,
   httpTransport,
   TRAINING_MODEL_PRICE_API,
   type ConsoleCall,
@@ -18,6 +19,15 @@ const SETTINGS: Settings = {
   dryRun: false,
   telemetry: false,
 };
+
+function createClient(debug?: HttpDeps["debug"]) {
+  return new Client({
+    settings: SETTINGS,
+    identity: { binName: "bl", version: "test", clientName: "test", npmPackage: "test" },
+    baseUrl: "https://fixture.invalid",
+    debug,
+  });
+}
 
 test("computeActualFee forwards diagnostics to the gateway", async () => {
   const originalFetch = httpTransport.fetch;
@@ -52,9 +62,11 @@ test("computeActualFee forwards diagnostics to the gateway", async () => {
     });
 
   try {
-    const fee = await computeActualFee(SETTINGS, "qwen3-8b", 1_000_000, {
-      debug: (diagnostic) => diagnostics.push(diagnostic),
-    } satisfies Pick<HttpDeps, "debug">);
+    const fee = await computeActualFee(
+      createClient((diagnostic) => diagnostics.push(diagnostic)),
+      "qwen3-8b",
+      1_000_000,
+    );
     expect(fee).toEqual({ cost: 2, unitPrice: 2, priceUnit: "每百万tokens" });
   } finally {
     httpTransport.fetch = originalFetch;
@@ -89,7 +101,7 @@ test("computeActualFee omits gateway diagnostics when none are injected", async 
   }) as typeof process.stderr.write;
 
   try {
-    await computeActualFee(SETTINGS, "qwen3-8b", 1_000_000);
+    await computeActualFee(createClient(), "qwen3-8b", 1_000_000);
   } finally {
     httpTransport.fetch = originalFetch;
     process.stderr.write = originalWrite;
@@ -114,7 +126,11 @@ test("computeActualFee falls back to console getModelPrice when the catalog has 
     });
 
   try {
-    const fee = await computeActualFee(SETTINGS, "cosyvoice-v1", 1_000_000, {}, consoleCall);
+    const fee = await computeActualFee(
+      { consoleAnonymous: createClient().consoleAnonymous, console: consoleCall },
+      "cosyvoice-v1",
+      1_000_000,
+    );
     // 0.0012 yuan per 1000 tokens → 1.2 yuan per million tokens.
     expect(fee).toEqual({ cost: 1.2, unitPrice: 1.2, priceUnit: "每百万tokens" });
     expect(consoleCall).toHaveBeenCalledWith(TRAINING_MODEL_PRICE_API, {
@@ -135,7 +151,11 @@ test("computeActualFee omits the fallback without a console caller", async () =>
     });
 
   try {
-    const fee = await computeActualFee(SETTINGS, "cosyvoice-v1", 1_000_000);
+    const fee = await computeActualFee(
+      { consoleAnonymous: createClient().consoleAnonymous },
+      "cosyvoice-v1",
+      1_000_000,
+    );
     expect(fee).toBeNull();
   } finally {
     httpTransport.fetch = originalFetch;

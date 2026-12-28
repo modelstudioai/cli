@@ -95,6 +95,12 @@ export default defineCommand({
       "zh-CN":
         "上传上限：文本、CPT、决策与 TTS 数据 300MB；图像/视频 ZIP 1GB。未指定 --schema 时会读取 ZIP 内 data.jsonl 的首条记录自动识别，图像/视频 ZIP 自动适用 1GB；仅在需要覆盖时传 --schema。上传使用 OpenAI 兼容的 /compatible-mode/v1/files 接口，以确保持久化 purpose 标签。",
     },
+    {
+      "en-US":
+        "Local/API upload follows the profile endpoint's region and is supported in both cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com). Importing from OSS and OSS dataset mounting (finetune create --datasets oss://...) are cn-beijing-only.",
+      "zh-CN":
+        "本地/API 上传跟随 Profile 端点的地域，华北2（北京）与新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）均支持。从 OSS 导入与 OSS 数据集挂载（finetune create --datasets oss://...）仅支持华北2（北京）。",
+    },
   ],
   async run(ctx) {
     const { identity, settings, flags } = ctx;

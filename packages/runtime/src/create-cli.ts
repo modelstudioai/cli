@@ -4,6 +4,7 @@ import { buildCommandSchema, serializeCommandSchema } from "./introspect.ts";
 import {
   compose,
   authStage,
+  authExchangeReporter,
   telemetryStage,
   versionCheckStage,
   confirmationStage,
@@ -33,6 +34,9 @@ import {
   buildSources,
   buildSettings,
   buildOutputSettings,
+  getConfigPath,
+  normalizeConfigName,
+  ConfigEnvironmentMismatchError,
   resolveRecoveryConfigName,
   describeAuthState,
   resolveModelBaseUrlState,
@@ -46,6 +50,7 @@ import {
 } from "bailian-cli-core";
 import { setupProxyFromEnv } from "./proxy.ts";
 import { handleError } from "./error-handler.ts";
+import { forceExitAfterGrace } from "./force-exit.ts";
 import { flushOutput, INTERRUPT_FLUSH_TIMEOUT_MS, trackStreamWrites } from "./output/flush.ts";
 import { type OutputReporter, createOutputReporter } from "./output/reporter.ts";
 import { loadCommandPacks } from "./command-packs/load.ts";
@@ -69,9 +74,10 @@ export interface CliOptions {
   quickStartTasks?: readonly string[];
   /** Command Packs accepted by this product. Omit when the product supports none. */
   commandPacks?: CommandPackPolicy;
+  /** Enable ordinary API Key provisioning for this host's built-ins, never Command Packs. */
+  modelKeyProvisioning?: boolean;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
   preControlPlane?: () => PreControlPlane | undefined;
-  validatePreControlPlaneCommand?: (path: string) => void;
 }
 
 export interface Cli {
@@ -131,6 +137,11 @@ function isPresentationOnly(resolution?: Resolution): boolean {
   );
 }
 
+function isConfigReadFailure(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "EISDIR";
+}
+
 function usesModelConfig(resolution: Resolution, registry: CommandRegistry): boolean {
   if (resolution.kind === "usageError") return resolution.command?.auth === "apiKey";
   if (resolution.kind !== "run" && resolution.kind !== "help") return false;
@@ -168,6 +179,33 @@ export function registerInterruptHandler(handler: () => void): () => void {
     managedInterruptHandlers.delete(listener);
     process.removeListener("SIGINT", listener);
   };
+}
+
+/** Give an OAuth refresh time to finish its session write before exiting on Ctrl-C. */
+async function withRefreshSignal<Result>(
+  refresh: (signal: AbortSignal) => Promise<Result>,
+  localize: (text: LocalizedText) => string,
+): Promise<Result> {
+  const controller = new AbortController();
+  const release = registerInterruptHandler(() => {
+    release();
+    controller.abort(
+      new BailianError(
+        localize({ "en-US": "Interrupted. Exiting.", "zh-CN": "操作已中断，正在退出。" }),
+        ExitCode.INTERRUPTED,
+      ),
+    );
+  });
+  try {
+    const result = await refresh(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    release();
+  }
 }
 
 /** One process event produces one error, using the first still-active invocation. */
@@ -388,17 +426,37 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.requiresOpenApi?.(ownFlags)) {
+              controlSources = buildSources(
+                globalFlags,
+                (warning) => reporter.output.warning(warning),
+                preControlPlane,
+              );
+            } else if (res.command.optionalConsole || res.command.optionalOpenApi) {
               try {
                 const selected = buildSources(
                   globalFlags,
                   (warning) => reporter.output.warning(warning),
                   preControlPlane,
                 );
-                const { consoleRegion, consoleSite, consoleSwitchAgent } = buildSettings(selected);
-                Object.assign(settings, { consoleRegion, consoleSite, consoleSwitchAgent });
+                const controlSettings = buildSettings(selected);
+                Object.assign(settings, {
+                  consoleRegion: controlSettings.consoleRegion,
+                  consoleSite: controlSettings.consoleSite,
+                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
+                });
+                // Only optionalOpenApi (doctor account) adopts the pre Profile
+                // workspace. optionalConsole-only business commands (finetune /
+                // cmodel) keep the model Profile workspace unless --workspace-id
+                // is explicit — production workspace must not be silently swapped.
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = controlSettings.workspaceId;
+                }
                 controlSources = selected;
               } catch {
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = undefined;
+                }
                 reporter.output.warning({
                   code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
                   message: {
@@ -412,12 +470,16 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           }
           const ctx: RunContext = {
             hasCommand,
+            withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
             identity,
             output: reporter.output,
             path: res.path,
             command: res.command,
+            provisionModelKey:
+              opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,
             settings,
@@ -425,6 +487,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             controlSources,
             configStore: makeConfigStore(sources.configName, sources.configPath),
             authStore: makeAuthStore(sources, {
+              onAuthExchange: authExchangeReporter(reporter.output),
               identity,
               timeout: settings.timeout,
               debug: (diagnostic) => reporter.output.debug(diagnostic),
@@ -514,11 +577,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           });
           resolution = resolve(argv, registry, localize);
           if (controlPlaneError && !isPresentationOnly(resolution)) throw controlPlaneError;
-          if (preControlPlane && resolution.kind === "run") {
-            opts.validatePreControlPlaneCommand?.(
-              (registry.commandPath(resolution.command) ?? resolution.path).join(" "),
-            );
-          }
           if (usesModelConfig(resolution, registry)) sourcePlane = undefined;
         }
 
@@ -528,8 +586,33 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             sources = buildSources(flags, (warning) => warnings.push(warning), sourcePlane);
           } catch (error) {
             // Help/version must remain usable to recover from bad pre-release
-            // configuration. Never read another environment as a fallback.
-            if (!preControlPlane || !isPresentationOnly(resolution)) throw error;
+            // configuration. Doctor also diagnoses unreadable config files, but
+            // no other command may silently continue without its configuration.
+            let recoverable = Boolean(preControlPlane && isPresentationOnly(resolution));
+            if (!recoverable) {
+              registry ??= await getRegistry(translator);
+              resolution ??= resolve(argv, registry, localize);
+              const commandPath = resolution.kind === "run" ? resolution.path.join(" ") : "";
+              const doctorRun =
+                commandPath === "doctor" ||
+                commandPath === "doctor agent" ||
+                commandPath === "doctor auth" ||
+                commandPath === "doctor account";
+              const bareDoctor = commandPath === "doctor";
+              recoverable =
+                doctorRun &&
+                (isConfigReadFailure(error) ||
+                  (error instanceof ConfigEnvironmentMismatchError &&
+                    (bareDoctor || preControlPlane !== undefined)));
+              if (recoverable) {
+                sources.configPath = getConfigPath(sourcePlane);
+                // buildSources failed before it could populate the selected
+                // profile. Preserve an explicit --config so doctor reports the
+                // profile the user actually asked to inspect.
+                sources.configName = normalizeConfigName(flags.config);
+              }
+              if (!recoverable) throw error;
+            }
           }
         }
         const recoveryConfigName = resolveRecoveryConfigName(sources);
@@ -577,8 +660,11 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
 /**
  * Product entry helper: await the invocation, flush tracked stdout/stderr, then
- * exit. Forces the process to leave after a successful run so Bun keep-alive
- * sockets cannot linger (~50 s on Windows release binaries).
+ * exit. Bun force-exits immediately so keep-alive sockets cannot linger
+ * (~50 s on Windows release binaries). Affected Windows Node versions get a
+ * bounded dispatcher close + short delay before `process.exit` to avoid the
+ * UV_HANDLE_CLOSING race (#356); other Node platforms exit immediately.
+ * Failure / interrupt paths still call `process.exit` directly.
  *
  * `run()` itself stays unchanged for in-process harnesses. Install write
  * tracking before `run()` so every real write's callback is awaited; an empty
@@ -592,5 +678,7 @@ export async function runToExit(cli: Cli, argv?: string[]): Promise<void> {
   trackStreamWrites(process.stderr);
   await cli.run(argv);
   await flushOutput(null);
-  process.exit(process.exitCode ?? 0);
+  const code =
+    typeof process.exitCode === "number" ? process.exitCode : Number(process.exitCode ?? 0);
+  await forceExitAfterGrace(Number.isFinite(code) ? code : 0);
 }

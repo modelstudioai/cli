@@ -26,6 +26,14 @@ export const TEXT_TRANSLATE_ROUTES: E2eRouteExports = {
   "text chat": "textChat",
 };
 
+export const EMBEDDING_ROUTES: E2eRouteExports = {
+  "embedding create": "embeddingCreate",
+};
+
+export const RERANK_ROUTES: E2eRouteExports = {
+  rerank: "rerank",
+};
+
 export const BATCH_ROUTES: E2eRouteExports = {
   "batch convert": "batchConvert",
   "batch create": "batchCreate",
@@ -51,6 +59,20 @@ export const CONFIG_ROUTES: E2eRouteExports = {
   "config use": "configUse",
   "config ui": "configUi",
   "config agent": "configAgent",
+};
+
+export const MEMORY_MANAGEMENT_ROUTES: E2eRouteExports = {
+  "memory library create": "memoryLibraryCreate",
+  "memory library list": "memoryLibraryList",
+  "memory library get": "memoryLibraryGet",
+  "memory library update": "memoryLibraryUpdate",
+  "memory rule create": "memoryRuleCreate",
+  "memory rule list": "memoryRuleList",
+  "memory rule get": "memoryRuleGet",
+  "memory rule update": "memoryRuleUpdate",
+  "memory rule delete": "memoryRuleDelete",
+  "memory entity list": "memoryEntityList",
+  "memory entity get": "memoryEntityGet",
 };
 
 export const MEMORY_ADD_ROUTES: E2eRouteExports = {
@@ -256,6 +278,62 @@ export const APP_CONTROL_ROUTES: E2eRouteExports = {
   "app list": "appList",
 };
 
+export const EVAL_ROUTES: E2eRouteExports = {
+  "eval target list": "evalTargetList",
+  "eval target get": "evalTargetGet",
+  "eval benchmark list": "evalBenchmarkList",
+  "eval benchmark get": "evalBenchmarkGet",
+  "eval dimension list": "evalDimensionList",
+  "eval dimension get": "evalDimensionGet",
+  "eval dimension create": "evalDimensionCreate",
+  "eval dimension update": "evalDimensionUpdate",
+  "eval dimension copy": "evalDimensionCopy",
+  "eval dimension publish": "evalDimensionPublish",
+  "eval dimension delete": "evalDimensionDelete",
+  "eval dimension optimize": "evalDimensionOptimize",
+  "eval dimension test": "evalDimensionTest",
+  "eval dimension template list": "evalDimensionTemplateList",
+  "eval dimension template get": "evalDimensionTemplateGet",
+  "eval dimension version list": "evalDimensionVersionList",
+  "eval dimension version get": "evalDimensionVersionGet",
+  "eval dimension version update": "evalDimensionVersionUpdate",
+  "eval dimension version restore": "evalDimensionVersionRestore",
+  "eval task list": "evalTaskList",
+  "eval task get": "evalTaskGet",
+  "eval task create": "evalTaskCreate",
+  "eval task rename": "evalTaskRename",
+  "eval task abort": "evalTaskAbort",
+  "eval task delete": "evalTaskDelete",
+  "eval task dimension add": "evalTaskDimensionAdd",
+  "eval task dimension remove": "evalTaskDimensionRemove",
+  "eval baseline create": "evalBaselineCreate",
+  "eval report get": "evalReportGet",
+  "eval report compare": "evalReportCompare",
+  "eval case list": "evalCaseList",
+  "eval case get": "evalCaseGet",
+  "eval case export": "evalCaseExport",
+  "eval case save-dataset": "evalCaseSaveDataset",
+  "eval annotation set": "evalAnnotationSet",
+  "eval annotation import": "evalAnnotationImport",
+  "eval bucket apply": "evalBucketApply",
+  "eval bucket clear": "evalBucketClear",
+  "eval ranking list": "evalRankingList",
+  "eval ranking get": "evalRankingGet",
+  "eval ranking create": "evalRankingCreate",
+  "eval ranking delete": "evalRankingDelete",
+  "eval ranking task add": "evalRankingTaskAdd",
+  "eval ranking task remove": "evalRankingTaskRemove",
+};
+
+/** Evaluation-set lifecycle around bl eval: create → version --follow → publish. */
+export const DATASET_EVAL_ROUTES: E2eRouteExports = {
+  "dataset create": "datasetCreate",
+  "dataset publish": "datasetPublish",
+  "dataset groups": "datasetGroups",
+  "dataset version": "datasetVersion",
+  "dataset validate": "datasetValidate",
+};
+
 export const FLOW_AGENT_ROUTES: E2eRouteExports = {
   "flow-agent call": "appCall",
   "flow-agent list": "appList",
@@ -274,6 +352,15 @@ export const FLOW_AGENT_ROUTES: E2eRouteExports = {
 
 export const ADVISOR_ROUTES: E2eRouteExports = {
   "advisor recommend": "advisorRecommend",
+};
+
+export const DOCTOR_ROUTES: E2eRouteExports = {
+  doctor: "doctor",
+  "doctor agent": "doctorAgent",
+  "doctor auth": "doctorAuth",
+  "doctor account": "doctorAccount",
+  "doctor ask": "doctorAsk",
+  "doctor export": "doctorExport",
 };
 
 export const MODEL_ROUTES: E2eRouteExports = {
@@ -306,6 +393,7 @@ export const MONITOR_ROUTES: E2eRouteExports = {
   "monitor models": "monitorModels",
   "monitor metrics": "monitorMetrics",
   "monitor errors": "monitorErrors",
+  "monitor summary": "monitorSummary",
   "monitor delivery status": "monitorDeliveryStatus",
   "monitor delivery enable": "monitorDeliveryEnable",
   "monitor delivery disable": "monitorDeliveryDisable",
@@ -353,8 +441,26 @@ export const USAGE_ROUTES: E2eRouteExports = {
   "usage free": "usageFree",
   "usage freetier": "usageFreetier",
   "usage stats": "usageStats",
+  "usage summary": "usageSummary",
+  "usage trend": "usageTrend",
+  "usage dimensions": "usageDimensions",
+  "usage overview": "usageOverview",
+  "usage analyze": "usageAnalyze",
+  "usage models": "usageModels",
+  "usage breakdown": "usageBreakdown",
+  "benefit free-tier": "benefitFreeTier",
+  "benefit free-tier free-quota-only": "benefitFreeQuotaOnly",
   "usage token-plan": "usageTokenPlan",
   "usage coding-plan": "usageCodingPlan",
+  "billing overview": "billingOverview",
+  "billing analyze": "billingAnalyze",
+  "billing trend": "billingTrend",
+  "billing details": "billingDetails",
+  "billing export": "billingExport",
+  "billing export get": "billingExportGet",
+  "billing export list": "billingExportList",
+  "billing breakdown": "billingBreakdown",
+  "billing dimensions": "billingDimensions",
 };
 
 export const DEPLOY_ROUTES: E2eRouteExports = {
@@ -428,6 +534,16 @@ export const FINETUNE_ROUTES: E2eRouteExports = {
   "finetune compress logs": "finetuneCompressLogs",
   "finetune compress cancel": "finetuneCompressCancel",
   "finetune compress delete": "finetuneCompressDelete",
+  "finetune mtu specs": "finetuneMtuSpecs",
+  "finetune mtu instances list": "finetuneMtuInstancesList",
+  "finetune mtu instances get": "finetuneMtuInstancesGet",
+  "finetune mtu instances purchase": "finetuneMtuInstancesPurchase",
+  "finetune mtu instances scale": "finetuneMtuInstancesScale",
+  "finetune mtu instances renew": "finetuneMtuInstancesRenew",
+  "finetune mtu instances unsubscribe": "finetuneMtuInstancesUnsubscribe",
+  "finetune mtu usage records": "finetuneMtuUsageRecords",
+  "finetune mtu usage total": "finetuneMtuUsageTotal",
+  "finetune mtu usage summary": "finetuneMtuUsageSummary",
   "finetune rl authorize": "finetuneRlAuthorize",
   "finetune rl run": "finetuneRlRun",
   "finetune rl get": "finetuneRlGet",
@@ -464,6 +580,19 @@ export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
   "token-plan harness-quota": "tokenPlanHarnessQuota",
 };
 
+export const TICKET_ROUTES: E2eRouteExports = {
+  "ticket list": "ticketList",
+  "ticket get": "ticketGet",
+  "ticket notes": "ticketNotes",
+  "ticket product": "ticketProduct",
+  "ticket category": "ticketCategory",
+  "ticket create": "ticketCreate",
+  "ticket reply": "ticketReply",
+  "ticket reopen": "ticketReopen",
+  "ticket close": "ticketClose",
+  "ticket evaluate": "ticketEvaluate",
+};
+
 export const SKILL_ROUTES: E2eRouteExports = {
   "skill add": "skillAdd",
   "skill search": "skillSearch",
@@ -490,6 +619,11 @@ export const SANDBOX_ROUTES: E2eRouteExports = {
   "sandbox template update": "sandboxTemplateUpdate",
   "sandbox template build-status": "sandboxTemplateBuildStatus",
   "sandbox template delete": "sandboxTemplateDelete",
+};
+
+export const MANAGED_AGENT_USAGE_ROUTES: E2eRouteExports = {
+  "managed-agent usage summary": "managedAgentUsageSummary",
+  "managed-agent usage trend": "managedAgentUsageTrend",
 };
 
 export const MANAGED_AGENT_WEBHOOK_ROUTES: E2eRouteExports = {
@@ -775,4 +909,11 @@ export const MANAGED_AGENT_MEMORY_ROUTES: E2eRouteExports = {
   "managed-agent memory-store versions redact": "managedAgentMemoryVersionRedact",
   "managed-agent session create": "managedAgentSessionCreate",
   "managed-agent session run": "managedAgentSessionRun",
+};
+
+export const MUSIC_ROUTES: E2eRouteExports = {
+  "music generate": "musicGenerate",
+  "music ref": "musicRef",
+  "music edit": "musicEdit",
+  "music task get": "musicTaskGet",
 };

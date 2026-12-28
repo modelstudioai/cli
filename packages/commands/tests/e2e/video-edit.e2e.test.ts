@@ -44,6 +44,47 @@ describe("e2e: video edit", () => {
     );
     expect(data.request?.input?.media?.[0]?.url).toBe("https://example.com/input.mp4");
   });
+
+  test("video edit 拒绝 HappyWan 等非编辑模型", async () => {
+    const { stderr, exitCode } = await runCommandE2e(VIDEO_ROUTES, [
+      "video",
+      "edit",
+      "--dry-run",
+      "--model",
+      "happywan",
+      "--video",
+      "https://example.com/input.mp4",
+      "--prompt",
+      "整体色调偏暖",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/video edit does not support model .*happywan/i);
+  });
+
+  test("video edit 接受 wan2.7-videoedit", async () => {
+    const { stdout, stderr, exitCode } = await runCommandE2e(VIDEO_ROUTES, [
+      "video",
+      "edit",
+      "--dry-run",
+      "--model",
+      "wan2.7-videoedit",
+      "--video",
+      "https://example.com/input.mp4",
+      "--prompt",
+      "整体色调偏暖",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      request: {
+        model: "wan2.7-videoedit",
+        input: { media: [{ type: "video", url: "https://example.com/input.mp4" }] },
+      },
+    });
+  });
 });
 
 describe.skipIf(!isBailianE2EVideoEnabled() || !isDashScopeE2EReady())(

@@ -1,11 +1,31 @@
+import { authRetryAfter, type AuthExchangeReporter } from "../auth/exchange.ts";
+import type { ResolutionSources } from "../config/loader.ts";
+import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
+import { normalizeAccountUid } from "../config/telemetry-account.ts";
+import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
-import { resolvePreOpenApiHost, validatePreConsoleScope } from "../config/control-plane.ts";
-import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
-import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
+import {
+  resolvePreOpenApiHost,
+  rewriteUrlForPre,
+  validatePreConsoleScope,
+} from "../config/control-plane.ts";
+import type {
+  ApiKeyCredential,
+  ConsoleCredential,
+  ConsoleCredentialPeek,
+  OpenApiCredential,
+} from "../auth/types.ts";
+import type {
+  OpenApiCredentialProvider,
+  SigningProbe,
+  SigningState,
+} from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { CredentialError } from "../errors/credential.ts";
+import { readSigningProbe } from "../auth/openapi-provider.ts";
+import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
 import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
@@ -17,11 +37,23 @@ import {
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
 import { ConsoleSession } from "./console-session.ts";
+import { anonymousConsoleCall, catalogConsoleSettings } from "../console/gateway.ts";
+import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
-import { trackingHeaders } from "./headers.ts";
+import { buildSourceConfig, trackingHeaders, type TrackingIdentity } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
 import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
+
+type ConsoleArgs = Parameters<ConsoleSession["request"]>;
+
+/** Internal shared transport metadata, also used before a login session exists. */
+export function consoleRequestOptions(deps: {
+  identity?: TrackingIdentity;
+  debug?: HttpDeps["debug"];
+}) {
+  return { cli: deps.identity && buildSourceConfig(deps.identity), debug: deps.debug };
+}
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -32,12 +64,19 @@ export interface ClientDeps {
   baseUrl: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
+  /** Only --base-url overrides a mode selected by flag. Omitted by standalone callers. */
+  baseUrlFromFlag?: boolean;
+  /** Workspace and Profile selected by the model credential resolver. */
+  modelWorkspaceId?: string;
+  modelConfigName?: string;
   /**
    * Per-run record of the origins and service planes this command actually
    * touched. Shared by reference with derived Clients, so a request made
    * through a copy is never invisible to the outer telemetry stage.
    */
   requestSignals?: RequestSignals;
+  openApiAccountSources?: ResolutionSources;
+  consoleAccountSources?: ResolutionSources;
   apiCred?: ApiKeyCredential;
   consoleCred?: ConsoleCredential;
   /** Lazily resolve AK/SK only when the Console token is missing or expired. */
@@ -45,7 +84,14 @@ export interface ClientDeps {
   openApiProvider?: OpenApiCredentialProvider;
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
+  onAuthExchange?: AuthExchangeReporter;
+  consoleRetryHint?: () => string;
   openApiCred?: OpenApiCredential;
+  /**
+   * When true, ConsoleSession never exchanges or persists a token (doctor-style
+   * read-only probes). Missing/expired sessions surface as auth failures instead.
+   */
+  consoleReadOnly?: boolean;
 }
 
 /** Like {@link RequestOpts} but with a `path` (credential baseUrl prepended) or an absolute URL. */
@@ -71,6 +117,12 @@ export interface ClientOpenApiJsonOpts {
   method: "GET" | "POST";
   /** JSON request body; omit for query-only calls (signed as an empty body). */
   body?: unknown;
+  /**
+   * `application/x-www-form-urlencoded` body built from OpenAPI params. RPC
+   * gateways that declare `formData` parameters ignore a JSON body, so send
+   * them this way. Mutually exclusive with `body`.
+   */
+  formBody?: AcsQueryParams;
   queryParams?: AcsQueryParams;
   signal?: AbortSignal;
 }
@@ -80,6 +132,10 @@ export interface OpenApiResponse {
   Success?: boolean;
   Code?: string;
   Message?: string;
+  success?: boolean;
+  code?: string;
+  errorMessage?: string;
+  requestId?: string;
 }
 
 /**
@@ -92,14 +148,22 @@ export interface OpenApiResponse {
  */
 export class Client {
   private consoleSession: ConsoleSession;
+  private readonly consoleOptions: ReturnType<typeof consoleRequestOptions>;
   private readonly requestSignals: RequestSignals;
+  private openApiAccount?: { credential: OpenApiCredential; uid: Promise<string | undefined> };
 
   constructor(private readonly deps: ClientDeps) {
-    this.consoleSession = new ConsoleSession(deps);
     // Callers that do not track attribution (installer, embedded SDK adapters,
     // tests) still get a coherent private record. The per-run record injected
     // by authStage is preferred, because derived Clients must share it.
     this.requestSignals = deps.requestSignals ?? createRequestSignals();
+    this.consoleOptions = consoleRequestOptions(deps);
+    this.console = this.console.bind(this);
+    this.consoleSession = new ConsoleSession({
+      ...deps,
+      ...this.consoleOptions,
+      requestSignals: this.requestSignals,
+    });
   }
 
   private get http(): HttpDeps {
@@ -113,6 +177,98 @@ export class Client {
     return this.deps.apiCred;
   }
 
+  /**
+   * Local availability only: never exchange credentials, send a request or expose a
+   * token. "Available" means this run *holds* a credential for the domain.
+   *
+   * For Console that is a session in hand — the static token the runtime injected.
+   * A `resolveConsoleOpenApiCredential` callback is deliberately not an answer: it
+   * says a session could be minted on the first Console call, which is a capability
+   * and not a credential, and a diagnostic that read it as one would report a session
+   * the run never had. {@link peekConsoleCredential} is the full read-only question,
+   * because a cached OAuth session is only visible after the cache lookup.
+   */
+  hasCredential(domain: "apiKey" | "console" | "openapi"): boolean {
+    if (domain === "apiKey") return Boolean(this.deps.apiCred);
+    if (domain === "console") return Boolean(this.deps.consoleCred);
+    if (!this.deps.openApiProvider) return Boolean(this.deps.openApiCred);
+    try {
+      this.deps.openApiProvider.assertAvailable("openapi");
+      return true;
+    } catch (error) {
+      if (error instanceof CredentialError) return false;
+      throw error;
+    }
+  }
+
+  /** Site and region used by the injected Console session (never its secret). */
+  get consoleTarget() {
+    const { region, site } =
+      this.deps.consoleCred ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    return { region, site };
+  }
+
+  /**
+   * Read a Console credential without exchanging or persisting. Prefers the
+   * injected static token; otherwise peeks via
+   * {@link OpenApiCredentialProvider.peekConsoleCredential} (never
+   * getCredential / refresh / STS / save) — safe even when the provider is the
+   * bound OpenAPI wrapper used by `auth: "openapi"` commands.
+   *
+   * `indeterminate` means the cache itself could not be read, which is not
+   * the same claim as `absent`. A configuration without a supported Console
+   * target, or a provider that reports no usable session record, is `absent`:
+   * nothing is cached to read, so no command could hold a Console session here.
+   */
+  async peekConsoleCredential(): Promise<ConsoleCredentialPeek> {
+    if (this.deps.consoleCred) return { state: "ready", credential: this.deps.consoleCred };
+    const provider = this.deps.openApiProvider;
+    if (!provider) return { state: "absent" };
+    let unresolved: ReturnType<typeof resolveCLIAccessTokenTarget>;
+    try {
+      unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    } catch {
+      return { state: "absent" };
+    }
+    try {
+      const target = provider.resolveConsoleTarget(unresolved, "console");
+      // A provider predating this method simply has no cache to peek.
+      const cached = await provider.peekConsoleCredential?.(target);
+      return cached ? { state: "ready", credential: cached } : { state: "absent" };
+    } catch (error) {
+      if (error instanceof CredentialError && error.reason === "missing-aliyun-session") {
+        return { state: "absent" };
+      }
+      return {
+        state: "indeterminate",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /** Read a reusable signer without refreshing, exchanging or persisting credentials. */
+  async peekCachedOpenApiCredential(): Promise<OpenApiCredential | undefined> {
+    if (this.deps.openApiProvider) {
+      try {
+        return await this.deps.openApiProvider.peekCachedOpenApiCredential?.();
+      } catch {
+        return undefined;
+      }
+    }
+    return this.deps.openApiCred;
+  }
+
+  /** Read-only signing availability; unreadable or conflicting state is not absence. */
+  async probeSigningSnapshot(): Promise<SigningProbe> {
+    if (this.deps.openApiProvider) return readSigningProbe(this.deps.openApiProvider);
+    if (this.deps.openApiCred) return { state: "ready", credential: this.deps.openApiCred };
+    return { state: "absent" };
+  }
+
+  async probeSigningState(): Promise<SigningState> {
+    return (await this.probeSigningSnapshot()).state;
+  }
+
   private async requireOpenApi(): Promise<OpenApiCredential> {
     if (this.deps.openApiProvider) return this.deps.openApiProvider.getCredential();
     if (!this.deps.openApiCred) {
@@ -124,14 +280,27 @@ export class Client {
     return this.deps.openApiCred;
   }
 
-  /** Model-domain base URL. Readable without a key (e.g. dry-run preview); real requests still need one. */
+  /**
+   * Model-domain base URL. Readable without a key (e.g. dry-run preview); real
+   * requests still need one. Under BAILIAN_PRE, returns the rewritten origin so
+   * callers of `baseUrl` / `exportApiCredential` stay consistent.
+   */
   get baseUrl(): string {
-    return this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    const origin = this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    return this.applyPreHost(origin);
   }
 
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
+  }
+
+  get modelWorkspaceId(): string | undefined {
+    return this.deps.modelWorkspaceId;
+  }
+
+  get modelConfigName(): string | undefined {
+    return this.deps.modelConfigName;
   }
 
   /**
@@ -163,6 +332,12 @@ export class Client {
     this.requestSignals.record(requestUrl);
   }
 
+  /** Map online DashScope/MaaS hosts onto pre forms when BAILIAN_PRE is active. */
+  private applyPreHost(requestUrl: string): string {
+    if (!this.deps.settings.preControlPlane) return requestUrl;
+    return rewriteUrlForPre(requestUrl);
+  }
+
   /**
    * Export the model-domain credential for delegation to an embedded SDK that
    * owns its own transport (e.g. @openagentpack/sdk). Deliberate escape hatch:
@@ -172,7 +347,13 @@ export class Client {
    * resolved (authStage tolerates that only under dry-run).
    */
   exportApiCredential(): ApiKeyCredential | undefined {
-    return this.deps.apiCred;
+    const credential = this.deps.apiCred;
+    if (!credential) return undefined;
+    // apiKey commands keep an online Profile baseUrl in sources; rewrite here so
+    // delegated SDKs (managed-agent / advisor / rl / command-pack) hit pre hosts.
+    if (!this.deps.settings.preControlPlane) return credential;
+    const baseUrl = rewriteUrlForPre(credential.baseUrl);
+    return baseUrl === credential.baseUrl ? credential : { ...credential, baseUrl };
   }
 
   /**
@@ -189,11 +370,17 @@ export class Client {
 
   /**
    * Full URL for a model-domain path. Services may supply a lazy default origin,
-   * evaluated only when no flag/env/profile base URL was configured.
+   * or select a mode-specific origin ahead of inherited env/profile URLs.
    */
-  url(path: string, defaultBaseUrl?: () => string): string {
-    const baseUrl = this.deps.baseUrlIsDefault && defaultBaseUrl ? defaultBaseUrl() : this.baseUrl;
-    const requestUrl = baseUrl + path;
+  url(
+    path: string,
+    serviceBaseUrl?: () => string,
+    priority: "default" | "mode" = "default",
+  ): string {
+    const useServiceUrl =
+      this.baseUrlIsDefault || (priority === "mode" && this.deps.baseUrlFromFlag === false);
+    const baseUrl = useServiceUrl && serviceBaseUrl ? serviceBaseUrl() : this.baseUrl;
+    const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;
   }
@@ -214,7 +401,8 @@ export class Client {
 
   private toOpts({ path, ...rest }: ClientRequestOpts): RequestOpts {
     const cred = this.requireApi();
-    const requestUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const rawUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const requestUrl = this.applyPreHost(rawUrl);
     // An absolute `path` is a real per-command choice, so record it exactly
     // like a URL built through {@link url}; otherwise the request's own origin
     // is lost and telemetry classifies the product by the shared base URL.
@@ -269,7 +457,8 @@ export class Client {
 
   usesTokenPlanEndpoint(): boolean {
     try {
-      return /^token-plan\.[a-z0-9-]+\.maas\.aliyuncs\.com$/i.test(new URL(this.baseUrl).hostname);
+      const hostname = new URL(this.applyPreHost(this.baseUrl)).hostname;
+      return /^token-plan\.[a-z0-9-]+\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname);
     } catch {
       return false;
     }
@@ -291,7 +480,11 @@ export class Client {
 
   /** Open an MCP client. Accepts a path (prepended with the model baseUrl) or an absolute URL. */
   mcp(pathOrUrl: string): McpConnectedClient {
-    const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : this.requireApi().baseUrl + pathOrUrl;
+    const rawUrl = /^https?:\/\//.test(pathOrUrl)
+      ? pathOrUrl
+      : this.requireApi().baseUrl + pathOrUrl;
+    const url = this.applyPreHost(rawUrl);
+    this.recordRequest(url);
     return new SdkMcpAdapter({
       deps: this.http,
       url,
@@ -312,10 +505,17 @@ export class Client {
     serviceSource?: string,
   ): ReturnType<typeof connectBailianMcpWithFallback> {
     const { baseUrl, token } = this.requireApi();
-    const httpUrl = baseUrl + bailianMcpPath(serverCode);
-    if (urlOverride) {
+    const origin = this.applyPreHost(baseUrl);
+    const httpUrl = origin + bailianMcpPath(serverCode);
+    const sseUrl = origin + bailianMcpSsePath(serverCode);
+    // Known online DashScope/MaaS overrides rewrite under pre; unknown hosts stay.
+    const resolvedOverride =
+      urlOverride && /^https?:\/\//i.test(urlOverride)
+        ? this.applyPreHost(urlOverride)
+        : urlOverride;
+    if (resolvedOverride) {
       // A user-supplied path can resemble a different Bailian product's API.
-      if (URL.canParse(urlOverride)) this.recordRequest(new URL(urlOverride).origin);
+      if (URL.canParse(resolvedOverride)) this.recordRequest(new URL(resolvedOverride).origin);
     } else {
       this.recordRequest(httpUrl);
     }
@@ -323,9 +523,9 @@ export class Client {
       deps: this.http,
       authToken: token,
       httpUrl,
-      sseUrl: baseUrl + bailianMcpSsePath(serverCode),
+      sseUrl,
       serverCode,
-      urlOverride,
+      urlOverride: resolvedOverride,
       serviceSource,
     });
   }
@@ -344,8 +544,55 @@ export class Client {
     return client;
   }
 
-  console<T>(api: string, data: Record<string, unknown>): Promise<T> {
-    return this.consoleSession.request<T>(api, data);
+  /**
+   * Bind an already-held Console credential for probes that must never mint,
+   * refresh, or persist a session (e.g. `doctor account`).
+   */
+  withReadOnlyConsole(credential: ConsoleCredential): Client {
+    return new Client({
+      ...this.deps,
+      requestSignals: this.requestSignals,
+      consoleCred: credential,
+      resolveConsoleOpenApiCredential: undefined,
+      consoleReadOnly: true,
+    });
+  }
+
+  prepareConsoleCredential(): Promise<ConsoleCredential> {
+    return this.consoleSession.prepare();
+  }
+
+  /** Public catalog requests never prepare a session, even when this Client has credentials. */
+  readonly consoleAnonymous = (
+    api: string,
+    data: Record<string, unknown>,
+    options?: { followModelRegion?: boolean },
+  ): Promise<unknown> => {
+    const { settings } = this.deps;
+    const target = options?.followModelRegion
+      ? catalogConsoleSettings(settings, this.baseUrl)
+      : settings;
+    return anonymousConsoleCall(target, this.consoleOptions)(api, data);
+  };
+
+  /** Only pass readOnly for operations safe to repeat after same-session OAuth renewal. */
+  console<T>(this: void, ...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T> {
+    return this.consoleSession.request<T>(...args);
+  }
+
+  /** Attribute a command-owned Console login to this invocation only. */
+  recordConsoleLoginInfo(response: unknown): void {
+    if (this.deps.settings.telemetry)
+      this.requestSignals.recordAccountUid?.(
+        "console",
+        consoleCallerFromLoginInfo(response)?.accountId,
+      );
+  }
+
+  accountUid(plane: "console" | "openapi"): string | undefined {
+    return this.requestSignals.accountUid?.(plane);
   }
 
   resolveOpenApiHost(host: string, credential?: OpenApiCredential): string {
@@ -373,7 +620,9 @@ export class Client {
         "changed-openapi-identity",
         "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
       );
-    const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
+    const uid = await this.identifyOpenApiSigner(cred);
+    const formBody = opts.formBody ? buildAcsCanonicalQuery(opts.formBody) : undefined;
+    const bodyStr = formBody ?? (opts.body === undefined ? "" : JSON.stringify(opts.body));
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
     const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
     const headers = signAcsRequest({
@@ -387,6 +636,7 @@ export class Client {
       pathname: opts.path,
       method: opts.method,
       queryString,
+      ...(formBody !== undefined ? { contentType: "application/x-www-form-urlencoded" } : {}),
     });
 
     this.recordRequest(endpoint);
@@ -404,29 +654,133 @@ export class Client {
     const rawText = await res.text();
     debugResponse(this.http, res);
 
-    const redact = (value: string) =>
-      [cred.accessKeySecret, cred.securityToken].reduce<string>(
-        (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
-        value,
-      );
+    // Preserve the existing OpenAPI error contract for ordinary commands.
+    if (!this.deps.consoleReadOnly) {
+      const redactOrdinary = (value: string) =>
+        [cred.accessKeySecret, cred.securityToken].reduce<string>(
+          (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
+          value,
+        );
+      let ordinaryData: T;
+      try {
+        ordinaryData = JSON.parse(rawText) as T;
+      } catch {
+        throw new BailianError(
+          redactOrdinary(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
+          ExitCode.GENERAL,
+          undefined,
+          { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
+        );
+      }
+      if (!res.ok || ordinaryData.Success === false) {
+        throw new BailianError(
+          redactOrdinary(
+            `${ordinaryData.Code || res.status} - ${ordinaryData.Message || res.statusText}`,
+          ),
+          ExitCode.GENERAL,
+          undefined,
+          {
+            api: {
+              httpStatus: res.status,
+              apiCode: ordinaryData.Code,
+              requestId: ordinaryData.RequestId,
+              retryAfterMs: authRetryAfter(res.headers),
+            },
+          },
+        );
+      }
+      if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
+      return ordinaryData;
+    }
+
+    const values = [cred.accessKeyId, cred.accessKeySecret, cred.securityToken]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .sort((left, right) => right.length - left.length);
+    const redact = (text: string) =>
+      values.reduce((message, value) => message.replaceAll(value, "[REDACTED]"), text);
+    const cleanField = (value: unknown): string | undefined => {
+      if (typeof value === "string") return redact(value);
+      return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+    };
     let data: T;
     try {
       data = JSON.parse(rawText) as T;
     } catch {
       throw new BailianError(
-        redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
-        ExitCode.GENERAL,
-      );
-    }
-    if (!res.ok || data.Success === false) {
-      throw new BailianError(
-        redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+        redact(`${res.status} ${res.statusText} - ${redact(rawText).slice(0, 500)}`),
         ExitCode.GENERAL,
         undefined,
-        { api: { httpStatus: res.status, apiCode: data.Code, requestId: data.RequestId } },
+        { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
+    const payload =
+      data !== null && typeof data === "object"
+        ? (data as {
+            Success?: unknown;
+            success?: unknown;
+            Code?: unknown;
+            code?: unknown;
+            RequestId?: unknown;
+            requestId?: unknown;
+            Message?: unknown;
+            errorMessage?: unknown;
+          })
+        : {};
+    if (!res.ok || payload.Success === false || payload.success === false) {
+      const code = cleanField(payload.Code ?? payload.code);
+      const requestId = cleanField(payload.RequestId ?? payload.requestId);
+      const message = cleanField(payload.Message ?? payload.errorMessage) ?? redact(res.statusText);
+      throw new BailianError(`${code || res.status} - ${message}`, ExitCode.GENERAL, undefined, {
+        api: {
+          source: "openapi",
+          httpStatus: res.status,
+          apiCode: code,
+          requestId,
+          retryAfterMs: authRetryAfter(res.headers),
+        },
+      });
+    }
 
+    if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
     return data;
+  }
+
+  private identifyOpenApiSigner(
+    credential: OpenApiCredential,
+  ): Promise<string | undefined> | undefined {
+    const { identity, settings, openApiAccountSources } = this.deps;
+    if (
+      !settings.telemetry ||
+      settings.dryRun ||
+      !openApiAccountSources ||
+      settings.preControlPlane
+    )
+      return undefined;
+    const signer = this.openApiAccount?.credential;
+    if (
+      signer &&
+      signer.source === credential.source &&
+      signer.method === credential.method &&
+      signer.sessionRef === credential.sessionRef &&
+      signer.configurationFingerprint === credential.configurationFingerprint &&
+      signer.accessKeyId === credential.accessKeyId &&
+      signer.accessKeySecret === credential.accessKeySecret &&
+      signer.securityToken === credential.securityToken
+    )
+      return this.openApiAccount?.uid;
+    const uid = resolveOpenApiAccountUid(openApiAccountSources, credential, async () => {
+      const site =
+        credential.method === "aliyun-oauth"
+          ? openApiAccountSources.file.aliyun_oauth?.console_site
+          : settings.consoleSite;
+      const response = await getOpenApiCallerIdentity(
+        { identity, settings, baseUrl: this.deps.baseUrl },
+        credential,
+        site,
+      );
+      return normalizeAccountUid(response.AccountId);
+    }).catch(() => undefined);
+    this.openApiAccount = { credential, uid };
+    return uid;
   }
 }

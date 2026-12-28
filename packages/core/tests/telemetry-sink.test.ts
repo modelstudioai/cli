@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
   signals: [] as Array<AbortSignal | undefined>,
   complete: false,
   configs: [] as Array<Record<string, unknown>>,
+  uids: [] as string[],
 }));
 vi.mock("../lib/remote-telemetry/tracker.cjs", () => ({
   default: class {
@@ -27,6 +28,9 @@ vi.mock("../lib/remote-telemetry/tracker.cjs", () => ({
       };
     }
     _sendAll() {}
+    setConfig(_key: string, uid: string) {
+      fixture.uids.push(uid);
+    }
   },
 }));
 
@@ -49,6 +53,7 @@ afterEach(() => {
   fixture.signals = [];
   fixture.complete = false;
   fixture.configs = [];
+  fixture.uids = [];
 });
 
 test("flush cancels in-flight work when its shorter shutdown budget expires", async () => {
@@ -87,19 +92,20 @@ test("successful sending and repeated flushes leave no deadlines behind", async 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("first remoteSink constructs the tracker once with persisted uid, not device_id", async () => {
+test("remoteSink uses the install UUID as device_id and changes uid per command", async () => {
   const { remoteSink } = await import("../src/telemetry/sink.ts");
   expect(fixture.configs).toHaveLength(0);
-  await remoteSink(fixtureEvent());
+  await remoteSink({ ...fixtureEvent(), uid: "123456789012345678" });
   await remoteSink(fixtureEvent());
   expect(fixture.configs).toHaveLength(1);
   const { loadUid } = await import("../src/telemetry/uid.ts");
   expect(fixture.configs[0]).toMatchObject({
     pid: "bailian-cli-node",
     endpoint: "gm.mmstat.com",
-    uid: loadUid(),
+    device_id: loadUid(),
   });
-  expect(fixture.configs[0]).not.toHaveProperty("device_id");
+  expect(fixture.configs[0]).not.toHaveProperty("uid");
+  expect(fixture.uids).toEqual(["123456789012345678", ""]);
 });
 
 test("keyed-by-site Map builds separate trackers for domestic and international", async () => {
@@ -119,8 +125,8 @@ test("keyed-by-site Map builds separate trackers for domestic and international"
     endpoint: "sg.mmstat.com",
   });
   const { loadUid } = await import("../src/telemetry/uid.ts");
-  expect(fixture.configs[0]?.uid).toBe(loadUid());
-  expect(fixture.configs[1]?.uid).toBe(loadUid());
+  expect(fixture.configs[0]?.device_id).toBe(loadUid());
+  expect(fixture.configs[1]?.device_id).toBe(loadUid());
   await flushTelemetry(50);
   resetRemoteTelemetryForTests();
   await remoteSink(fixtureEvent("domestic"));

@@ -55,7 +55,10 @@ describe("e2e: token-plan", () => {
       },
     );
     expect(exitCode).not.toBe(0);
-    expect(stderr).toMatch(/OpenAPI AK\/SK|access-key-id|ALIBABA_CLOUD_ACCESS_KEY_ID/);
+    expect(stderr).toMatch(/auth login --oauth/);
+    expect(stderr).toMatch(
+      /OpenAPI AK\/SK|access-key-id|ALIBABA_CLOUD_ACCESS_KEY_ID|auth login --open-api/,
+    );
   });
 
   test("token-plan partial OpenAPI env reports AK/SK hint without API key onboarding", async () => {

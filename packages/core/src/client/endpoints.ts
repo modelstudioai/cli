@@ -1,3 +1,5 @@
+import { ONLINE_BATCH_DASHSCOPE_ORIGIN, workspaceMaaSOrigin } from "../config/control-plane.ts";
+import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { UsageError } from "../errors/base.ts";
 
 // API path builders — return the path only; the Client prepends the
@@ -6,6 +8,10 @@ import { UsageError } from "../errors/base.ts";
 // Exception: workspace-scoped APIs (RAG admin plane, knowledge search/chat,
 // memory) live on a per-workspace host, so their builders return an absolute
 // URL — see `workspaceEndpoint`.
+//
+// Absolute online hosts are rewritten to pre-release forms by Client /
+// resolveModelBaseUrlState when settings.preControlPlane is set — builders
+// always emit the online spelling so unit tests stay env-independent.
 
 /**
  * Workspace-scoped API host. Everything reached through the workspace gateway
@@ -13,12 +19,7 @@ import { UsageError } from "../errors/base.ts";
  * it is spelled out exactly once here.
  */
 function workspaceEndpoint(workspaceId: string, path: string): string {
-  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
-    throw new UsageError(
-      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
-    );
-  }
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com${path}`;
+  return `${workspaceMaaSBaseUrl(workspaceId)}${path}`;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -77,7 +78,7 @@ export function batchFileContentPath(fileId: string): string {
   return `/compatible-mode/v1/files/${encodeURIComponent(fileId)}/content`;
 }
 export function batchChatBaseUrl(): string {
-  return "https://batch.dashscope.aliyuncs.com";
+  return ONLINE_BATCH_DASHSCOPE_ORIGIN;
 }
 
 // ---- Responses (OpenAI Compatible) ----
@@ -88,6 +89,22 @@ export function responsesPath(): string {
 // ---- Decision model (TypeSafe System One, workspace-based host) ----
 export function decisionPath(): string {
   return "/compatible-mode/v1/systemone";
+}
+
+// ---- Embeddings ----
+/** OpenAI-compatible text embeddings. */
+export function embeddingPath(): string {
+  return "/compatible-mode/v1/embeddings";
+}
+
+/** Native multimodal embeddings. */
+export function multimodalEmbeddingPath(): string {
+  return "/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding";
+}
+
+// ---- Rerank (DashScope native) ----
+export function rerankPath(): string {
+  return "/api/v1/services/rerank/text-rerank/text-rerank";
 }
 
 // ---- Image Generation (DashScope) ----
@@ -116,7 +133,11 @@ export function image2ImagePath(): string {
   return "/api/v1/services/aigc/image2image/image-synthesis";
 }
 
-// ---- Video Generation (DashScope) ----
+// ---- Music and Video Generation (DashScope) ----
+export function musicGeneratePath(): string {
+  return "/api/v1/services/aigc/music-generation/music-synthesis";
+}
+
 export function videoGeneratePath(): string {
   return "/api/v1/services/aigc/video-generation/video-synthesis";
 }
@@ -152,6 +173,24 @@ export function appCompletionPath(appId: string): string {
 
 export function memoryEndpoint(workspaceId: string, path: string): string {
   return workspaceEndpoint(workspaceId, path);
+}
+
+export function memoryLibraryPath(id?: string): string {
+  const path = "/api/v2/apps/memory/libraries";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryProjectPath(id?: string): string {
+  const path = "/api/v2/apps/memory/memory_projects";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryEntitiesPath(): string {
+  return "/api/v2/apps/memory/entities";
+}
+
+export function memoryEntityPath(): string {
+  return "/api/v2/apps/memory/entity";
 }
 
 export function memoryAddAsyncPath(): string {
@@ -221,7 +260,12 @@ export function userProfileValuesPath(schemaId: string): string {
 // ---- Workspace-scoped MaaS endpoints (cn-beijing by default) ----
 
 export function workspaceMaaSBaseUrl(workspaceId: string, region = "cn-beijing"): string {
-  return `https://${workspaceId}.${region}.maas.aliyuncs.com`;
+  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
+    throw new UsageError(
+      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
+    );
+  }
+  return workspaceMaaSOrigin(workspaceId, region);
 }
 
 // ---- Knowledge Search (新版 RAG 检索, workspace-based host) ----
@@ -244,14 +288,14 @@ export function knowledgeChatEndpoint(workspaceId: string): string {
 
 /** Per-workspace AgentStudio host (same shape as {@link ragEndpoint}'s host). */
 export function agentStudioHost(workspaceId: string): string {
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com`;
+  return workspaceMaaSOrigin(workspaceId, "cn-beijing");
 }
 
 const SECURITY_PREFIX = "/api/v1/agentstudio/security";
 
 // Security endpoints take an already-resolved AgentStudio host (origin) —
-// normally agentStudioHost(workspaceId), or a --base-url override for
-// pre-release / private / mock. See resolveSecurityHost in client/security.ts.
+// normally agentStudioHost(workspaceId), or a non-gateway --base-url override
+// for private / mock. See resolveSecurityHost in commands/security/shared.ts.
 
 /** GET protection overview — fixed to the last 24 hours, no request params. */
 export function securityOverviewEndpoint(host: string): string {
@@ -358,31 +402,78 @@ export function finetuneCheckpointsPath(jobId: string): string {
   return `/api/v1/fine-tunes/${encodeURIComponent(jobId)}/checkpoints`;
 }
 
-// ---- Custom Model Import (public DashScope host only) ----
+// ---- Custom Model Import (public DashScope host, region-aware host) ----
 
 /**
- * Absolute base endpoint for OSS custom-model import jobs.
+ * OSS custom-model import jobs are served by the PUBLIC DashScope host with the
+ * underscore path `/api/v1/custom_models/import` in BOTH regions; only the host
+ * differs by region:
  *
- * This API family is deployed only on the public DashScope host — workspace
- * hosts (https://<workspace>.cn-beijing.maas.aliyuncs.com) return HTTP 404 for
- * it, even though they serve other /api/v1 routes. Workspace API keys are
- * accepted by the public host, so callers keep using the resolved credential.
+ * - cn-beijing: `https://dashscope.aliyuncs.com`
+ * - Singapore:  `https://dashscope-intl.aliyuncs.com`
+ *
+ * Live probing (2026-12) confirmed the underscore path exists on the public intl
+ * host (HTTP 401 with a dummy key), while the hyphen spelling
+ * `/api/v1/custom-models/import` — the form documented for the per-workspace MaaS
+ * host — answers HTTP 404 on both the public intl host and the workspace host
+ * (`https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com`). The CLI therefore
+ * uses the public host + underscore path. The public host accepts workspace API
+ * keys, so no workspace ID is needed. `modelBaseUrl` only selects the host; the
+ * request credential is unchanged. Under BAILIAN_PRE, Client rewrites both public
+ * hosts to pre-dashscope.
  */
-const CUSTOM_MODEL_IMPORT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/custom_models/import";
+const CUSTOM_MODEL_IMPORT_PATH = "/api/v1/custom_models/import";
 
-/** Create (POST) and list (GET) endpoint. */
-export function customModelImportEndpoint(): string {
-  return CUSTOM_MODEL_IMPORT_ENDPOINT;
+/** Create (POST) and list (GET) endpoint; the host follows the model baseUrl region. */
+export function customModelImportEndpoint(modelBaseUrl?: string): string {
+  const host = isSingaporeModelEndpoint(modelBaseUrl)
+    ? "https://dashscope-intl.aliyuncs.com"
+    : "https://dashscope.aliyuncs.com";
+  return `${host}${CUSTOM_MODEL_IMPORT_PATH}`;
 }
 
-/** Single-import-job get (GET) / delete (DELETE) endpoint. */
-export function customModelImportJobEndpoint(jobId: string): string {
-  return `${CUSTOM_MODEL_IMPORT_ENDPOINT}/${encodeURIComponent(jobId)}`;
+/** Single-import-job get (GET) / delete (DELETE) endpoint, region-aware. */
+export function customModelImportJobEndpoint(jobId: string, modelBaseUrl?: string): string {
+  return `${customModelImportEndpoint(modelBaseUrl)}/${encodeURIComponent(jobId)}`;
 }
 
 /** GET /api/v1/fine-tunes/{job_id}/export/{checkpoint} */
 export function finetuneExportPath(jobId: string, checkpoint: string): string {
   return `/api/v1/fine-tunes/${encodeURIComponent(jobId)}/export/${encodeURIComponent(checkpoint)}`;
+}
+
+// ---- Fine-tune MTU (training units, DashScope /api/v1/fine-tunes/mtu) ----
+
+/** GET /api/v1/fine-tunes/mtu/specs — enabled training-unit specs. */
+export function finetuneMtuSpecsPath(): string {
+  return "/api/v1/fine-tunes/mtu/specs";
+}
+
+/** POST (purchase) and GET (list) endpoint for MTU prepaid instances. */
+export function finetuneMtuInstancesPath(): string {
+  return "/api/v1/fine-tunes/mtu/instances";
+}
+
+/**
+ * GET /api/v1/fine-tunes/mtu/instances/{instance_id} — the path id is always
+ * `mtu_instance_id` (generated at purchase time, always present), never the
+ * NTM `instance_id` that only exists after the payment callback.
+ */
+export function finetuneMtuInstancePath(instanceId: string): string {
+  return `/api/v1/fine-tunes/mtu/instances/${encodeURIComponent(instanceId)}`;
+}
+
+/** POST /api/v1/fine-tunes/mtu/instances/{instance_id}/{action} — scale | renew | unsubscribe. */
+export function finetuneMtuInstanceActionPath(
+  instanceId: string,
+  action: "scale" | "renew" | "unsubscribe",
+): string {
+  return `${finetuneMtuInstancePath(instanceId)}/${action}`;
+}
+
+/** POST /api/v1/fine-tunes/mtu/usage-query — unified usage records API (records | total | summary). */
+export function finetuneMtuUsageQueryPath(): string {
+  return "/api/v1/fine-tunes/mtu/usage-query";
 }
 
 // ---- Model Compression (DashScope /api/v1/fine-tunes/compress) ----
@@ -506,7 +597,7 @@ export function agentStudioFilesPath(): string {
 
 /** Default Sandbox origin when no shared base URL was configured (cn-beijing only). */
 export function sandboxBaseUrl(workspaceId: string): string {
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com`;
+  return workspaceMaaSOrigin(workspaceId, "cn-beijing");
 }
 
 /** Sandbox service prefix, appended to the selected origin just like AgentStudio SDK paths. */

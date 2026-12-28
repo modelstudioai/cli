@@ -13,7 +13,7 @@
 
 | 维度 | E2E（Vitest）                            | 批量压测（`.mjs`）                                                 |
 | ---- | ---------------------------------------- | ------------------------------------------------------------------ |
-| 路径 | `packages/cli/tests/e2e/*.e2e.test.ts`   | `packages/cli/tests/stress/run.mjs` + `targets/*.mjs`、`lib/*.mjs` |
+| 路径 | `packages/commands/tests/e2e/`           | `packages/cli/tests/stress/run.mjs` + `targets/*.mjs`、`lib/*.mjs` |
 | 运行 | `vp test`（真实 API 需 `BAILIAN_E2E=1`） | **仅手动** `pnpm run test:stress -- <target> -- ...`               |
 | 目的 | 回归：help、缺参、dry-run、单条集成      | 并发、限流、耗时统计、批量报告、前置资源 fixtures                  |
 | CI   | 可纳入 `vp test`（skip 块默认跳过）      | **禁止**默认 CI / `vp test` 自动执行                               |
@@ -212,9 +212,9 @@ pnpm run test:stress -- video-edit --reuse-fixtures -- --count 3
 - **未知 target `"--"`**：已在新入口中跳过孤立 `--`；若仍报错请检查是否多空格或 shell 引用
 - 高并发无节流 → DashScope Rate limit（exit 4）；应依赖脚本内限流或降低 `-c`
 - `image-generate` 大批量开启 `REPORT_THUMBNAILS=1` → HTML 变慢
-- 改压测却未同步本文档与 `AGENTS.md`/`CLAUDE.md` 索引
+- 改压测用法后遗漏本文档。场景入口变化时再更新 `AGENTS.md` 索引
 
 ## 与 E2E 的分工
 
-- **改命令选项、help、缺参、单条真实调用** → `tests/e2e/*.e2e.test.ts`
-- **并发、配额、fixtures、批量报告** → `tests/stress/` + **手动** `pnpm run test:stress -- <target>`
+- **改命令选项、help、缺参、单条真实调用** → [命令 E2E](cli-e2e-tests.md#commands-e2e)
+- **并发、配额、fixtures、批量报告** → `packages/cli/tests/stress/` + **手动** `pnpm run test:stress -- <target>`

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import spawn from "cross-spawn";
 import { randomUUID, createHash } from "node:crypto";
 import {
   existsSync,
@@ -51,7 +51,7 @@ const packages = ["core", "runtime", "commands", "cli"].map((name) => {
 const checks = [];
 const userId = `pack-${randomUUID()}`;
 const nodes = new Set();
-let eventId;
+const eventIds = new Set();
 let uncertainWrite = false;
 let cleanupComplete = !live;
 const report = {
@@ -67,39 +67,91 @@ const flush = () =>
   writeFileSync(
     join(output, "report.json"),
     JSON.stringify(
-      { ...report, eventId, nodes: [...nodes], uncertainWrite, cleanupComplete },
+      { ...report, eventIds: [...eventIds], nodes: [...nodes], uncertainWrite, cleanupComplete },
       null,
       2,
     ),
   );
 function execute(args, env = environment) {
   const started = Date.now();
-  let result;
-  try {
-    const stdout = execFileSync(join(installDirectory, "node_modules/.bin/bl"), args, {
-      cwd: installDirectory,
-      env,
-      encoding: "utf8",
-      timeout: 210000,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    result = { status: 0, stdout };
-  } catch (error) {
-    result = {
-      status: error.status,
-      stdout: String(error.stdout ?? ""),
-      stderr: String(error.stderr ?? ""),
-      error: error.code,
-    };
-  }
+  const launcher = process.platform === "win32" ? "bl.cmd" : "bl";
+  const child = spawn.sync(join(installDirectory, "node_modules/.bin", launcher), args, {
+    cwd: installDirectory,
+    env,
+    encoding: "utf8",
+    timeout: 210000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const result = {
+    status: child.status,
+    stdout: child.stdout ?? "",
+    stderr: child.stderr ?? "",
+    error: child.error?.message,
+  };
   checks.push({ args, durationMs: Date.now() - started, ...result });
   flush();
   return result;
 }
 function cli(args, expected = 0, env = environment) {
   const result = execute(args, env);
-  assert.equal(result.status, expected, `${args.join(" ")}: ${result.stderr ?? result.stdout}`);
+  assert.equal(
+    result.status,
+    expected,
+    `${args.join(" ")}: ${result.error || result.stderr || result.stdout}`,
+  );
   return result.stdout;
+}
+function checkSyncPreview() {
+  const directory = "memory archive";
+  const file = join(directory, "first.txt");
+  const nested = join(directory, "topics");
+  mkdirSync(join(installDirectory, nested), { recursive: true });
+  writeFileSync(join(installDirectory, file), "Prefer tea.");
+  writeFileSync(join(installDirectory, nested, "出行.md"), "Prefer trains.");
+
+  const args = [
+    "memory",
+    "sync",
+    "--workspace-id",
+    "ws_smoke",
+    "--user-id",
+    userId,
+    "--dry-run",
+    "--output",
+    "json",
+  ];
+  const single = JSON.parse(cli([...args, "--file", file]));
+  assert.equal(single.extract, false);
+  assert.deepEqual(single.summary, { planned_adds: 1, attempted_adds: 0 });
+  assert.deepEqual(
+    single.items.map((item) => item.request),
+    [{ user_id: userId, custom_content: "Prefer tea." }],
+  );
+
+  const excluded = join(installDirectory, nested, "Node_Modules");
+  mkdirSync(excluded);
+  writeFileSync(join(excluded, "ignored.md"), "Dependency documentation.");
+
+  const recursive = JSON.parse(cli([...args, "--dir", directory, "--extract"]));
+  assert.equal(recursive.extract, true);
+  assert.deepEqual(recursive.skipped, [{ source: "topics/Node_Modules", reason: "excluded" }]);
+  assert.deepEqual(recursive.summary, { planned_adds: 2, attempted_adds: 0 });
+  assert.deepEqual(
+    recursive.items.map((item) => item.source),
+    ["first.txt", "topics/出行.md"],
+  );
+  assert.deepEqual(
+    recursive.items.map((item) => item.request),
+    [
+      { user_id: userId, messages: [{ role: "user", content: "Prefer tea." }] },
+      { user_id: userId, messages: [{ role: "user", content: "Prefer trains." }] },
+    ],
+  );
+
+  const rejected = execute([...args, "--file", file, "--agent", "codex"]);
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.match(rejected.stderr, /--agent/);
+  assert.equal(rejected.stdout, "");
 }
 const liveEnvironment = { ...environment, DASHSCOPE_API_KEY: key, BAILIAN_WORKSPACE_ID: workspace };
 const memory = (args) =>
@@ -113,8 +165,48 @@ async function eventually(read, matches, label, timeout = 180000) {
   } while (Date.now() < deadline);
   throw new Error(`Timed out: ${label}`);
 }
-async function settle() {
-  if (!eventId) return;
+async function checkLiveSync() {
+  const source = join(installDirectory, "live-sync");
+  const archive = join(source, "archive");
+  mkdirSync(archive, { recursive: true });
+  const file = join(source, "preference.txt");
+  const directFact = "我周末最喜欢去陶艺工坊。";
+  writeFileSync(file, directFact);
+  writeFileSync(join(archive, "travel.md"), "请记住，我出差时最喜欢住在青枫酒店。");
+
+  for (const { flags, matches } of [
+    { flags: ["--file", file], matches: (content) => content === directFact },
+    { flags: ["--dir", archive, "--extract"], matches: (content) => content.includes("青枫") },
+  ]) {
+    uncertainWrite = true;
+    flush();
+    const result = execute(
+      ["memory", "sync", ...flags, "--user-id", userId, "--output", "json"],
+      liveEnvironment,
+    );
+    const body = result.stdout.trim() ? JSON.parse(result.stdout) : {};
+    for (const item of body.items ?? []) {
+      if (item.event_id) eventIds.add(item.event_id);
+    }
+    if (body.items?.length === 1 && body.items[0].event_id) uncertainWrite = false;
+    flush();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(body.summary, { planned_adds: 1, attempted_adds: 1 });
+    assert.equal(body.items[0].status, "completed");
+    assert(body.items[0].event_id);
+    const listed = await eventually(
+      () => memory(["list", "--user-id", userId, "--page-size", "100"]),
+      (page) => page.memory_nodes?.some((node) => matches(node.content)),
+      "installed sync readback " + flags[0],
+    );
+    const nodeId = listed.memory_nodes.find((node) => matches(node.content)).memory_node_id;
+    nodes.add(nodeId);
+    const detail = memory(["node", "show", "--node-id", nodeId]).memory_node;
+    assert.equal(detail.memory_node_id, nodeId);
+    assert(matches(detail.content));
+  }
+}
+async function settle(eventId) {
   const deadline = Date.now() + 180000;
   do {
     const response = await fetch(
@@ -143,12 +235,14 @@ try {
     join(installDirectory, "package.json"),
     JSON.stringify({ private: true, name: "memory-package-smoke", version: "1.0.0" }),
   );
-  const installLog = execFileSync(
+  const install = spawn.sync(
     "npm",
     ["install", "--no-audit", "--no-fund", ...packages.map((pkg) => pkg.path)],
     { cwd: installDirectory, env: environment, encoding: "utf8", timeout: 180000 },
   );
-  writeFileSync(join(output, "install.log"), installLog);
+  if (install.error) throw install.error;
+  writeFileSync(join(output, "install.log"), install.stdout + install.stderr);
+  assert.equal(install.status, 0, install.stderr);
   for (const pkg of packages) {
     const installed = join(installDirectory, "node_modules", pkg.name);
     assert(realpathSync(installed).startsWith(installDirectory));
@@ -159,6 +253,7 @@ try {
   cli(["--version"]);
   const paths = [
     "add",
+    "sync",
     "search",
     "list",
     "update",
@@ -171,13 +266,27 @@ try {
     "profile update",
     "profile delete",
     "profile get",
+    "library create",
+    "library list",
+    "library get",
+    "library update",
+    "rule create",
+    "rule list",
+    "rule get",
+    "rule update",
+    "rule delete",
+    "entity list",
+    "entity get",
   ];
   for (const path of paths) cli(["memory", ...path.split(" "), "--help"]);
+  checkSyncPreview();
+  cli(["memory", "library", "delete", "--library-id", "synthetic", "--yes"], 2);
   cli(["memory", "add", "--dry-run"], 2);
   cli(["memory", "list", "--user-id", userId, "--workspace-id", "ws_smoke", "--output", "json"], 3);
   for (const args of [
     ["delete", "--node-id", "synthetic"],
     ["profile", "delete", "--schema-id", "synthetic"],
+    ["rule", "delete", "--library-id", "synthetic", "--project-id", "synthetic"],
   ]) {
     cli(["memory", ...args, "--workspace-id", "ws_smoke", "--output", "json"], 7);
     const dry = JSON.parse(
@@ -255,11 +364,11 @@ try {
       liveEnvironment,
     );
     const added = result.stdout.trim() ? JSON.parse(result.stdout) : {};
-    eventId = added.event_id;
+    if (added.event_id) eventIds.add(added.event_id);
     for (const event of added.events ?? [])
       for (const item of event.result ?? [])
         if (item.memory_node_id) nodes.add(item.memory_node_id);
-    if (eventId) uncertainWrite = false;
+    if (added.event_id) uncertainWrite = false;
     flush();
     assert.equal(result.status, 0, result.stderr);
     assert(
@@ -291,15 +400,16 @@ try {
         body.memory_node?.meta_data?.package_smoke === "updated",
       "installed update readback",
     );
+    await checkLiveSync();
   }
   report.status = "PASS";
 } catch (error) {
   report.status = "FAIL";
   report.error = error instanceof Error ? error.message : String(error);
 } finally {
-  if (live && (uncertainWrite || eventId)) {
+  if (live && (uncertainWrite || eventIds.size)) {
     try {
-      await settle();
+      for (const eventId of eventIds) await settle(eventId);
       const listed = memory(["list", "--user-id", userId, "--page-size", "100"]);
       for (const node of listed.memory_nodes ?? []) nodes.add(node.memory_node_id);
       for (const nodeId of nodes) memory(["delete", "--node-id", nodeId, "--yes"]);

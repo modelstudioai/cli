@@ -5,7 +5,7 @@ import {
   type FlagsDef,
 } from "bailian-cli-core";
 
-import { PUBLIC_DASHSCOPE_NOTE } from "./shared.ts";
+import { IMPORT_ENDPOINT_NOTE } from "./shared.ts";
 
 const LIST_FLAGS = {
   page: {
@@ -56,7 +56,7 @@ export default defineCommand({
     "--page-size 20",
   ],
   notes: [
-    PUBLIC_DASHSCOPE_NOTE,
+    IMPORT_ENDPOINT_NOTE,
     {
       "en-US":
         "status and model-name are server-side filters over the whole result set (not local page filters). FAILED entries include the server-provided error_code.",

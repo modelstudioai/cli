@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import type { LocalizedText } from "bailian-cli-core";
+import { agentStudioHost, PRE_DASHSCOPE_HOST, REGIONS, type LocalizedText } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
 import overview from "../src/commands/security/overview.ts";
 import alerts from "../src/commands/security/alerts.ts";
+import { resolveSecurityHost } from "../src/commands/security/shared.ts";
 
 // View-layer tests for the Agent security commands. They lock in two fixes:
 //   - quiet retains the complete result selected by output=json.
@@ -137,5 +138,44 @@ describe("security alerts output (P2-3 + P3)", () => {
     expect(en).toContain("Total");
     expect(en).toContain("app:");
     expect(zh).not.toBe(en);
+  });
+});
+
+describe("resolveSecurityHost treats public DashScope (incl. pre) as gateway", () => {
+  const identity = { binName: "bl" };
+
+  test("online and pre-dashscope gateways require workspace and use AgentStudio", () => {
+    for (const baseUrl of [REGIONS.cn, `https://${PRE_DASHSCOPE_HOST}`]) {
+      expect(
+        resolveSecurityHost({
+          client: { baseUrl },
+          flags: { workspaceId: "ws-sec" },
+          settings: {},
+          identity,
+        }),
+      ).toBe(agentStudioHost("ws-sec"));
+    }
+  });
+
+  test("gateway without workspace fails instead of falling back to public DashScope", () => {
+    expect(() =>
+      resolveSecurityHost({
+        client: { baseUrl: `https://${PRE_DASHSCOPE_HOST}` },
+        flags: {},
+        settings: {},
+        identity,
+      }),
+    ).toThrow(/Workspace ID is required/);
+  });
+
+  test("non-gateway baseUrl is kept as an explicit host override", () => {
+    expect(
+      resolveSecurityHost({
+        client: { baseUrl: "https://mock.security.test" },
+        flags: {},
+        settings: {},
+        identity,
+      }),
+    ).toBe("https://mock.security.test");
   });
 });

@@ -6,7 +6,7 @@ import {
   toolErrorMessage,
   validateArguments,
 } from "./call-arguments.ts";
-import { endpointFlag, validateEndpoint } from "./protocol-endpoint.ts";
+import { endpointFlag, resolveMcpProtocolTarget, validateEndpoint } from "./protocol-endpoint.ts";
 
 function parseTarget(target: string) {
   const separator = target.indexOf(".");
@@ -22,6 +22,7 @@ export default defineCommand({
     "zh-CN": "建立 MCP 会话并调用工具（tools/call）",
   },
   auth: "apiKey",
+  resolveApiTarget: resolveMcpProtocolTarget,
   usageArgs:
     "--target <server.tool> [--arg k=v ...] [--json '{...}'] [--query <text>] [--url <url>]",
   flags: {

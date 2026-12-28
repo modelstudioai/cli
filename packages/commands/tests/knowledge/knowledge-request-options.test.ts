@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, expect, test, vi } from "vite-plus/test";
 import search from "../../src/commands/knowledge/search.ts";
 import serviceCreate from "../../src/commands/knowledge/service-create.ts";
+import serviceUpdate from "../../src/commands/knowledge/service-update.ts";
 import type { AnyCommand, CommandContext } from "bailian-cli-core";
 const directory = mkdtempSync(join(tmpdir(), "rag-options-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -66,6 +67,7 @@ test("online filters cannot override offline ranking", async () => {
 });
 test("service create passes complete config and unknown fields", async () => {
   const config = {
+    enable_kb_router: false,
     kb_search_configs: [{ id: "index-test", rerank: { model_name: "qwen3-vl-rerank" } }],
     hybrid_rerank: { model_name: "qwen3-vl-rerank" },
     future: { enabled: true },
@@ -76,6 +78,61 @@ test("service create passes complete config and unknown fields", async () => {
     configFile: fixture("service.json", config),
   });
   expect(result.request.agent_config).toEqual(config);
+});
+
+test("service update sends explicit true and false CLI flags as booleans", async () => {
+  const result = await preview(serviceUpdate, {
+    agentId: "agent-test",
+    enableSessionFile: "false",
+    enableRefusal: "true",
+    enableAntiLeak: "false",
+    enableRichText: "true",
+    enableCitation: "false",
+  });
+  expect(result.request.agent_config).toEqual({
+    enable_session_file: false,
+    enable_refusal: true,
+    enable_anti_leak: false,
+    enable_rich_text: true,
+    enable_citation: false,
+  });
+});
+
+test.each([
+  ["create", serviceCreate, { name: "test", scene: "chat" }],
+  ["update", serviceUpdate, { agentId: "agent-test" }],
+] as const)(
+  "service %s sends JSON booleans for config-file switches",
+  async (name, command, flags) => {
+    const config = {
+      enable_anti_leak: "false",
+      enable_citation: true,
+      enable_refusal: "true",
+      enable_rich_text: false,
+      enable_session_file: "false",
+    };
+    const result = await preview(command, {
+      ...flags,
+      configFile: fixture(name + ".json", config),
+    });
+    expect(result.request.agent_config).toEqual({
+      enable_anti_leak: false,
+      enable_citation: true,
+      enable_refusal: true,
+      enable_rich_text: false,
+      enable_session_file: false,
+    });
+  },
+);
+
+test("service create rejects invalid boolean values in the config file", async () => {
+  await expect(
+    preview(serviceCreate, {
+      name: "test",
+      scene: "search",
+      configFile: fixture("invalid-switch.json", { enable_kb_router: 0 }),
+    }),
+  ).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("enable_kb_router") });
 });
 
 test("message files retain full tool history and chat options", async () => {

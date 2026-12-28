@@ -11,6 +11,8 @@ interface WatermarkScenario {
   args: string[];
 }
 
+const happyWanBaseUrl = "https://ws_fixture.cn-beijing.maas.aliyuncs.com";
+
 const scenarios: WatermarkScenario[] = [
   {
     name: "image generate",
@@ -32,7 +34,7 @@ const scenarios: WatermarkScenario[] = [
   {
     name: "video generate",
     routes: VIDEO_ROUTES,
-    args: ["video", "generate", "--prompt", "A cat waves"],
+    args: ["video", "generate", "--prompt", "A cat waves", "--base-url", happyWanBaseUrl],
   },
   {
     name: "video edit",
@@ -49,6 +51,8 @@ const scenarios: WatermarkScenario[] = [
       "https://example.com/person.png",
       "--prompt",
       "Image 1 waves",
+      "--base-url",
+      happyWanBaseUrl,
     ],
   },
 ];

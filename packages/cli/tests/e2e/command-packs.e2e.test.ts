@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,8 +30,9 @@ function parseStderrJsonDiagnostics(stderr: string): unknown[] {
 describe("e2e: Command Pack", () => {
   beforeAll(async () => {
     configDir = await mkdtemp(join(tmpdir(), "bl-command-pack-e2e-"));
+    await mkdir(join(configDir, "update-state"), { recursive: true });
     await writeFile(
-      join(configDir, "update-state.json"),
+      join(configDir, "update-state", "bailian-cli.json"),
       JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
     );
   });

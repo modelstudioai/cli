@@ -1,4 +1,5 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { defineCommand } from "bailian-cli-core";
 import { searchTools } from "./tool-response.ts";
 
@@ -6,6 +7,7 @@ const defaultLimit = 10;
 
 export default defineCommand({
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   description: {
     "en-US": "Find recommended MCP tools for a natural-language query",
     "zh-CN": "根据自然语言需求查找推荐的 MCP 工具",

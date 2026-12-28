@@ -3,8 +3,18 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "vite-plus/test";
+import {
+  ExitCode,
+  type MemoryLibrary,
+  type MemoryLibraryList,
+  type MemoryRule,
+} from "bailian-cli-core";
 import { makeE2eOutputDir, parseStdoutJson, runCommandE2e } from "../../helpers.ts";
-import { MEMORY_DELETE_ROUTES, MEMORY_PROFILE_DELETE_ROUTES } from "../../topic-routes.ts";
+import {
+  MEMORY_DELETE_ROUTES,
+  MEMORY_PROFILE_DELETE_ROUTES,
+  MEMORY_MANAGEMENT_ROUTES,
+} from "../../topic-routes.ts";
 import type {
   MemoryAddBody,
   MemoryNodeDetailBody,
@@ -12,7 +22,12 @@ import type {
   UserProfileBody,
 } from "../shared.ts";
 
-const routes = { ...MEMORY_DELETE_ROUTES, ...MEMORY_PROFILE_DELETE_ROUTES };
+const routes = {
+  "memory sync": "memorySync",
+  ...MEMORY_DELETE_ROUTES,
+  ...MEMORY_PROFILE_DELETE_ROUTES,
+  ...MEMORY_MANAGEMENT_ROUTES,
+};
 export type MemoryNode = NonNullable<MemoryNodeListBody["memory_nodes"]>[number];
 export const liveEnabled = () => process.env.BAILIAN_MEMORY_JOURNEYS === "1";
 export const liveBudget = 600_000;
@@ -24,12 +39,14 @@ export async function eventually<Value>(
   timeoutMs = 120_000,
 ): Promise<Value> {
   const deadline = Date.now() + timeoutMs;
+  let last: Value;
   do {
     const value = await read();
+    last = value;
     if (matches(value)) return value;
     await delay(2000);
   } while (Date.now() < deadline);
-  throw new Error(`Timed out waiting for ${label}`);
+  throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(last).slice(-1800)}`);
 }
 
 export function profileText(profile: UserProfileBody): string {
@@ -57,11 +74,18 @@ export class MemoryJourney {
     result?: unknown;
     error?: string;
   }> = [];
+  private library?: MemoryLibrary;
+  private projectId?: string;
+  private rules = new Set<string>();
+  private readonly writeUsers = new Set<string>();
+  private pendingLibraryName?: string;
+  private readonly pendingRuleNames = new Set<string>();
   private readonly pending = new Set<string>();
   private readonly deleted = new Set<string>();
   private cleanupErrors: string[] = [];
   private uncertainSubmission = false;
   private readonly uncertainSchemas = new Set<string>();
+  private businessFailure?: string;
   private outcome: "RUNNING" | "PASS" | "FAIL" = "RUNNING";
 
   constructor(readonly journeyId: string) {
@@ -79,6 +103,11 @@ export class MemoryJourney {
           userId: this.userId,
           events: [...this.events],
           pending: [...this.pending],
+          library: this.library?.memory_library_id,
+          libraryName: this.library?.name,
+          remainingRules: [...this.rules],
+          pendingLibraryName: this.pendingLibraryName,
+          pendingRuleNames: [...this.pendingRuleNames],
           schemas: [...this.schemas],
           nodes: [...this.nodes],
           deleted: [...this.deleted],
@@ -86,6 +115,7 @@ export class MemoryJourney {
           uncertainSubmission: this.uncertainSubmission,
           uncertainSchemas: [...this.uncertainSchemas],
           outcome: this.outcome,
+          businessFailure: this.businessFailure,
           steps: this.steps,
         },
         null,
@@ -94,7 +124,7 @@ export class MemoryJourney {
     );
   }
 
-  async command<Value>(label: string, args: string[], allowMissing = false): Promise<Value> {
+  private async runCli(label: string, args: string[]) {
     const started = Date.now();
     const result = await runCommandE2e(routes, [
       "memory",
@@ -108,10 +138,15 @@ export class MemoryJourney {
     ]);
     this.steps.push({ label, durationMs: Date.now() - started, result });
     this.flush();
-    if (allowMissing && result.exitCode !== 0) {
+    return result;
+  }
+
+  async command<Value>(label: string, args: string[], allowMissing = false): Promise<Value> {
+    const result = await this.runCli(label, args);
+    if (result.exitCode !== 0) {
       try {
-        const failure = JSON.parse(result.stderr);
-        if (failure.error?.http_status === 404) return {} as Value;
+        const failure = JSON.parse(result.stderr.trim().split("\n").at(-1)!).error;
+        if (allowMissing && failure?.http_status === 404) return {} as Value;
       } catch {
         /* Preserve the original command failure below. */
       }
@@ -120,11 +155,99 @@ export class MemoryJourney {
     return parseStdoutJson<Value>(result.stdout);
   }
 
+  async createLibrary(description: string) {
+    const name = this.journeyId.toLowerCase() + "-" + randomUUID().slice(0, 12);
+    this.pendingLibraryName = name;
+    this.flush();
+    const result = await this.command<MemoryLibrary>("library create", [
+      "library",
+      "create",
+      "--name",
+      name,
+      "--description",
+      description,
+    ]);
+    expect(result.memory_library_id).toBeTruthy();
+    expect(result.name).toBe(name);
+    expect(result.is_default).toBe(false);
+    this.library = result;
+    this.pendingLibraryName = undefined;
+    this.flush();
+    return result;
+  }
+
+  get libraryArgs(): string[] {
+    return this.library ? ["--library-id", this.library.memory_library_id] : [];
+  }
+  private ruleArgs(search = false): string[] {
+    return [
+      ...this.libraryArgs,
+      ...(this.projectId ? [search ? "--project-ids" : "--project-id", this.projectId] : []),
+    ];
+  }
+  async createRule(description: string, extra: string[] = []) {
+    expect(this.library).toBeDefined();
+    const name = "rule-" + randomUUID().slice(0, 12);
+    this.pendingRuleNames.add(name);
+    this.flush();
+    const result = await this.command<MemoryRule>("rule create", [
+      "rule",
+      "create",
+      ...this.libraryArgs,
+      "--name",
+      name,
+      "--description",
+      description,
+      ...extra,
+    ]);
+    expect(result.project_id).toBeTruthy();
+    this.rules.add(result.project_id);
+    this.pendingRuleNames.delete(name);
+    this.flush();
+    expect(result.memory_library_id).toBe(this.library!.memory_library_id);
+    this.projectId = result.project_id;
+    return result;
+  }
+  async deleteRule(id: string) {
+    expect(this.rules.has(id)).toBe(true);
+    await this.command("rule delete", [
+      "rule",
+      "delete",
+      ...this.libraryArgs,
+      "--project-id",
+      id,
+      "--yes",
+    ]);
+    this.rules.delete(id);
+    if (this.projectId === id) this.projectId = undefined;
+    this.flush();
+  }
+  private async verifyLibraryRemoved() {
+    const label = "verify console library cleanup";
+    const library = this.library!;
+    process.stderr.write(
+      `[${this.journeyId}] Delete test library ${library.name} (${library.memory_library_id}) in the console. Waiting for cleanup.\n`,
+    );
+    await eventually(
+      () => this.command<MemoryLibraryList>(label, ["library", "list", "--keyword", library.name]),
+      (result) =>
+        !result.memory_libraries.some(
+          (item) => item.memory_library_id === library.memory_library_id,
+        ),
+      label,
+      180_000,
+    );
+    this.library = undefined;
+    this.rules.clear();
+    this.flush();
+  }
+
   async list(userId = this.userId): Promise<MemoryNode[]> {
     const all: MemoryNode[] = [];
     for (let page = 1; page <= 100; page += 1) {
       const result = await this.command<MemoryNodeListBody>("list", [
         "list",
+        ...this.ruleArgs(),
         "--user-id",
         userId,
         "--page",
@@ -135,7 +258,7 @@ export class MemoryJourney {
       expect(Array.isArray(result.memory_nodes)).toBe(true);
       const rows = result.memory_nodes!;
       all.push(...rows);
-      if (userId === this.userId) for (const node of rows) this.nodes.add(node.memory_node_id);
+      if (this.writeUsers.has(userId)) for (const node of rows) this.nodes.add(node.memory_node_id);
       this.flush();
       if (rows.length === 0 || (result.total !== undefined && all.length >= result.total))
         return all;
@@ -146,6 +269,7 @@ export class MemoryJourney {
   async search(query: string, userId = this.userId): Promise<MemoryNode[]> {
     const result = await this.command<MemoryNodeListBody>("search", [
       "search",
+      ...this.ruleArgs(true),
       "--user-id",
       userId,
       "--query",
@@ -199,10 +323,55 @@ export class MemoryJourney {
     return result.events!;
   }
 
+  async syncDirectory(directory: string, extract: boolean, dryRun: boolean) {
+    if (!dryRun) this.writeUsers.add(this.userId);
+    type Receipt = {
+      summary: { planned_adds: number; attempted_adds: number };
+      items: Array<{ event_id?: string; status?: string }>;
+    };
+    const response = await this.runCli(dryRun ? "preview sync" : "sync", [
+      "sync",
+      ...this.ruleArgs(),
+      "--dir",
+      directory,
+      "--extract",
+      String(extract),
+      "--user-id",
+      this.userId,
+      ...(dryRun ? ["--dry-run"] : []),
+    ]);
+    const receipt = response.stdout.trim() ? parseStdoutJson<Receipt>(response.stdout) : undefined;
+    for (const item of receipt?.items ?? []) {
+      if (!item.event_id) continue;
+      this.events.add(item.event_id);
+      if (item.status === "unconfirmed") this.pending.add(item.event_id);
+    }
+    this.flush();
+    if (response.exitCode === ExitCode.TIMEOUT && receipt && this.pending.size) {
+      // Observe the accepted event without replaying a write or deleting its inputs.
+      for (const id of this.pending) {
+        const events = await this.settle(id);
+        expect(events.every((event) => event.status !== "FAILED")).toBe(true);
+      }
+      expect(receipt.summary.attempted_adds).toBe(receipt.summary.planned_adds);
+    } else {
+      expect(response.exitCode, response.stderr).toBe(0);
+    }
+    if (!receipt) throw new Error("Missing memory sync receipt");
+    return receipt;
+  }
+
   async add(
     text: string,
-    options: { direct?: boolean; schemaId?: string; requireExtraction?: boolean } = {},
+    options: {
+      direct?: boolean;
+      schemaId?: string;
+      requireExtraction?: boolean;
+      userId?: string;
+    } = {},
   ): Promise<string> {
+    const userId = options.userId ?? this.userId;
+    this.writeUsers.add(userId);
     const payload = options.direct
       ? ["--content", text]
       : ["--messages", JSON.stringify([{ role: "user", content: text }])];
@@ -218,8 +387,9 @@ export class MemoryJourney {
         attempt === 1 ? "add" : `add retry ${attempt - 1}`,
         [
           "add",
+          ...this.ruleArgs(),
           "--user-id",
-          this.userId,
+          userId,
           ...payload,
           ...(options.schemaId ? ["--profile-schema", options.schemaId] : []),
           "--wait",
@@ -250,7 +420,11 @@ export class MemoryJourney {
 
   async remove(nodeId: string, allowMissing = false) {
     expect(this.nodes.has(nodeId), "may only delete this journey's nodes").toBe(true);
-    await this.command("delete", ["delete", "--node-id", nodeId, "--yes"], allowMissing);
+    await this.command(
+      "delete",
+      ["delete", "--node-id", nodeId, ...this.libraryArgs, "--yes"],
+      allowMissing,
+    );
     this.deleted.add(nodeId);
     this.flush();
   }
@@ -307,6 +481,8 @@ export class MemoryJourney {
         failed(error);
       }
     }
+    if (this.pending.size)
+      throw new Error(`Cleanup deferred until accepted memory events finish: ${this.outputDir}`);
     for (const nodeId of this.nodes) {
       if (this.deleted.has(nodeId)) continue;
       try {
@@ -315,17 +491,18 @@ export class MemoryJourney {
         failed(error);
       }
     }
-    try {
-      for (let round = 0; round < 10; round += 1) {
-        const active = (await this.list()).filter((node) => node.status !== "delete");
-        if (!active.length) break;
-        for (const node of active) await this.remove(node.memory_node_id);
-        await delay(2000);
+    for (const userId of this.writeUsers)
+      try {
+        for (let round = 0; round < 10; round += 1) {
+          const active = (await this.list(userId)).filter((node) => node.status !== "delete");
+          if (!active.length) break;
+          for (const node of active) await this.remove(node.memory_node_id);
+          await delay(2000);
+        }
+        expect((await this.list(userId)).filter((node) => node.status !== "delete")).toEqual([]);
+      } catch (error) {
+        failed(error);
       }
-      expect((await this.list()).filter((node) => node.status !== "delete")).toEqual([]);
-    } catch (error) {
-      failed(error);
-    }
     for (const schemaId of this.schemas) {
       try {
         await this.command("profile cleanup", [
@@ -341,6 +518,22 @@ export class MemoryJourney {
       }
     }
     this.flush();
+    for (const id of this.rules) {
+      try {
+        await this.deleteRule(id);
+      } catch (error) {
+        failed(error);
+      }
+    }
+    if (this.library) {
+      try {
+        await this.verifyLibraryRemoved();
+      } catch (error) {
+        failed(error);
+      }
+    }
+    if (this.library || this.pendingLibraryName || this.pendingRuleNames.size)
+      failed("Unreconciled management resources: see library and rule handles in evidence");
     if (this.uncertainSubmission) {
       this.cleanupErrors.push(
         "Submission receipt unavailable: late writes may require manual cleanup for this synthetic user",
@@ -355,6 +548,11 @@ export class MemoryJourney {
       throw new Error(`Cleanup incomplete: ${this.outputDir}`);
   }
 
+  recordBusinessFailure(error: unknown) {
+    this.businessFailure = error instanceof Error ? error.message : String(error);
+    this.flush();
+  }
+
   finish(passed: boolean) {
     this.outcome = passed ? "PASS" : "FAIL";
     this.flush();
@@ -367,6 +565,7 @@ export async function journey(journeyId: string, run: (fixture: MemoryJourney) =
   try {
     await run(fixture);
   } catch (error) {
+    fixture.recordBusinessFailure(error);
     failures.push(error);
   }
   try {

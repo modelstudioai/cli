@@ -5,12 +5,14 @@ export type CredentialFailure =
   | "missing-api-key"
   | "missing-console-token"
   | "expired-console-session"
+  | "unverified-console-renewal"
   | "missing-openapi-pair"
   | "incomplete-openapi-flag"
   | "incomplete-openapi-env"
   | "incomplete-openapi-config"
   | "aliyun-oauth-session"
   | "missing-aliyun-session"
+  | "invalid-aliyun-session"
   | "aliyun-refresh-uncertain"
   | "changed-openapi-identity";
 

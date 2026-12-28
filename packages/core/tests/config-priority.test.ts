@@ -43,10 +43,10 @@ test("maps --biz-from flag into settings.bizFrom (not persisted)", () => {
 test("token-plan Profile 预设保持固定", () => {
   expect(getModelProfilePreset("token-plan")).toEqual({
     baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com",
-    defaultTextModel: "qwen3.8-max",
-    defaultVideoModel: "happyhorse-1.1-t2v",
-    defaultImageToVideoModel: "happyhorse-1.1-i2v",
-    defaultReferenceToVideoModel: "happyhorse-1.1-r2v",
+    defaultTextModel: "qwen4-max",
+    defaultVideoModel: "happywan",
+    defaultImageToVideoModel: "happywan",
+    defaultReferenceToVideoModel: "happywan",
     defaultImageModel: "wan2.7-image",
     defaultSpeechModel: "qwen-audio-3.0-tts-plus",
     defaultSpeechRecognitionModel: "qwen-audio-3.0-asr-flash",
@@ -96,6 +96,14 @@ test("watermark 从配置文件进入 Settings，缺省时保持合规默认值 
   expect(parseConfigFile({ watermark: "false" }).watermark).toBeUndefined();
   expect(resolve({ file: { watermark: false } }).watermark).toBe(false);
   expect(resolve({}).watermark).toBe(true);
+});
+
+test("skill_fanout 从配置文件进入 Settings，缺省时保持默认开启，非布尔值忽略", () => {
+  expect(parseConfigFile({ skill_fanout: false }).skill_fanout).toBe(false);
+  expect(parseConfigFile({ skill_fanout: true }).skill_fanout).toBe(true);
+  expect(parseConfigFile({ skill_fanout: "false" }).skill_fanout).toBeUndefined();
+  expect(resolve({ file: { skill_fanout: false } }).skillFanout).toBe(false);
+  expect(resolve({}).skillFanout).toBe(true);
 });
 
 test("baseUrl:flag > env > file > 默认，所有来源统一归一化", () => {
