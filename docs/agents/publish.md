@@ -118,6 +118,16 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
    - 临时写入七包版本 → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json。
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
+### AI 生成耗时与脱敏轨迹
+
+在 Publish 的 Summary 查看正式版候选生成用时、模型 HTTP 请求及重试次数、工具执行时间和 Token 用量。在 Artifacts 下载 `release-ai-trace`，保留 7 天。同一运行重试时更新这份记录。三份文件只供排查，不参与候选校验、审批和交付。
+
+- `summary.md` 与运行摘要一致。总耗时为 Codex 进程用时。成功请求从发起到流式结束计时，包含网络等待。工具耗时按执行区间去重，请求与工具可能重叠。
+- `timeline.md` 按相对启动时间排列。命令只显示白名单类别及提及的文件类别，不能据此断定实际读取了哪些文件。
+- `events.jsonl` 保存相同事件的结构化数据。时间单位为毫秒，缺失值用 `null`。只记录 CLI 明确报告的重试。快速失败、超大事件、遥测未送达时可能只有部分记录，不能把剩余时间算成模型推理时间。
+
+采集器只监听本机随机端口，从 Codex JSON 事件和本机 OpenTelemetry 事件提取数字及固定分类。禁止输出原始事件、参数、路径、提示词、回复、推理正文、凭证和错误详情。生成进程失败仍尝试保存轨迹，采集或上传失败不阻断候选流程。Beta 不走此步骤。
+
 ### 正式版官方 Skill 同步
 
 自动合并使用仓库工作流令牌，不能依赖合并后的 push 再启动同步。正式版在 CDN 回读通过后，用发布提交中每个官方 Skill 的相对文件路径和原始内容计算摘要，核对 OSS 索引的 `object` 和 `contentHash`。有差异才调用一次现有 FC 的 `publish-skills`，等待索引更新，全部匹配后才记录完成。普通功能合并仍由 `publish-skills.yml` 处理 `skills/**`，Beta 不同步正式 Skill。

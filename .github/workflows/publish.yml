@@ -167,7 +167,9 @@ jobs:
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
       - name: 用发版 Skill 生成版本、更新日志并核对能力清单
+        id: agent
         env:
+          RELEASE_AI_TRACE: "1"
           RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
           RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}
           RELEASE_CODEX_API_KEY: ${{ secrets.RELEASE_CODEX_API_KEY }}
@@ -196,6 +198,20 @@ jobs:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
           retention-days: 7
+      - name: 保存脱敏 AI 耗时与执行轨迹
+        if: always() && steps.agent.outputs.trace_dir != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-ai-trace
+          path: |
+            ${{ steps.agent.outputs.trace_dir }}/summary.md
+            ${{ steps.agent.outputs.trace_dir }}/timeline.md
+            ${{ steps.agent.outputs.trace_dir }}/events.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
   open:
     name: 创建稳定版发布 PR

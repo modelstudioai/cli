@@ -111,37 +111,39 @@ const prompt = [
     : "最终消息作为 PR 正文，用 Markdown 给出版本理由、逐条源码链接与待核实项。源码链接使用完整 SHA。",
 ].join("\n");
 
-execFileSync(
-  "codex",
-  [
-    "--ask-for-approval",
-    "never",
-    "exec",
-    "--ephemeral",
-    "--ignore-user-config",
-    "--ignore-rules",
-    "--sandbox",
-    "workspace-write",
-    "--model",
-    model,
-    "--output-last-message",
-    body,
-    "-c",
-    'model_provider="release"',
-    "-c",
-    'model_providers.release.name="Bailian Release"',
-    "-c",
-    "model_providers.release.base_url=" + JSON.stringify(provider.href.replace(/\/$/, "")),
-    "-c",
-    'model_providers.release.env_key="RELEASE_CODEX_API_KEY"',
-    "-c",
-    'model_providers.release.wire_api="responses"',
-    "-c",
-    'shell_environment_policy.exclude=["RELEASE_CODEX_API_KEY","GITHUB_TOKEN","GH_TOKEN","ACTIONS_*"]',
-    "-",
-  ],
-  { input: prompt, stdio: ["pipe", "ignore", "ignore"] },
-);
+const codexArgs = [
+  "--ask-for-approval",
+  "never",
+  "exec",
+  "--ephemeral",
+  "--ignore-user-config",
+  "--ignore-rules",
+  "--sandbox",
+  "workspace-write",
+  "--model",
+  model,
+  "--output-last-message",
+  body,
+  "-c",
+  'model_provider="release"',
+  "-c",
+  'model_providers.release.name="Bailian Release"',
+  "-c",
+  "model_providers.release.base_url=" + JSON.stringify(provider.href.replace(/\/$/, "")),
+  "-c",
+  'model_providers.release.env_key="RELEASE_CODEX_API_KEY"',
+  "-c",
+  'model_providers.release.wire_api="responses"',
+  "-c",
+  'shell_environment_policy.exclude=["RELEASE_CODEX_API_KEY","GITHUB_TOKEN","GH_TOKEN","ACTIONS_*"]',
+  "-",
+];
+if (process.env.RELEASE_AI_TRACE === "1") {
+  const { runTracedCodex } = await import("./run-traced-codex.mjs");
+  await runTracedCodex(codexArgs, prompt);
+} else {
+  execFileSync("codex", codexArgs, { input: prompt, stdio: ["pipe", "ignore", "ignore"] });
+}
 
 if (
   policy !== "legacy" &&
