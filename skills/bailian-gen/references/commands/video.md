@@ -125,7 +125,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--image <url>`             | string  | no       | Input image URL for image-to-video generation                                                                        |
 | `--last-frame <url>`        | string  | no       | Last frame image URL (alone with HappyWan, or with --image for first+last frame mode)                                |
 | `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                                          |
-| `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                           |
+| `--resolution <res>`        | string  | no       | Resolution tier: 480P / 720P / 1080P (default: 1080P; valid values depend on the model)                              |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (e.g. 16:9, 9:16, 1:1)                                                                                  |
 | `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)       |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                              |
@@ -147,6 +147,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 - Explicit --model auto routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags (such as --seed / --file / --negative-prompt / --prompt-extend) fail fast with a usage error and do not fall back to REST.
 - Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model. A Profile default of auto therefore falls back to wan3.0-video for those legacy flags instead of entering MCP.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
+- Resolution tiers by model: happywan, happywan-prime and wan3.0-video accept 480P / 720P / 1080P (4K only on happywan-prime); happyhorse i2v accepts 480P / 720P / 1080P; wan2.7-series models accept only 720P / 1080P.
 - Prime mode requires an explicit model.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
@@ -197,7 +198,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 | `--ref-video <url>`         | array   | no       | Reference video URL or local file (repeatable)                                                                                                           |
 | `--image-voice <url>`       | array   | no       | Voice URL for corresponding image (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)     |
 | `--video-voice <url>`       | array   | no       | Voice URL for corresponding ref-video (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt) |
-| `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                                                               |
+| `--resolution <res>`        | string  | no       | Resolution tier: 480P / 720P / 1080P (default: 1080P; valid values depend on the model)                                                                  |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (16:9, 9:16, 1:1)                                                                                                                           |
 | `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)                                           |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                                  |
@@ -215,6 +216,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 - Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
+- Resolution tiers by model: happywan, happywan-prime and wan3.0-video accept 480P / 720P / 1080P (4K only on happywan-prime); happyhorse r2v accepts 480P except happyhorse-1.0-r2v; wan2.7-series models accept only 720P / 1080P.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 

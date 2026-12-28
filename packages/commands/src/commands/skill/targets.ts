@@ -218,6 +218,43 @@ export function fanoutAgents(ctx: FanoutContext): AgentTarget[] {
   });
   return [];
 }
+
+// QwenWork also installs its own copies. Exclude those before checking the
+// shared install so an independent skill cannot block other agents.
+export function preserveQwenWorkSkill(
+  agent: string | null,
+  path: string,
+  output?: CommandContext["output"],
+) {
+  if (
+    agent !== "qwenwork" ||
+    !lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ||
+    !existsSync(join(path, "SKILL.md"))
+  )
+    return false;
+  output?.warning({
+    code: "QWENWORK_SKILL_PRESERVED",
+    message: {
+      "en-US": `Kept the independently installed QwenWork skill at ${path}. QwenWork may continue using that copy.`,
+      "zh-CN": `已保留千问办公独立安装的 Skill（${path}）。千问办公可能继续使用该副本。`,
+    },
+    details: { agent, path },
+  });
+  return true;
+}
+
+export function skillFanoutTargets(
+  agents: AgentTarget[],
+  name: string,
+  entry: SkillLockEntry | undefined,
+  output?: CommandContext["output"],
+) {
+  return agents.filter((agent) => {
+    const path = join(agent.skillsDir, name);
+    return entry?.links?.includes(path) || !preserveQwenWorkSkill(agent.id, path, output);
+  });
+}
+
 export function installTargets(flags: Selection, settings: CommandContext["settings"]): Target[] {
   const scope = flags.scope ?? "user";
   const agents = new Set(detectInstalledAgents().map((target) => target.id));
