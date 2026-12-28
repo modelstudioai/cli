@@ -11,6 +11,7 @@ import {
   modelsLimitsPath,
   resolveDiagnosticWindow,
   unwrapConsoleResponse,
+  unwrapResponse,
   type CommandContext,
   type BilingualText,
   type DoctorCheckResult,
@@ -569,16 +570,29 @@ async function checkFreeTier(
     reportedTotal = null;
     sampled = false;
   } else {
-    const page = await fetchModelList((api, data) => ctx.client.console(api, data), {
-      pageNo: 1,
-      pageSize: FREE_TIER_CATALOG_QUERY_LIMIT,
-    });
+    let catalogResponse: Record<string, unknown> | undefined;
+    const page = await fetchModelList(
+      async (api, data) => {
+        const response = await ctx.client.console<Record<string, unknown>>(api, data);
+        catalogResponse = response;
+        return response;
+      },
+      {
+        pageNo: 1,
+        pageSize: FREE_TIER_CATALOG_QUERY_LIMIT,
+      },
+    );
     const names = page.models.map((item) =>
       typeof item.model === "string" ? item.model.trim() : "",
     );
     models = [...new Set(names.filter(Boolean))].slice(0, FREE_TIER_CATALOG_QUERY_LIMIT);
-    reportedTotal = countValue(page.reportedTotal) ?? null;
-    const comparable = page.grouped === false;
+    const catalogData = catalogResponse ? unwrapResponse(catalogResponse) : undefined;
+    reportedTotal = countValue(catalogData?.total) ?? null;
+    const catalogGroups = (catalogData?.list as Record<string, unknown>[] | undefined) ?? [];
+    const grouped = catalogGroups.some(
+      (group) => (group.items as Record<string, unknown>[] | undefined)?.length,
+    );
+    const comparable = !grouped;
     catalogTotal =
       comparable && reportedTotal !== null && reportedTotal >= models.length ? reportedTotal : null;
     sampled =

@@ -592,9 +592,13 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             if (!recoverable) {
               registry ??= await getRegistry(translator);
               resolution ??= resolve(argv, registry, localize);
-              const doctorRun = resolution.kind === "run" && resolution.path[0] === "doctor";
-              const bareDoctor =
-                resolution.kind === "run" && resolution.path.join(" ") === "doctor";
+              const commandPath = resolution.kind === "run" ? resolution.path.join(" ") : "";
+              const doctorRun =
+                commandPath === "doctor" ||
+                commandPath === "doctor agent" ||
+                commandPath === "doctor auth" ||
+                commandPath === "doctor account";
+              const bareDoctor = commandPath === "doctor";
               recoverable =
                 doctorRun &&
                 (isConfigReadFailure(error) ||

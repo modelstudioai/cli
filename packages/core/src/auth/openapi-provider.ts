@@ -179,6 +179,12 @@ export function cachedOAuthConsoleToken(
   return cached;
 }
 
+class InvalidOAuthSessionError extends CredentialError {
+  constructor(message: string) {
+    super("missing-aliyun-session", message);
+  }
+}
+
 export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
   if (!raw)
     throw new CredentialError(
@@ -189,8 +195,7 @@ export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
   try {
     session = JSON.parse(raw);
   } catch {
-    throw new CredentialError(
-      "invalid-aliyun-session",
+    throw new InvalidOAuthSessionError(
       "The Aliyun OAuth session is corrupted. / 阿里云 OAuth 会话已损坏。",
     );
   }
@@ -201,10 +206,7 @@ export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
     typeof session.accessTokenExpiresAt !== "number" ||
     !Number.isFinite(session.accessTokenExpiresAt)
   )
-    throw new CredentialError(
-      "invalid-aliyun-session",
-      "Invalid Aliyun OAuth session. / 阿里云 OAuth 会话无效。",
-    );
+    throw new InvalidOAuthSessionError("Invalid Aliyun OAuth session. / 阿里云 OAuth 会话无效。");
   if (
     session.sts &&
     (typeof session.sts.accessKeyId !== "string" ||
@@ -216,14 +218,10 @@ export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
       typeof session.sts.expiresAt !== "number" ||
       !Number.isFinite(session.sts.expiresAt))
   )
-    throw new CredentialError(
-      "invalid-aliyun-session",
-      "Invalid cached STS credentials. / 缓存的 STS 凭据无效。",
-    );
+    throw new InvalidOAuthSessionError("Invalid cached STS credentials. / 缓存的 STS 凭据无效。");
   if (session.consoleTokens) {
     if (typeof session.consoleTokens !== "object" || Array.isArray(session.consoleTokens))
-      throw new CredentialError(
-        "invalid-aliyun-session",
+      throw new InvalidOAuthSessionError(
         "Invalid cached Console credentials. / 缓存的控制台凭据无效。",
       );
     for (const cached of Object.values(session.consoleTokens))
@@ -234,8 +232,7 @@ export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
         (cached.expiresAt !== undefined &&
           (typeof cached.expiresAt !== "number" || !Number.isFinite(cached.expiresAt)))
       )
-        throw new CredentialError(
-          "invalid-aliyun-session",
+        throw new InvalidOAuthSessionError(
           "Invalid cached Console credentials. / 缓存的控制台凭据无效。",
         );
   }
@@ -753,7 +750,15 @@ export function createOpenApiCredentialProvider(
     async peekConsoleCredential(target) {
       // Doctor needs to observe an expired cache entry and report its expiry;
       // it still never uses that entry for a request.
-      return this.getConsoleCredential(target, { includeExpired: true });
+      try {
+        return await this.getConsoleCredential(target, { includeExpired: true });
+      } catch (error) {
+        if (error instanceof InvalidOAuthSessionError)
+          throw new CredentialError("invalid-aliyun-session", error.message, error.hint, {
+            cause: error,
+          });
+        throw error;
+      }
     },
     async peekCachedOpenApiCredential() {
       const cached = await readCachedSigner();

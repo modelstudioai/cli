@@ -30,6 +30,7 @@ import type { OAuthSecretStore } from "../src/auth/secure-store.ts";
 import { makeAuthStore } from "../src/auth/store.ts";
 import type { ConsoleCredential } from "../src/auth/types.ts";
 import { Client } from "../src/client/client.ts";
+import { ConsoleSession } from "../src/client/console-session.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { anonymousConsoleCall } from "../src/console/gateway.ts";
 import {
@@ -1604,6 +1605,43 @@ describe("Console cache and endpoint isolation", () => {
     });
     expect(await instance.provider.getConsoleCredential(TARGET)).toBeUndefined();
   });
+
+  test.each(["{broken", "{}", undefined])(
+    "Console session %s preserves ordinary fallback and reports diagnostic state",
+    async (stored) => {
+      const instance = await setup();
+      if (stored === undefined) instance.values.delete(REFERENCE);
+      else instance.values.set(REFERENCE, stored);
+      const settings = buildSettings(instance.sources);
+      const client = new Client({
+        identity: deps.identity,
+        settings,
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+      });
+      const peek = await client.peekConsoleCredential();
+      expect(peek.state).toBe(stored === undefined ? "absent" : "indeterminate");
+
+      await expect(instance.provider.getConsoleCredential(TARGET)).rejects.toMatchObject({
+        reason: "missing-aliyun-session",
+      });
+
+      const fallback = new Error("fallback renewal reached");
+      const renew = vi.fn(async () => {
+        throw fallback;
+      });
+      const ordinary = new ConsoleSession({
+        identity: deps.identity,
+        settings,
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+        resolveConsoleOpenApiCredential: renew,
+      });
+      await expect(ordinary.prepare()).rejects.toBe(fallback);
+      expect(renew).toHaveBeenCalledTimes(1);
+      expect(transport).not.toHaveBeenCalled();
+    },
+  );
 
   test("separate providers write a single Console token under the real session lock", async () => {
     const instance = await setup();

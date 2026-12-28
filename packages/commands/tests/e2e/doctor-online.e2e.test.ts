@@ -427,6 +427,15 @@ describe("e2e: doctor", () => {
       );
       expect(ordinary.exitCode).not.toBe(0);
       expect(ordinary.stderr).toMatch(/EISDIR|directory/i);
+
+      for (const args of [
+        ["doctor", "ask", "--message", "InvalidApiKey", "--dry-run", "--output", "json"],
+        ["doctor", "export", "--output", "json"],
+      ]) {
+        const existing = await runCommandInProcess(DOCTOR_ROUTES, args, env);
+        expect(existing.exitCode).not.toBe(0);
+        expect(existing.stderr).toMatch(/EISDIR|directory/i);
+      }
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
@@ -490,10 +499,8 @@ describe("e2e: doctor", () => {
           ["doctor", "export", "--report", reportPath, "--out", outPath, "--output", "json"],
           env,
         );
-        expect(exported.exitCode, exported.stderr).toBe(0);
-        expect(
-          parseStdoutJson<{ contents: { version: string } }>(exported.stdout).contents.version,
-        ).toBe("1");
+        expect(exported.exitCode).toBe(2);
+        expect(exported.stderr).toMatch(/does not match|environment/i);
 
         const ordinary = await runCommandInProcess(
           CONFIG_ROUTES,
