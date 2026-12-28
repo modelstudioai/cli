@@ -13,6 +13,8 @@ description: >-
 
 # Aliyun Model Studio CLI (`bl`)
 
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
+
 先读[共享协议](../bailian-protocol/SKILL.md)。读不到时停止执行，提示 `bl skill init`。按服务选择、授权、版本检查和鉴权规则执行。仅在已选择百炼后使用下表。产品不明确的用量、套餐或限流问题先确认产品。高风险操作按[确认规则](../bailian-protocol/SKILL.md#high-risk-operation-confirmation-mandatory)处理，禁止自动加 `--yes`。
 
 ## When to use which command
