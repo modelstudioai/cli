@@ -14,6 +14,15 @@ import { dirname, join } from "node:path";
 import { getSkillsDir, type SkillLockFile } from "bailian-cli-core";
 import { present } from "./targets.ts";
 
+export class SkillRollbackError extends AggregateError {
+  constructor(
+    readonly original: unknown,
+    readonly restoreErrors: unknown[],
+  ) {
+    super([original, ...restoreErrors], String(original));
+  }
+}
+
 /** Stage each path on its own filesystem and keep every original until the ledger is committed. */
 export function commitTargets<Result>(
   targets: { path: string; source?: string }[],
@@ -50,7 +59,7 @@ export function commitTargets<Result>(
         errors.push(restoreError);
       }
     }
-    if (errors.length) throw new AggregateError([error, ...errors], String(error));
+    if (errors.length) throw new SkillRollbackError(error, errors);
     throw error;
   }
   for (const { directory } of transactions) {

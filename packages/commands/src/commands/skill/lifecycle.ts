@@ -143,25 +143,41 @@ function verifyDestination(
   return path;
 }
 
+// A file or a link cycle in an unrelated agent's root cannot expose a skill.
+// Keep permission errors and all checks on actual write targets strict.
+function agentDependsOn(candidate: string, target: string, mode: "entry" | "contents") {
+  try {
+    return traversesSkillPath(candidate, target, mode);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOTDIR" || code === "ELOOP") return false;
+    throw error;
+  }
+}
+
 // Detaching an intermediate link would also switch other agents to the new copy.
 function checkDependents(
   path: string,
   name: string,
   selected: string,
+  recorded: string[],
   localize: Context["localize"],
 ) {
-  if (
-    getAgentTargets().some(
-      (agent) =>
-        agent.id !== selected && traversesSkillPath(join(agent.skillsDir, name), path, "entry"),
-    )
-  )
+  // A relocated agent can still have a live link in its previous config directory.
+  const candidates = new Set(recorded.map((link) => resolve(link)));
+  candidates.delete(path);
+  for (const agent of getAgentTargets()) {
+    if (agent.id !== selected) candidates.add(join(agent.skillsDir, name));
+  }
+  for (const candidate of candidates) {
+    if (!agentDependsOn(candidate, path, "entry")) continue;
     throw new BailianError(
       localize({
-        "en-US": `SHARED_TARGET: Another agent links to ${path}. Update without --agent.`,
-        "zh-CN": `SHARED_TARGET: 其他 Agent 也链接到 ${path}，请去掉 --agent 后更新。`,
+        "en-US": `SHARED_TARGET: ${candidate} depends on ${path}. Check the link before updating this agent separately.`,
+        "zh-CN": `SHARED_TARGET: ${candidate} 依赖 ${path}，请先检查该链接，再单独更新此 Agent。`,
       }),
     );
+  }
 }
 
 export async function runSkillLifecycle(
@@ -301,10 +317,7 @@ export async function runSkillLifecycle(
       const checkAliases = () => {
         for (const agent of getAgentTargets()) {
           const path = join(agent.skillsDir, name);
-          if (
-            !managed.has(path) &&
-            traversesSkillPath(path, join(getSkillsDir(), name), "contents")
-          )
+          if (!managed.has(path) && agentDependsOn(path, join(getSkillsDir(), name), "contents"))
             throw new BailianError(`UNTRACKED_CONFLICT: ${path}`);
         }
       };
@@ -386,12 +399,15 @@ export async function runSkillLifecycle(
           !current
         ) {
           const selected = flags.agent;
-          checkDependents(path, name, selected, ctx.localize);
+          // The shared record retains the other links even after this agent detaches.
+          const assertIndependent = () =>
+            checkDependents(path, name, selected, lock.skills[name]?.links ?? [], ctx.localize);
+          assertIndependent();
           if (!ctx.settings.dryRun) {
             const assertUnchanged = guardSkillTargets([path, backing]);
             recheckGroup = () => {
               assertUnchanged();
-              checkDependents(path, name, selected, ctx.localize);
+              assertIndependent();
               verify();
             };
           }

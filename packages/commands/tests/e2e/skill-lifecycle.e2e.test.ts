@@ -24,8 +24,31 @@ const id = "skill_document";
 const origin = "https://catalog.example.test";
 const registry = "https://registry.example.test";
 const collection = "/api/v1/skills";
+// Simulate only the agent paths held open during rollback.
+const blockedRemovals = vi.hoisted(() => new Set<string>());
+const blockedRestores = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    rmSync(...args: Parameters<typeof actual.rmSync>) {
+      const [path] = args;
+      if (typeof path === "string" && blockedRemovals.has(path))
+        throw new Error("fixture path in use");
+      actual.rmSync(...args);
+    },
+    renameSync(...args: Parameters<typeof actual.renameSync>) {
+      const [, destination] = args;
+      if (typeof destination === "string" && blockedRestores.has(destination))
+        throw new Error(`fixture restore failed: ${destination}`);
+      actual.renameSync(...args);
+    },
+  };
+});
 const temporary: string[] = [];
 afterEach(() => {
+  blockedRemovals.clear();
+  blockedRestores.clear();
   vi.restoreAllMocks();
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -1499,23 +1522,28 @@ test("legacy OSS update cannot detach an intermediate link for just one agent", 
   }
 });
 
-test.each(["before update", "during download"])(
-  "legacy OSS update protects a multi-hop dependent created %s",
-  async (when) => {
+test.each([
+  [".cursor", "before update"],
+  [".cursor", "during download"],
+  ["previous-config", "before update"],
+  ["previous-config", "during download"],
+])(
+  "single-agent OSS update protects a recorded multi-hop dependent in %s created %s",
+  async (root, when) => {
     const { run, home, name, canonical, outer, lock, state } = await initLegacySkill();
-    const cursor = join(home, ".cursor", "skills", name);
+    const dependent = join(home, root, "skills", name);
     const bridge = join(home, "intermediate");
-    mkdirSync(dirname(cursor), { recursive: true });
+    mkdirSync(dirname(dependent), { recursive: true });
     symlinkSync(process.platform === "win32" ? outer : relative(home, outer), bridge, "junction");
-    const attachCursor = () => symlinkSync(bridge, cursor, "junction");
+    const attach = () => symlinkSync(bridge, dependent, "junction");
     const ledger = JSON.parse(readFileSync(lock, "utf8"));
-    ledger.skills[name].links.push(outer, cursor);
+    ledger.skills[name].links.push(outer, dependent);
     writeFileSync(lock, JSON.stringify(ledger));
     const before = readFileSync(lock);
     const args = ["update", "--name", name, "--agent", "claude-code"];
-    if (when === "during download") state.onOssDownload = attachCursor;
+    if (when === "during download") state.onOssDownload = attach;
     else {
-      attachCursor();
+      attach();
       const preview = await run([...args, "--dry-run"]);
       expect(preview.exitCode, preview.stderr).toBe(1);
       expect(JSON.parse(preview.stdout).results[0].reason).toBe("SHARED_TARGET");
@@ -1524,11 +1552,35 @@ test.each(["before update", "during download"])(
     const result = await run(args);
     expect(result.exitCode, result.stderr).toBe(1);
     expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
+    expect(JSON.parse(result.stdout).results[0].message).toContain(dependent);
     expect(readFileSync(lock)).toEqual(before);
-    expect(realpathSync(cursor)).toBe(canonical);
+    expect(realpathSync(dependent)).toBe(canonical);
     expect(core.computeDirContentHash(outer)).toBe(ledger.skills[name].contentHash);
   },
 );
+
+test.each([
+  ["file", ["--agent", "universal"]],
+  ["loop", ["--diff"]],
+] as const)("OSS update ignores an unrelated Agent root blocked by a %s", async (kind, flags) => {
+  const { run, home, name, canonical, direct, outer, lock, state } = await initLegacySkill();
+  rmSync(outer);
+  const blocked = join(home, ".cursor", "skills");
+  mkdirSync(dirname(blocked));
+  if (kind === "file") writeFileSync(blocked, "personal");
+  else symlinkSync(blocked, blocked, "junction");
+  const before = readFileSync(lock);
+  const args = ["update", "--name", name, ...flags];
+  const preview = await run([...args, "--dry-run"]);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(readFileSync(lock)).toEqual(before);
+  const updated = await run(args);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(core.computeDirContentHash(direct)).toBe(state.ossHash);
+  expect(realpathSync(direct)).toBe(flags[0] === "--diff" ? canonical : direct);
+  if (kind === "file") expect(readFileSync(blocked, "utf8")).toBe("personal");
+  else expect(lstatSync(blocked).isSymbolicLink()).toBe(true);
+});
 
 test("legacy OSS update ignores unrelated stale roots only for a single agent", async () => {
   const { run, home, name, canonical, outer, direct, lock, state } = await initLegacySkill();
@@ -1592,6 +1644,28 @@ test("a single agent update cannot switch another agent attached to a previously
   expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
   expect(readFileSync(lock)).toEqual(before);
   expect(readFileSync(join(cursor, "mcp-config.json"), "utf8")).toBe("{}");
+});
+
+test("a previously detached copy still checks dependents recorded on the shared install", async () => {
+  const { run, name, home, canonical, outer, direct, lock, state } = await initLegacySkill();
+  rmSync(outer);
+  const previous = join(home, "previous-config", "skills", name);
+  mkdirSync(dirname(previous), { recursive: true });
+  const ledger = JSON.parse(readFileSync(lock, "utf8"));
+  ledger.skills[name].links.push(previous);
+  writeFileSync(lock, JSON.stringify(ledger));
+  const args = ["update", "--name", name, "--agent", "universal"];
+  const detached = await run(args);
+  expect(detached.exitCode, detached.stderr).toBe(0);
+  symlinkSync(direct, previous, "junction");
+  const before = readFileSync(lock);
+  state.manifest = undefined;
+  state.ossHash = core.computeDirContentHash(canonical);
+  const result = await run(args);
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(JSON.parse(result.stdout).results[0].reason).toBe("SHARED_TARGET");
+  expect(readFileSync(lock)).toEqual(before);
+  expect(readFileSync(join(previous, "mcp-config.json"), "utf8")).toBe("{}");
 });
 
 test("legacy OSS update restores a missing backing directory only for an explicit direct link", async () => {
@@ -1849,6 +1923,86 @@ test.each(["writing the lock", "linking an agent"])(
     expect(lstatSync(copy).isDirectory()).toBe(true);
     expect(core.computeDirContentHash(copy)).toBe(previous);
     expect(lstatSync(fresh, { throwIfNoEntry: false })).toBeUndefined();
+  },
+);
+
+test.each(["update", "repair", "restore"])(
+  "OSS %s rollback continues past blocked paths and reports the original failure",
+  async (operation) => {
+    const { name, home, run, invoke, lock, canonical, direct, outer, state } =
+      await initLegacySkill();
+    const previous = core.computeDirContentHash(canonical);
+    const blocked = [".cursor", ".factory"].map((root) => join(home, root, "skills", name));
+    const later = join(home, ".qoder", "skills", name);
+    for (const path of [...blocked, later]) mkdirSync(dirname(path), { recursive: true });
+    if (operation === "restore") blockedRestores.add(blocked[1]!);
+    else for (const path of blocked) blockedRemovals.add(path);
+    if (operation !== "repair") {
+      // A blocked replacement may also keep its own backup from being restored.
+      // It must not prevent restoring the later copy or mask the link failure.
+      const ledger = JSON.parse(readFileSync(lock, "utf8"));
+      for (const path of [blocked[1]!, later]) {
+        mkdirSync(path);
+        writeFileSync(join(path, "SKILL.md"), readFileSync(join(canonical, "SKILL.md")));
+        ledger.skills[name].links.push(path);
+      }
+      writeFileSync(lock, JSON.stringify(ledger));
+      mkdirSync(join(home, ".trae"));
+      symlinkSync(join(home, "missing"), join(home, ".trae", "skills"), "junction");
+    } else {
+      state.ossHash = previous;
+      vi.spyOn(core, "writeSkillLock").mockImplementationOnce(() => {
+        throw new Error("fixture lock write failed");
+      });
+    }
+    const before = readFileSync(lock);
+    const args = ["update", "--name", name];
+    const result = operation === "repair" ? await invoke(args) : await run(args);
+    expect(result.exitCode).toBe(1);
+    expect(readFileSync(lock)).toEqual(before);
+    expect(core.computeDirContentHash(canonical)).toBe(previous);
+    expect(realpathSync.native(direct)).toBe(canonical);
+    expect(realpathSync.native(outer)).toBe(canonical);
+    if (operation === "repair") {
+      expect(lstatSync(later, { throwIfNoEntry: false })).toBeUndefined();
+      expect(result.stderr).toContain("fixture lock write failed");
+      for (const path of blocked) expect(result.stderr).toContain(JSON.stringify(path));
+      return;
+    }
+    expect(lstatSync(later).isDirectory()).toBe(true);
+    expect(core.computeDirContentHash(later)).toBe(previous);
+    expect(JSON.parse(result.stdout).results[0]).toMatchObject({
+      reason: "LINK_FAILED",
+      agent_results: [{ agent: "trae", reason: "LINK_FAILED" }],
+    });
+    expect(result.stderr).toContain("LINK_FAILED");
+    const diagnostics = result.stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    if (operation === "restore") {
+      expect(diagnostics).toContainEqual({
+        warning: expect.objectContaining({
+          code: "SKILL_ROLLBACK_FAILED",
+          details: expect.objectContaining({
+            restore_errors: [expect.stringContaining(`fixture restore failed: ${blocked[1]}`)],
+          }),
+        }),
+      });
+      return;
+    }
+    expect(diagnostics).toContainEqual({
+      warning: expect.objectContaining({
+        code: "SKILL_ROLLBACK_FAILED",
+        details: expect.objectContaining({
+          failures: expect.arrayContaining(
+            blocked.map((path) =>
+              expect.objectContaining({ path, message: "fixture path in use" }),
+            ),
+          ),
+        }),
+      }),
+    });
   },
 );
 

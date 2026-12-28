@@ -19,7 +19,7 @@ import {
   type SkillsIndex,
   type LinkResult,
 } from "bailian-cli-core";
-import { commitTargets } from "./managed-files.ts";
+import { commitTargets, SkillRollbackError } from "./managed-files.ts";
 import { unpackRevision } from "./packages.ts";
 import type { SkillAddPackages } from "./mcp-dependencies.ts";
 import { formatTable } from "bailian-cli-runtime";
@@ -132,6 +132,27 @@ class RegistryLinkFailure extends BailianError {
   }
 }
 
+type RollbackFailure = { path: string; message: string };
+
+// Remove only new paths. One busy link must not block restoration of other copies.
+function rollbackLinks(
+  links: LinkResult[],
+  failures: RollbackFailure[],
+  preserved?: ReadonlySet<string>,
+) {
+  for (const link of links) {
+    if (link.mode === "skipped" || preserved?.has(link.path)) continue;
+    try {
+      rmSync(link.path, { recursive: true, force: true });
+    } catch (error) {
+      failures.push({
+        path: link.path,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}
+
 // The installer keeps the canonical backup until this returns. Keep the old
 // fallback copies on their own filesystems for the same interval.
 function commitRegistryUpdate(
@@ -139,6 +160,7 @@ function commitRegistryUpdate(
   preserved: ReadonlySet<string>,
   fanOut: () => SkillInstallRecord,
   save: (record: SkillInstallRecord) => void,
+  failures: RollbackFailure[],
 ) {
   return commitTargets(copies, () => {
     const record = fanOut();
@@ -148,11 +170,7 @@ function commitRegistryUpdate(
       save(record);
       return record;
     } catch (error) {
-      // Only remove paths just created by this fan-out. Existing links, including
-      // unrecorded ones, still point at the canonical directory during rollback.
-      for (const link of record.linkResults)
-        if (link.mode !== "skipped" && !preserved.has(link.path))
-          rmSync(link.path, { recursive: true, force: true });
+      rollbackLinks(record.linkResults, failures, preserved);
       throw error;
     }
   });
@@ -192,6 +210,7 @@ export async function runRegistryLifecycle(
   const preview = ctx.settings.dryRun;
   let firstError: Error | undefined;
   const tasks = names.map((name) => async () => {
+    const rollbackFailures: RollbackFailure[] = [];
     try {
       const index = action === "update" ? await loadIndex() : addIndex;
       const locked = installed.get(name);
@@ -312,8 +331,7 @@ export async function runRegistryLifecycle(
           try {
             writeSkillLock({ ...lock, skills });
           } catch (error) {
-            for (const link of fanout.results)
-              if (link.mode !== "skipped") rmSync(link.path, { recursive: true, force: true });
+            rollbackLinks(fanout.results, rollbackFailures);
             throw error;
           }
           lock.skills = skills;
@@ -369,7 +387,13 @@ export async function runRegistryLifecycle(
           preserveLinks: options.preserveLinks,
           commit(fanOut) {
             options.assertAgentsUnchanged();
-            return commitRegistryUpdate(options.copies, options.preserveLinks, fanOut, save);
+            return commitRegistryUpdate(
+              options.copies,
+              options.preserveLinks,
+              fanOut,
+              save,
+              rollbackFailures,
+            );
           },
         },
       );
@@ -386,7 +410,22 @@ export async function runRegistryLifecycle(
         agents: record.linkedAgents,
       };
     } catch (error) {
-      const caught = error instanceof Error ? error : new Error(String(error));
+      const rollback = error instanceof SkillRollbackError ? error : undefined;
+      if (rollbackFailures.length || rollback) {
+        ctx.output.warning({
+          code: "SKILL_ROLLBACK_FAILED",
+          message: {
+            "en-US": `Could not fully roll back ${name}. Check the affected paths.`,
+            "zh-CN": `未能完整回滚 ${name}，请检查受影响的路径。`,
+          },
+          details: {
+            failures: rollbackFailures,
+            restore_errors: rollback?.restoreErrors.map(String),
+          },
+        });
+      }
+      const original = rollback ? rollback.original : error;
+      const caught = original instanceof Error ? original : new Error(String(original));
       firstError ??= caught;
       if (caught instanceof RegistryLinkFailure)
         return {
