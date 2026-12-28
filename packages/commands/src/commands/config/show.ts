@@ -1,11 +1,11 @@
 import {
   DEFAULT_LANGUAGE,
+  describeAuthState,
   defineCommand,
   detectOutputFormat,
   formatOutput,
   maskToken,
   normalizeModelBaseUrl,
-  optionalModelBaseUrlState,
   resolveModelConnectionProvenance,
   type CredentialSource,
   type ResolutionSources,
@@ -64,11 +64,14 @@ export default defineCommand({
       result.DASHSCOPE_API_KEY = maskToken(envApiKey);
     }
 
-    if (typeof file.base_url === "string") {
-      result.base_url = file.base_url;
-    } else {
-      const { baseUrl } = optionalModelBaseUrlState({ flags: {}, env: {}, file });
-      if (baseUrl) result.base_url = baseUrl;
+    // Keep the saved value separate from the locally resolved credential shown by auth status.
+    const connection = describeAuthState(sources).apiKey;
+    result.effective_base_url = connection?.baseUrl ?? null;
+    if (!connection && envApiKey && !envBaseUrl) {
+      result.model_connection_error = localize({
+        "en-US": "Set DASHSCOPE_BASE_URL together with DASHSCOPE_API_KEY.",
+        "zh-CN": "请同时设置 DASHSCOPE_BASE_URL 和 DASHSCOPE_API_KEY。",
+      });
     }
 
     if (envBaseUrl) {
@@ -82,8 +85,10 @@ export default defineCommand({
     }
 
     const active: { api_key?: CredentialSource; base_url?: CredentialSource } = {};
-    if (provenance.apiKeySource) active.api_key = provenance.apiKeySource;
-    if (provenance.baseUrlSource) active.base_url = provenance.baseUrlSource;
+    if (connection) {
+      active.api_key = connection.source;
+      if (provenance.baseUrlSource) active.base_url = provenance.baseUrlSource;
+    }
 
     if (format === "json") {
       result.active = active;
@@ -95,28 +100,25 @@ export default defineCommand({
 
     // Text: append (active) to the winning layer's displayed value.
     if (typeof result.api_key === "string") {
-      result.api_key = markActive(
-        result.api_key,
-        provenance.apiKeySource === "config",
-        activeSuffix,
-      );
+      result.api_key = markActive(result.api_key, active.api_key === "config", activeSuffix);
     }
     if (typeof result.DASHSCOPE_API_KEY === "string") {
       result.DASHSCOPE_API_KEY = markActive(
         result.DASHSCOPE_API_KEY,
-        provenance.apiKeySource === "env",
+        active.api_key === "env",
         activeSuffix,
       );
     }
     if (typeof result.base_url === "string") {
-      const baseUrlActive =
-        provenance.baseUrlSource === "config" || provenance.baseUrlSource === undefined;
-      result.base_url = markActive(result.base_url, baseUrlActive, activeSuffix);
+      result.base_url = markActive(result.base_url, active.base_url === "config", activeSuffix);
+    }
+    if (typeof result.effective_base_url === "string" && !active.base_url) {
+      result.effective_base_url = markActive(result.effective_base_url, true, activeSuffix);
     }
     if (typeof result.DASHSCOPE_BASE_URL === "string") {
       result.DASHSCOPE_BASE_URL = markActive(
         result.DASHSCOPE_BASE_URL,
-        provenance.baseUrlSource === "env",
+        active.base_url === "env",
         activeSuffix,
       );
     }

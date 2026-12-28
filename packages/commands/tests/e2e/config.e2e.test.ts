@@ -69,8 +69,7 @@ describe("e2e: config", () => {
       skill_fanout?: boolean;
     }>(stdout);
     expect(data.config_file).toBeDefined();
-    // 生效 base_url 可能来自文件/默认（base_url）或 env（DASHSCOPE_BASE_URL）
-    expect(data.base_url ?? data.DASHSCOPE_BASE_URL).toBeDefined();
+    expect(data).toHaveProperty("effective_base_url");
     expect(data.timeout).toBeDefined();
     expect(data.watermark).toBe(true);
     expect(data.skill_fanout).toBe(true);
@@ -233,7 +232,7 @@ describe("e2e: config", () => {
     }
   });
 
-  test("config show 在仅有 DASHSCOPE_BASE_URL 时仍输出文件层默认 base_url", async () => {
+  test("config show 区分环境中生效的地址和未保存的地址", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "bl-config-show-env-base-only-"));
     try {
       writeFileSync(
@@ -256,13 +255,50 @@ describe("e2e: config", () => {
         DASHSCOPE_BASE_URL?: string;
         active?: { api_key?: string; base_url?: string };
       }>(stdout);
-      expect(data.base_url).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
+      expect(data.base_url).toBeUndefined();
+      expect(data).toMatchObject({ effective_base_url: "https://env.example.com" });
       expect(data.DASHSCOPE_BASE_URL).toBe("https://env.example.com");
       expect(data.active).toEqual({ api_key: "config", base_url: "env" });
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
   });
+
+  test.each([
+    ["sk-sp-example-key", "https://token-plan.cn-beijing.maas.aliyuncs.com"],
+    ["sk-unpaired-example-key", null],
+  ])(
+    "config show never marks the saved URL active for an overriding Key %s",
+    async (key, expected) => {
+      const configDir = mkdtempSync(join(tmpdir(), "bl-show-effective-"));
+      const saved = "https://ws-profile.cn-beijing.maas.aliyuncs.com";
+      try {
+        writeFileSync(
+          join(configDir, "config.json"),
+          JSON.stringify({ api_key: "sk-saved-example-key", base_url: saved, language: "en-US" }),
+        );
+        const env = {
+          BAILIAN_CONFIG_DIR: configDir,
+          DASHSCOPE_API_KEY: key,
+          DASHSCOPE_BASE_URL: "",
+        };
+        const show = (format: string) =>
+          runCommandInProcess(CONFIG_ROUTES, ["config", "show", "--output", format], env);
+        const result = await show("json");
+        expect(result.exitCode, result.stderr).toBe(0);
+        const data = JSON.parse(result.stdout);
+        expect(data.base_url).toBe(saved);
+        expect(data.effective_base_url).toBe(expected);
+        expect(data.active).toEqual(expected ? { api_key: "env" } : {});
+        const text = await show("text");
+        expect(text.stdout).not.toContain(saved + " (active)");
+        expect(text.stdout).toContain(expected ? expected + " (active)" : "DASHSCOPE_BASE_URL");
+        expect(result.stdout + text.stdout).not.toContain(key);
+      } finally {
+        rmSync(configDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("config show 对 DASHSCOPE_BASE_URL 只展示 origin，不泄露 userinfo/query", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "bl-config-show-env-url-secret-"));
@@ -284,7 +320,8 @@ describe("e2e: config", () => {
         active?: { base_url?: string };
       }>(stdout);
       expect(data.DASHSCOPE_BASE_URL).toBe("https://example.com");
-      expect(data.active?.base_url).toBe("env");
+      expect(data.active?.base_url).toBeUndefined();
+      expect(data).toMatchObject({ effective_base_url: null });
       expect(stdout).not.toContain("user:pass");
       expect(stdout).not.toContain("super-secret");
       expect(stdout).not.toContain(rawEnvBaseUrl);
