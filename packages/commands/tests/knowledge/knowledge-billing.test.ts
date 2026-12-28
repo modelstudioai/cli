@@ -51,6 +51,7 @@ function fixture(
     client: {
       baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       modelWorkspaceId: "ws-test",
+      modelConfigName: "default",
       requestJson,
     },
   } as unknown as Parameters<typeof create.run>[0];
@@ -110,6 +111,8 @@ test("a proxy without a workspace ID preserves the creation notice and the exact
   expect(resource.cleanup.command.args).toEqual([
     "--index-id",
     "idx-billed",
+    "--config",
+    "default",
     "--base-url",
     baseUrl,
   ]);
@@ -165,6 +168,8 @@ test.each([
       args: [
         "--index-id",
         "idx-billed",
+        "--config",
+        "default",
         "--base-url",
         "https://ws-test.cn-beijing.maas.aliyuncs.com",
       ],
@@ -186,11 +191,13 @@ test("human cleanup instructions quote IDs safely and do not guess a missing rou
   expect(resource.cleanup.command?.args).toEqual([
     "--index-id",
     "idx'quoted",
+    "--config",
+    "default",
     "--base-url",
     "https://ws-test.cn-beijing.maas.aliyuncs.com",
   ]);
   expect(stderr.join("")).toContain(
-    "custom-cli kb delete --index-id 'idx'\\''quoted' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
+    "custom-cli kb delete --index-id 'idx'\\''quoted' --config default --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   context.commandPath = () => undefined;
   expect(reportCreatedKnowledgeBase(context, "idx").cleanup.command).toBeUndefined();
@@ -213,12 +220,14 @@ test("host cleanup text and structured command use the same executable invocatio
     args: [
       "--index-id",
       "idx'quoted",
+      "--config",
+      "default",
       "--base-url",
       "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ],
   });
   expect(resource.cleanup.requiresConfirmation).toBe(true);
   expect(stderr.join("")).toContain(
-    "aliyun bl knowledge delete --index-id 'idx'\\''quoted' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
+    "aliyun bl knowledge delete --index-id 'idx'\\''quoted' --config default --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
 });

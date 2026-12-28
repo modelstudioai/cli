@@ -202,6 +202,10 @@ export class Client {
     return this.deps.modelWorkspaceId;
   }
 
+  get modelApiKeySource(): ApiKeyCredential["source"] | undefined {
+    return this.deps.apiCred?.source;
+  }
+
   get modelConfigName(): string | undefined {
     return this.deps.modelConfigName;
   }

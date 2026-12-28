@@ -2,6 +2,7 @@ import { buildCommandInvocation } from "bailian-cli-core";
 import type { CommandContext, CommandNotice, CommandRisk } from "bailian-cli-core";
 import { KNOWLEDGE_BILLING_PAGE } from "bailian-cli-runtime";
 import deleteIndex from "./kb-delete.ts";
+import { knowledgeFollowUpArgs } from "./shared.ts";
 
 // Policy checked against the official documentation on 2026-09-29. This is not an account balance.
 export const knowledgeBillingNotice = {
@@ -47,15 +48,14 @@ export function reportCreatedKnowledgeBase(
     Partial<Pick<CommandContext, "identity" | "commandPath">>,
   indexId: string,
 ) {
-  const { baseUrl, modelWorkspaceId: workspaceId } = context.client;
+  const { modelWorkspaceId: workspaceId } = context.client;
   const path = context.commandPath?.(deleteIndex);
   const command =
     path && context.identity
       ? buildCommandInvocation(context.identity, path, [
           "--index-id",
           indexId,
-          "--base-url",
-          baseUrl,
+          ...knowledgeFollowUpArgs(context),
         ])
       : undefined;
   const resource = {

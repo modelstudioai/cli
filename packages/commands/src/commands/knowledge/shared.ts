@@ -4,6 +4,7 @@ import {
   ExitCode,
   ragEndpoint,
   RAG_PATHS,
+  type CommandContext,
   type CommandOutput,
   type Client,
   type FlagsDef,
@@ -16,6 +17,26 @@ import { poll } from "bailian-cli-runtime";
 // The workspace scope is shared with the memory commands, so it lives in
 // ../shared/workspace.ts; re-exported here to keep the knowledge imports local.
 export { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
+
+/** Prepare once per workflow so every suggested command uses the actual model Profile. */
+export function knowledgeFollowUpArgs({
+  client,
+  output,
+  localize,
+}: Pick<CommandContext, "client" | "output" | "localize">): string[] {
+  const { modelConfigName, modelApiKeySource, baseUrl } = client;
+  if (modelApiKeySource === "flag" || modelApiKeySource === "env") {
+    output.warning({
+      code: "KNOWLEDGE_TEMPORARY_KEY",
+      message: localize({
+        "en-US":
+          "Reuse the same API key for follow-up commands. Temporary keys are omitted from the commands shown.",
+        "zh-CN": "执行后续命令时请继续使用本次的 API Key。示例命令中已省略临时密钥。",
+      }),
+    });
+  }
+  return [...(modelConfigName ? ["--config", modelConfigName] : []), "--base-url", baseUrl];
+}
 
 // Unified pagination flags for admin list commands. The server-side page/size
 // parameter names differ per endpoint (page_number/page_num/pageNum/pageNumber…)

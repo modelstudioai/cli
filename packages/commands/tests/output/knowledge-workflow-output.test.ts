@@ -199,6 +199,7 @@ async function invoke(name: "search" | "init" | "sync", display: Display) {
     identity,
     settings,
     modelWorkspaceId: "ws-test",
+    modelConfigName: "default",
     baseUrl: "https://fixture.invalid",
     apiCred: { token: "fixture-api-token", source: "flag", baseUrl: "https://fixture.invalid" },
     debug: (record) => reporter.output.debug(record),
@@ -354,6 +355,12 @@ test.each(["bl", "kscli"] as const)(
     );
     expect(data.nextSearch.path).toEqual(binName === "bl" ? ["knowledge", "search"] : ["search"]);
     expect(data.cleanup).toHaveLength(2);
+    expect(result.stdout + result.stderr).not.toContain("fixture-api-token");
+    expect(
+      diagnostics(result.stderr).filter(
+        (event) => event.warning?.code === "KNOWLEDGE_TEMPORARY_KEY",
+      ),
+    ).toHaveLength(1);
   },
 );
 test.each([false, true])(
@@ -371,13 +378,21 @@ test.each([false, true])(
       hint: "original hint",
       code: ExitCode.NETWORK,
     });
-    expect(events[1].warning.details).toMatchObject({
+    const created = events.find((event) => event.warning?.details?.resource?.id === "index-one");
+    expect(created.warning.details).toMatchObject({
       resource: { kind: "knowledge-base", id: "index-one", created: true },
       cleanup: [
         {
           bin: "bl",
           path: ["knowledge", "delete"],
-          args: ["--index-id", "index-one", "--base-url", "https://fixture.invalid"],
+          args: [
+            "--index-id",
+            "index-one",
+            "--config",
+            "default",
+            "--base-url",
+            "https://fixture.invalid",
+          ],
         },
       ],
     });

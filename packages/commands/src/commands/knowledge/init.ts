@@ -13,7 +13,7 @@ import { prepareKnowledgeInit, type InitPrepared } from "./init-prepare.ts";
 import { runKnowledgeInit, type InitResource } from "./init-workflow.ts";
 import { matchesInitSample } from "./init-sample.ts";
 import { defaultInitStatePath } from "./state-paths.ts";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { knowledgeFollowUpArgs, resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
 import deleteIndex from "./kb-delete.ts";
 import deleteService from "./service-delete.ts";
 import deleteFile from "./file-delete.ts";
@@ -49,8 +49,9 @@ const INIT_FLAGS = {
 } satisfies FlagsDef;
 
 function cleanupAction(
-  context: Pick<CommandContext, "identity" | "commandPath" | "client">,
+  context: Pick<CommandContext, "identity" | "commandPath">,
   resource: InitResource,
+  connectionArgs: string[],
 ): ExecutableCommand[] {
   if (!resource.created) return [];
   const command =
@@ -67,14 +68,7 @@ function cleanupAction(
         : "--file-id";
   const path = context.commandPath?.(command);
   return path
-    ? [
-        buildCommandInvocation(context.identity, path, [
-          flag,
-          resource.id,
-          "--base-url",
-          context.client.baseUrl,
-        ]),
-      ]
+    ? [buildCommandInvocation(context.identity, path, [flag, resource.id, ...connectionArgs])]
     : [];
 }
 
@@ -153,6 +147,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
       );
     const workspaceId = resolveWorkspaceId(context);
     const format = context.settings.output;
+    const connectionArgs = knowledgeFollowUpArgs(context);
     const result = await runKnowledgeInit({
       output: context.output,
       client: context.client,
@@ -164,7 +159,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
       prepared: context.prepared,
       pollInterval: context.flags.pollInterval ?? 5,
       report: (resource) => {
-        const cleanup = cleanupAction(context, resource);
+        const cleanup = cleanupAction(context, resource, connectionArgs);
         const message =
           resource.kind === "knowledge-base"
             ? context.localize({
@@ -188,7 +183,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
           ["service", "knowledge-base", "file"].indexOf(left.kind) -
           ["service", "knowledge-base", "file"].indexOf(right.kind),
       )
-      .flatMap((resource) => cleanupAction(context, resource));
+      .flatMap((resource) => cleanupAction(context, resource, connectionArgs));
     const searchPath = context.commandPath?.(search);
     const nextSearch = searchPath
       ? buildCommandInvocation(context.identity, searchPath, [
@@ -196,8 +191,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
           result.agentId,
           "--agent-version",
           "beta",
-          "--base-url",
-          context.client.baseUrl,
+          ...connectionArgs,
           "--query",
           context.localize({ "en-US": "What is RAG?", "zh-CN": "什么是 RAG？" }),
         ])

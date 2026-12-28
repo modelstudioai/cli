@@ -47,8 +47,9 @@ function fixture(binName = "kscli") {
     client: {
       baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       modelWorkspaceId: "ws-test",
+      modelConfigName: "project-b",
     },
-    settings: { output: "json", quiet: true, timeout: 1 },
+    settings: { configName: "project-a", output: "json", quiet: true, timeout: 1 },
     output: createOutputReporter({ settings: { output: "json", quiet: true, verbose: false } })
       .output,
     prepared: { state: { target: { workspaceId: "ws-test" } } },
@@ -109,6 +110,8 @@ test.each(invocations)(
         args: [
           "--index-id",
           "index-1",
+          "--config",
+          "project-b",
           "--base-url",
           "https://ws-test.cn-beijing.maas.aliyuncs.com",
         ],
@@ -120,6 +123,7 @@ test.each(invocations)(
       ...(binName === "kscli" ? ["search"] : ["knowledge", "search"]),
     ]);
     expect(output.nextSearch.args).toContain("beta");
+    expect(output.nextSearch.args.slice(4, 8)).toEqual(output.cleanup[0].args.slice(2));
     expect(output.cleanup[0].args).not.toContain("--yes");
     expect(output.notices[0].message).toContain("720");
   },
@@ -189,16 +193,16 @@ test("hosted text renders the same executable cleanup and search as JSON, with q
   await runCommand(context);
   const text = stdout.mock.calls.map(([chunk]) => chunk).join("");
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge service delete --agent-id agent-1 --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
+    "aliyun bl knowledge service delete --agent-id agent-1 --config project-b --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge delete --index-id 'index space;$(literal)' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
+    "aliyun bl knowledge delete --index-id 'index space;$(literal)' --config project-b --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge file delete --file-id file-1 --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
+    "aliyun bl knowledge file delete --file-id file-1 --config project-b --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge search --agent-id agent-1 --agent-version beta --base-url https://ws-test.cn-beijing.maas.aliyuncs.com --query 'What is RAG?'",
+    "aliyun bl knowledge search --agent-id agent-1 --agent-version beta --config project-b --base-url https://ws-test.cn-beijing.maas.aliyuncs.com --query 'What is RAG?'",
   );
   expect(text).not.toContain("aliyun bl bl");
 });
