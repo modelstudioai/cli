@@ -62,7 +62,7 @@ dsh plugin --profile web remove bailian-kb-dsh
 
 端点固定为 `cn-beijing.maas.aliyuncs.com`，不提供端点配置。在设置页保存后，下一次调用即生效。
 
-启动时，缺失的 API Key 可以从 `~/.bailian/config.json` 当前激活的 Profile 导入。首次配置迁移时，缺失的 Workspace 和默认服务从旧 dsh 凭据导入，Workspace 再以 bl Profile 作为初始默认值；已有 dsh 设置优先。内部 `configInitialized` 标记确保清空的设置不会被再次填入。缺失的 API Key 仍允许在后续启动时补入。
+首次初始化时，插件优先保留 dsh 的设置与凭据，并迁移旧版插件的工作空间和默认服务。若尚未配置工作空间和 Key，可从 `~/.bailian/config.json` 当前激活的 Profile 一起导入普通 Key 和北京工作空间专属地址。插件不会使用控制台的 `workspace_id` 猜测模型地址。初始化完成后，清空的字段不会在下次启动时自动填回。
 
 初始化完成后，业务字段只读 dsh 插件配置，不再读取 bl 或旧凭据字段。清空 Workspace 后，调用会报缺配置。控制台登录把 Key 保存到 dsh credentials，把 Workspace 保存到 dsh 设置。kb 不创建 `personal-kb/config.json`。
 

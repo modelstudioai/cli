@@ -43,65 +43,75 @@ beforeEach(() => {
   state.client = undefined;
 });
 
-it("persists migration once and requests read live dsh settings without bl fallback", async () => {
-  const values: Record<string, unknown> = { configInitialized: false };
-  const config = Object.fromEntries(
-    [
-      "workspaceId",
-      "configInitialized",
-      "enabled",
-      "autoRecall",
-      "autoCurate",
-      "recallTopK",
-      "minScore",
-      "curatorMaxOutputTokens",
-      "curatorTimeoutMs",
-      "curatorProvider",
-      "curatorModel",
-    ].map((field) => [field, { get: () => values[field] }]),
-  ) as unknown as Config;
-  const root = new Context();
-  let pluginContext: Context;
-  const update = vi.fn(async (_namespace: string, patch: object) => {
-    if (pluginContext.fiber.state !== 2)
-      throw new Error("Plugin entry is not configurable while loading");
-    Object.assign(values, patch);
-  });
-  root.provide("settings", { configure: () => () => undefined, update });
-  root.provide("credentials", {
-    resolve: async (reference: string) => {
-      expect(reference).toBe("BAILIAN_MEMO_API_KEY");
-      return { value: "dsh-key" };
-    },
-    set: vi.fn(),
-  });
-  root.provide("sessionProjections", { register: vi.fn() });
-  root.provide("webServer", { register: () => () => undefined });
-  const start = (ctx: Context) => {
-    pluginContext = ctx;
-    return apply(ctx, config);
-  };
-  const fiber = await root.plugin(start);
-  await vi.waitFor(() => expect(state.client).toBeDefined());
-  expect(update).toHaveBeenCalledWith("tool-bailian-memo", {
-    workspaceId: "bound",
-    configInitialized: true,
-  });
-  root.emit("internal/status", fiber, 1);
-  expect(update).toHaveBeenCalledTimes(1);
-  values.workspaceId = "different";
-  await expect(state.client!.list({ userId: "user" })).rejects.toThrow(/mismatch/);
-  values.workspaceId = undefined;
-  await expect(state.client!.list({ userId: "user" })).rejects.toThrow(/dsh settings/);
-  expect(state.readBl).toHaveBeenCalledTimes(1);
-  update.mockClear();
-  await fiber.dispose();
-  state.client = undefined;
-  const restarted = await root.plugin(start);
-  await vi.waitFor(() => expect(state.client).toBeDefined());
-  expect(update).not.toHaveBeenCalled();
-  await restarted.dispose();
-});
+it.each(["dsh-key", undefined])(
+  "preserves personal settings and never imports a mismatched bl key (local key %s)",
+  async (localKey) => {
+    const setKey = vi.fn();
+    const values: Record<string, unknown> = { configInitialized: false };
+    const config = Object.fromEntries(
+      [
+        "workspaceId",
+        "configInitialized",
+        "enabled",
+        "autoRecall",
+        "autoCurate",
+        "recallTopK",
+        "minScore",
+        "curatorMaxOutputTokens",
+        "curatorTimeoutMs",
+        "curatorProvider",
+        "curatorModel",
+      ].map((field) => [field, { get: () => values[field] }]),
+    ) as unknown as Config;
+    const root = new Context();
+    let pluginContext: Context;
+    const update = vi.fn(async (_namespace: string, patch: object) => {
+      if (pluginContext.fiber.state !== 2)
+        throw new Error("Plugin entry is not configurable while loading");
+      Object.assign(values, patch);
+    });
+    root.provide("settings", { configure: () => () => undefined, update });
+    root.provide("credentials", {
+      resolve: async (reference: string) => {
+        expect(reference).toBe("BAILIAN_MEMO_API_KEY");
+        return localKey ? { value: localKey } : undefined;
+      },
+      set: setKey,
+    });
+    root.provide("sessionProjections", { register: vi.fn() });
+    root.provide("webServer", { register: () => () => undefined });
+    const start = (ctx: Context) => {
+      pluginContext = ctx;
+      return apply(ctx, config);
+    };
+    const fiber = await root.plugin(start);
+    await vi.waitFor(() => expect(state.client).toBeDefined());
+    expect(update).toHaveBeenCalledWith("tool-bailian-memo", {
+      workspaceId: "bound",
+      configInitialized: true,
+    });
+    root.emit("internal/status", fiber, 1);
+    expect(update).toHaveBeenCalledTimes(1);
+    values.workspaceId = "different";
+    await expect(state.client!.list({ userId: "user" })).rejects.toThrow(
+      localKey ? /mismatch/ : /BAILIAN_MEMO_API_KEY/,
+    );
+    values.workspaceId = undefined;
+    await expect(state.client!.list({ userId: "user" })).rejects.toThrow(
+      localKey ? /dsh settings/ : /BAILIAN_MEMO_API_KEY/,
+    );
+    expect(state.readBl).toHaveBeenCalledTimes(1);
+    update.mockClear();
+    await fiber.dispose();
+    state.client = undefined;
+    const restarted = await root.plugin(start);
+    await vi.waitFor(() => expect(state.client).toBeDefined());
+    expect(update).not.toHaveBeenCalled();
+    expect(setKey).not.toHaveBeenCalled();
+    expect(state.readBl).toHaveBeenCalledTimes(1);
+    await restarted.dispose();
+  },
+);
 
 it("does not register consumers after disposal during the settings write", async () => {
   const root = new Context();

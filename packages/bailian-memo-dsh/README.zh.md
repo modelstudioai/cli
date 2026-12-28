@@ -61,7 +61,7 @@ dsh plugin --profile <profile> remove bailian-memo-dsh
 
 Apache-2.0
 
-首次启动时，仅在 dsh 未设置 `workspaceId` 时依次从个人身份绑定、当前激活的 `bl` Profile 导入；已有 dsh 值保持不变。`configInitialized` 标记完成迁移，因此主动清空后重启不会重新导入。缺失的 API Key 可导入个人记忆插件独立的 dsh `BAILIAN_MEMO_API_KEY` 凭据；请求期间不会回退读取 `bl` 或环境 Workspace。
+首次启动时，插件保留已有 dsh 设置，优先使用个人身份绑定的工作空间。仅当当前激活的 `bl` Profile 提供成对的普通 Key 和北京工作空间专属地址，且与个人绑定相符时，才自动导入。完成初始化后，清空的字段不会在重启时自动填回。
 
 个人文件只承担身份、授权、状态及 Workspace 绑定；实际请求 Workspace 始终读取 dsh 设置。若与身份绑定不同，请求和自动填充均拒绝执行，请在 dsh 中恢复原 Workspace。启用和自动填充将连接设置写入 dsh，绝不自动改变已有身份绑定。
 

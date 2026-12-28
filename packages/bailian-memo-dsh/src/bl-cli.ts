@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { DEFAULT_ENDPOINT_HOST } from "./endpoints.js";
 /**
  * Best-effort read of ~/.bailian/config.json for one-time credential/workspace seed.
  */
@@ -21,15 +23,26 @@ export function readBlCliConfig(home: string = homedir()): BlCliConfigSeed {
         ? parsed[activeName]
         : parsed;
     if (!selected || typeof selected !== "object") return {};
-    const active = selected as Record<string, unknown>;
-    const apiKey = active.api_key ?? active.apiKey;
-    const workspaceId = active.workspace_id ?? active.workspaceId;
-    return {
-      ...(typeof apiKey === "string" && apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {}),
-      ...(typeof workspaceId === "string" && workspaceId.trim().length > 0
-        ? { workspaceId: workspaceId.trim() }
-        : {}),
-    };
+    const record = selected as Record<string, unknown>;
+    const key = record.api_key;
+    if (typeof key !== "string" || !key.trim() || key.trim().startsWith("sk-sp-")) return {};
+    const apiKey = key.trim();
+    // Earlier CLI releases kept the auto-created endpoint only in the key's binding.
+    const bound = record._model_key_origin as Record<string, unknown> | undefined;
+    const url =
+      record.base_url ??
+      (bound?.origin === "https://dashscope.aliyuncs.com" &&
+      bound.binding === createHash("sha256").update(apiKey).digest("hex")
+        ? bound.workspaceOrigin
+        : undefined);
+    if (typeof url !== "string") return {};
+    const origin = url.trim().toLowerCase().replace(/\/$/, "");
+    const suffix = "." + DEFAULT_ENDPOINT_HOST;
+    if (!origin.startsWith("https://") || !origin.endsWith(suffix)) return {};
+    const workspaceId = origin.slice("https://".length, -suffix.length);
+    if (!(/^[a-z0-9_-]+$/.test(workspaceId) && !/^(trial|token-plan)$/.test(workspaceId)))
+      return {};
+    return { apiKey, workspaceId };
   } catch {
     return {};
   }

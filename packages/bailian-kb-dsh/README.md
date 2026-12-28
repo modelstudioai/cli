@@ -62,7 +62,7 @@ Configure the plugin from its dsh settings page. The API key belongs only to thi
 
 The endpoint is fixed to `cn-beijing.maas.aliyuncs.com`. There is no endpoint setting. Settings page edits apply to the next call.
 
-At startup, a missing API key may be imported from the active profile in `~/.bailian/config.json`. On the first configuration migration, missing workspace/default-service fields are imported from legacy dsh credentials, with the bl profile as the workspace default. Explicit dsh settings win. The internal `configInitialized` marker prevents cleared settings from being imported again. A missing API key can still be seeded on subsequent startups.
+On first setup, the plugin preserves existing dsh settings and credentials and migrates the previous workspace and service defaults. When both workspace and key are missing, it can import an ordinary key and its Beijing workspace endpoint together from the active profile in `~/.bailian/config.json`. The Console workspace does not select the endpoint. Cleared fields stay empty after restart.
 
 After initialization, business fields are read only from dsh plugin settings, never from bl or legacy credential fields. Clearing Workspace makes calls fail until it is configured again. Console login saves the key in dsh credentials and Workspace in dsh settings. KB does not create a `personal-kb/config.json` file.
 

@@ -19,16 +19,17 @@ interface InitializationDependencies {
 /** Import legacy values once; runtime consumers only read the dsh settings. */
 export async function initializeConfiguration(deps: InitializationDependencies): Promise<void> {
   const current = deps.read();
-  const apiKey = await deps.resolve("BAILIAN_KB_API_KEY");
-  const seed = !apiKey || !current.configInitialized ? deps.readSeed() : {};
-  if (!apiKey && seed.apiKey) await deps.set("BAILIAN_KB_API_KEY", seed.apiKey);
   if (current.configInitialized) return;
   const patch: Partial<Configuration> = { configInitialized: true };
   if (current.workspaceId === undefined) {
-    // Only migrate a DSH credential alongside its own plugin key, never with an imported CLI key.
+    const apiKey = await deps.resolve("BAILIAN_KB_API_KEY");
     const previous = apiKey ? await deps.resolve("BAILIAN_WORKSPACE_ID") : undefined;
-    const pairedLabel = !apiKey || apiKey === seed.apiKey ? seed.workspaceId : undefined;
-    patch.workspaceId = previous ?? pairedLabel ?? "";
+    const seed = previous === undefined ? deps.readSeed() : {};
+    patch.workspaceId = previous ?? "";
+    if (seed.apiKey && seed.workspaceId && (!apiKey || apiKey === seed.apiKey)) {
+      if (!apiKey) await deps.set("BAILIAN_KB_API_KEY", seed.apiKey);
+      patch.workspaceId = seed.workspaceId;
+    }
   }
   if (current.defaultRetrieveAgentId === undefined) {
     patch.defaultRetrieveAgentId = (await deps.resolve("BAILIAN_DEFAULT_RETRIEVE_AGENT_ID")) ?? "";

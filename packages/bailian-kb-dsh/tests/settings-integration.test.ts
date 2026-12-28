@@ -131,7 +131,7 @@ it("awaits initialization and then reads only live dsh settings and credentials"
   expect(state.client!.endpointHost).toBe("cn-beijing.maas.aliyuncs.com");
   values.workspaceId = "";
   await expect(state.client!.resolveWorkspaceId()).rejects.toThrow(/Workspace/);
-  expect(state.seed).toHaveBeenCalledTimes(1);
+  expect(state.seed).not.toHaveBeenCalled();
 });
 
 it("runs migration after an actual Cordis fiber becomes active", async () => {

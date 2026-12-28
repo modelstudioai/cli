@@ -38,7 +38,7 @@ The installed bundle row also exposes **Configure** for `bailian-memo-dsh#tool-b
 - **Plugin control:** use the switch in the installed plugins list to enable or disable the plugin. The settings page has no pause/resume buttons and does not expose a full wipe; cloud data is kept.
 - **Diagnostics:** async writes distinguish submitted, succeeded with changes, succeeded without changes, and failed. Empty searches include a sanitized scope (hashes and lengths only); `bailian_memo_search` accepts optional `min_score`.
 
-On first startup, an absent dsh `workspaceId` is seeded from the personal identity binding, then from the active `bl` profile. Explicit dsh values are preserved. `configInitialized` records this migration, so clearing a setting does not reimport it on restart. Missing API keys may be seeded into the plugin-specific dsh `BAILIAN_MEMO_API_KEY` credential; requests never fall back to `bl` or environment workspace values.
+On first startup, the plugin preserves dsh settings and honors the personal workspace binding. It can import an ordinary key and its Beijing workspace endpoint from the active `bl` profile together if they agree with any existing binding. Cleared fields stay empty after restart.
 
 The personal file stores identity, consent, status, and its workspace binding; the request Workspace always comes from dsh. A different Workspace is rejected before requests or credential autofill; restore the original binding in dsh settings. Enabling and autofill write connection settings to dsh, never silently rebind an existing identity.
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * Host-side bridge to the locally installed `bl` CLI (bailian-cli): reads the
  * credentials an earlier `bl auth login` already stored, so a user who has
@@ -48,25 +49,25 @@ export function readBlCliConfig(configPath = blCliConfigPath()): BlCliConfig {
         : root;
     if (typeof selected !== "object" || selected === null || Array.isArray(selected)) return {};
     const record = selected as Record<string, unknown>;
-    const apiKey =
-      typeof record.api_key === "string" && record.api_key.trim() !== ""
-        ? record.api_key.trim()
-        : undefined;
-    const prefix =
-      typeof record.base_url === "string"
-        ? record.base_url.trim().toLowerCase().replace(/\/$/, "")
-        : "";
+    const key = record.api_key;
+    if (typeof key !== "string" || !key.trim() || key.trim().startsWith("sk-sp-")) return {};
+    const apiKey = key.trim();
+    // Earlier CLI releases kept the auto-created endpoint only in the key's binding.
+    const bound = record._model_key_origin as Record<string, unknown> | undefined;
+    const url =
+      record.base_url ??
+      (bound?.origin === "https://dashscope.aliyuncs.com" &&
+      bound.binding === createHash("sha256").update(apiKey).digest("hex")
+        ? bound.workspaceOrigin
+        : undefined);
+    if (typeof url !== "string") return {};
+    const origin = url.trim().toLowerCase().replace(/\/$/, "");
     const suffix = "." + KB_ENDPOINT_HOST;
-    const label =
-      prefix.startsWith("https://") && prefix.endsWith(suffix)
-        ? prefix.slice("https://".length, -suffix.length)
-        : "";
-    const workspaceId = isWorkspaceLabel(label) ? label : undefined;
-    return {
-      ...(apiKey !== undefined ? { apiKey } : {}),
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
-    };
-  } catch (_unreadable) {
+    if (!origin.startsWith("https://") || !origin.endsWith(suffix)) return {};
+    const workspaceId = origin.slice("https://".length, -suffix.length);
+    if (!isWorkspaceLabel(workspaceId)) return {};
+    return { apiKey, workspaceId };
+  } catch {
     return {};
   }
 }

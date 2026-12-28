@@ -65,9 +65,17 @@ it("never reads or overwrites the generic or memory credential", async () => {
   const credentials = { DASHSCOPE_API_KEY: "generic-key", BAILIAN_MEMO_API_KEY: "memo-key" };
   const deps = harness({ configInitialized: true, workspaceId: "kb-workspace" }, credentials);
   await initializeConfiguration(deps);
-  expect(deps.resolve).toHaveBeenCalledExactlyOnceWith("BAILIAN_KB_API_KEY");
-  expect(deps.set).toHaveBeenCalledExactlyOnceWith("BAILIAN_KB_API_KEY", "bl-key");
+  expect(deps.resolve).not.toHaveBeenCalled();
+  expect(deps.readSeed).not.toHaveBeenCalled();
+  expect(deps.set).not.toHaveBeenCalled();
   expect(credentials.DASHSCOPE_API_KEY).toBe("generic-key");
   expect(credentials.BAILIAN_MEMO_API_KEY).toBe("memo-key");
   expect(deps.state.workspaceId).toBe("kb-workspace");
+});
+
+it("does not combine a configured workspace with a CLI key on first run", async () => {
+  const deps = harness({ workspaceId: "other" });
+  await initializeConfiguration(deps);
+  expect(deps.set).not.toHaveBeenCalled();
+  expect(deps.state.workspaceId).toBe("other");
 });

@@ -147,28 +147,38 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
     });
   };
 
-  const blSeed = readBlCliConfig();
-  const personalSeed = await readPersonalMemoryConfig();
-  if (!isActive()) return;
-  const patch = initialSettingsPatch(
-    config.configInitialized.get(),
-    config.workspaceId.get(),
-    personalSeed.workspace_id,
-    blSeed.workspaceId,
-  );
-  if (Object.keys(patch).length) {
-    await settingsService.update(MEMO_SETTINGS_NAMESPACE, patch);
-  }
-  if (!isActive()) return;
-  // This plugin owns its credential independently. Seed only while absent.
-  try {
-    const existing = await ctx.credentials.resolve(credentialRef("BAILIAN_MEMO_API_KEY"));
+  if (!config.configInitialized.get()) {
+    const personal = await readPersonalMemoryConfig();
     if (!isActive()) return;
-    if (!existing && blSeed.apiKey) {
-      await ctx.credentials.set(credentialRef("BAILIAN_MEMO_API_KEY"), blSeed.apiKey);
+    const workspaceId = config.workspaceId.get();
+    let importedWorkspace: string | undefined;
+    if (workspaceId === undefined) {
+      const seed = readBlCliConfig();
+      if (
+        seed.apiKey &&
+        seed.workspaceId &&
+        (!personal.workspace_id || personal.workspace_id === seed.workspaceId)
+      ) {
+        try {
+          const reference = credentialRef("BAILIAN_MEMO_API_KEY");
+          const existing = await ctx.credentials.resolve(reference);
+          if (!isActive()) return;
+          if (!existing?.value) await ctx.credentials.set(reference, seed.apiKey);
+          if (!existing?.value || existing.value === seed.apiKey)
+            importedWorkspace = seed.workspaceId;
+        } catch {
+          // A failed import must not leave a CLI workspace paired with a different key.
+        }
+      }
     }
-  } catch {
-    /* best-effort credential seed */
+    if (!isActive()) return;
+    const patch = initialSettingsPatch(
+      false,
+      workspaceId,
+      personal.workspace_id,
+      importedWorkspace,
+    );
+    await settingsService.update(MEMO_SETTINGS_NAMESPACE, patch);
   }
 
   if (!isActive()) return;
