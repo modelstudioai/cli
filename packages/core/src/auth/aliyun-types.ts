@@ -36,6 +36,12 @@ export interface AliyunOAuthSession extends AliyunOAuthTokens {
   consoleTokens?: Record<string, { token: string; expiresAt?: number }>;
 }
 
+export type SigningState = "ready" | "absent" | "indeterminate";
+export interface SigningProbe {
+  state: SigningState;
+  credential?: OpenApiCredential;
+}
+
 export interface OpenApiCredentialProvider {
   /** A Console token obtained for an OpenAPI signer must not replace a separate login. */
   readonly preserveConsoleLogin?: boolean;
@@ -56,6 +62,24 @@ export interface OpenApiCredentialProvider {
     target: Omit<ConsoleCredential, "token" | "source">,
     options?: { includeExpired?: boolean; reload?: boolean },
   ): Promise<ConsoleCredential | undefined>;
+  /**
+   * Cache-only Console token read. Must never call getCredential / refresh /
+   * STS / save — used by doctor-style peeks even when the provider is the
+   * bound OpenAPI wrapper that otherwise resolves identity first.
+   */
+  /**
+   * Optional: a provider written before this method existed must keep compiling.
+   * A missing implementation means "no cached session to peek", never a crash.
+   */
+  peekConsoleCredential?(
+    target: Omit<ConsoleCredential, "token" | "source">,
+  ): Promise<ConsoleCredential | undefined>;
+  /** Cache-only OpenAPI signer read; never refresh, exchange STS or persist. */
+  peekCachedOpenApiCredential?(): Promise<OpenApiCredential | undefined>;
+  /** Cache-only signing availability, preserving read failures as indeterminate. */
+  probeSigningState?(): Promise<SigningState>;
+  /** Same read as probeSigningState, retaining the signer for local redaction. */
+  probeSigningSnapshot?(): Promise<SigningProbe>;
   saveConsoleCredential(
     credential: ConsoleCredential,
     purpose?: "openapi" | "console",

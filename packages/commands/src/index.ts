@@ -7,6 +7,12 @@ export { default as authLogin } from "./commands/auth/login.ts";
 export { default as authStatus } from "./commands/auth/status.ts";
 export { default as authLogout } from "./commands/auth/logout.ts";
 export { default as authGenerateAccessToken } from "./commands/auth/generate-access-token.ts";
+/** @internal — consumed only by packages/cli/src/main.ts. */
+export { runPathScanWorker } from "./commands/doctor/path-scan-worker-runtime.ts";
+export { default as doctor } from "./commands/doctor/doctor.ts";
+export { default as doctorAgent } from "./commands/doctor/agent.ts";
+export { default as doctorAuth } from "./commands/doctor/auth.ts";
+export { default as doctorAccount } from "./commands/doctor/account.ts";
 export { default as textChat } from "./commands/text/chat.ts";
 export { default as textTranslate } from "./commands/text/translate.ts";
 export { default as embeddingCreate } from "./commands/embedding/create.ts";
