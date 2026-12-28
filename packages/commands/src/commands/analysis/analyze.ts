@@ -1,5 +1,6 @@
 import {
   BailianError,
+  CredentialError,
   ExitCode,
   chatPath,
   defineCommand,
@@ -276,11 +277,11 @@ function command(kind: Kind) {
         return;
       }
       if (!flags.input && !ctx.openApiClient)
-        throw new BailianError(
+        throw new CredentialError(
+          "missing-openapi-pair",
           ctx.localize(
             label("OpenAPI is required for live analysis.", "实时分析需要 OpenAPI 鉴权。"),
           ),
-          ExitCode.AUTH,
         );
       const writeReport = report ? await prepareWriter(report) : undefined;
       const live = flags.input

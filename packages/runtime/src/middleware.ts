@@ -108,7 +108,7 @@ export interface RunContext {
   client: Client;
   openApiClient?: Client;
   /** Rewrite the profile pinned in runtime recovery hints (API Key fallback). */
-  setRecoveryConfigName?: (name: string | undefined) => void;
+  setRecoveryConfigName?: (name: string | undefined, sources: ResolutionSources) => void;
 }
 
 /** Koa-style onion middleware: do work, call `next()`, do work after it returns. */
@@ -314,6 +314,7 @@ export const authStage: Middleware = async (ctx, next) => {
               formatCommand(ctx.identity),
               controlRecoveryConfigName(controlSources),
               ctx.localize,
+              settings,
             )
           : ctx.localize({
               "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
@@ -329,6 +330,11 @@ export const authStage: Middleware = async (ctx, next) => {
       controlRecoveryConfigName(controlSources),
       Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth login")),
       ctx.localize,
+      {
+        consoleRegion: settings.consoleRegion,
+        consoleSite: settings.consoleSite,
+        hasCommand: ctx.hasCommand,
+      },
     );
   const base = {
     identity: ctx.identity,
@@ -438,7 +444,7 @@ export const authStage: Middleware = async (ctx, next) => {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
       // API Key now comes from default; recovery commands must pin default, not
       // the profile that was selected and then bypassed.
-      ctx.setRecoveryConfigName?.("default");
+      ctx.setRecoveryConfigName?.("default", apiSources);
     }
     const provenance = resolveModelConnectionProvenance(apiSources);
     if (

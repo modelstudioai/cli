@@ -6,7 +6,7 @@ import {
   maskToken,
   profileSite,
 } from "bailian-cli-core";
-import { API_KEY_PAGE } from "bailian-cli-runtime";
+import { credentialGuidance, isTokenPlanProfile } from "bailian-cli-runtime";
 
 export default defineCommand({
   description: {
@@ -90,37 +90,43 @@ export default defineCommand({
     const environmentLine = pre
       ? localize({ "en-US": "Control plane: pre-release", "zh-CN": "控制面：预发" })
       : undefined;
-    const oauthLogin = formatCommand(identity, "auth login --oauth");
-    const apiKeyLogin = formatCommand(identity, "auth login --api-key <key>");
-    const consoleLogin = formatCommand(identity, "auth login --console");
-    const openApiGuide = formatCommand(identity, "auth login --open-api");
-    const openApiLogin = `${openApiGuide} --access-key-id <id> --access-key-secret <secret>`;
+    const prefix = formatCommand(identity);
+    const options = {
+      configName: settings.recoveryConfigName,
+      preControlPlane: pre,
+      hasCommand: ctx.hasCommand,
+      consoleSite: settings.consoleSite ?? auth.aliyunOAuth?.console_site,
+      consoleRegion: settings.consoleRegion ?? auth.aliyunOAuth?.console_region,
+      baseUrl: ctx.client.baseUrlIsDefault ? undefined : ctx.client.baseUrl,
+    };
     const modelKeyHint = apiKey
       ? undefined
-      : localize(
-          pre
-            ? {
-                "en-US": `Model commands use separate credentials. To configure a model API key, run ${apiKeyLogin}`,
-                "zh-CN": `模型命令使用独立凭证。要配置模型 API Key，请运行 ${apiKeyLogin}`,
-              }
-            : {
-                "en-US": `No model API key is configured. With a saved Console login, the first model command can create an ordinary key. To import a key, run ${apiKeyLogin}.`,
-                "zh-CN": `尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。要导入 Key，请运行 ${apiKeyLogin}。`,
-              },
-        );
+      : [
+          localize(
+            !pre && consoleCred && !isTokenPlanProfile(options)
+              ? {
+                  "en-US":
+                    "No model API key is configured. With a saved Console login, the first model command can create an ordinary key.",
+                  "zh-CN": "尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。",
+                }
+              : {
+                  "en-US": "No model API key is configured.",
+                  "zh-CN": "尚未配置模型 API Key。",
+                },
+          ),
+          credentialGuidance("apiKey", prefix, localize, options),
+        ].join(" ");
+    // Missing Console sessions are actionable on Console commands. The OpenAPI
+    // hint already suggests OAuth when no control-plane credential is configured.
     const openApiHint = openapi
       ? undefined
-      : localize(
-          pre
-            ? {
-                "en-US": `OpenAPI (AK/SK) is not configured. Recommended: ${oauthLogin}. To save pre-release AccessKey credentials, run: ${openApiLogin}`,
-                "zh-CN": `OpenAPI（AK/SK）未配置。推荐：${oauthLogin}。要保存预发 AccessKey 凭证，请运行：${openApiLogin}`,
-              }
-            : {
-                "en-US": `OpenAPI (AK/SK) is not configured. Recommended: ${oauthLogin}. Or run the AccessKey browser guide: ${openApiGuide}`,
-                "zh-CN": `OpenAPI（AK/SK）未配置。推荐：${oauthLogin}。或运行 AccessKey 浏览器引导：${openApiGuide}`,
-              },
-        );
+      : [
+          localize({
+            "en-US": "OpenAPI (AK/SK) is not configured.",
+            "zh-CN": "OpenAPI（AK/SK）未配置。",
+          }),
+          credentialGuidance("openapi", prefix, localize, options),
+        ].join(" ");
     const statusHint = [modelKeyHint, openApiHint].filter(Boolean).join("\n") || undefined;
 
     if (!authenticated) {
@@ -130,28 +136,7 @@ export default defineCommand({
         config: configName,
         config_file: configFile,
         message: localize({ "en-US": "Not authenticated.", "zh-CN": "未认证。" }),
-        hint: [
-          localize({
-            "en-US": `Aliyun OAuth:       ${oauthLogin} (recommended)`,
-            "zh-CN": `阿里云 OAuth：       ${oauthLogin}（推荐）`,
-          }),
-          localize({
-            "en-US": `API key (model):   ${apiKeyLogin} or DASHSCOPE_API_KEY`,
-            "zh-CN": `模型 API Key：   ${apiKeyLogin} 或 DASHSCOPE_API_KEY`,
-          }),
-          localize({
-            "en-US": `Console gateway:   ${consoleLogin} (compatible)`,
-            "zh-CN": `控制台网关：   ${consoleLogin}（兼容）`,
-          }),
-          localize({
-            "en-US": `OpenAPI (AK/SK):   ${pre ? openApiLogin : `${openApiGuide} (browser guide; or paste --access-key-id / --access-key-secret)`}`,
-            "zh-CN": `OpenAPI（AK/SK）：   ${pre ? openApiLogin : `${openApiGuide}（浏览器引导；或粘贴 --access-key-id / --access-key-secret）`}`,
-          }),
-          localize({
-            "en-US": `Get API Key: ${API_KEY_PAGE}`,
-            "zh-CN": `获取 API Key：${API_KEY_PAGE}`,
-          }),
-        ].join("\n"),
+        hint: statusHint,
       };
       if (environmentLine) {
         ctx.output.result(
@@ -221,8 +206,8 @@ export default defineCommand({
     } else {
       lines.push(
         localize({
-          "en-US": `  Console gateway:  not configured (recommended: ${oauthLogin}; compatible: ${consoleLogin})`,
-          "zh-CN": `  控制台网关：  未配置（推荐：${oauthLogin}；兼容：${consoleLogin}）`,
+          "en-US": "  Console gateway:  not configured",
+          "zh-CN": "  控制台网关：  未配置",
         }),
       );
     }
