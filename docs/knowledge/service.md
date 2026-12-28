@@ -140,12 +140,13 @@ bl knowledge service create --name <text> --scene <chat|search> [flags]
 
 **参数**
 
-| 参数                     | 类型   | 必填 | 说明                                              |
-| ------------------------ | ------ | ---- | ------------------------------------------------- |
-| `--name <text>`          | string | 是   | 服务名称（最多 200 字符，同一场景下工作区内唯一） |
-| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）        |
-| `--description <text>`   | string | 建议 | 这个服务能回答什么、给谁用（最多 1000 字符）      |
-| `--index-id <id>`        | string | 否   | 绑定此知识库；其他配置使用服务端默认值            |
+| 参数                     | 类型   | 必填 | 说明                                                  |
+| ------------------------ | ------ | ---- | ----------------------------------------------------- |
+| `--name <text>`          | string | 是   | 服务名称（最多 200 字符，同一场景下工作区内唯一）     |
+| `--scene <chat\|search>` | string | 是   | 服务场景：`chat`（Q&A）或 `search`（检索）            |
+| `--description <text>`   | string | 建议 | 这个服务能回答什么、给谁用（最多 1000 字符）          |
+| `--index-id <id>`        | string | 否   | 绑定此知识库，其余配置使用服务端默认值                |
+| `--config-file <path>`   | string | 否   | 完整的 `agent_config` JSON 文件，与 `--index-id` 互斥 |
 
 **参数约束**
 
@@ -168,7 +169,7 @@ json 模式：返回 API 原始响应。
 
 **注意事项**
 
-- 不指定 `--index-id` 时，服务端使用默认 agent 配置。
+- `--index-id` 和 `--config-file` 都省略时，使用服务端默认配置。
 - beta 草稿可通过 search/chat 的 `--agent-version beta` 测试，部署后才生效。
 - 需要工作区的知识库创建权限。
 

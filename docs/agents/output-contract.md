@@ -60,6 +60,8 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 
 ## 必查清单
 
+- [ ] 输出格式、字段或退出码变化时，按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对结果读取与错误处理示例。
+
 ### A. 新接口
 
 - [ ] 用 ctx.output.result(data, { text? }) 提交一次最终结果，text 只控制文本呈现；JSON 始终序列化 data，false/0/null/空列表都合法

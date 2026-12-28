@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Diagnosis](../guides/error-diagnosis.md) · [Support handoff](../guides/ticket-workflow.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group

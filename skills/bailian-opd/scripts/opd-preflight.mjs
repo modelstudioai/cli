@@ -171,7 +171,7 @@ if (flags["skip-authorize"]) {
       "authorize-probe",
       "blocked",
       "Console login required for the OPD feature probe.",
-      "Run: bl auth login --console",
+      "Run: bl auth login --oauth",
     );
   } else if (!report || typeof report.ok !== "boolean") {
     addStage(

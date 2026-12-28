@@ -9,7 +9,7 @@ import {
   type FlagsDef,
   type KnowledgeSearchRequest,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { resolveWorkspaceId, WORKSPACE_FLAG, WORKSPACE_CONFIG_NOTE } from "./shared.ts";
 
 const SEARCH_FLAGS = {
   kbSearchConfigsFile: {
@@ -80,12 +80,7 @@ export default defineCommand({
         "Auth: uses DashScope API Key (Bearer token). Get yours from the console API Key page.",
       "zh-CN": "鉴权：使用 DashScope API Key（Bearer Token）。可在控制台 API Key 页面获取。",
     },
-    {
-      "en-US":
-        "`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.",
-      "zh-CN":
-        "`--workspace-id` 可通过 BAILIAN_WORKSPACE_ID 环境变量或 `kscli config set workspace_id <id>` 设置。",
-    },
+    WORKSPACE_CONFIG_NOTE,
     {
       "en-US": "`--agent-version beta` calls the draft config for debugging before it is deployed.",
       "zh-CN": "`--agent-version beta` 会调用尚未部署的草稿配置，便于发布前调试。",

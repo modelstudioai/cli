@@ -21,7 +21,7 @@
 - 新建或扩展 `packages/commands/tests/e2e/<topic>.e2e.test.ts`
 - 新增 bl 产品 path → `registry.smoke` 自动覆盖 leaf path；commands topic 测试在 `topic-routes.ts` 补最小路由
 
-跑测与环境变量见 `.cursor/skills/bailian-cli-e2e/SKILL.md`。
+从仓库根目录运行[调试命令](#调试命令)。真实集成测试须显式设置 `BAILIAN_E2E=1` 并满足下文各场景条件。具体判断见 [gating.ts](../../packages/e2e/src/gating.ts)。
 
 > **规则**：共享 command 行为在 `commands/tests/e2e`；产品 map、identity、CLI-only 命令留在对应产品 `tests/e2e`。
 
@@ -186,7 +186,7 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 
 - [ ] `packages/commands/src/index.ts` 导出 + `packages/cli/src/commands.ts` 暴露路径 + `topic-routes.ts` 补最小路由
 - [ ] `packages/commands/tests/e2e/<topic>.e2e.test.ts`（新建或扩展）
-- [ ] 若改了 `usageArgs` / `flags` / `exampleArgs`,跑 `pnpm --filter bailian-cli run generate:reference` 更新各 `skills/<skill>/references/commands/` 并提交
+- [ ] 命令用法或示例变化时，按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)复核文档。
 - [ ] 子命令 `--help` 使用 `runCommandHelp`（分组 help 由 bl `registry.smoke` 覆盖）
 - [ ] 离线块：每个 required flag 缺参；可 dry-run 则加一条；仅需要真实服务的用例放进 skip 块
 - [ ] 至少一条真实集成（或说明为何仅 smoke）；不破坏已有集成用例顺序
@@ -196,10 +196,10 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 ## 调试命令
 
 ```sh
-pnpm --filter bailian-cli-commands exec vp test packages/commands/tests/e2e/text-chat.e2e.test.ts
-pnpm --filter bailian-cli exec vp test packages/cli/tests/e2e/registry.smoke.e2e.test.ts
-pnpm --filter knowledge-studio-cli exec vp test packages/kscli/tests/e2e/registry.smoke.e2e.test.ts
-pnpm --filter bailian-cli-runtime exec vp test packages/runtime/tests/proxy.e2e.test.ts
+vp test packages/commands/tests/e2e/text-chat.e2e.test.ts
+vp test packages/cli/tests/e2e/registry.smoke.e2e.test.ts
+vp test packages/kscli/tests/e2e/registry.smoke.e2e.test.ts
+vp test packages/runtime/tests/proxy.e2e.test.ts
 ```
 
 ## 示例片段
@@ -263,7 +263,7 @@ if ($preview.summary.planned_adds -ne 1 -or $preview.items[0].request.custom_con
 
 ## Memory 发布前审计
 
-发布判断应包含命令契约、风险到测试的映射和安装产物验证，不能只看用例总数或源代码 harness 全绿。参考 [Memory CLI 发布审计](../memory/2026-10-19-cli-release-audit.md)。`tools/smoke-memory-package.mjs` 接受本地 tarball 目录，使用隔离配置安装并执行产物 bin；`--live` 只对随机测试身份执行自清理 CRUD。服务 fixture 未配置的分组必须在报告中列为未运行，不能当作通过。真实 dsh/Skill 宿主是否作为门槛按当次用户明确的范围决定。
+发布判断应包含命令契约、风险到测试的映射和安装产物验证，不能只看用例总数或源代码 harness 全绿。对照 [Memory 命令矩阵](../memory/cli-matrix.md) 核对覆盖范围。[产物冒烟脚本](../../tools/smoke-memory-package.mjs) 接受本地 tarball 目录，使用隔离配置安装并执行产物 bin；`--live` 只对随机测试身份执行自清理 CRUD。服务 fixture 未配置的分组必须在报告中列为未运行，不能当作通过。真实 dsh/Skill 宿主是否作为门槛按当次用户明确的范围决定。
 
 ## 与批量压测的关系
 

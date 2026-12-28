@@ -64,7 +64,7 @@ export default defineCommand({
       explicitTriggers = parsed;
     }
 
-    const canvas = await fetchWorkflowCanvas(ctx.client, appCode);
+    const canvas = await fetchWorkflowCanvas(ctx, appCode);
     const applicationConfig = asRecord(canvas.applicationDTO?.applicationConfigDTO);
     const rawTriggers =
       explicitTriggers ?? applicationConfig.triggerList ?? triggersFromCanvas(canvas.config);
