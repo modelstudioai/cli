@@ -222,6 +222,22 @@ describe("e2e: doctor credential gating and dry-run", () => {
     expect(exitCode).toBe(3);
   });
 
+  test("doctor inherits the trial endpoint for a legacy Profile with only a key", async () => {
+    const home = join(workRoot, "legacy-key");
+    const configDir = join(home, ".bailian");
+    mkdirSync(configDir, { recursive: true });
+    const apiKey = "sk-doctor-legacy-fixture";
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ api_key: apiKey }));
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--message", "why?", "--dry-run", "--output", "json"],
+      { ...NO_CREDENTIALS, HOME: home, BAILIAN_CONFIG_DIR: configDir },
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson<ReportShape>(stdout).credentials.apiKey).toBe("resolved");
+    expect(stdout + stderr).not.toContain(apiKey);
+  });
+
   test("the front door --dry-run stays offline", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,

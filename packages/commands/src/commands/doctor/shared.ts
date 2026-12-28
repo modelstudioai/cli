@@ -62,8 +62,8 @@ function buildToolSources(ctx: DoctorContext): ResolutionSources {
   );
   sources.flags = {
     ...sources.flags,
-    ...(credential?.token ? { apiKey: credential.token } : {}),
-    ...(credential && !ctx.client.baseUrlIsDefault ? { baseUrl: ctx.client.baseUrl } : {}),
+    // A forwarded key is a flag credential, so even a derived trial URL must travel with it.
+    ...(credential?.token ? { apiKey: credential.token, baseUrl: credential.baseUrl } : {}),
     ...(ctx.settings.workspaceId ? { workspaceId: ctx.settings.workspaceId } : {}),
     ...(ctx.settings.consoleRegion ? { consoleRegion: ctx.settings.consoleRegion } : {}),
     ...(ctx.settings.consoleSite ? { consoleSite: ctx.settings.consoleSite } : {}),
