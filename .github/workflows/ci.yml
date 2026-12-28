@@ -162,23 +162,17 @@ jobs:
           include-hidden-files: true
           retention-days: 3
 
-  # Disposable PR-only experiment. The normal CI check has no dependency on these jobs.
-  ab-build:
-    name: AB build ${{ matrix.sample }}
+  # Disposable PR-only timing experiment. Three serial lanes rotate the order.
+  # No matrix barriers, provider credentials, publishing, or changes to required checks.
+  one_1_1:
     if: &experiment >-
-      github.event_name == 'pull_request' && github.event.pull_request.draft &&
+      github.event_name == 'pull_request' && github.event.pull_request.draft && github.event.pull_request.number == 464 &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.head_ref == 'perf/release-ab-20261228'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      max-parallel: 2
-      fail-fast: false
-      matrix:
-        sample: [A1, B1, B2, A2, A3, B3]
-    env:
-      SAMPLE: ${{ matrix.sample }}
-    steps:
+    outputs: &checkpoint { receipt: "${{ steps.measure.outputs.receipt }}" }
+    steps: &build
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: pnpm/action-setup@v6
@@ -197,13 +191,7 @@ jobs:
           gitleaks version
 
       - name: 准备各平台二进制归档工具 zip 和 tar
-        run: |
-          echo "START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
-          if [[ "$SAMPLE" == A* ]] || ! command -v zip; then
-            sudo apt-get update && sudo apt-get install -y zip
-          fi
-          command -v zip tar
-          echo "ZIP_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+        run: sudo apt-get update && sudo apt-get install -y zip
 
       # bun build --compile leaves an invalid darwin linker signature. rcodesign
       # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
@@ -220,8 +208,7 @@ jobs:
             /usr/local/bin/rcodesign
           rcodesign --version
 
-      - if: startsWith(matrix.sample, 'A')
-        run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
 
       # Binary compile uses `bun build --compile` CLI (not Bun.build API).
       # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
@@ -230,212 +217,606 @@ jobs:
           bun-version: "1.3.14"
 
       - name: 构建固定版本的发布产物
-        run: |
-          node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
-          echo "BUILD_AB $SAMPLE zipMs=$((ZIP_MS-START_MS)) totalMs=$(($(date +%s%3N)-START_MS))"
-      - if: matrix.sample == 'A1'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: bundle
         with:
-          name: ab-bundle
+          name: probe-${{ github.job }}
           path: ${{ runner.temp }}/bundle
-          compression-level: 0
-          retention-days: 1
           if-no-files-found: error
-          overwrite: true
-      - if: matrix.sample == 'A1'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ab-manifest
-          path: ${{ runner.temp }}/bundle/manifest.json
-          compression-level: 0
           retention-days: 1
-          if-no-files-found: error
           overwrite: true
+          compression-level: 0
+      - id: measure
+        name: Check local bundle and simulate delivery stages
+        env:
+          BUNDLE_ID: ${{ steps.bundle.outputs.artifact-id }}
+          BUNDLE_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: node tools/ci/release-ab/topology.mjs
 
-  ab-read:
-    name: AB read ${{ matrix.phase }}
+  six_1_1:
     if: *experiment
-    needs: ab-build
+    needs: one_1_1
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      max-parallel: 2
-      fail-fast: false
-      matrix:
-        phase:
-          [
-            claim,
-            github,
-            github-pointer,
-            oss-reserve,
-            oss-once,
-            oss-confirm,
-            github-public,
-            npm-plan,
-            npm-write,
-            npm-confirm,
-            cdn,
-            complete,
-          ]
-    steps:
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false }
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  six_1_2:
+    if: *experiment
+    needs: six_1_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_1_1.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: &consume
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/ci/release-ab/read.mjs
+      - id: measure
+        name: Download, verify and simulate delivery stages
         env:
-          PHASE: ${{ matrix.phase }}
           GH_TOKEN: ${{ github.token }}
+        run: node tools/ci/release-ab/topology.mjs
 
-  ab-shard:
-    name: AB shard ${{ matrix.shard }}
-    needs: check
+  six_1_3:
     if: *experiment
+    needs: six_1_2
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@v6
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_1_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_1_4:
+    if: *experiment
+    needs: six_1_3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_1_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_1_5:
+    if: *experiment
+    needs: six_1_4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_1_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_1_6:
+    if: *experiment
+    needs: six_1_5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_1_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_1:
+    if: *experiment
+    needs: six_1_6
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps: &admit
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: { node-version: "22", cache: pnpm }
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version: "1.3.14" }
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run sync:skill-assets
-      - run: pnpm -r --filter "./packages/*" build
-      - uses: actions/download-artifact@v8
-        with:
-          name: test-summary
-          path: ${{ runner.temp }}/training
-      - name: Compare six full-suite partitions
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: |
-          set -euo pipefail
-          export TRAINING_REPORT="$RUNNER_TEMP/training/.ci-test-summary.json"
-          test -s "$TRAINING_REPORT"
-          for sample in A1 B1 B2 A2 A3 B3; do
-            export ARM="${sample:0:1}"
-            dir="$RUNNER_TEMP/reports/$sample"
-            mkdir -p "$dir/blob" "$dir/json"
-            start=$(date +%s%3N)
-            pnpm exec vp test --config tools/ci/release-ab/shards.mjs --no-cache --shard="$SHARD/4" \
-              --reporter=default --reporter=blob --reporter=json \
-              --outputFile.blob="$dir/blob/shard-$SHARD.json" --outputFile.json="$dir/json/shard-$SHARD.json"
-            echo "$(($(date +%s%3N)-start))" > "$dir/ms-$SHARD"
-            echo "SHARD_AB $sample $SHARD $(cat "$dir/ms-$SHARD")"
-          done
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ab-reports-${{ matrix.shard }}
-          path: ${{ runner.temp }}/reports/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
-
-  ab-compare:
-    name: AB coverage and timings
-    needs: [quality, ab-shard]
-    if: *experiment
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: "22", cache: pnpm }
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ab-reports-*
-          path: ${{ runner.temp }}/reports
-          merge-multiple: true
-      - run: pnpm exec vp test list --filesOnly --json=.ci-test-inventory.json
-      - run: node tools/ci/release-ab/compare.mjs
-        env:
-          QUALITY_RESULT: ${{ needs.quality.result }}
-          TEST_RESULT: ${{ needs.ab-shard.result }}
-
-  # Compare two isolated read-only operations with the same operations on one runner.
-  # Keep both chains serial. This does not model production network writes.
-  ab-split-1:
-    if: *experiment
-    needs: ab-read
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: &single
-      - &source
-        uses: actions/checkout@v6
-        with: { persist-credentials: false }
-      - &runtime
-        uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
-      - &probe
-        run: node tools/ci/release-ab/ledger.mjs
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test "$GITHUB_EVENT_NAME" = pull_request
 
-  ab-pair-1:
+  fifteen_1_2:
     if: *experiment
-    needs: ab-read
+    needs: fifteen_1_1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: &paired
-      - *source
-      - *runtime
-      - *probe
-      - *probe
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
 
-  ab-split-2:
+  fifteen_1_3:
     if: *experiment
-    needs: ab-split-1
+    needs: fifteen_1_2
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *single
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: &route
+      - id: measure
+        run: |
+          test -n "$PRIOR"
+          echo "receipt=$PRIOR" >> "$GITHUB_OUTPUT"
 
-  ab-split-3:
+  fifteen_1_4:
     if: *experiment
-    needs: ab-split-2
+    needs: fifteen_1_3
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *single
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
 
-  ab-split-4:
+  fifteen_1_5:
     if: *experiment
-    needs: ab-split-3
+    needs: fifteen_1_4
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *single
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
 
-  ab-split-5:
+  fifteen_1_6:
     if: *experiment
-    needs: ab-split-4
+    needs: fifteen_1_5
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *single
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
 
-  ab-split-6:
+  fifteen_1_7:
     if: *experiment
-    needs: ab-split-5
+    needs: fifteen_1_6
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *single
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_6.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
 
-  ab-pair-2:
+  fifteen_1_8:
     if: *experiment
-    needs: ab-pair-1
+    needs: fifteen_1_7
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *paired
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_7.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
 
-  ab-pair-3:
+  fifteen_1_9:
     if: *experiment
-    needs: ab-pair-2
+    needs: fifteen_1_8
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps: *paired
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_8.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_10:
+    if: *experiment
+    needs: fifteen_1_9
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_9.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_11:
+    if: *experiment
+    needs: fifteen_1_10
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_10.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_12:
+    if: *experiment
+    needs: fifteen_1_11
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_11.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_13:
+    if: *experiment
+    needs: fifteen_1_12
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_12.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_14:
+    if: *experiment
+    needs: fifteen_1_13
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_13.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_1_15:
+    if: *experiment
+    needs: fifteen_1_14
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_1_14.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_2_1:
+    if: *experiment
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  six_2_2:
+    if: *experiment
+    needs: six_2_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_2_1.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_2_3:
+    if: *experiment
+    needs: six_2_2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_2_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_2_4:
+    if: *experiment
+    needs: six_2_3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_2_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_2_5:
+    if: *experiment
+    needs: six_2_4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_2_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_2_6:
+    if: *experiment
+    needs: six_2_5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_2_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_1:
+    if: *experiment
+    needs: six_2_6
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps: *admit
+
+  fifteen_2_2:
+    if: *experiment
+    needs: fifteen_2_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  fifteen_2_3:
+    if: *experiment
+    needs: fifteen_2_2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *route
+
+  fifteen_2_4:
+    if: *experiment
+    needs: fifteen_2_3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_5:
+    if: *experiment
+    needs: fifteen_2_4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_6:
+    if: *experiment
+    needs: fifteen_2_5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_7:
+    if: *experiment
+    needs: fifteen_2_6
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_6.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_8:
+    if: *experiment
+    needs: fifteen_2_7
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_7.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_9:
+    if: *experiment
+    needs: fifteen_2_8
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_8.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_10:
+    if: *experiment
+    needs: fifteen_2_9
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_9.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_11:
+    if: *experiment
+    needs: fifteen_2_10
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_10.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_12:
+    if: *experiment
+    needs: fifteen_2_11
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_11.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_13:
+    if: *experiment
+    needs: fifteen_2_12
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_12.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_14:
+    if: *experiment
+    needs: fifteen_2_13
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_13.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_2_15:
+    if: *experiment
+    needs: fifteen_2_14
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_2_14.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  one_2_1:
+    if: *experiment
+    needs: fifteen_2_15
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  fifteen_3_1:
+    if: *experiment
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps: *admit
+
+  fifteen_3_2:
+    if: *experiment
+    needs: fifteen_3_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  fifteen_3_3:
+    if: *experiment
+    needs: fifteen_3_2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *route
+
+  fifteen_3_4:
+    if: *experiment
+    needs: fifteen_3_3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_5:
+    if: *experiment
+    needs: fifteen_3_4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_6:
+    if: *experiment
+    needs: fifteen_3_5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_7:
+    if: *experiment
+    needs: fifteen_3_6
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_6.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_8:
+    if: *experiment
+    needs: fifteen_3_7
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_7.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_9:
+    if: *experiment
+    needs: fifteen_3_8
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_8.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_10:
+    if: *experiment
+    needs: fifteen_3_9
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_9.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_11:
+    if: *experiment
+    needs: fifteen_3_10
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_10.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_12:
+    if: *experiment
+    needs: fifteen_3_11
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_11.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_13:
+    if: *experiment
+    needs: fifteen_3_12
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_12.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_14:
+    if: *experiment
+    needs: fifteen_3_13
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_13.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  fifteen_3_15:
+    if: *experiment
+    needs: fifteen_3_14
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.fifteen_3_14.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  one_3_1:
+    if: *experiment
+    needs: fifteen_3_15
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  six_3_1:
+    if: *experiment
+    needs: one_3_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *checkpoint
+    steps: *build
+
+  six_3_2:
+    if: *experiment
+    needs: six_3_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_3_1.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_3_3:
+    if: *experiment
+    needs: six_3_2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_3_2.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_3_4:
+    if: *experiment
+    needs: six_3_3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_3_3.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_3_5:
+    if: *experiment
+    needs: six_3_4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_3_4.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
+
+  six_3_6:
+    if: *experiment
+    needs: six_3_5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { PRIOR: "${{ needs.six_3_5.outputs.receipt }}" }
+    outputs: *checkpoint
+    steps: *consume
