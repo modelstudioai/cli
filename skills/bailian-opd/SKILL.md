@@ -23,6 +23,8 @@ highest possible first-run success rate. Gate logic lives in deterministic
 scripts under `scripts/`; the agent orchestrates, presents findings, and obtains
 consent — it does not re-implement gates or guess flags.
 
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
+
 > **CRITICAL — shared protocol first.** Before executing anything, Read
 > `../bailian-protocol/SKILL.md` and follow it: mandatory version pre-flight
 > before the first `bl` call, consent classes, attribution, error reporting,
