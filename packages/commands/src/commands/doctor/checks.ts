@@ -1098,7 +1098,9 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
       check,
       localizedSuggestion(
         localize,
-        agentRepairSummary(scans, formatCommand(identity, "skill init")),
+        agentRepairSummary(scans, formatCommand(identity, "skill init"), {
+          omitBrokenHostNames: true,
+        }),
       ),
     );
     check.suggestionRisk = agentRepairSummaryRisk(scans);

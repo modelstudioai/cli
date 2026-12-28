@@ -5,6 +5,7 @@ import {
   formatCommand,
   type DoctorCheckResult,
   type DoctorReport,
+  type DoctorSubcheck,
   type DoctorReason as DoctorReasonType,
   type DoctorStatus as DoctorStatusType,
   type Identity,
@@ -457,8 +458,11 @@ function checkRow(
   // Ids are a machine contract: never elide one, even when it overflows the column.
   const name = check.id.length > nameWidth ? check.id : padEnd(check.id, nameWidth);
   const headline = headlineOverride ?? bodyHeadline(check, localize);
+  const hideReason =
+    (check.id === "account.free_tier" && check.reason === DoctorReason.Inconclusive) ||
+    (check.id === "auth.openapi" && check.reason === DoctorReason.NotApplicable);
   const reasonWord =
-    check.status === DoctorStatus.Unknown && check.reason
+    check.status === DoctorStatus.Unknown && check.reason && !hideReason
       ? localize(REASON_WORD[check.reason])
       : "";
   const suffix = reasonWord && !headline.includes(reasonWord) ? ` (${reasonWord})` : "";
@@ -501,16 +505,36 @@ function suggestionRows(
   });
 }
 
+/** Online checks that offline reports intentionally leave unrun. */
+function isOfflinePlaceholder(check: DoctorCheckResult, sub: DoctorSubcheck): boolean {
+  return (
+    sub.status === DoctorStatus.Unknown &&
+    sub.reason === DoctorReason.NotRun &&
+    ((check.id === "identity" && sub.name === "server_side_verify") ||
+      (check.id === "agent.mcp" && sub.name === "mcp_connectivity"))
+  );
+}
+
 /** Indented evidence under a check. */
-function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: number): string[] {
+function detailRows(
+  check: DoctorCheckResult,
+  options: RenderOptions,
+  budget: number,
+  offline: boolean,
+): string[] {
   const { localize, binName } = options;
   const indent = " ".repeat(DETAIL_INDENT);
   const rows: string[] = [];
   // Pass rows keep the headline as the only body line; evidence stays in JSON.
   if (check.status !== DoctorStatus.Pass) {
     const headline = check.headlineI18n ? localize(check.headlineI18n) : (check.headline ?? "");
+    const hiddenDetails = offline
+      ? (check.subchecks ?? [])
+          .filter((sub) => isOfflinePlaceholder(check, sub))
+          .map((sub) => sub.detail)
+      : [];
     for (const fact of check.evidence ?? []) {
-      if (fact === headline) continue;
+      if (fact === headline || hiddenDetails.includes(fact)) continue;
       for (const line of wrapText(displayText(fact), budget, binName))
         rows.push(`${indent}${line}`);
     }
@@ -547,6 +571,7 @@ function unjudgedEntries(
       });
     }
     for (const sub of check.subchecks ?? []) {
+      if (report.mode === "offline" && isOfflinePlaceholder(check, sub)) continue;
       if (sub.status === DoctorStatus.Unknown && sub.reason !== DoctorReason.NotApplicable) {
         const why = sub.reason ? localize(REASON_WORD[sub.reason]) : "";
         entries.push({ id: `${check.id}.${sub.name}`, detail: sub.detail ?? why });
@@ -583,7 +608,14 @@ function footerSummaryLine(
   colorize: RenderOptions["colorize"],
   dot: string,
 ): string {
-  const open = report.summary.unverified;
+  let open = report.summary.unverified;
+  if (report.mode === "offline") {
+    for (const check of doctorChecks(report)) {
+      for (const sub of check.subchecks ?? []) {
+        if (isOfflinePlaceholder(check, sub)) open -= 1;
+      }
+    }
+  }
   const health =
     problems.length > 0
       ? `${problems.length} ${localize(LABELS.issuesFound)}`
@@ -634,7 +666,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
     rows.push(colorize(sectionTitle(section, localize), "bold"));
     for (const check of checks.filter((item) => (item.section ?? "") === section)) {
       rows.push(checkRow(check, nameWidth, headlineBudget, options));
-      rows.push(...detailRows(check, options, detailBudget));
+      rows.push(...detailRows(check, options, detailBudget, report.mode === "offline"));
     }
     rows.push("");
   }

@@ -61,19 +61,12 @@ export default defineCommand({
       target: { profile: context.profileName, install: context.installMethod },
       credentials: doctorCredentialState(context),
     });
-    const unjudged = checks.some(
-      (check) =>
-        check.status === "unknown" ||
-        (check.subchecks ?? []).some((subcheck) => subcheck.status === "unknown"),
-    );
-    const extraHints = unjudged
-      ? [
-          localize({
-            "en-US": `Close the gaps: ${formatCommand(identity, "doctor auth")} · ${formatCommand(identity, "doctor account")}`,
-            "zh-CN": `继续核验：${formatCommand(identity, "doctor auth")} · ${formatCommand(identity, "doctor account")}`,
-          }),
-        ]
-      : [];
+    const extraHints = [
+      localize({
+        "en-US": `Verify credentials: ${formatCommand(identity, "doctor auth")} · Check account: ${formatCommand(identity, "doctor account")}`,
+        "zh-CN": `验证凭证：${formatCommand(identity, "doctor auth")} · 检查账号：${formatCommand(identity, "doctor account")}`,
+      }),
+    ];
     emitDoctorReport(ctx, report, "doctor", extraHints);
   },
 });

@@ -314,7 +314,11 @@ export function agentRepairSummaryRisk(scans: HostScan[]): "read" | "write-user-
   return needsWrite || !kinds.includes("blocked") ? "write-user-exec" : "read";
 }
 
-export function agentRepairSummary(scans: HostScan[], installCommand: string): BilingualText {
+export function agentRepairSummary(
+  scans: HostScan[],
+  installCommand: string,
+  options: { omitBrokenHostNames?: boolean } = {},
+): BilingualText {
   const blocked = scans.filter((scan) => repairKind(scan) === "blocked");
   const broken = scans.filter((scan) => repairKind(scan) === "broken");
   const incomplete = scans.filter((scan) => repairKind(scan) === "incomplete");
@@ -326,10 +330,17 @@ export function agentRepairSummary(scans: HostScan[], installCommand: string): B
       "zh-CN": `${ids(blocked)}：请检查技能目录与条目的读取权限及父目录的访问权限，再复查。`,
     });
   if (broken.length > 0)
-    parts.push({
-      "en-US": `${ids(broken)}: re-run ${installCommand} to relink broken links.`,
-      "zh-CN": `${ids(broken)}：请重跑 ${installCommand} 重新建立断链。`,
-    });
+    parts.push(
+      options.omitBrokenHostNames
+        ? {
+            "en-US": `Run ${installCommand} to relink broken links${incomplete.length > 0 ? "." : ""}`,
+            "zh-CN": `执行 ${installCommand} 重新建立断链${incomplete.length > 0 ? "。" : ""}`,
+          }
+        : {
+            "en-US": `${ids(broken)}: re-run ${installCommand} to relink broken links.`,
+            "zh-CN": `${ids(broken)}：请重跑 ${installCommand} 重新建立断链。`,
+          },
+    );
   if (incomplete.length > 0)
     parts.push({
       "en-US": `${ids(incomplete)}: re-run ${installCommand} to repair incomplete skill installations.`,

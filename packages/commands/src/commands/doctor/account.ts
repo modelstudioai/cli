@@ -754,7 +754,7 @@ async function checkFreeTier(
         auto_stop_checked: false,
         sample: [],
       },
-      suggestion: formatCommand(identity, "usage free"),
+      suggestion: formatCommand(identity, "benefit free-tier"),
       suggestionRisk: "read",
     };
   }
@@ -845,7 +845,7 @@ async function checkFreeTier(
           : (failure?.reason ?? DoctorReason.NoData),
       },
     ],
-    suggestion: failure?.suggestion ?? formatCommand(identity, "usage free"),
+    suggestion: failure?.suggestion ?? formatCommand(identity, "benefit free-tier"),
     suggestionRisk: failure?.suggestionRisk ?? "read",
   };
 }

@@ -128,10 +128,12 @@ export async function readAccountWorkspace({
   const labelEn = typeof labelText === "string" ? labelText : labelText["en-US"];
   const labelZh = typeof labelText === "string" ? labelText : labelText["zh-CN"];
   const headlineText = target
-    ? {
-        "en-US": `Target ${target}: ${visible === true ? "visible" : visible === false ? "not visible" : "visibility unverified"}`,
-        "zh-CN": `目标空间 ${target}：${visible === true ? "可见" : visible === false ? "不可见" : "可见性未核验"}`,
-      }
+    ? visible === true
+      ? { "en-US": target, "zh-CN": target }
+      : {
+          "en-US": `Target ${target}: ${visible === false ? "not visible" : "visibility unverified"}`,
+          "zh-CN": `目标空间 ${target}：${visible === false ? "不可见" : "可见性未核验"}`,
+        }
     : { "en-US": `${labelEn} workspace(s) visible`, "zh-CN": `可见空间 ${labelZh} 个` };
   const headline = localize(headlineText);
   return {

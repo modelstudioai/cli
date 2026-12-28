@@ -801,8 +801,9 @@ describe("e2e: doctor", () => {
     for (const id of OFFLINE_IDS) expect(result.stdout).toContain(id);
     expect(result.stdout).toMatch(/通过|ok/);
     expect(result.stdout).toContain("agent.mcp");
-    expect(result.stdout).toMatch(/mcp_connectivity|mcp tools/);
-    expect(result.stdout).toMatch(/server_side_verify/);
+    expect(result.stdout).not.toMatch(/mcp_connectivity|mcp tools/);
+    expect(result.stdout).not.toMatch(/server_side_verify/);
+    expect(result.stdout).toContain("doctor auth");
     // The deep per-host check is no longer delegated away: the bare report owns it.
     expect(result.stdout).not.toMatch(/per_host_deep_check/);
     // No short-report / --verbose split for body content.
@@ -1256,7 +1257,7 @@ describe("e2e: doctor", () => {
       const report = parseStdoutJson<DoctorJson>(run.stdout);
       const openApiRow = report.findings.find((check) => check.id === "auth.openapi")!;
       expect(openApiRow).toMatchObject({ status: "unknown", reasonCode: "not_applicable" });
-      expect(JSON.stringify(openApiRow)).toMatch(/no cached OpenAPI credential/);
+      expect(JSON.stringify(openApiRow)).toMatch(/OAuth login configured; not verified this run/);
       expect(JSON.stringify(openApiRow)).not.toMatch(/AK\/SK/);
       expect(fetch).not.toHaveBeenCalled();
     } finally {

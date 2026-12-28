@@ -483,12 +483,31 @@ test("quoted arguments and placeholders stay attached to their flag", () => {
 });
 
 test("not-verified footer lists subcheck gaps and skips body-duplicated top-level ids", () => {
-  const text = render("en-US").join("\n");
-  expect(text).toContain("identity.server_side_verify");
+  const report = sampleReport();
+  report.findings
+    .find((finding) => finding.id === "identity")!
+    .subchecks!.push({
+      name: "other_check",
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.NotRun,
+      detail: "other check not run",
+    });
+  report.summary.unverified += 1;
+  const text = renderDoctorText(report, {
+    localize: localizeFor("en-US"),
+    meta: META,
+    colorize: plain,
+    width: WIDTH,
+  });
+  expect(text).not.toContain("identity.server_side_verify");
   expect(text).not.toContain("compat.binary_arch_match");
   const stillOpen = text.slice(text.indexOf("Still open"));
   expect(stillOpen).not.toMatch(/^ {2}config\b/m);
-  expect(stillOpen).toContain("identity.server_side_verify");
+  expect(stillOpen).toContain("identity.other_check");
+  expect(text).toContain("2 still open");
+  expect(report.findings.find((finding) => finding.id === "identity")?.subchecks?.[0]?.name).toBe(
+    "server_side_verify",
+  );
 });
 
 test("footer uses one human summary with remaining open-gap count", () => {
@@ -576,7 +595,7 @@ test("terminal sanitises subcheck details and hints without changing JSON eviden
         headline: "local",
         subchecks: [
           {
-            name: "server_side_verify",
+            name: "other_check",
             status: DoctorStatus.Unknown,
             reason: DoctorReason.NotRun,
             detail,

@@ -247,8 +247,8 @@ async function checkApiKeyOnline(
       status: DoctorStatus.Pass,
       reason: null,
       ...localizedHeadline(localize, {
-        "en-US": `model catalog readable · ${probed.elapsedMs}ms`,
-        "zh-CN": `模型目录可读 · ${probed.elapsedMs}ms`,
+        "en-US": `API Key verified · ${probed.elapsedMs}ms`,
+        "zh-CN": `API Key 验证通过 · ${probed.elapsedMs}ms`,
       }),
       // Host stays in structured JSON for scripts; the pass headline stays capability + latency.
       evidence: [keyLine],
@@ -608,21 +608,9 @@ function checkOpenApiPresence(
         status: DoctorStatus.Unknown,
         reason: DoctorReason.NotApplicable,
         ...localizedHeadline(localize, {
-          "en-US": "OAuth-managed · validity not probed this run",
-          "zh-CN": "OAuth 托管 · 本次未做有效性探测",
+          "en-US": "OAuth login configured; not verified this run",
+          "zh-CN": "已配置 OAuth 登录，本次未验证",
         }),
-        evidence: [
-          localize({
-            "en-US": "mode oauth · no cached OpenAPI credential resolved for this report",
-            "zh-CN": "mode oauth · 本报告未解析到缓存的 OpenAPI 凭证",
-          }),
-        ],
-        ...localizedSuggestion(localize, {
-          "en-US":
-            "OAuth availability locally is not the same as a verified signing session. Use an OpenAPI command when you need a live check.",
-          "zh-CN": "本地启用 OAuth 不等于已核验签名会话。需要实时核验时请运行实际的 OpenAPI 命令。",
-        }),
-        suggestionRisk: "read",
       };
     }
     return {
