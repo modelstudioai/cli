@@ -79,6 +79,14 @@ function isPrivateFile(status: Stats): boolean {
   );
 }
 
+function windowsPowerShellEnvironment(): NodeJS.ProcessEnv {
+  // PowerShell 7 puts its own modules in PSModulePath. Windows PowerShell cannot load them, so
+  // Get-Acl would fail. Without the variable it uses its default module directories.
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
+  );
+}
+
 async function assertPrivateWindowsAcl(path: string): Promise<void> {
   // Windows chmod cannot remove access granted to other users by an ACL.
   const script = [
@@ -110,7 +118,11 @@ async function assertPrivateWindowsAcl(path: string): Promise<void> {
       "-EncodedCommand",
       Buffer.from(script, "utf16le").toString("base64"),
     ],
-    { env: { ...process.env, BAILIAN_OAUTH_ACL_PATH: path }, timeout: 10_000, windowsHide: true },
+    {
+      env: { ...windowsPowerShellEnvironment(), BAILIAN_OAUTH_ACL_PATH: path },
+      timeout: 10_000,
+      windowsHide: true,
+    },
   );
 }
 

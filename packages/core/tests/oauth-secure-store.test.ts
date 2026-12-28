@@ -40,6 +40,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   syncBuiltinESMExports();
   await rm(configDirectory, { recursive: true, force: true });
 });
@@ -105,6 +106,25 @@ process.stdout.write(String(session.refreshToken === 'fixture-refresh-secret' &&
   expect(stdout).toBe("true");
   expect(stderr).not.toContain(SESSION.refreshToken);
 }, 15_000);
+
+test.skipIf(unix)(
+  "checks Windows ACLs when PSModulePath lists modules for PowerShell 7",
+  async () => {
+    const modules = join(configDirectory, "modules");
+    const security = join(modules, "Microsoft.PowerShell.Security");
+    await mkdir(security, { recursive: true });
+    await writeFile(
+      join(security, "Microsoft.PowerShell.Security.psd1"),
+      "@{ ModuleVersion = '7.0.0.0'; PowerShellVersion = '7.0'; CmdletsToExport = 'Get-Acl' }",
+    );
+    vi.stubEnv("PSModulePath", `${modules};${process.env.PSModulePath ?? ""}`);
+    const reference = randomUUID();
+    const store = createOAuthSecretStore(join(configDirectory, "config"));
+    await store.write(reference, PAYLOAD);
+    expect(await store.read(reference)).toBe(PAYLOAD);
+  },
+  15_000,
+);
 
 test("missing reads and deletes are not writes", async () => {
   const reference = randomUUID();
