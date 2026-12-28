@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { KB_ENDPOINT_HOST, kbEndpoint } from "./endpoints.js";
 import { requireWorkspace } from "./configuration.js";
 
 interface ManagementResult {
@@ -81,7 +82,7 @@ export async function runManagement(
     )(["knowledge", ...args], {
       ...environment,
       BAILIAN_CONFIG_DIR: directory,
-      BAILIAN_WORKSPACE_ID: workspaceId,
+      DASHSCOPE_BASE_URL: kbEndpoint(KB_ENDPOINT_HOST, workspaceId, ""),
       DASHSCOPE_API_KEY: config.apiKey,
     });
     if (result.exitCode === 0) deps.onSuccess?.();

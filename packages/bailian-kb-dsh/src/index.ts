@@ -13,7 +13,7 @@ import { createManagementTool } from "./management.js";
 import { readBlCliConfig } from "./bl-cli.js";
 import { consoleLoginState, startConsoleLogin } from "./console-login.js";
 import { saveConnection } from "./credentials.js";
-import { KB_PATHS } from "./endpoints.js";
+import { KB_ENDPOINT_HOST, KB_PATHS } from "./endpoints.js";
 import { KbClient } from "./client.js";
 import { registerSkill } from "./skill.js";
 import { ServiceCache } from "./service-cache.js";
@@ -149,7 +149,7 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
 
   const client = new KbClient({
     resolveWorkspaceId: async () => requireWorkspace(workspaceFromConfig()),
-    endpointHost: "cn-beijing.maas.aliyuncs.com",
+    endpointHost: KB_ENDPOINT_HOST,
     get agentVersion() {
       return present(config.agentVersion.get());
     },
@@ -175,7 +175,7 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
       if (workspaceId === undefined) throw new Error("workspace id is not configured");
       return workspaceId;
     },
-    endpointHost: "cn-beijing.maas.aliyuncs.com",
+    endpointHost: KB_ENDPOINT_HOST,
     warn: (message) => {
       ctx.logger.warn(message);
     },
@@ -255,7 +255,7 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
       writeWorkspace: (workspaceId) => settings.update(KB_SETTINGS_NAMESPACE, { workspaceId }),
       verify: async (apiKey, workspaceId) => {
         const candidate = new KbClient({
-          endpointHost: "cn-beijing.maas.aliyuncs.com",
+          endpointHost: KB_ENDPOINT_HOST,
           resolveApiKey: async () => apiKey,
           resolveWorkspaceId: async () => workspaceId,
         });

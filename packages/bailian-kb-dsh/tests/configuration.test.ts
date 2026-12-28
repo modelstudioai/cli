@@ -42,6 +42,18 @@ describe("KB configuration ownership", () => {
     expect(requireWorkspace(deps.state.workspaceId as string)).toBe("bl-workspace");
   });
 
+  it("uses the paired CLI endpoint even with a legacy Console workspace", async () => {
+    const deps = harness({}, { BAILIAN_WORKSPACE_ID: "other" });
+    await initializeConfiguration(deps);
+    expect(deps.state.workspaceId).toBe("bl-workspace");
+  });
+
+  it("does not pair a plugin key with a different CLI key's endpoint", async () => {
+    const deps = harness({}, { BAILIAN_KB_API_KEY: "other" });
+    await initializeConfiguration(deps);
+    expect(deps.state.workspaceId).toBe("");
+  });
+
   it("preserves an explicitly cleared field during migration", async () => {
     const deps = harness({ workspaceId: "" }, { BAILIAN_WORKSPACE_ID: "legacy" });
     await initializeConfiguration(deps);

@@ -10,6 +10,7 @@
  * Starting a login is NOT done through the CLI; see `console-login.ts`.
  */
 
+import { KB_ENDPOINT_HOST, isWorkspaceLabel } from "./endpoints.js";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ import { join } from "node:path";
 export interface BlCliConfig {
   /** DashScope api key (`api_key`, active profile). */
   apiKey?: string;
-  /** Bailian workspace id (`workspace_id`), present when the console login callback carried one. */
+  /** Beijing model endpoint label, independent of Console resource scope. */
   workspaceId?: string;
 }
 
@@ -51,10 +52,16 @@ export function readBlCliConfig(configPath = blCliConfigPath()): BlCliConfig {
       typeof record.api_key === "string" && record.api_key.trim() !== ""
         ? record.api_key.trim()
         : undefined;
-    const workspaceId =
-      typeof record.workspace_id === "string" && record.workspace_id.trim() !== ""
-        ? record.workspace_id.trim()
-        : undefined;
+    const prefix =
+      typeof record.base_url === "string"
+        ? record.base_url.trim().toLowerCase().replace(/\/$/, "")
+        : "";
+    const suffix = "." + KB_ENDPOINT_HOST;
+    const label =
+      prefix.startsWith("https://") && prefix.endsWith(suffix)
+        ? prefix.slice("https://".length, -suffix.length)
+        : "";
+    const workspaceId = isWorkspaceLabel(label) ? label : undefined;
     return {
       ...(apiKey !== undefined ? { apiKey } : {}),
       ...(workspaceId !== undefined ? { workspaceId } : {}),

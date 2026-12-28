@@ -11,8 +11,8 @@ describe("KB management configuration isolation", () => {
     const execute = vi.fn(async (args: string[], env: NodeJS.ProcessEnv) => {
       expect(args).toEqual(["knowledge", "list"]);
       expect(env.DASHSCOPE_API_KEY).toBe("dsh-key");
-      expect(env.BAILIAN_WORKSPACE_ID).toBe("dsh-ws");
-      expect(env.DASHSCOPE_BASE_URL).toBeUndefined();
+      expect(env.BAILIAN_WORKSPACE_ID).toBeUndefined();
+      expect(env.DASHSCOPE_BASE_URL).toBe("https://dsh-ws.cn-beijing.maas.aliyuncs.com");
       expect(env.BAILIAN_CONFIG_DIR).not.toBe("/user/bl");
       configDirectory = env.BAILIAN_CONFIG_DIR!;
       await access(configDirectory);
@@ -31,7 +31,7 @@ describe("KB management configuration isolation", () => {
     resolveConfiguration.mockResolvedValue({ apiKey: "new-key", workspaceId: "new-ws" });
     const nextExecute = vi.fn(async (_args: string[], env: NodeJS.ProcessEnv) => {
       expect(env.DASHSCOPE_API_KEY).toBe("new-key");
-      expect(env.BAILIAN_WORKSPACE_ID).toBe("new-ws");
+      expect(env.DASHSCOPE_BASE_URL).toBe("https://new-ws.cn-beijing.maas.aliyuncs.com");
       return { stdout: "", stderr: "", exitCode: 0 };
     });
     await runManagement(["list"], { resolveConfiguration, execute: nextExecute });
@@ -61,7 +61,7 @@ describe("KB management configuration isolation", () => {
       await writeFile(
         join(directory, "bl"),
         `#!${process.execPath}
-process.stdout.write(JSON.stringify({workspace: process.env.BAILIAN_WORKSPACE_ID, key: process.env.DASHSCOPE_API_KEY, config: process.env.BAILIAN_CONFIG_DIR, cwd: process.cwd(), args: process.argv.slice(2)}));
+process.stdout.write(JSON.stringify({workspace: process.env.DASHSCOPE_BASE_URL, key: process.env.DASHSCOPE_API_KEY, config: process.env.BAILIAN_CONFIG_DIR, cwd: process.cwd(), args: process.argv.slice(2)}));
 `,
         { mode: 0o700 },
       );
@@ -82,7 +82,7 @@ process.stdout.write(JSON.stringify({workspace: process.env.BAILIAN_WORKSPACE_ID
       };
       expect(result.exitCode).toBe(0);
       expect(output).toMatchObject({
-        workspace: "test-workspace",
+        workspace: "https://test-workspace.cn-beijing.maas.aliyuncs.com",
         key: "[redacted]",
         cwd: await realpath(directory),
         args: ["knowledge", "list"],
@@ -91,6 +91,20 @@ process.stdout.write(JSON.stringify({workspace: process.env.BAILIAN_WORKSPACE_ID
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  it("rejects a workspace containing URL components before delegation", async () => {
+    const execute = vi.fn();
+    await expect(
+      runManagement(["list"], {
+        resolveConfiguration: async () => ({
+          apiKey: "key",
+          workspaceId: "other.example.org/path",
+        }),
+        execute,
+      }),
+    ).rejects.toThrow(/workspace/i);
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("fails before spawning when dsh credentials are missing", async () => {

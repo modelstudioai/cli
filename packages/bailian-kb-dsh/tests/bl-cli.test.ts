@@ -13,17 +13,31 @@ function fileWith(name: string, content: string): string {
 }
 
 describe("readBlCliConfig", () => {
-  it("reads api_key and workspace_id from the default profile (top level)", () => {
+  it("reads the model endpoint and ignores the Console workspace from the default profile (top level)", () => {
     const path = fileWith(
       "full.json",
       JSON.stringify({
         api_key: "sk-abc",
-        workspace_id: "ws-1",
+        workspace_id: "ws-console",
+        base_url: "https://ws-1.cn-beijing.maas.aliyuncs.com",
         output: "text",
         timeout: 600,
       }),
     );
     expect(readBlCliConfig(path)).toEqual({ apiKey: "sk-abc", workspaceId: "ws-1" });
+  });
+
+  it.each([
+    undefined,
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+    "https://other.example.org",
+    "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
+  ])("does not convert a Console workspace into a Beijing model origin for %s", (base_url) => {
+    const path = fileWith(
+      "console.json",
+      JSON.stringify({ api_key: "key", workspace_id: "ws-b", base_url }),
+    );
+    expect(readBlCliConfig(path).workspaceId).toBeUndefined();
   });
 
   it("reads only the active root-level named profile", () => {
