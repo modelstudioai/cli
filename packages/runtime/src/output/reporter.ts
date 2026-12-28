@@ -51,7 +51,7 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
   let recoveryConfigName = options.configName;
 
   function diagnostic(level: "warning" | "debug", input: OutputMessage): void {
-    const payload = diagnosticPayload(input, localize);
+    const payload = diagnosticPayload(input, localize, format);
     if (format === "json") {
       stderr.write(JSON.stringify({ [level]: payload }) + "\n");
     } else {
@@ -64,7 +64,9 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
 
   function information(message: LocalizedText): void {
     if (format === "text" && !quiet) {
-      stderr.write(stripVTControlCharacters(diagnosticPayload(message, localize).message) + "\n");
+      stderr.write(
+        stripVTControlCharacters(diagnosticPayload(message, localize, format).message) + "\n",
+      );
     }
   }
 

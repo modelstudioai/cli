@@ -10,6 +10,8 @@ export interface OutputDiagnostic {
   code?: string;
   /** Structured diagnostic context; the runtime redacts credential keys. */
   details?: unknown;
+  /** Set to false when the message already covers the details. JSON always retains them. */
+  detailsInText?: boolean;
 }
 
 export type OutputMessage = LocalizedText | OutputDiagnostic;

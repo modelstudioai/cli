@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { BailianError, ExitCode, type Settings } from "bailian-cli-core";
 import { createOutputReporter } from "../src/output/reporter.ts";
 import { createTranslator } from "../src/i18n.ts";
+import { authExchangeReporter } from "../src/middleware.ts";
 
 function capture(
   settings: Pick<Settings, "output" | "quiet" | "verbose">,
@@ -25,6 +26,59 @@ function capture(
   });
   return { reporter, stdout: () => stdout, stderr: () => stderr };
 }
+
+test("Chinese credential warnings keep names separated and omit JSON details in text", () => {
+  const streams = capture({ output: "text", quiet: false, verbose: false }, "zh-CN");
+  const report = authExchangeReporter(streams.reporter.output);
+  const saved = { profile: "demo", persisted: true };
+  report({ ...saved, kind: "oauth-sts", via: "OAuth" });
+  report({ ...saved, kind: "console-token", via: "OAuth" });
+  report({ ...saved, kind: "console-token", via: "AK/SK" });
+  report({ ...saved, kind: "model-api-key", via: "Console Token" });
+  report({ ...saved, kind: "console-token", via: "STS", persisted: false });
+  expect(streams.stdout()).toBe("");
+  expect(streams.stderr()).toBe(
+    "警告: 已通过 OAuth 自动获取 STS 凭证，保存至配置「demo」。\n" +
+      "警告: 已通过 OAuth 自动获取 Console Token，保存至配置「demo」。\n" +
+      "警告: 已通过 AK/SK 自动获取 Console Token，保存至配置「demo」。\n" +
+      "警告: 已通过 Console Token 自动创建 API Key，保存至配置「demo」。\n" +
+      "警告: 已通过 STS 自动获取临时 Console Token，仅本次使用。\n",
+  );
+});
+
+test.each([true, false])(
+  "credential warnings stay visible with quiet=%s and include details only in JSON",
+  (quiet) => {
+    const event = {
+      profile: "demo",
+      persisted: true,
+      kind: "model-api-key",
+      via: "Console Token",
+    } as const;
+    const message =
+      'Automatically created a model API Key using Console Token and saved it to Profile "demo".';
+    const text = capture({ output: "text", quiet, verbose: false });
+    authExchangeReporter(text.reporter.output)(event);
+    expect(text.stderr()).toBe(`Warning: ${message}\n`);
+    const json = capture({ output: "json", quiet, verbose: false });
+    authExchangeReporter(json.reporter.output)(event);
+    json.reporter.output.result({ ok: true });
+    expect(JSON.parse(json.stdout())).toEqual({ ok: true });
+    expect(JSON.parse(json.stderr())).toEqual({
+      warning: { code: "AUTH_CREDENTIAL_EXCHANGED", message, details: event },
+    });
+  },
+);
+
+test("text detail visibility is local to the individual diagnostic", () => {
+  const streams = capture({ output: "text", quiet: true, verbose: false });
+  const warning = { message: "Check configuration", details: { profile: "demo" } };
+  streams.reporter.output.warning({ ...warning, detailsInText: false });
+  streams.reporter.output.warning(warning);
+  expect(streams.stderr()).toBe(
+    'Warning: Check configuration\nWarning: Check configuration {"profile":"demo"}\n',
+  );
+});
 
 const matrix = (["text", "json"] as const).flatMap((output) =>
   [false, true].flatMap((quiet) => [false, true].map((verbose) => ({ output, quiet, verbose }))),

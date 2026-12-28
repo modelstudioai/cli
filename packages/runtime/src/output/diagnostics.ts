@@ -1,4 +1,4 @@
-import type { LocalizedText, OutputMessage } from "bailian-cli-core";
+import type { LocalizedText, OutputMessage, Settings } from "bailian-cli-core";
 
 import { sanitizeDiagnosticDetails } from "bailian-cli-core";
 export { sanitizeDiagnosticDetails } from "bailian-cli-core";
@@ -6,6 +6,7 @@ export { sanitizeDiagnosticDetails } from "bailian-cli-core";
 export function diagnosticPayload(
   input: OutputMessage,
   localize: (text: LocalizedText) => string,
+  format: Settings["output"],
 ): { message: string; code?: string; details?: unknown } {
   if (typeof input === "string") return { message: localize(input) };
   try {
@@ -19,7 +20,10 @@ export function diagnosticPayload(
     if (Object.hasOwn(descriptors, "message")) {
       const message = readField(descriptors.message) as LocalizedText;
       const code = readField(descriptors.code);
-      const details = readField(descriptors.details);
+      const details =
+        format === "text" && descriptors.detailsInText?.value === false
+          ? undefined
+          : readField(descriptors.details);
       return {
         message: localize(message),
         ...(typeof code === "string" ? { code } : {}),

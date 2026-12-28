@@ -681,7 +681,12 @@ test("static dry-run and read-only auth snapshot never exchange tokens", async (
   });
 });
 
-test("CLI output remains the business result and emits a machine-readable credential exchange notice on stderr", async () => {
+test.each([
+  ["text", false],
+  ["text", true],
+  ["json", false],
+  ["json", true],
+] as const)("CLI credential exchange output in %s mode, quiet=%s", async (format, quiet) => {
   const isolated = buildIsolatedCliEnv({
     overrides: { ...envCredentials, NO_UPDATE_NOTIFIER: "1", DO_NOT_TRACK: "1" },
   });
@@ -690,23 +695,30 @@ test("CLI output remains the business result and emits a machine-readable creden
     auth: "console",
     description: "fixture",
     async run(ctx) {
-      ctx.output.result(await ctx.client.console("test.api", {}));
+      ctx.output.result(await ctx.client.console("test.api", {}), { text: "result" });
     },
   });
-  const args = ["probe", "--output", "json", "--quiet"];
+  const args = ["probe", "--output", format, ...(quiet ? ["--quiet"] : [])];
   try {
     const result = await runInProcess(() => createCli({ probe }, identity).run(args), args, {
       env: isolated.env,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ data: { success: true, value: "result" } });
-    expect(JSON.parse(result.stderr)).toMatchObject({
-      warning: {
-        code: "AUTH_CREDENTIAL_EXCHANGED",
-        message: expect.stringContaining("STS"),
-        details: { kind: "console-token", via: "STS", persisted: false },
-      },
-    });
+    const message =
+      "Automatically obtained a temporary Console Token using STS for this command only.";
+    if (format === "text") {
+      expect(result.stdout.trim()).toBe("result");
+      expect(result.stderr.trim()).toBe(`Warning: ${message}`);
+    } else {
+      expect(JSON.parse(result.stdout)).toEqual({ data: { success: true, value: "result" } });
+      expect(JSON.parse(result.stderr)).toMatchObject({
+        warning: {
+          code: "AUTH_CREDENTIAL_EXCHANGED",
+          message,
+          details: { kind: "console-token", via: "STS", persisted: false },
+        },
+      });
+    }
     expect(requests.generations()).toHaveLength(1);
     expect(requests.gateways()).toHaveLength(1);
   } finally {

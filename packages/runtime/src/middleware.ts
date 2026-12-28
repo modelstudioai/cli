@@ -203,24 +203,29 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
 
 export function authExchangeReporter(output: CommandOutput): AuthExchangeReporter {
   return ({ kind, via, profile, persisted }) => {
-    const labels = {
-      "oauth-sts": ["OAuth STS credentials", "OAuth STS 凭证"],
-      "console-token": ["Console Token", "控制台 Token"],
-      "model-api-key": ["model API Key", "模型 API Key"],
+    const actions = {
+      "oauth-sts": ["obtained STS credentials", "获取 STS 凭证"],
+      "console-token": [
+        persisted ? "obtained a Console Token" : "obtained a temporary Console Token",
+        persisted ? "获取 Console Token" : "获取临时 Console Token",
+      ],
+      "model-api-key": ["created a model API Key", "创建 API Key"],
     } as const;
-    const [english, chinese] = labels[kind];
+    const [english, chinese] = actions[kind];
+    const message = persisted
+      ? {
+          "en-US": `Automatically ${english} using ${via} and saved it to Profile "${profile}".`,
+          "zh-CN": `已通过 ${via} 自动${chinese}，保存至配置「${profile}」。`,
+        }
+      : {
+          "en-US": `Automatically ${english} using ${via} for this command only.`,
+          "zh-CN": `已通过 ${via} 自动${chinese}，仅本次使用。`,
+        };
     output.warning({
       code: "AUTH_CREDENTIAL_EXCHANGED",
-      message: persisted
-        ? {
-            "en-US": `Automatically obtained ${english} using ${via} and saved it to Profile "${profile}".`,
-            "zh-CN": `已使用 ${via} 自动获取${chinese}并保存到 Profile「${profile}」。`,
-          }
-        : {
-            "en-US": `Automatically obtained temporary ${english} using ${via} for this command.`,
-            "zh-CN": `已为本次命令使用 ${via} 自动获取临时${chinese}。`,
-          },
+      message,
       details: { kind, via, profile, persisted },
+      detailsInText: false,
     });
   };
 }
