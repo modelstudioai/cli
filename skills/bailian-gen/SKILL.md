@@ -1,7 +1,7 @@
 ---
 name: bailian-gen
 metadata:
-  version: "2.27.1"
+  version: "2.28.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -147,7 +147,9 @@ bl video generate --prompt "Sunset on the beach" --download sunset.mp4
 bl vision describe --image ./photo.jpg --prompt "图里有什么？"
 bl vision describe --video ./clip.mp4 --prompt "总结视频内容"
 bl omni --message "Describe the video content" --video ./demo.mp4 --text-only
-bl speech synthesize --text "Hello, welcome to Bailian" --out hello.mp3
+# Choose a voice ID from the selected model's list and set VOICE.
+bl speech synthesize --list-voices
+bl speech synthesize --text "Hello, welcome to Bailian" --voice "$VOICE" --out hello.mp3
 bl speech recognize --url ./meeting.wav --model qwen-audio-3.0-asr-flash-filetrans \
   --vocabulary '{"奋斗者":4}' --context "奋斗者号"
 VOCAB=$(bl speech vocabulary create --model fun-asr --prefix demo --words '{"奋斗者":4}' --output json | jq -r '.output.vocabulary_id')
@@ -187,7 +189,7 @@ Intent detection (`tongyi-intent-detect-v3`) is a `bl text chat` capability, not
 
 ## Video post-processing
 
-`bl video *` produces short clips (~2–10s). Use **ffmpeg** for concatenation, audio mixing, or long-form assembly: [`references/guides/video-postprocessing.md`](references/guides/video-postprocessing.md).
+Check [video duration limits](references/commands/video.md) for the selected command and model before splitting a request. Use **ffmpeg** for concatenation, audio mixing, or long-form assembly: [`references/guides/video-postprocessing.md`](references/guides/video-postprocessing.md).
 
 ## Summarize what you did
 
@@ -203,7 +205,7 @@ Prefer (ids): `video-generate` → `image-edit` → `speech-synthesize` → `bat
 
 ## Common hand-offs
 
-软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+按名称读取目标 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 
 - Generation failed and it is not a usage/auth/content-filter issue → follow the issue-reporting flow in `bailian-protocol` ([`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md#cli-errors-report-an-issue)) and ask once whether to report.
 - Managing Bailian apps / usage / async batch → skill `bailian-cli` (fallback: `bl flow-agent\|usage\|batch --help`).

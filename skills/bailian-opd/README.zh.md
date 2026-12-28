@@ -28,9 +28,9 @@ SFT/DPO/CPT 精调、部署不属于本 skill，归 `bailian-finetune`。
 
 ## 前置条件
 
-- 已安装并更新 `bl`（bailian-cli）；`node` >= 18。
+- 已安装并更新 `bl`（bailian-cli）。npm 版 CLI 要求 Node.js >= 18.17.0。
 - 双登录：`bl auth login --api-key`（数据/参数/创建）与
-  `bl auth login --console`（OPD 功能探测）。
+  `bl auth login --oauth`（使用 Console 会话探测 OPD 功能）。
 - OPD 为邀测功能；支持的师生组合见官方 OPD 文档"模型与训练单元"章节。
 
 ## 快速开始

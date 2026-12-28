@@ -70,9 +70,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Workflow creation creates an empty draft canvas; edit it with `app workflow save` and publish with `app workflow publish`.",
+        "Workflow creation creates an empty draft canvas; edit it with `flow-agent workflow save` and publish with `flow-agent workflow publish`.",
       "zh-CN":
-        "工作流创建为空草稿画布；用 `app workflow save` 编辑画布，用 `app workflow publish` 发布。",
+        "工作流创建为空草稿画布；用 `flow-agent workflow save` 编辑画布，用 `flow-agent workflow publish` 发布。",
     },
   ],
   exampleArgs: [
@@ -104,9 +104,9 @@ export default defineCommand({
     ) {
       return {
         "en-US":
-          "--model/--config-json/--config-file only apply to agent creation; edit a workflow canvas with `app workflow save`",
+          "--model/--config-json/--config-file only apply to agent creation; edit a workflow canvas with `flow-agent workflow save`",
         "zh-CN":
-          "--model/--config-json/--config-file 仅适用于智能体创建；工作流画布请用 `app workflow save` 编辑",
+          "--model/--config-json/--config-file 仅适用于智能体创建；工作流画布请用 `flow-agent workflow save` 编辑",
       };
     }
     return undefined;

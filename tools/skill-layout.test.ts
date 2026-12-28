@@ -35,6 +35,17 @@ test.each(names)(
         );
         expect(links, entry).toContain(path);
       }
+      const contents = readFileSync(path, "utf8");
+      for (const [, manual, anchor] of contents.matchAll(
+        /\]\(([^)#]*commands\/[^)#]+\.md)#(bl-[^)]+)\)/g,
+      )) {
+        const target = resolve(dirname(path), manual);
+        const headings = [...readFileSync(target, "utf8").matchAll(/^### `(bl [^`]+)`$/gm)];
+        expect(
+          headings.map((match) => match[1].replaceAll(" ", "-")),
+          path + " -> " + manual,
+        ).toContain(anchor);
+      }
       for (const target of localLinks(path)) {
         expect(existsSync(target), path + " -> " + target).toBe(true);
       }
@@ -52,4 +63,24 @@ test("formatting, commit and release cover command groups without collecting gui
   for (const script of [hook, release]) {
     expect(script).toContain("skills/bailian-*/SKILL.md");
   }
+});
+
+test("route from product sections to domain skills and on-demand task guides", () => {
+  const hub = readFileSync(join(skills, "bailian-cli/SKILL.md"), "utf8");
+  const routes = hub.split("## When to use which command\n")[1].split(/^## /m)[0];
+  const sections = routes.split(/^### /m).slice(1);
+  expect(sections.map((section) => section.split("\n")[0])).toEqual([
+    "模型调用",
+    "模型训练与部署",
+    "Agent 基础设施",
+    "平台管理与工具",
+    "CLI 工具",
+  ]);
+  expect(sections[0]).toContain("references/guides/pdf-parsing.md");
+  expect(sections[0]).toContain("references/guides/structured-output.md");
+  expect(sections[1]).toContain("bailian-eval");
+  expect(sections[1]).toContain("bailian-finetune");
+  expect(sections[3]).toContain("bailian-ops");
+  expect(sections[3]).toContain("bailian-usage-and-billing");
+  expect(sections[4]).toMatch(/doctor.*bailian-ops/i);
 });

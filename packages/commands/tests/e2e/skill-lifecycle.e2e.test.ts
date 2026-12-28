@@ -221,6 +221,72 @@ test("ambiguous lifecycle selectors fail before authentication, requests or writ
   expect(existsSync(join(home, "config", "skills"))).toBe(false);
 });
 
+test("skill add links detected QwenWork and removes only the managed link", async () => {
+  const { home, run } = fixture();
+  const local = join(home, ".qwenworkcn", "skills", "reader");
+  mkdirSync(join(home, ".qwenworkcn"));
+  const preview = await run(["add", "--name", "reader", "--dry-run"]);
+  expect(JSON.parse(preview.stdout).skills[0].links).toMatchObject([
+    { agent: "qwenwork", path: local },
+  ]);
+  expect(existsSync(local)).toBe(false);
+  const added = await run(["add", "--name", "reader"]);
+  expect(added.exitCode, added.stderr).toBe(0);
+  expect(realpathSync(local)).toBe(join(home, "config", "skills", "reader"));
+  expect((await run(["remove", "--name", "reader"])).exitCode).toBe(0);
+  expect(lstatSync(local, { throwIfNoEntry: false })).toBeUndefined();
+});
+
+test("explicit QwenWork add targets its user directory without touching Qwen Code", async () => {
+  const { home, run } = fixture();
+  mkdirSync(join(home, ".qwen"));
+  const added = await run(["add", "--name", "reader", "--agent", "qwenwork"]);
+  expect(added.exitCode, added.stderr).toBe(0);
+  const local = join(home, ".qwenworkcn", "skills", "reader");
+  expect(readFileSync(join(local, "SKILL.md"), "utf8")).toContain("Public fixture");
+  expect(existsSync(join(home, ".qwen", "skills"))).toBe(false);
+});
+
+test("explicit QwenWork conflicts stay visible while --agent all installs elsewhere", async () => {
+  const { home, run } = fixture();
+  const local = join(home, ".qwenworkcn", "skills", "reader");
+  mkdirSync(local, { recursive: true });
+  mkdirSync(join(home, ".qoder"));
+  writeFileSync(join(local, "SKILL.md"), "local");
+  const add = ["add", "--name", "reader", "--agent"];
+  const targeted = await run([...add, "qwenwork"]);
+  expect(targeted.exitCode).toBe(1);
+  expect(JSON.parse(targeted.stdout).results[0].reason).toBe("UNTRACKED_CONFLICT");
+  const all = await run([...add, "all"]);
+  expect(all.exitCode, all.stderr).toBe(0);
+  expect(all.stderr).toContain("QWENWORK_SKILL_PRESERVED");
+  expect(readFileSync(join(local, "SKILL.md"), "utf8")).toBe("local");
+  expect(readFileSync(join(home, ".qoder", "skills", "reader", "SKILL.md"), "utf8")).toContain(
+    "Public fixture",
+  );
+});
+
+test("standalone QwenWork skills are preserved without blocking other agents", async () => {
+  const { home, state, run } = fixture();
+  const name = "bailian-demo";
+  state.ossNames = [name];
+  const local = join(home, ".qwenworkcn", "skills", name);
+  const other = join(home, ".qoder", "skills", name);
+  mkdirSync(local, { recursive: true });
+  mkdirSync(join(home, ".qoder"));
+  writeFileSync(join(local, "SKILL.md"), "local");
+  for (const args of [["add", "--name", name], ["update", "--source", "oss"], ["init"]]) {
+    const result = await run(args);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toContain("QWENWORK_SKILL_PRESERVED");
+    expect(readFileSync(join(local, "SKILL.md"), "utf8")).toBe("local");
+    expect(readFileSync(join(other, "SKILL.md"), "utf8")).toContain("Public fixture");
+  }
+  const removed = await run(["remove", "--name", name]);
+  expect(removed.exitCode, removed.stderr).toBe(0);
+  expect(readFileSync(join(local, "SKILL.md"), "utf8")).toBe("local");
+});
+
 test("bare add --all installs only public packages without cloud credentials", async () => {
   const { home, state, requests, run } = fixture();
   state.ossNames = ["reader", id];

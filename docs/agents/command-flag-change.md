@@ -25,7 +25,7 @@
 
 - [ ] 如果是**全局 flag**(所有命令通用),改 `packages/core/src/types/command.ts` 的 `GLOBAL_FLAGS`
 - [ ] 全局参数支持完整命令路径前置或后置；命令专属参数和凭证域参数只支持后置，路径各级之间不插入参数。改路由解析时，覆盖根/分组/显式 help 的无效参数校验、前后重复参数、Profile 选择和激活状态不变；纯裸命令与合法分组帮助仍返回 0，参数错误返回 2
-- [ ] 如果是凭证域 flag,优先确认是否属于 `MODEL_AUTH_FLAGS` 或 `CONSOLE_AUTH_FLAGS`;不要在单个命令里重复声明
+- [ ] 如果是凭证域 flag,优先确认是否属于 `MODEL_AUTH_FLAGS`、`CONSOLE_AUTH_FLAGS` 或 `OPENAPI_AUTH_FLAGS`;不要在单个命令里重复声明
 - [ ] 如果新 flag 影响有效配置面,改 `packages/core/src/config/schema.ts` 的 `Settings` 接口
 - [ ] 如果对应 env var 或 config 文件字段,改 `packages/core/src/config/loader.ts` 的 `buildSettings`
 
@@ -34,11 +34,11 @@
 ### C. 文档层
 
 - [ ] `README.md` / `README.zh.md` 如果在示例里展示了相关命令,补充新 flag
-- [ ] 跑 `pnpm --filter bailian-cli run generate:reference`,让各 `skills/<skill>/references/commands/` 与命令一致(勿手改;改完提交)
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对指南示例、默认值和组合限制。
 
 ### D. 测试层
 
-- [ ] 按 [cli-e2e-tests.md](cli-e2e-tests.md) 在 `packages/cli/tests/e2e/<command>.e2e.test.ts` 增加新 flag 的断言（含缺参、`--help`、dry-run 若适用）
+- [ ] 按 [cli-e2e-tests.md](cli-e2e-tests.md) 在 `packages/commands/tests/e2e/<topic>.e2e.test.ts` 增加新 flag 的断言（含缺参、`--help`、dry-run 若适用）
 - [ ] 删除 flag 时,清掉相关测试用例
 
 ### E. 重命名特殊处理

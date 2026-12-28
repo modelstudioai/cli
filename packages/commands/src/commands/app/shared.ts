@@ -6,6 +6,7 @@ import {
   effectiveConsoleGatewayConfig,
   unwrapConsoleResponse,
   type Client,
+  type CommandContext,
   type FlagsDef,
   type Settings,
 } from "bailian-cli-core";
@@ -237,7 +238,7 @@ export interface WorkflowCanvas {
 
 /** Read the current draft canvas (config JSON string + optimistic-lock version). */
 export async function fetchWorkflowCanvas(
-  client: Client,
+  { client, localize }: Pick<CommandContext, "client" | "localize">,
   appCode: string,
 ): Promise<WorkflowCanvas> {
   const payload = asRecord(await consoleCall(client, FLOW_GET_CONFIG_API, { appCode }));
@@ -245,9 +246,17 @@ export async function fetchWorkflowCanvas(
   const version = payload.version;
   if (typeof config !== "string" || typeof version !== "string" || !version) {
     throw new BailianError(
-      "Console returned no workflow canvas config/version.",
+      localize({
+        "en-US": "Console returned no workflow canvas config/version.",
+        "zh-CN": "控制台未返回工作流画布配置或版本号。",
+      }),
       ExitCode.GENERAL,
-      "Check the app ID with `app get --type workflow`, or pass --version explicitly.",
+      localize({
+        "en-US":
+          "Check the app ID with `flow-agent get --type workflow --app-id <id>` and inspect the draft with `flow-agent workflow get --app-id <id>`.",
+        "zh-CN":
+          "用 `flow-agent get --type workflow --app-id <id>` 核对应用 ID，再用 `flow-agent workflow get --app-id <id>` 检查草稿。",
+      }),
     );
   }
   return {

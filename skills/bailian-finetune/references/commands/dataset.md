@@ -141,7 +141,7 @@ bl dataset delete --file-id file-id-xxx --yes
 
 - Only decision-model data (state/questions records) is supported today; --schema accepts "decision" only.
 - Generation and labelling call the teacher model and consume tokens (billing applies). Use --dry-run to preview plans and prompts, --states-only to stop before labelling spend, or --from-raw for a zero-API re-conversion.
-- workload.json field reference (meaning + format). Full annotated example: bailian-finetune skill, "workload.json format".
+- For workload.json field definitions and rules for constructing each question type, see "workload.json format" in the bailian-finetune skill.
 - questions (required): the question table, id → {type, criteria, instructions?}. choice: criteria is an object of 1–255 "option name → description"; score: criteria is an array of 2–255 level descriptions ordered low → high; noul: criteria optional, only "true"/"false" keys. instructions is optional free text.
 - description (required for generation): one sentence describing the input business data; injected into the generation prompt.
 - state_schema (required for generation): input field name → non-empty example value; field names appear verbatim in every generated state.

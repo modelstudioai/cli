@@ -13,6 +13,7 @@ import {
   BailianError,
   ExitCode,
 } from "bailian-cli-core";
+import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 
 export const TOKEN_PLAN_API_VERSION = "2026-02-10";
 
@@ -104,7 +105,7 @@ export function requireWorkspaceId(
   if (!workspaceId) {
     throw new BailianError(
       "Missing workspace ID.\n" +
-        `Set via: --workspace-id flag, env: BAILIAN_WORKSPACE_ID, or config: ${formatCommand(commandPrefix, "config set workspace_id <id>")}`,
+        `Set via: --workspace-id flag, env: BAILIAN_WORKSPACE_ID, or config: ${formatCommand(commandPrefix, WORKSPACE_CONFIG_ARGS)}`,
       ExitCode.USAGE,
     );
   }

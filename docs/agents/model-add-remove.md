@@ -51,8 +51,7 @@
 
 ### C. 命令手册
 
-- [ ] 若 `--model` 的 description 含 default,改命令后跑 `pnpm --filter bailian-cli run generate:reference` 更新对应 `skills/<skill>/references/commands/<group>.md` 并提交
-- [ ] 同步**拥有该命令的领域 skill**「When to use which command」表中的 Default model(现主要是 `bailian-gen`;精调相关看 `bailian-finetune` 正文示例)。hub `bailian-cli` 已瘦身,一般**不必**再写领域默认模型(见 [skill-change.md](skill-change.md))
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对模型选择、默认值、参数限制与迁移说明。
 
 ### D. 用户面文档
 
@@ -76,7 +75,7 @@
   - `settings.defaultXxxModel`(若有)
   - config UI:`packages/commands/src/commands/config/shared.ts`
   - Token Plan 预设:`packages/core/src/config/profile-presets.ts`(套餐预设 ≠ 命令在「无 Profile 默认值」时的回退字符串)
-- [ ] 与 C 同 PR:领域 skill 路由表 + `generate:reference`
+- [ ] 同步完成 C 节的文档核对。
 
 ### F. 有闸门 / 协议或参数变化时的专项检查
 

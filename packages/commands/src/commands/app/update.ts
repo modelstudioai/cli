@@ -67,9 +67,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Agent updates use app-control 2.0. Workflow updates only change metadata (name/description/icon); edit the canvas with `app workflow save`.",
+        "Agent updates use app-control 2.0. Workflow updates only change metadata (name/description/icon); edit the canvas with `flow-agent workflow save`.",
       "zh-CN":
-        "智能体更新走 app-control 2.0。工作流更新仅改元信息（名称/描述/图标）；画布编辑请用 `app workflow save`。",
+        "智能体更新走 app-control 2.0。工作流更新仅改元信息（名称/描述/图标）；画布编辑请用 `flow-agent workflow save`。",
     },
   ],
   exampleArgs: [
@@ -107,9 +107,9 @@ export default defineCommand({
     ) {
       return {
         "en-US":
-          "--model/--instructions/--config-json/--config-file only apply to agent; edit a workflow canvas with `app workflow save`",
+          "--model/--instructions/--config-json/--config-file only apply to agent; edit a workflow canvas with `flow-agent workflow save`",
         "zh-CN":
-          "--model/--instructions/--config-json/--config-file 仅适用于智能体；工作流画布请用 `app workflow save` 编辑",
+          "--model/--instructions/--config-json/--config-file 仅适用于智能体；工作流画布请用 `flow-agent workflow save` 编辑",
       };
     }
     return undefined;

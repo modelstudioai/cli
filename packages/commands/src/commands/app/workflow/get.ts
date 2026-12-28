@@ -49,7 +49,7 @@ export default defineCommand({
   exampleArgs: [
     "--app-id abc123",
     "--app-id abc123 --flow-version 3",
-    "--app-id abc123 --output-file ./canvas.json",
+    "--app-id abc123 --output-file ./canvas.json --output json",
   ],
   async run(ctx) {
     const { settings, flags } = ctx;

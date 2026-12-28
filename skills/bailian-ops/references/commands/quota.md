@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Rate limits](../guides/rate-limit-troubleshooting.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group

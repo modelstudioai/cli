@@ -13,7 +13,7 @@ import {
 import { join } from "node:path";
 import { canonicalSkillPath, planFanoutLinks, summarizeAgents } from "./dry-run-plan.ts";
 import { withSkillMutation } from "./lifecycle.ts";
-import { fanoutAgents } from "./targets.ts";
+import { fanoutAgents, skillFanoutTargets } from "./targets.ts";
 
 /** Prefix used to identify first-party Bailian skills in the registry. */
 const BAILIAN_PREFIX = "bailian-";
@@ -62,35 +62,38 @@ export default defineSkillCommand({
       // Discover all bailian-* skills from the live registry index
       const names = Object.keys(index.skills).filter((name) => name.startsWith(BAILIAN_PREFIX));
       const agents = fanoutAgents(ctx);
+      const lock = readSkillLock();
+      const targetsFor = (name: string) =>
+        skillFanoutTargets(agents, name, lock.skills[name], ctx.output);
 
       if (ctx.settings.dryRun) {
         ctx.output.result({
           action: "skill.init",
           skills: names.map((name) => ({
             name,
-            links: planFanoutLinks(name, agents),
+            links: planFanoutLinks(name, targetsFor(name)),
           })),
           agents: summarizeAgents(agents),
         });
         return;
       }
 
-      const lock = readSkillLock();
       const scopedPaths = new Set(Object.values(lock.skills).map((entry) => entry.installedPath));
 
       const tasks = names.map((name) => async (): Promise<InitOutcome> => {
         const entry = index.skills[name];
         try {
+          const targets = targetsFor(name);
           const paths = [
             canonicalSkillPath(name),
-            ...agents.map((agent) => join(agent.skillsDir, name)),
+            ...targets.map((agent) => join(agent.skillsDir, name)),
           ];
           const conflict = paths.find((path) => scopedPaths.has(path));
           if (conflict) throw new BailianError(`SOURCE_CONFLICT: ${conflict}`);
           const record = await installSkillWithFanout(
             name,
             entry,
-            agents,
+            targets,
             lock.skills[name]?.links ?? [],
           );
           lock.skills[name] = record.lockEntry;
