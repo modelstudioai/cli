@@ -319,6 +319,9 @@ function skippedConsole(
     };
   }
   if (options.expiredAt !== undefined) {
+    const login = options.settings
+      ? loginRecoveryCommand(identity, options.settings, "--oauth")
+      : formatCommand(identity, "auth login --oauth");
     return {
       id: field.id,
       section: DoctorSection.Account,
@@ -336,8 +339,8 @@ function skippedConsole(
         }),
       ],
       ...localizedSuggestion(localize, {
-        "en-US": `Re-authorize with ${formatCommand(identity, "auth login --oauth")}; doctor does not refresh tokens.`,
-        "zh-CN": `请通过 ${formatCommand(identity, "auth login --oauth")} 重新授权；doctor 不会刷新令牌。`,
+        "en-US": `Re-authorize with ${login}; doctor does not refresh tokens.`,
+        "zh-CN": `请通过 ${login} 重新授权；doctor 不会刷新令牌。`,
       }),
       suggestionRisk: "write-user-exec",
     };

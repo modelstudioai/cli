@@ -127,22 +127,9 @@ function fallbackSources(settings: Settings): ResolutionSources {
   };
 }
 
-/**
- * Combine the model-domain reading with the control-plane reading.
- *
- * When the control plane is a *separate* environment (BAILIAN_PRE reads its own
- * config file) its Console / OpenAPI credentials never fall back to the model
- * Profile: probing a pre-release gateway with a production session would send a
- * live credential to the wrong environment. `packages/runtime/src/middleware.ts`
- * already refuses that fallback for the injected client, and the doctor report
- * must describe the same isolation it actually runs under.
- */
-function mergeAuthState(model: AuthState, control: AuthState, controlScoped: boolean): AuthState {
-  const shared = <K extends keyof AuthState>(key: K): AuthState[K] =>
-    control[key] ?? (controlScoped ? undefined : model[key]);
-  const aliyunOAuth = shared("aliyunOAuth");
-  const consoleCred = shared("console");
-  const openapi = shared("openapi");
+/** Combine the model API key with credentials from the selected control plane. */
+function mergeAuthState(model: AuthState, control: AuthState): AuthState {
+  const { aliyunOAuth, console: consoleCred, openapi } = control;
   return {
     ...(aliyunOAuth ? { aliyunOAuth } : {}),
     ...(model.apiKey ? { apiKey: model.apiKey } : {}),
@@ -173,12 +160,11 @@ export function buildDoctorLocalContext(
   const preRequested = settings.preControlPlane !== undefined;
   const controlPlaneMissing = preRequested && sources.preControlPlane === undefined;
   const controlSources = options.controlSources ?? (controlPlaneMissing ? undefined : sources);
-  const controlScoped = controlSources !== sources;
   const configPath = sources.configPath ?? settings.configPath ?? getConfigPath();
   const provenance = resolveModelConnectionProvenance(modelSources);
   const modelAuth = describeAuthState(modelSources);
   const controlAuth = controlSources ? describeAuthState(controlSources) : {};
-  const auth = mergeAuthState(modelAuth, controlAuth, controlScoped);
+  const auth = mergeAuthState(modelAuth, controlAuth);
   const aliyun = controlSources?.file.aliyun_oauth;
   return {
     sources: modelSources,

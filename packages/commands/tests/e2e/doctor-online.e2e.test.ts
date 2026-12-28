@@ -188,6 +188,90 @@ test("doctor auth keeps model fallback and Console recovery on separate Profiles
   expect(consoleCheck?.suggestion).toContain("--config plan");
 });
 
+test.each([false, true])(
+  "doctor auth keeps Console credentials on the selected Profile during model fallback (own Console: %s)",
+  async (hasOwnConsole) => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-profile-"));
+    const defaultConsole = "default-console-token-123456";
+    const selectedConsole = "selected-console-token-123456";
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        language: "en-US",
+        api_key: "sk-default-fallback-key",
+        access_token: defaultConsole,
+        plan: {
+          api_key_capabilities: ["text.chat"],
+          ...(hasOwnConsole ? { access_token: selectedConsole } : {}),
+        },
+      }),
+    );
+    const requests: Array<{
+      method: string;
+      path: string;
+      api: string | null;
+      auth: string | null;
+    }> = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      requests.push({
+        method: init?.method ?? "GET",
+        path: url.pathname,
+        api: url.searchParams.get("api"),
+        auth: new Headers(init?.headers ?? {}).get("authorization"),
+      });
+      if (url.pathname === "/api/v1/models") return Response.json({ output: { models: [] } });
+      return Response.json({
+        data: { success: true, DataV2: { data: { success: true, data: { list: [], total: 0 } } } },
+      });
+    });
+    try {
+      const run = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "auth", "--config", "plan", "--output", "json"],
+        { ...doctorEnv(configDir), DASHSCOPE_BASE_URL: undefined },
+        { cwd: configDir },
+      );
+      expect(run.exitCode, run.stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(run.stdout);
+      expect(report.target?.profile).toBe("plan");
+      expect(report.credentials).toEqual({
+        apiKey: "resolved",
+        console: hasOwnConsole ? "resolved" : "missing",
+      });
+      const modelRequests = requests.filter((request) => request.path === "/api/v1/models");
+      expect(modelRequests).toEqual([
+        {
+          method: "GET",
+          path: "/api/v1/models",
+          api: null,
+          auth: "Bearer sk-default-fallback-key",
+        },
+      ]);
+      const consoleRequests = requests.filter((request) => request.path !== "/api/v1/models");
+      const consoleCheck = report.findings.find((finding) => finding.id === "auth.console");
+      if (hasOwnConsole) {
+        expect(consoleRequests).toEqual([
+          {
+            method: "POST",
+            path: "/cli/api.json",
+            api: "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces",
+            auth: `Bearer ${selectedConsole}`,
+          },
+        ]);
+        expect(consoleCheck?.status).toBe("pass");
+      } else {
+        expect(consoleRequests).toEqual([]);
+        expect(consoleCheck?.status).toBe("unknown");
+        expect(consoleCheck?.reasonCode).toBe("not_run");
+        expect(consoleCheck?.suggestion).toContain("--config plan");
+      }
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  },
+);
+
 /**
  * Every credential source the resolver consults. An online doctor entry must be
  * proven without a credential here: leaving a key in place would turn the case into
