@@ -211,3 +211,263 @@ jobs:
           path: .ci-test-summary.json
           include-hidden-files: true
           retention-days: 3
+
+  base_quality:
+    if: github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli'
+    name: Control 469 build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/pull/469/head
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = b730ed10aa056dc6a57ccdce1c17051c3bd7e02e
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Check both CLI README copies
+        run: node --input-type=module -e 'import { assertReadmeSync } from "./tools/release/lib/validate.mjs"; assertReadmeSync()'
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run sync:skill-assets
+
+      - run: pnpm -r --filter "./packages/*" build
+
+      - run: pnpm run check
+
+  base_test:
+    if: github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli'
+    name: Control 469 shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/pull/469/head
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = b730ed10aa056dc6a57ccdce1c17051c3bd7e02e
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      # Every shard keeps the real Node/Bun/compiled-binary coverage.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm run sync:skill-assets
+
+      - run: pnpm -r --filter "./packages/*" build
+
+      - name: Run test shard
+        run: >-
+          pnpm exec vp test --shard=${{ matrix.shard }}/4
+          --reporter=default --reporter=blob --reporter=json
+          --outputFile.blob=.ci-test-results/blob/shard-${{ matrix.shard }}.json
+          --outputFile.json=.ci-test-results/json/shard-${{ matrix.shard }}.json
+
+      - name: Upload shard reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: control-shard-${{ matrix.shard }}
+          overwrite: true
+          path: .ci-test-results/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  # Keep the existing required-check identity. Upstream failure/skip/cancellation
+  # must produce a failing check, rather than silently skipping the gate.
+  base_check:
+    # A skipped job can count as a passing check. Give reviews a distinct name.
+    name: Control 469 result
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli' }}
+    needs: [base_quality, base_test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/pull/469/head
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = b730ed10aa056dc6a57ccdce1c17051c3bd7e02e
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Download shard reports
+        id: download
+        uses: actions/download-artifact@v8
+        with:
+          pattern: control-shard-*
+          path: .ci-test-results
+          merge-multiple: true
+
+      # list --filesOnly discovers the full inventory, independently of sharding.
+      - name: Discover complete test inventory
+        run: pnpm exec vp test list --filesOnly --json=.ci-test-inventory.json
+
+      - name: Verify complete shard coverage
+        if: ${{ always() }}
+        env:
+          QUALITY_RESULT: ${{ needs.base_quality.result }}
+          TEST_RESULT: ${{ needs.base_test.result }}
+        run: >-
+          node tools/ci/verify-shard-reports.mjs
+          --reports .ci-test-results --inventory .ci-test-inventory.json --shards 4
+
+      - name: Merge test reports
+        if: ${{ always() && steps.download.outcome == 'success' }}
+        run: >-
+          pnpm exec vp test --mergeReports=.ci-test-results/blob
+          --reporter=default --reporter=json --outputFile.json=.ci-test-summary.json
+
+      - name: Upload merged report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: control-summary
+          overwrite: true
+          path: .ci-test-summary.json
+          include-hidden-files: true
+          retention-days: 3
+
+  replay:
+    if: github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli'
+    name: Replay 469 release checks
+    runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/pull/469/head
+          path: historical
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - id: verify
+        working-directory: historical
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = b730ed10aa056dc6a57ccdce1c17051c3bd7e02e
+          git switch --detach 893e81cd3509518044cde4dc6a689616c0a3d012
+          gh api repos/modelstudioai/cli/pulls/469 --jq '{pull_request:.}' > "$RUNNER_TEMP/history.json"
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/history.json" node ../tools/ci/release-candidate.mjs
+          grep -qx verified=true "$GITHUB_OUTPUT"
+  replay_quality:
+    needs: replay
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli' && needs.replay.outputs.verified != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  replay_test:
+    needs: replay
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli' && needs.replay.outputs.verified != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
+  replay_check:
+    name: Replay 469 result
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli' }}
+    needs: [replay, replay_quality, replay_test]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RELEASE_RESULT: ${{ needs.replay.result }}
+          VERIFIED: ${{ needs.replay.outputs.verified }}
+          QUALITY_RESULT: ${{ needs.replay_quality.result }}
+          TEST_RESULT: ${{ needs.replay_test.result }}
+        run: |
+          test "$VERIFIED" = true
+          test "$RELEASE_RESULT" = success
+          test "$QUALITY_RESULT" = skipped
+          test "$TEST_RESULT" = skipped
+
+  transfer:
+    if: github.event_name == 'pull_request' && github.event.number == 471 && github.head_ref == 'refactor/unify-release-single-job' && github.repository == 'modelstudioai/cli'
+    name: Compare 10 short-lived CI artifact transfers
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/setup-release
+      - name: Prepare the same seven packages and ten assets
+        run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+      - run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/transport" @actions/artifact@2.3.2
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const {DefaultArtifactClient} = require(process.env.RUNNER_TEMP+'/transport/node_modules/@actions/artifact');
+            const {deliverGithubAssets}=await import('file://'+process.cwd()+'/tools/release/migration/github-delivery.mjs');
+            const fs=require('node:fs');
+            const crypto=require('node:crypto');
+            const assert=require('node:assert/strict');
+            const dir=process.env.RUNNER_TEMP+'/bundle';
+            const plan=JSON.parse(fs.readFileSync(dir+'/manifest.json'));
+            const files=Object.keys(plan.files).filter(key=>key.startsWith('native/')&&!key.endsWith('.json')).map(key=>key.slice(7));
+            assert.equal(files.length,10);
+            const root=dir+'/native';
+            const bytes=files.reduce((total,file)=>total+fs.statSync(root+'/'+file).size,0);
+            for(const sample of ['A1','B1','B2','A2']){
+              let inflight=0,peak=0;
+              const completed=[];
+              const transfer=async (_dir,_plan,file)=>{
+                peak=Math.max(peak,++inflight);
+                const client=new DefaultArtifactClient();
+                const path=root+'/'+file;
+                assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex'),plan.files['native/'+file]);
+                const result=await client.uploadArtifact('probe-'+sample+'-'+file,[path],root,{retentionDays:1,compressionLevel:0});
+                assert.ok(result.id && result.size>0);
+                completed.push({file,id:result.id});
+                --inflight;
+                return 'confirmed';
+              }
+              const started=Date.now();
+              if(sample.startsWith('A')){
+                for(const file of files)await transfer(dir,plan,file);
+              }else{
+                await deliverGithubAssets(dir,plan,'all','example/fixture',()=>{},transfer);
+              }
+              const elapsed=Date.now()-started;
+              assert.equal(peak,sample.startsWith('A')?1:3);
+              assert.equal(new Set(completed.map(entry=>entry.file)).size,10);
+              console.log('TRANSFER_AB',JSON.stringify({sample,bytes,elapsed,peak,count:completed.length}));
+            }
