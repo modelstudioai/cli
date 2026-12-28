@@ -37,6 +37,7 @@ export default defineCommand({
     "zh-CN": "显示将应用到 Agent 基础设施的变更",
   },
   auth: "apiKey",
+  requiresApiKey: (flags) => !flags.noRefresh,
   usageArgs: "[--file <path>] [--no-refresh] [--refresh-only]",
   flags: PLAN_FLAGS,
   exampleArgs: ["", "--no-refresh"],
@@ -44,9 +45,9 @@ export default defineCommand({
     ...CREDENTIALS_NOTE,
     {
       "en-US":
-        "--no-refresh and --dry-run plan offline from local config and state: no remote requests, no state writes, provider keys are not checked.",
+        "--no-refresh and --dry-run plan offline from local config and state: no login, remote requests, or state writes.",
       "zh-CN":
-        "--no-refresh 和 --dry-run 基于本地配置与 State 离线规划：不发送远端请求、不写入 State，也不检查 Provider Key。",
+        "--no-refresh 和 --dry-run 基于本地配置与 State 离线规划：无需登录，不发送远端请求，也不写入 State。",
     },
   ],
   async run(ctx) {
@@ -54,8 +55,6 @@ export default defineCommand({
     const file = flags.file ?? "agents.yaml";
     // Offline mode never talks to a provider and never saves refreshed state:
     // --no-refresh by explicit request, --dry-run by contract (read-only run).
-    // Provider keys are skipped then; the bl login gate (auth: "apiKey") still
-    // applies except under --dry-run (authStage's dry-run exemption).
     const offline = Boolean(flags.noRefresh) || settings.dryRun;
 
     const planned = await withAgentErrors(() =>

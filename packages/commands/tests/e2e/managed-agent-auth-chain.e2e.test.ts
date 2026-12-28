@@ -198,16 +198,21 @@ describe("e2e: managed-agent 鉴权分层（离线命令免登录 / 联网命令
     expect(Array.isArray(data.resources)).toBe(true);
   });
 
-  test("plan --no-refresh 无登录时仍被 apiKey 硬门禁拦住 (3)", async () => {
-    const env = makeConfigEnv({});
-    const { stderr, exitCode } = await runCommandE2e(
-      ROUTES,
-      [...planArgs(AGENTS_YAML), "--no-refresh"],
-      env,
-    );
-    expect(exitCode).toBe(3);
-    expect(stderr).toMatch(/auth login|API key/i);
-  });
+  test.each([{}, { access_token: "fixture-console-only" }, { api_key: "sk-existing" }])(
+    "plan --no-refresh 离线执行且不写入凭证 %j",
+    async (profile) => {
+      const env = makeConfigEnv(profile);
+      const path = join(env.BAILIAN_CONFIG_DIR!, "config.json");
+      const before = readFileSync(path, "utf8");
+      const { stderr, exitCode } = await runCommandE2e(
+        ROUTES,
+        [...planArgs(AGENTS_YAML), "--no-refresh"],
+        env,
+      );
+      expect(exitCode, stderr).toBe(0);
+      expect(readFileSync(path, "utf8")).toBe(before);
+    },
+  );
 
   test("CLI 边界拒绝 agents.yaml 中的非 Bailian Provider (2)", async () => {
     const env = makeConfigEnv({});

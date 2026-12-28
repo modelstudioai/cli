@@ -7,103 +7,103 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                                         | Authentication | Description                                                                  |
-| ----------------------------------------------- | -------------- | ---------------------------------------------------------------------------- |
-| `bl managed-agent agent create`                 | API Key        | Declare and create one Managed Agent through an isolated YAML apply          |
-| `bl managed-agent agent get`                    | API Key        | Get a Managed Agent                                                          |
-| `bl managed-agent agent list`                   | API Key        | List Managed Agents                                                          |
-| `bl managed-agent agent search`                 | API Key        | Search Managed Agents                                                        |
-| `bl managed-agent agent versions`               | API Key        | List Managed Agent versions                                                  |
-| `bl managed-agent apply`                        | API Key        | Apply planned changes to create/update/delete agent resources                |
-| `bl managed-agent deployment create`            | API Key        | Declare and create one Managed Agent Deployment through a scoped YAML apply  |
-| `bl managed-agent deployment get`               | API Key        | Get a Managed Agent deployment                                               |
-| `bl managed-agent deployment list`              | API Key        | List Managed Agent deployments                                               |
-| `bl managed-agent deployment pause`             | API Key        | Pause a Managed Agent deployment                                             |
-| `bl managed-agent deployment run`               | API Key        | Run a Managed Agent deployment now                                           |
-| `bl managed-agent deployment runs get`          | API Key        | Get a Managed Agent deployment run                                           |
-| `bl managed-agent deployment runs list`         | API Key        | List runs for a Managed Agent deployment                                     |
-| `bl managed-agent deployment search`            | API Key        | Search Managed Agent deployments                                             |
-| `bl managed-agent deployment unpause`           | API Key        | Unpause a Managed Agent deployment                                           |
-| `bl managed-agent destroy`                      | API Key        | Destroy all managed agent resources tracked in state                         |
-| `bl managed-agent environment create`           | API Key        | Declare and create one Managed Agent Environment through a scoped YAML apply |
-| `bl managed-agent environment get`              | API Key        | Get a Managed Agent environment                                              |
-| `bl managed-agent environment list`             | API Key        | List Managed Agent environments                                              |
-| `bl managed-agent environment search`           | API Key        | Search Managed Agent environments                                            |
-| `bl managed-agent file delete`                  | API Key        | Delete a Managed Agent file                                                  |
-| `bl managed-agent file download`                | API Key        | Download Managed Agent file content                                          |
-| `bl managed-agent file get`                     | API Key        | Get Managed Agent file metadata                                              |
-| `bl managed-agent file list`                    | API Key        | List Managed Agent files                                                     |
-| `bl managed-agent file search`                  | API Key        | Search Managed Agent files                                                   |
-| `bl managed-agent file upload`                  | API Key        | Upload a Managed Agent file                                                  |
-| `bl managed-agent init`                         | No Auth        | Create an agents.yaml template                                               |
-| `bl managed-agent memory-store create`          | API Key        | Declare and create a Memory Store through scoped YAML apply                  |
-| `bl managed-agent memory-store get`             | API Key        | Get a Memory Store                                                           |
-| `bl managed-agent memory-store list`            | API Key        | List Memory Stores                                                           |
-| `bl managed-agent memory-store memories create` | API Key        | Create a memory file                                                         |
-| `bl managed-agent memory-store memories delete` | API Key        | Delete a memory file                                                         |
-| `bl managed-agent memory-store memories get`    | API Key        | Get a memory file                                                            |
-| `bl managed-agent memory-store memories list`   | API Key        | List memory files and prefixes                                               |
-| `bl managed-agent memory-store memories update` | API Key        | Update memory content with an optional SHA-256 precondition                  |
-| `bl managed-agent memory-store versions get`    | API Key        | Get a memory version                                                         |
-| `bl managed-agent memory-store versions list`   | API Key        | List Memory Store versions                                                   |
-| `bl managed-agent memory-store versions redact` | API Key        | Permanently redact a memory version's content                                |
-| `bl managed-agent plan`                         | API Key        | Show what changes would be applied to agent infrastructure                   |
-| `bl managed-agent playground`                   | API Key        | Launch a Session Preview for an agents.yaml Agent                            |
-| `bl managed-agent project build`                | No Auth        | Organize directory source and generate the immutable Publish Build           |
-| `bl managed-agent project init`                 | No Auth        | Create a directory project or convert the local agents.yaml                  |
-| `bl managed-agent project publish`              | API Key        | Publish the current directory-project Build and record a version             |
-| `bl managed-agent project validate`             | No Auth        | Validate a directory Agent project                                           |
-| `bl managed-agent project version disable`      | No Auth        | Disable directory project versions                                           |
-| `bl managed-agent project version enable`       | No Auth        | Enable directory project versions                                            |
-| `bl managed-agent project version list`         | No Auth        | List directory project versions                                              |
-| `bl managed-agent project version preview`      | No Auth        | Preview a directory project version                                          |
-| `bl managed-agent project version restore`      | No Auth        | Restore a version to the project working directory                           |
-| `bl managed-agent project version status`       | No Auth        | Show directory project version status                                        |
-| `bl managed-agent project workbench`            | API Key        | Launch the directory project Workbench                                       |
-| `bl managed-agent session archive`              | API Key        | Archive a Managed Agent session                                              |
-| `bl managed-agent session create`               | API Key        | Create a new session for an agent                                            |
-| `bl managed-agent session debug`                | API Key        | Aggregate session diagnostics                                                |
-| `bl managed-agent session delete`               | API Key        | Delete a session                                                             |
-| `bl managed-agent session event list`           | API Key        | List events for a Managed Agent session                                      |
-| `bl managed-agent session event send`           | API Key        | Send raw events to a Managed Agent session                                   |
-| `bl managed-agent session event stream`         | API Key        | Stream events from a Managed Agent session                                   |
-| `bl managed-agent session events`               | API Key        | List events for a Managed Agent session                                      |
-| `bl managed-agent session export`               | API Key        | Export session diagnostics as a ZIP                                          |
-| `bl managed-agent session get`                  | API Key        | Get details of a session                                                     |
-| `bl managed-agent session list`                 | API Key        | List sessions from the provider                                              |
-| `bl managed-agent session run`                  | API Key        | Create a session, send a message, and stream the response                    |
-| `bl managed-agent session search`               | API Key        | Search Managed Agent sessions                                                |
-| `bl managed-agent session send`                 | API Key        | Send a message to an existing session and stream the response                |
-| `bl managed-agent session update`               | API Key        | Update a Managed Agent session                                               |
-| `bl managed-agent skill create`                 | API Key        | Declare and create one custom Managed Agent Skill from a local source        |
-| `bl managed-agent skill download`               | API Key        | Download a Managed Agent skill version                                       |
-| `bl managed-agent skill get`                    | API Key        | Get a Managed Agent skill                                                    |
-| `bl managed-agent skill list`                   | API Key        | List Managed Agent skills                                                    |
-| `bl managed-agent skill search`                 | API Key        | Search Managed Agent skills                                                  |
-| `bl managed-agent skill versions`               | API Key        | List Managed Agent skill versions                                            |
-| `bl managed-agent skill-list`                   | API Key        | List Managed Agent skills                                                    |
-| `bl managed-agent state import`                 | API Key        | Import an existing remote resource into agents state                         |
-| `bl managed-agent state list`                   | No Auth        | List resources tracked in agents state                                       |
-| `bl managed-agent state rm`                     | No Auth        | Remove a resource from state without destroying it remotely                  |
-| `bl managed-agent state show`                   | No Auth        | Show details of a resource in agents state                                   |
-| `bl managed-agent usage summary`                | API Key        | Query workspace, Agent, or Session usage totals and model/tool breakdowns    |
-| `bl managed-agent usage trend`                  | API Key        | Query one page of workspace or Agent usage by time bucket                    |
-| `bl managed-agent validate`                     | No Auth        | Validate an agents.yaml configuration (offline)                              |
-| `bl managed-agent vault create`                 | API Key        | Declare and create one empty Managed Agent Vault through a scoped YAML apply |
-| `bl managed-agent vault credential create`      | API Key        | Append and create one environment-variable Credential in a tracked Vault     |
-| `bl managed-agent vault get`                    | API Key        | Get a Managed Agent vault                                                    |
-| `bl managed-agent vault list`                   | API Key        | List Managed Agent vaults                                                    |
-| `bl managed-agent vault search`                 | API Key        | Search Managed Agent vaults                                                  |
-| `bl managed-agent webhook create`               | API Key        | Create a Webhook endpoint                                                    |
-| `bl managed-agent webhook delete`               | API Key        | Delete a Webhook endpoint                                                    |
-| `bl managed-agent webhook disable`              | API Key        | Disable a Webhook endpoint                                                   |
-| `bl managed-agent webhook enable`               | API Key        | Enable a Webhook endpoint                                                    |
-| `bl managed-agent webhook events`               | API Key        | List recent Webhook delivery events                                          |
-| `bl managed-agent webhook get`                  | API Key        | Get a Webhook endpoint                                                       |
-| `bl managed-agent webhook list`                 | API Key        | List all Webhook endpoints                                                   |
-| `bl managed-agent webhook reset-secret`         | API Key        | Reset a Webhook signing secret                                               |
-| `bl managed-agent webhook test`                 | API Key        | Send a real Webhook test event                                               |
-| `bl managed-agent webhook update`               | API Key        | Update a Webhook endpoint                                                    |
+| Command                                         | Authentication                  | Description                                                                  |
+| ----------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------- |
+| `bl managed-agent agent create`                 | API Key                         | Declare and create one Managed Agent through an isolated YAML apply          |
+| `bl managed-agent agent get`                    | API Key                         | Get a Managed Agent                                                          |
+| `bl managed-agent agent list`                   | API Key                         | List Managed Agents                                                          |
+| `bl managed-agent agent search`                 | API Key                         | Search Managed Agents                                                        |
+| `bl managed-agent agent versions`               | API Key                         | List Managed Agent versions                                                  |
+| `bl managed-agent apply`                        | API Key                         | Apply planned changes to create/update/delete agent resources                |
+| `bl managed-agent deployment create`            | API Key                         | Declare and create one Managed Agent Deployment through a scoped YAML apply  |
+| `bl managed-agent deployment get`               | API Key                         | Get a Managed Agent deployment                                               |
+| `bl managed-agent deployment list`              | API Key                         | List Managed Agent deployments                                               |
+| `bl managed-agent deployment pause`             | API Key                         | Pause a Managed Agent deployment                                             |
+| `bl managed-agent deployment run`               | API Key                         | Run a Managed Agent deployment now                                           |
+| `bl managed-agent deployment runs get`          | API Key                         | Get a Managed Agent deployment run                                           |
+| `bl managed-agent deployment runs list`         | API Key                         | List runs for a Managed Agent deployment                                     |
+| `bl managed-agent deployment search`            | API Key                         | Search Managed Agent deployments                                             |
+| `bl managed-agent deployment unpause`           | API Key                         | Unpause a Managed Agent deployment                                           |
+| `bl managed-agent destroy`                      | API Key                         | Destroy all managed agent resources tracked in state                         |
+| `bl managed-agent environment create`           | API Key                         | Declare and create one Managed Agent Environment through a scoped YAML apply |
+| `bl managed-agent environment get`              | API Key                         | Get a Managed Agent environment                                              |
+| `bl managed-agent environment list`             | API Key                         | List Managed Agent environments                                              |
+| `bl managed-agent environment search`           | API Key                         | Search Managed Agent environments                                            |
+| `bl managed-agent file delete`                  | API Key                         | Delete a Managed Agent file                                                  |
+| `bl managed-agent file download`                | API Key                         | Download Managed Agent file content                                          |
+| `bl managed-agent file get`                     | API Key                         | Get Managed Agent file metadata                                              |
+| `bl managed-agent file list`                    | API Key                         | List Managed Agent files                                                     |
+| `bl managed-agent file search`                  | API Key                         | Search Managed Agent files                                                   |
+| `bl managed-agent file upload`                  | API Key                         | Upload a Managed Agent file                                                  |
+| `bl managed-agent init`                         | No Auth                         | Create an agents.yaml template                                               |
+| `bl managed-agent memory-store create`          | API Key                         | Declare and create a Memory Store through scoped YAML apply                  |
+| `bl managed-agent memory-store get`             | API Key                         | Get a Memory Store                                                           |
+| `bl managed-agent memory-store list`            | API Key                         | List Memory Stores                                                           |
+| `bl managed-agent memory-store memories create` | API Key                         | Create a memory file                                                         |
+| `bl managed-agent memory-store memories delete` | API Key                         | Delete a memory file                                                         |
+| `bl managed-agent memory-store memories get`    | API Key                         | Get a memory file                                                            |
+| `bl managed-agent memory-store memories list`   | API Key                         | List memory files and prefixes                                               |
+| `bl managed-agent memory-store memories update` | API Key                         | Update memory content with an optional SHA-256 precondition                  |
+| `bl managed-agent memory-store versions get`    | API Key                         | Get a memory version                                                         |
+| `bl managed-agent memory-store versions list`   | API Key                         | List Memory Store versions                                                   |
+| `bl managed-agent memory-store versions redact` | API Key                         | Permanently redact a memory version's content                                |
+| `bl managed-agent plan`                         | API Key when required by source | Show what changes would be applied to agent infrastructure                   |
+| `bl managed-agent playground`                   | API Key                         | Launch a Session Preview for an agents.yaml Agent                            |
+| `bl managed-agent project build`                | No Auth                         | Organize directory source and generate the immutable Publish Build           |
+| `bl managed-agent project init`                 | No Auth                         | Create a directory project or convert the local agents.yaml                  |
+| `bl managed-agent project publish`              | API Key                         | Publish the current directory-project Build and record a version             |
+| `bl managed-agent project validate`             | No Auth                         | Validate a directory Agent project                                           |
+| `bl managed-agent project version disable`      | No Auth                         | Disable directory project versions                                           |
+| `bl managed-agent project version enable`       | No Auth                         | Enable directory project versions                                            |
+| `bl managed-agent project version list`         | No Auth                         | List directory project versions                                              |
+| `bl managed-agent project version preview`      | No Auth                         | Preview a directory project version                                          |
+| `bl managed-agent project version restore`      | No Auth                         | Restore a version to the project working directory                           |
+| `bl managed-agent project version status`       | No Auth                         | Show directory project version status                                        |
+| `bl managed-agent project workbench`            | API Key                         | Launch the directory project Workbench                                       |
+| `bl managed-agent session archive`              | API Key                         | Archive a Managed Agent session                                              |
+| `bl managed-agent session create`               | API Key                         | Create a new session for an agent                                            |
+| `bl managed-agent session debug`                | API Key                         | Aggregate session diagnostics                                                |
+| `bl managed-agent session delete`               | API Key                         | Delete a session                                                             |
+| `bl managed-agent session event list`           | API Key                         | List events for a Managed Agent session                                      |
+| `bl managed-agent session event send`           | API Key                         | Send raw events to a Managed Agent session                                   |
+| `bl managed-agent session event stream`         | API Key                         | Stream events from a Managed Agent session                                   |
+| `bl managed-agent session events`               | API Key                         | List events for a Managed Agent session                                      |
+| `bl managed-agent session export`               | API Key                         | Export session diagnostics as a ZIP                                          |
+| `bl managed-agent session get`                  | API Key                         | Get details of a session                                                     |
+| `bl managed-agent session list`                 | API Key                         | List sessions from the provider                                              |
+| `bl managed-agent session run`                  | API Key                         | Create a session, send a message, and stream the response                    |
+| `bl managed-agent session search`               | API Key                         | Search Managed Agent sessions                                                |
+| `bl managed-agent session send`                 | API Key                         | Send a message to an existing session and stream the response                |
+| `bl managed-agent session update`               | API Key                         | Update a Managed Agent session                                               |
+| `bl managed-agent skill create`                 | API Key                         | Declare and create one custom Managed Agent Skill from a local source        |
+| `bl managed-agent skill download`               | API Key                         | Download a Managed Agent skill version                                       |
+| `bl managed-agent skill get`                    | API Key                         | Get a Managed Agent skill                                                    |
+| `bl managed-agent skill list`                   | API Key                         | List Managed Agent skills                                                    |
+| `bl managed-agent skill search`                 | API Key                         | Search Managed Agent skills                                                  |
+| `bl managed-agent skill versions`               | API Key                         | List Managed Agent skill versions                                            |
+| `bl managed-agent skill-list`                   | API Key                         | List Managed Agent skills                                                    |
+| `bl managed-agent state import`                 | API Key                         | Import an existing remote resource into agents state                         |
+| `bl managed-agent state list`                   | No Auth                         | List resources tracked in agents state                                       |
+| `bl managed-agent state rm`                     | No Auth                         | Remove a resource from state without destroying it remotely                  |
+| `bl managed-agent state show`                   | No Auth                         | Show details of a resource in agents state                                   |
+| `bl managed-agent usage summary`                | API Key                         | Query workspace, Agent, or Session usage totals and model/tool breakdowns    |
+| `bl managed-agent usage trend`                  | API Key                         | Query one page of workspace or Agent usage by time bucket                    |
+| `bl managed-agent validate`                     | No Auth                         | Validate an agents.yaml configuration (offline)                              |
+| `bl managed-agent vault create`                 | API Key                         | Declare and create one empty Managed Agent Vault through a scoped YAML apply |
+| `bl managed-agent vault credential create`      | API Key                         | Append and create one environment-variable Credential in a tracked Vault     |
+| `bl managed-agent vault get`                    | API Key                         | Get a Managed Agent vault                                                    |
+| `bl managed-agent vault list`                   | API Key                         | List Managed Agent vaults                                                    |
+| `bl managed-agent vault search`                 | API Key                         | Search Managed Agent vaults                                                  |
+| `bl managed-agent webhook create`               | API Key                         | Create a Webhook endpoint                                                    |
+| `bl managed-agent webhook delete`               | API Key                         | Delete a Webhook endpoint                                                    |
+| `bl managed-agent webhook disable`              | API Key                         | Disable a Webhook endpoint                                                   |
+| `bl managed-agent webhook enable`               | API Key                         | Enable a Webhook endpoint                                                    |
+| `bl managed-agent webhook events`               | API Key                         | List recent Webhook delivery events                                          |
+| `bl managed-agent webhook get`                  | API Key                         | Get a Webhook endpoint                                                       |
+| `bl managed-agent webhook list`                 | API Key                         | List all Webhook endpoints                                                   |
+| `bl managed-agent webhook reset-secret`         | API Key                         | Reset a Webhook signing secret                                               |
+| `bl managed-agent webhook test`                 | API Key                         | Send a real Webhook test event                                               |
+| `bl managed-agent webhook update`               | API Key                         | Update a Webhook endpoint                                                    |
 
 ## Command details
 
@@ -1523,7 +1523,7 @@ bl managed-agent memory-store versions redact --store-id memstore_example --vers
 | ------------------ | ----------------------------------------------------------------------- |
 | **Name**           | `managed-agent plan`                                                    |
 | **Description**    | Show what changes would be applied to agent infrastructure              |
-| **Authentication** | API Key                                                                 |
+| **Authentication** | API Key when required by source                                         |
 | **Usage**          | `bl managed-agent plan [--file <path>] [--no-refresh] [--refresh-only]` |
 
 #### Flags
@@ -1541,7 +1541,7 @@ bl managed-agent memory-store versions redact --store-id memstore_example --vers
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
 - Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
-- --no-refresh and --dry-run plan offline from local config and state: no remote requests, no state writes, provider keys are not checked.
+- --no-refresh and --dry-run plan offline from local config and state: no login, remote requests, or state writes.
 
 #### Examples
 
