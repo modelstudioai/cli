@@ -118,6 +118,7 @@ function writeProject(
   );
 }
 
+// Keep the apply subprocess coverage for persisted YAML and State across invocations.
 function run(args: string[], environment: ReturnType<typeof setup>) {
   return runNodeMain(
     join(commandsPackageRoot, "tests/e2e/harness/main.ts"),
@@ -227,11 +228,18 @@ describe("e2e: managed-agent MCP defaults without placeholder tool configs (loca
     expectMcpToolkit(mutations[0]!.body, []);
   });
 
-  test("agent create --mcp sends the market server with every tool enabled", async () => {
+  test.each([
+    { label: "no tool flags", builtin: [], mcp: false },
+    { label: "only --mcp", builtin: [], mcp: true },
+    { label: "repeated --tool", builtin: ["read", "grep"], mcp: false },
+    { label: "--tool with --mcp", builtin: ["bash"], mcp: true },
+  ])("agent create YAML and request match for $label", async ({ builtin, mcp }) => {
     const { origin, received } = await gateway();
     const environment = setup(origin);
-    const created = await run(
+    const created = await runCommandInProcess(
+      ROUTES,
       [
+        "managed-agent",
         "agent",
         "create",
         "--name",
@@ -240,23 +248,63 @@ describe("e2e: managed-agent MCP defaults without placeholder tool configs (loca
         "qwen3.8-max",
         "--instructions",
         "Use the financial data MCP tools.",
-        "--mcp",
-        MCP_SERVER,
-        "--mcp",
-        MCP_SERVER,
+        ...builtin.flatMap((name) => ["--tool", name]),
+        ...(mcp ? ["--mcp", MCP_SERVER, "--mcp", MCP_SERVER] : []),
         "--yes",
+        "--output",
+        "json",
       ],
-      environment,
+      environment.env,
+      { cwd: environment.directory },
     );
     expect(created.exitCode, created.stderr).toBe(0);
     expect(parseStdoutJson(created.stdout)).toMatchObject({
       status: "completed",
-      agent: { key: "finance-assistant", remote_id: AGENT_ID, mcp: [MCP_SERVER] },
+      agent: { key: "finance-assistant", remote_id: AGENT_ID, mcp: mcp ? [MCP_SERVER] : [] },
     });
+    const project = parse(readFileSync(environment.configPath, "utf8"));
+    const agentPath = ["agents", "finance-assistant"];
+    expect(project).toHaveProperty(agentPath);
+    const enableAll = builtin.length === 0;
+    if (enableAll && !mcp) {
+      expect(project).not.toHaveProperty([...agentPath, "tools"]);
+    } else {
+      expect(project).toHaveProperty([...agentPath, "tools", "default_enabled"], enableAll);
+      expect(project).toHaveProperty([...agentPath, "tools", "builtin"], builtin);
+    }
     const mutations = received.filter((request) => request.method === "POST");
     expect(mutations).toHaveLength(1);
     expect(mutations[0]).toMatchObject({ path: `${API_PATH}/agents` });
-    expectMcpToolkit(mutations[0]!.body, []);
+    const body = mutations[0]!.body;
+    const tools = body.tools as Array<Record<string, unknown>>;
+    expect(tools.filter((tool) => tool.type === "builtin_toolkit")).toEqual([
+      {
+        type: "builtin_toolkit",
+        default_config: { enabled: enableAll },
+        configs: builtin.map((name) => ({ name, enabled: true })),
+      },
+    ]);
+    if (mcp) expectMcpToolkit(body, []);
+    else expect(tools).toHaveLength(1);
+  });
+
+  test("agent create rejects a blank --tool before loading the project", async () => {
+    const result = await runCommandInProcess(ROUTES, [
+      "managed-agent",
+      "agent",
+      "create",
+      "--name",
+      "demo",
+      "--model",
+      "qwen4-max",
+      "--instructions",
+      "Help.",
+      "--tool",
+      " ",
+      "--dry-run",
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("--tool values must not be empty");
   });
 });
 

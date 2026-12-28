@@ -92,8 +92,8 @@ const CREATE_FLAGS = {
     type: "array",
     valueHint: "<name>",
     description: {
-      "en-US": "Builtin tool name (repeatable)",
-      "zh-CN": "内置工具名称（可重复）",
+      "en-US": "Enable only the named built-in tools (repeatable). Omit to enable all.",
+      "zh-CN": "仅启用指定的内置工具（可重复）。不传时启用所有内置工具。",
     },
   },
   knowledgeApplicationId: {
@@ -468,6 +468,12 @@ export default defineCommand({
       return "--environment must not be empty.";
     }
     if (flags.vault !== undefined && !flags.vault.trim()) return "--vault must not be empty.";
+    if (flags.tool?.some((name) => !name.trim())) {
+      return {
+        "en-US": "--tool values must not be empty.",
+        "zh-CN": "--tool 的值不能为空。",
+      };
+    }
     if (flags.mcp?.some((serverCode) => !serverCode.trim())) {
       return "--mcp values must not be empty.";
     }
@@ -512,10 +518,16 @@ export default defineCommand({
       environment: environmentKey,
       vault: vaultKey,
       provider,
-      builtinTools: flags.tool,
+      builtinTools: flags.tool?.map((name) => name.trim()),
       knowledgeApplicationId,
       mcp: mcpBindings,
     }).agent;
+    // Match the init template when possible. MCP bindings require the tools block.
+    if (!flags.tool?.length && !mcpBindings.length) {
+      delete rawAgent.tools;
+    } else if (rawAgent.tools) {
+      rawAgent.tools.default_enabled = !flags.tool?.length;
+    }
     rawAgent.skills = skillRefs;
     const candidateConfig = structuredClone(project.config);
     candidateConfig.skills = { ...candidateConfig.skills };

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runNodeMain } from "e2e/runner";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { parseDocument } from "yaml";
 import { parseStdoutJson } from "./helpers.ts";
 
 const directories: string[] = [];
@@ -54,7 +55,10 @@ describe("e2e: managed-agent init output path", () => {
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout.split(/\r?\n/)[0]).toBe(`Created ${outputPath}`);
-      expect(await readFile(outputPath, "utf8")).toContain("agents:");
+      const template = parseDocument(await readFile(outputPath, "utf8"));
+      expect(template.errors).toEqual([]);
+      expect(template.hasIn(["agents", "assistant"])).toBe(true);
+      expect(template.hasIn(["agents", "assistant", "tools"])).toBe(false);
     },
   );
 

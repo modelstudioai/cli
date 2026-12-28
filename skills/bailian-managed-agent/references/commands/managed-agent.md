@@ -127,7 +127,7 @@ Index: [index.md](index.md)
 | `--skill <id>`                    | array  | no       | Existing remote Skill ID (repeatable)                                                                   |
 | `--skill-dir <path>`              | array  | no       | Local Skill directory or ZIP to declare, upload, and attach through the same scoped create (repeatable) |
 | `--type <custom\|official>`       | string | no       | Type applied to every --skill value (default: custom)                                                   |
-| `--tool <name>`                   | array  | no       | Builtin tool name (repeatable)                                                                          |
+| `--tool <name>`                   | array  | no       | Enable only the named built-in tools (repeatable). Omit to enable all.                                  |
 | `--knowledge-application-id <id>` | string | no       | Published knowledge retrieval service ID to bind to this Agent                                          |
 | `--environment <yaml-key>`        | string | no       | Existing Environment key from agents.yaml, used as the default Session/Deployment environment           |
 | `--vault <yaml-key>`              | string | no       | Existing Vault key from agents.yaml, used as the default Session/Deployment vault                       |

@@ -37,8 +37,7 @@ agents:
     instructions: |
       You are a helpful assistant.
     environment: dev
-    tools:
-      builtin: [bash, read, glob, grep]
+    # Omitting tools enables all built-in tools. / 省略 tools 时默认启用所有内置工具。
 `;
 }
 
