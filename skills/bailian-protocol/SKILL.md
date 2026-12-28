@@ -20,7 +20,7 @@ description: >-
 > bl skill init
 > ```
 >
-> 子集安装请显式带上 `bailian-protocol`（例如 `bl skill add --name bailian-protocol,bailian-gen`），否则业务 skill 的相对路径 Read 会失败。Agents wrap with [Call attribution](#call-attribution-mandatory-for-every-agent-bl-command).
+> 首次安装子集时需包含 `bailian-protocol`。已有协议时遵循[按需安装规则](#family-routing--hand-offs)。Agents wrap with [Call attribution](#call-attribution-mandatory-for-every-agent-bl-command).
 
 ## Provider selection and consent
 
@@ -60,8 +60,11 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 
 ## Family routing & hand-offs
 
-业务路由（**软 hand-off**：按 skill **名**路由；已安装则 Read 其 `SKILL.md`，未安装则用 `bl <cmd> --help`，或提示整包安装
-`bl skill init`）：
+**按任务转交**。只查当前任务需要的业务 Skill。按名称找到后直接读取其 `SKILL.md`。缺少时遵循以下规则，升级、浏览索引或推荐相关能力时不主动补装。
+
+1. **判断是否询问**。用户要求不安装、已拒绝或明确移除该 Skill，或当前无法交互时，直接走第 3 步。否则说明缺少哪个 Skill、对当前任务的帮助和安装范围，让用户选择「安装并继续」或「直接用 CLI」。同一会话对同一项至多询问一次，已有明确授权时直接走第 2 步。
+2. **同意后定向安装**。按[安装指南](references/guides/setup.md#on-demand-installation)只安装所需 Skill，读取新入口后继续原任务。安装许可不包含开通服务、上传、付费或执行高风险操作的授权。
+3. **跳过或失败**。安装失败或入口仍不可读时简要说明。按下表查当前命令组和子命令的 `--help`，在已有授权内继续。无法核实必要步骤时说明限制，不猜参数或绕过确认。
 
 | Intent                                                            | Skill                       | Fallback                                                    |
 | ----------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
@@ -75,13 +78,13 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 | 个人历史资料辅助任务 / 资料接入与知识库管理                       | `bailian-knowledge`         | `bl knowledge --help`                                       |
 | 模型用量 / 费用账单 / 免费额度与用完即停                          | `bailian-usage-and-billing` | `bl usage --help`, `bl billing --help`, `bl benefit --help` |
 | 模型评测、评分器、报告、标注与榜单                                | `bailian-eval`              | `bl eval --help`                                            |
-| 监控、日志、告警、限流配额、诊断和工单                            | `bailian-ops`               | `bl monitor --help` 或对应命令组的 `--help`                 |
+| 监控、日志、告警、限流配额、诊断和工单                            | `bailian-ops`               | `bl monitor\|log\|alert\|quota\|doctor\|ticket --help`      |
 | 应用 / 套餐额度 / 鉴权配置等资源                                  | `bailian-cli`               | `bl flow-agent\|auth\|config --help`                        |
 
-**共享协议** vs **软 hand-off**：
+**安装边界**
 
 - `bailian-protocol`：靠 `bl skill init` 与业务 skill 同装；CRITICAL 可用相对路径 `../bailian-protocol/…`。读不到则停止跑 `bl`，提示整包安装。
-- 其它 bailian-\* 业务 skill：只按名字提及，**不要**写死 `../bailian-*/SKILL.md` 当执行前提。
+- 业务 Skill 可以跳过。缺少业务 Skill 时，不运行 `bl skill init` 或 `bl skill add --all`，也不要求用户整包重装。
 
 ## Call attribution (mandatory for every Agent `bl` command)
 
@@ -153,20 +156,20 @@ $env:BAILIAN_CALLER_TYPE='script'; $env:BAILIAN_CALLER_NAME='<host>'; bl <args>;
 
 Reuse the same four-variable shape on every later **inline agent** `bl`, but change `BAILIAN_SKILL_NAME` when the command belongs to a different skill; keep `BAILIAN_CALLER_NAME` as this host. `script` invocations omit skill variables. Each business skill shows one filled-in agent sample for its own commands.
 
-| Task                                                                     | `<owning-skill>`                       |
-| ------------------------------------------------------------------------ | -------------------------------------- |
-| Install, `skill init` / `skill update`, `bl update`, protocol pre-flight | `bailian-protocol`                     |
-| Model usage, billing, benefit                                            | `bailian-usage-and-billing`            |
-| eval                                                                     | `bailian-eval`                         |
-| monitor, log, alert, doctor, ticket, quota                               | `bailian-ops`                          |
-| OPD distillation workflow                                                | `bailian-opd`                          |
-| dataset, finetune, deploy, cmodel                                        | `bailian-finetune`                     |
-| knowledge                                                                | `bailian-knowledge`                    |
-| auth, config, text, app, `usage token-plan`, `usage coding-plan`         | `bailian-cli`                          |
-| image / video / music / speech / vision / omni                           | `bailian-gen`                          |
-| Other domain commands                                                    | The `bailian-*` skill currently in use |
+| Task                                                                 | `<owning-skill>`                       |
+| -------------------------------------------------------------------- | -------------------------------------- |
+| `skill init` / `skill add` / `skill update`, `bl update`, pre-flight | `bailian-protocol`                     |
+| Model usage, billing, benefit                                        | `bailian-usage-and-billing`            |
+| eval                                                                 | `bailian-eval`                         |
+| monitor, log, alert, doctor, ticket, quota                           | `bailian-ops`                          |
+| OPD distillation workflow                                            | `bailian-opd`                          |
+| dataset, finetune, deploy, cmodel                                    | `bailian-finetune`                     |
+| knowledge                                                            | `bailian-knowledge`                    |
+| auth, config, text, app, `usage token-plan`, `usage coding-plan`     | `bailian-cli`                          |
+| image / video / music / speech / vision / omni                       | `bailian-gen`                          |
+| Other domain commands                                                | The `bailian-*` skill currently in use |
 
-`BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). The family currently shares one version across skills.
+`BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). When using CLI help without the domain skill, attribute subsequent business commands to the loaded skill guiding the task and use its actual version. Never invent metadata for an absent skill.
 
 ## Version & updates (after provider selection, before the first `bl` command)
 
@@ -203,7 +206,7 @@ bl text chat --message "Write a poem about spring"  # real inference; consumes q
 
 ## Capability reach (after install / capability-type first use / upgrade)
 
-**MANDATORY (post-success, not pre-flight):** After a successful install (T1), the first **real business success** of a capability type (T2 — host-run counts; exclude `--dry-run` / `--help` / `--version` / discovery-only; the first business task after install is its first instance), or an **in-session confirmed `from→to` upgrade** (T3 — out-of-session upgrades out of scope; includes bare `bl update` with no list `id`), follow the reach contract in [`references/guides/reach.md`](references/guides/reach.md). Do not treat reach as a gate before running the user's main `bl` command. **Before ending the turn after a successful first-time install and/or a real business `bl` success and/or an in-session confirmed upgrade, apply T1 (if install) → T3 → T2 silently** (`reach.md` §2 end-of-turn order) — do not stop at the task summary. **Hard ban:** never tell the user you are checking/preparing reach (no「按协议…能力推荐/触达」status, including between tool calls); only the normal summary plus any recommendation block may appear.
+**MANDATORY (post-success, not pre-flight):** After a successful first-time install (T1), the first **real business success** of a capability type (T2 — host-run counts; exclude `--dry-run` / `--help` / `--version` / discovery-only; the first business task after install is its first instance), or an **in-session confirmed `from→to` upgrade** (T3 — out-of-session upgrades out of scope; includes bare `bl update` with no list `id`), follow the reach contract in [`references/guides/reach.md`](references/guides/reach.md). Do not treat reach as a gate before running the user's main `bl` command. **Before ending the turn after a successful first-time install and/or a real business `bl` success and/or an in-session confirmed upgrade, apply T1 (if install) → T3 → T2 silently** (`reach.md` §2 end-of-turn order) — do not stop at the task summary. **Hard ban:** never tell the user you are checking/preparing reach (no「按协议…能力推荐/触达」status, including between tool calls); only the normal summary plus any recommendation block may appear.
 
 - **Capability type** = exactly one row `id` in [`references/guides/capability-list.md`](references/guides/capability-list.md) (dedup / silence keyed by that `id`).
 - **T1 content** stays on the existing install tip channel (`INSTALL.md` / published install doc §能力 tip, and CLI `quickStartTasks`) — do not invent a second ladder here.

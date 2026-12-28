@@ -3,11 +3,11 @@
 > Hand-maintained guide in `bailian-protocol/references/guides/`.
 > Entry point: [SKILL.md → Setup & auth](../../SKILL.md#setup--auth).
 
-Read this only when you need to install `bl`, change credentials/endpoint, or
+Read this when you need to install `bl` or a skill, change credentials/endpoint, or
 inspect config keys. Day-to-day command routing lives in the business skills
 (`bailian-cli` / `bailian-gen` / …).
 
-Examples stay bare `bl …`. Agents wrap them with [Call attribution](../../SKILL.md#call-attribution-mandatory-for-every-agent-bl-command): `bailian-protocol` for install / `skill init` / `skill update` / `bl update`, `bailian-cli` for auth / config, `bailian-gen` for image / video smoke tests.
+Examples stay bare `bl …`. Agents wrap them with [Call attribution](../../SKILL.md#call-attribution-mandatory-for-every-agent-bl-command): `bailian-protocol` for install / `skill init` / `skill add` / `skill update` / `bl update`, `bailian-cli` for auth / config, `bailian-gen` for image / video smoke tests.
 
 ---
 
@@ -48,7 +48,21 @@ Unix `install.sh` prefers the `.tar.gz` asset and does not require `unzip`. Wind
 # bl skill add --name bailian-protocol,bailian-cli
 ```
 
-Verify: `bl --version` (prints `bl X.Y.Z`).
+Verify the CLI with `bl --version` (prints `bl X.Y.Z`).
+
+### On-demand installation
+
+Follow the [shared hand-off rules](../../SKILL.md#family-routing--hand-offs) when the protocol is present but a task needs a missing domain skill.
+
+1. Identify the active agent and the scope of the loaded skill (`user` or `project`). For project installs, work from the same project root. Check `bl skill add --help` for flag support. Use the CLI target ID for the actual directory. For example, a project’s shared `.agents/skills` maps to `--agent universal --scope project` and may be visible to multiple agents. If the target is unknown, shared beyond the agreed scope, or unsupported, use the task's `--help` fallback. Never drop the target flags or switch to all agents.
+2. After consent, substitute the exact skill name from the routing table, agent ID and scope below. Preview first. Keep `--with-mcp false` to avoid activating services. Proceed only if the destination matches the agreed scope and no existing installation conflicts.
+
+   ```bash
+   bl skill add --name <skill> --agent <agent-id> --scope <scope> --with-mcp false --dry-run --output json
+   bl skill add --name <skill> --agent <agent-id> --scope <scope> --with-mcp false --output json
+   ```
+
+3. Check the result for that target and read `SKILL.md` under its reported `installed_path`. Resume from its routing instructions. If the install or read fails, follow the same fallback without retrying a broader install. A single addition does not trigger the first-install tour.
 
 ---
 

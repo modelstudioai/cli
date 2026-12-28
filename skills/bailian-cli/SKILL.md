@@ -18,7 +18,7 @@ description: >-
 ## When to use which command
 
 - 已知命令直接读对应手册的命令小节；需要选路径、串联操作或从失败中恢复时先读对应指南。未知命令和全局参数查[命令索引](references/commands/index.md)。以当前 `bl <command> --help` 核对参数，不猜 flag。
-- 表中 `bailian-*` 是领域 Skill 名，按名称读取其入口。缺失时先查相应命令组的 `--help`，必要时提示 `bl skill init`。
+- 表中 `bailian-*` 是领域 Skill 名。按名称读取入口，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。仅在用户同意后补装，跳过时查 `--help` 继续。
 - 文件输入按命令手册检查。只有声明支持本地文件的命令才直接传路径。上传与流水线仅用于已授权的百炼任务。
 
 ### 模型调用

@@ -75,7 +75,7 @@ Prefer (ids): `managed-agent` → `memory`.
 
 ## Common hand-offs
 
-Refer to sibling skills by name: read them if installed; otherwise use the command's `--help` or prompt `bl skill init`.
+Refer to sibling skills by name: read them if installed; otherwise follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs).
 
 - Managed Agent / Session / Environment resources or `agents.yaml` IaC → `bailian-managed-agent` (`bl managed-agent --help`).
 - Personal long-term memory → `bailian-memory` (`bl memory --help`).

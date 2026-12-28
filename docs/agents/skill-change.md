@@ -49,7 +49,7 @@
 4. 子集安装：`bl skill add --name bailian-protocol,<skill>`；漏装 protocol 会导致相对路径 Read 失败
 5. **批量安装 OSS Skill** 用 `bl skill add --all`，会安装公开 Registry 中的全部 Skill（含 `spark-video` 等非百炼 Skill）。CLI 自动升级和 `bl update` 使用 `bl skill update --source oss`，仅同步已安装的 OSS Skill。`bl skill update` 和 `bl skill update --all` 在国内站还会更新云端 Skill，来源和鉴权规则见[鉴权扩展](auth-change.md#鉴权链路)。
 
-迁移文档目录时，用 `bl skill update --source oss` 一起更新已安装的 OSS Skill。单独更新共享协议会使旧版入口找不到原来的安装指南。缺少新 Skill 时用 `bl skill init` 补齐。
+迁移文档目录时，用 `bl skill update --source oss` 一起更新已安装的 OSS Skill。单独更新共享协议会使旧版入口找不到原来的安装指南。升级后缺少领域 Skill 时，按[共享协议](../../skills/bailian-protocol/SKILL.md#family-routing--hand-offs)在任务需要时询问，勿引导全量重装。
 
 ## 职责划分
 
@@ -62,12 +62,12 @@
 
 ### A. 分层边界
 
-- [ ] 首次**整包安装**或缺少 Skill 时主推 `bl skill init`。升级同步用 `bl skill update --source oss`，只更新已安装的 OSS Skill。业务 Skill **不**声明 `companions`。
+- [ ] 首次**整包安装**使用 `bl skill init`。升级同步用 `bl skill update --source oss`，只更新已安装的 OSS Skill。业务 Skill **不**声明 `companions`。
 - [ ] **协议读取**：CRITICAL / references 可链 `../bailian-protocol/…`；若读不到 → 停止执行 `bl`，提示 `bl skill init`
 - [ ] **调用归因**：协议 `SKILL.md` 放 bash + PowerShell 的 agent / script 模板与协议样例；每个业务 skill **只留一条**填好的 agent 样例并链回协议；其余示例 / `references/guides/` / `references/commands/` 保持裸 `bl …`。Agent 当面 inline 套 agent 四变量；**抄进可复用脚本时改用 protocol `script` 模板**，并写明「样例仅当面 inline」。禁止为冒充 agent 而设变量，也禁止写入 shell profile / direnv / CI 全局环境
 - [ ] **高风险确认**：统一由 `bailian-protocol` 定义；reference / leaf help 以 `risk: high` 明示风险，业务 skill 不得引导 Agent 自动补 `--yes`。遇到 exit code 7 / `requires_confirmation` 时停止执行并请求确认；目标或范围变化后重新确认
 - [ ] **正常控制流**：`requires_confirmation` 不是 CLI bug，`references/guides/issue-reporting.md` 必须将 exit code 7 保持在 EXCLUDE 范围
-- [ ] **软 hand-off**：兄弟业务 skill **只写 skill 名**；已安装则 Read，未安装则 `bl … --help` 或提示整包安装；**不要**把 `../bailian-gen/…` 等写成执行前提
+- [ ] **软 hand-off**：兄弟业务 skill **只写 skill 名**；已安装则 Read，缺失时按[安装指南](../../skills/bailian-protocol/references/guides/setup.md#on-demand-installation)征得同意后仅装目标 Skill，核对 Agent、范围和实际入口。拒绝、无法交互或安装失败时用 `bl … --help` 继续，不重复询问；**不要**把 `../bailian-gen/…` 等写成执行前提
 - [ ] **入口与领域**。主入口直接索引自有任务，领域任务按名称转交。默认模型和子命令明细由所属 Skill 维护。
 - [ ] **渐进披露**：SKILL 写意图路由与领域硬规则；flags / usage / examples 以 `references/commands/` 或 `bl <command> --help` 为准，表后保留「勿猜 flag」指向句
 
@@ -77,7 +77,7 @@
 - [ ] 个人知识库 Skill 的本地绑定属于 Skill 文件协议，不伪装成 CLI 配置。验证自然语言发现、跨会话范围复用、当前附件不建库、暂停和失败恢复；纯文本模拟不等同于真实宿主行为验证。
 - [ ] 首次新建并上传目录须串起 init、目录同步与真实资料召回；检索前从原文件制定多问题预期，逐题核对来源和必要事实，报告跳过/失败/pending 范围。样例命中或单题命中不能替代整组验收；同步完成时间与召回验证时间分别记录。
 - [ ] 从任务路由能直接找到所属的手册和指南。仅做编排的 Skill 写明转交对象和所需信息。
-- [ ] description 含 WHAT + WHEN + 反触发；≤ 1024 字符（Agent Skills 规范，`packages/cli/tests/skill-description-length.test.ts` 守护），超长时优先删与兄弟 skill 重复的路由枚举和正文已有的细节；安装说明指向 `bl skill init`，不写 companions 必装
+- [ ] description 含 WHAT + WHEN + 反触发；≤ 1024 字符（Agent Skills 规范，`packages/cli/tests/skill-description-length.test.ts` 守护），超长时优先删与兄弟 skill 重复的路由枚举和正文已有的细节；首次整包安装说明指向 `bl skill init`，不写 companions 必装
 - [ ] Quick examples 只演示本 skill 职责（hub 不示范 `bl image` / `bl video` 等）
 - [ ] 若改了安装方式：同步 `README.md` / `README.zh.md` / `INSTALL.md` / `skills/*/README*` / `skills/bailian-protocol/references/guides/setup.md` 中的 `bl skill init` / `bl skill add …` 示例（改 `INSTALL.md` 时按 [install-doc-change.md](install-doc-change.md) 同步静态页）
 

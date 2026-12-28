@@ -205,7 +205,7 @@ Prefer (ids): `video-generate` → `image-edit` → `speech-synthesize` → `bat
 
 ## Common hand-offs
 
-软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+按名称读取目标 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 
 - Generation failed and it is not a usage/auth/content-filter issue → follow the issue-reporting flow in `bailian-protocol` ([`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md#cli-errors-report-an-issue)) and ask once whether to report.
 - Managing Bailian apps / usage / async batch → skill `bailian-cli` (fallback: `bl flow-agent\|usage\|batch --help`).

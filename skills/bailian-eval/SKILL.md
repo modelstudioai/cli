@@ -28,7 +28,7 @@ description: >-
 
 ## 执行与归因
 
-先读匹配的指南或命令小节。参数以[命令索引](references/commands/index.md)及对应 `bl <command> --help` 为准，不猜 flag。其他业务 Skill 按名称读取，缺失时查对应命令帮助或提示 `bl skill init`。
+先读匹配的指南或命令小节。参数以[命令索引](references/commands/index.md)及对应 `bl <command> --help` 为准，不猜 flag。其他业务 Skill 按名称读取，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 
 按[调用归因](../bailian-protocol/SKILL.md#call-attribution-mandatory-for-every-agent-bl-command)补齐裸命令。以下为当面调用示例，替换实际宿主和版本，脚本使用 script 模板。
 

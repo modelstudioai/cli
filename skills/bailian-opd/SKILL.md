@@ -188,7 +188,7 @@ includes them). Give the protocol one-line summary. Export / deployment /
 metrics → soft hand-off to skill `bailian-finetune` (`bl finetune checkpoints /
 export / metrics`, then `bl deploy`). Listing jobs: `bl finetune list` (there is
 no `opd list`). Call monitoring / logs / alerts → skill `bailian-ops`
-(`bl monitor` / `bl log` / `bl alert --help`).
+(`bl monitor` / `bl log` / `bl alert --help`). Follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs) for missing skills.
 
 ## Related capability scope
 

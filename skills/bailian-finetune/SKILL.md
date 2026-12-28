@@ -171,7 +171,7 @@ Question types (`instructions` is an optional string for all three):
 
 `bl finetune opd` submits pure Model OPD distillation jobs (`training_type=pg_opd`) directly from the host via the fine-tunes OpenAPI — no sandbox, no runtime prepare, no rollout/reward functions or function-compute resources.
 
-For a guided end-to-end OPD workflow (authorize → dataset validation → preflight → billing consent → submit → monitor to terminal state), hand off to skill `bailian-opd` (script-gated preflight and submit; Read its `SKILL.md` if installed, else `bl finetune opd --help` or prompt `bl skill init`). Use the raw commands below when the user asks for a specific step or manages existing jobs.
+For a guided end-to-end OPD workflow (authorize → dataset validation → preflight → billing consent → submit → monitor to terminal state), hand off to skill `bailian-opd` (script-gated preflight and submit; follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs) if missing). Use the raw commands below when the user asks for a specific step or manages existing jobs.
 
 ```
 1. Authorize     bl finetune opd authorize           # read-only probe (Console auth)
@@ -223,7 +223,7 @@ Prefer (ids): `deploy` → `deploy-router` → `finetune-opd` → `observability
 
 ## Common hand-offs
 
-软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+按名称读取目标 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 
 - After deployment, try the model or generate content → skill `bailian-gen` (media) or `bl text chat` (fallback: `bl image\|video\|text --help`).
 - Guided end-to-end OPD distillation → skill `bailian-opd` (fallback: `bl finetune opd --help`).

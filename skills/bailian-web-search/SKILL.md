@@ -135,7 +135,7 @@ Prefer (ids): `knowledge-search` → `knowledge-manage` → `text-chat` → `man
 - Generic web research the host can do, ordinary Q&A, coding, writing → host-first; do not invoke `bl` (class 1 in `bailian-protocol`). Route only when the user names Bailian / DashScope / `bl` or continues an existing `bl` workflow (class 4).
 - Knowledge-base / RAG over Bailian corpora → skill `bailian-knowledge` (`bl knowledge`), not this skill.
 - Summarize search results in the user's language; write `--query` / `--message` in the user's language — the model path injects no default language (do not hardcode 简体中文); if a fixed reply language is required, use the Responses API alternative with `--system` in that language.
-- Follow-up text chat on Bailian → hub skill `bailian-cli` (`bl text chat`); agents.yaml → `bailian-managed-agent`. Soft hand-off by skill name: Read if installed, else `bl … --help` or prompt `bl skill init`. Other Bailian workflows (apps / usage / config) → `bailian-cli`; media → `bailian-gen`; fine-tuning → `bailian-finetune`.
+- Follow-up text chat on Bailian → hub skill `bailian-cli` (`bl text chat`); agents.yaml → `bailian-managed-agent`. Soft hand-off by skill name: Read if installed, otherwise follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs). Other Bailian workflows (apps / usage / config) → `bailian-cli`; media → `bailian-gen`; fine-tuning → `bailian-finetune`.
 
 ## references
 
