@@ -33,7 +33,6 @@ export default defineCommand({
       identity,
       settings,
       debug: (record) => ctx.output.debug(record),
-      baseUrl: ctx.client.baseUrl,
       client: ctx.client,
     });
     ctx.output.result(response);

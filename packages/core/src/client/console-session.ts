@@ -1,3 +1,4 @@
+import { savedConsoleScope } from "../auth/console-token.ts";
 import type { ConfigFile, Identity, Settings } from "../config/schema.ts";
 import type { ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
 import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
@@ -10,7 +11,6 @@ import {
   consoleTokenSignerBinding,
   openApiAccountBinding,
   sameConsoleScope,
-  telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { requirePreConsoleGateway } from "../config/control-plane.ts";
@@ -35,7 +35,6 @@ import {
 interface ConsoleSessionOptions extends ConsoleRequestOptions {
   identity: Identity;
   settings: Settings;
-  baseUrl: string;
   consoleCred?: ConsoleCredential;
   resolveConsoleOpenApiCredential?: () => OpenApiCredential | Promise<OpenApiCredential>;
   openApiProvider?: OpenApiCredentialProvider;
@@ -193,7 +192,7 @@ export class ConsoleSession {
       const target =
         previous?.method === "aliyun-oauth"
           ? previous
-          : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+          : resolveCLIAccessTokenTarget(this.deps.settings);
       const cached = await openApiProvider
         .getConsoleCredential(target, profileRenewal ? { includeExpired: true } : undefined)
         .catch((error: unknown) => {
@@ -334,10 +333,10 @@ export class ConsoleSession {
             switchAgent: previous.switchAgent,
             gateway: previous.gateway,
           }
-        : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+        : resolveCLIAccessTokenTarget(this.deps.settings);
     const target =
       provider?.resolveConsoleTarget(unresolvedTarget, "console", credential) ?? unresolvedTarget;
-    const sameScope = sameConsoleScope(telemetryConsoleScope(file), target);
+    const sameScope = sameConsoleScope(savedConsoleScope(file), target);
     // An OpenAPI-bound call may use a different account than the default Console login.
     // OAuth keeps its own secure session cache even when that login must stay untouched.
     const canUpdateDefault =
@@ -419,7 +418,6 @@ export class ConsoleSession {
               consoleSwitchAgent: target.switchAgent,
             },
             debug: this.deps.debug,
-            baseUrl: this.deps.baseUrl,
             accessKeyId: credential.accessKeyId,
             accessKeySecret: credential.accessKeySecret,
             securityToken: credential.securityToken,

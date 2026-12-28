@@ -1,3 +1,4 @@
+import { savedConsoleScope } from "./console-token.ts";
 import { modelKeyOriginBinding, workspaceEndpointOrigin } from "../config/model-base-url.ts";
 import { Client } from "../client/client.ts";
 import type { CommandContext } from "../types/command.ts";
@@ -10,7 +11,6 @@ import {
 } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { REGIONS, type ConfigFile, type Identity, type Settings } from "../config/schema.ts";
-import { telemetryConsoleScope } from "../config/telemetry-account.ts";
 import { unwrapConsoleResponse } from "../console/response.ts";
 import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
@@ -51,7 +51,7 @@ export interface ModelAccessOptions {
 
 function modelConsoleProfile(sources: ResolutionSources) {
   const { file } = sources;
-  const { region } = telemetryConsoleScope(file);
+  const { region } = savedConsoleScope(file);
   const origin =
     region === "cn-beijing" ? REGIONS.cn : region === "ap-southeast-1" ? REGIONS.intl : undefined;
   if (!origin || file.base_url || file.api_key) return undefined;
@@ -81,7 +81,7 @@ async function prepareModelConsole(
   const { origin, token } = selected;
   const path = sources.configPath ?? getConfigPath();
   const workspaceId = resolveWorkspaceId(sources);
-  const scope = telemetryConsoleScope(file);
+  const scope = savedConsoleScope(file);
   const provider = createOpenApiCredentialProvider(sources, {
     identity,
     timeout: settings.timeout,

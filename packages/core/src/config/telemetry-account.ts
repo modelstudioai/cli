@@ -1,4 +1,4 @@
-import { activeConsoleOAuth } from "../auth/console-token.ts";
+import { activeConsoleOAuth, savedConsoleScope } from "../auth/console-token.ts";
 import { createHash } from "node:crypto";
 import type { OpenApiCredential } from "../auth/types.ts";
 import type { ConsoleGatewayTarget } from "../console/gateway.ts";
@@ -15,16 +15,6 @@ export function normalizeAccountUid(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const uid = value.trim();
   return /^[1-9]\d{0,63}$/u.test(uid) ? uid : undefined;
-}
-
-export function telemetryConsoleScope(file: ConfigFile): Omit<ConsoleGatewayTarget, "token"> {
-  const oauth = activeConsoleOAuth(file);
-  return {
-    region: oauth?.console_region ?? file.console_region ?? "cn-beijing",
-    site: oauth ? (oauth.console_site ?? "domestic") : (file.console_site ?? "domestic"),
-    switchAgent: file.console_switch_agent,
-    gateway: oauth?.console_gateway,
-  };
 }
 
 /** Detect local Console credential/scope changes without including model credentials. */
@@ -52,7 +42,7 @@ function telemetryAccountBindingFields(file: ConfigFile): unknown[] | undefined 
       ]
     : ["console", token];
   // switchAgent routes a request to a workspace without changing the login.
-  const { region, site, gateway } = telemetryConsoleScope(file);
+  const { region, site, gateway } = savedConsoleScope(file);
   return [credential, { region, site, gateway }];
 }
 
@@ -67,7 +57,7 @@ export function parseTelemetryAccount(
   const binding = hashBinding(fields);
   // Older bindings included the configured workspace and, initially, the model key.
   if (storedBinding !== binding) {
-    const legacy = [fields[0], telemetryConsoleScope(file)];
+    const legacy = [fields[0], savedConsoleScope(file)];
     if (
       storedBinding !== hashBinding(legacy) &&
       storedBinding !== hashBinding([...legacy, file.api_key, file.base_url])
@@ -153,8 +143,7 @@ export function bindVerifiedConsoleAccount(
   scope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
 ): ConfigFile {
   const uid =
-    file.telemetry !== false &&
-    (!scope || sameConsoleAccountScope(telemetryConsoleScope(file), scope))
+    file.telemetry !== false && (!scope || sameConsoleAccountScope(savedConsoleScope(file), scope))
       ? normalizeAccountUid(accountUid)
       : undefined;
   const binding = uid && telemetryAccountBinding(file);

@@ -219,7 +219,6 @@ test("Console access token 自动刷新只读取当前选中 Config 的 AK/SK", 
         clientName: "bailian-cli-test",
       },
       settings: buildSettings(sources),
-      baseUrl: "https://dashscope.aliyuncs.com",
     });
 
     expect(refreshed).toBeNull();
@@ -269,7 +268,6 @@ test("Console access token 自动刷新写回当前选中 Config", async () => {
           clientName: "bailian-cli-test",
         },
         settings: buildSettings(sources),
-        baseUrl: "https://dashscope.aliyuncs.com",
       });
 
       expect(refreshed).toBe("refreshed-dev");
@@ -306,7 +304,7 @@ test("explicit environment credentials refresh in memory unless persistence is r
       const token = await refreshAccessToken({
         identity: tokenTestIdentity,
         settings: buildSettings({ flags: {}, env: {}, file: {}, configName: "selected" }),
-        baseUrl: "https://dashscope.aliyuncs.com",
+
         credential: { source: "env", accessKeyId: "env-ak", accessKeySecret: "env-sk" },
       });
       expect(token).toBe("temporary-token");
@@ -319,24 +317,13 @@ test("explicit environment credentials refresh in memory unless persistence is r
 });
 
 test.each([
-  { baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com", expected: "cn-beijing" },
-  { baseUrl: "https://workspace.ap-southeast-1.maas.aliyuncs.com", expected: "cn-beijing" },
-  { baseUrl: "https://dashscope-intl.aliyuncs.com/api/v1", expected: "cn-beijing" },
-  { baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com", expected: "cn-beijing" },
-  { baseUrl: "https://dashscope.aliyuncs.com", expected: "cn-beijing" },
-  {
-    baseUrl: "https://proxy.example.com",
-    consoleRegion: "ap-southeast-1",
-    expected: "ap-southeast-1",
-  },
-  {
-    baseUrl: "https://dashscope-intl.aliyuncs.com",
-    consoleRegion: "cn-beijing",
-    expected: "cn-beijing",
-  },
-])(
-  "CLI token 地域解析：$baseUrl / $consoleRegion",
-  async ({ baseUrl, consoleRegion, expected }) => {
+  { consoleSite: "domestic", consoleRegion: undefined, expected: "cn-beijing" },
+  { consoleSite: "international", consoleRegion: undefined, expected: "ap-southeast-1" },
+  { consoleSite: "domestic", consoleRegion: "ap-southeast-1", expected: "ap-southeast-1" },
+  { consoleSite: "international", consoleRegion: "cn-beijing", expected: "cn-beijing" },
+] as const)(
+  "CLI token 地域解析 $consoleSite / $consoleRegion",
+  async ({ consoleSite, consoleRegion, expected }) => {
     const originalFetch = httpTransport.fetch;
     const hosts: string[] = [];
     httpTransport.fetch = async (input) => {
@@ -346,8 +333,7 @@ test.each([
     try {
       await generateCLIAccessToken({
         identity: tokenTestIdentity,
-        settings: buildSettings({ flags: { consoleRegion }, file: {}, env: {} }),
-        baseUrl,
+        settings: buildSettings({ flags: { consoleRegion, consoleSite }, file: {}, env: {} }),
         accessKeyId: "mock-ak",
         accessKeySecret: "mock-secret",
       });
@@ -358,15 +344,8 @@ test.each([
   },
 );
 
-test.each([
-  { baseUrl: "https://unknown.example.com", consoleRegion: "unsupported-region" },
-  { baseUrl: "https://dashscope-us.aliyuncs.com", consoleRegion: "unsupported-region" },
-  {
-    baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com.evil.test",
-    consoleRegion: "unsupported-region",
-  },
-  { baseUrl: "https://dashscope.aliyuncs.com", consoleRegion: "unsupported-region" },
-])("CLI token 无法解析地域时不请求北京：$baseUrl", async ({ baseUrl, consoleRegion }) => {
+test("CLI token 无法解析地域时不请求北京", async () => {
+  const consoleRegion = "unsupported-region";
   const originalFetch = httpTransport.fetch;
   let requests = 0;
   httpTransport.fetch = async () => {
@@ -378,7 +357,6 @@ test.each([
       generateCLIAccessToken({
         identity: tokenTestIdentity,
         settings: buildSettings({ flags: { consoleRegion }, file: {}, env: {} }),
-        baseUrl,
         accessKeyId: "mock-ak",
         accessKeySecret: "mock-secret",
       }),

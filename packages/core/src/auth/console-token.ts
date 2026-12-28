@@ -1,3 +1,4 @@
+import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 import { createHash } from "node:crypto";
 import type { ConfigFile } from "../config/schema.ts";
 import type { ConsoleCredential } from "./types.ts";
@@ -33,7 +34,7 @@ export function hasUsableConsoleToken(file: ConfigFile, gateway?: string): boole
       token,
       gateway,
       source: "config",
-      region: file.console_region ?? "cn-beijing",
+      region: file.console_region ?? defaultConsoleRegion(file.console_site ?? "domestic"),
       site: file.console_site ?? "domestic",
       switchAgent: file.console_switch_agent,
     }),
@@ -44,4 +45,20 @@ export function activeConsoleOAuth(file: ConfigFile, gateway?: string) {
   return file.aliyun_oauth?.console_enabled && !hasUsableConsoleToken(file, gateway)
     ? file.aliyun_oauth
     : undefined;
+}
+
+/** Region default follows the site; an explicit --console-region may override it. */
+export function defaultConsoleRegion(site: ConsoleSite): string {
+  return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
+export function savedConsoleScope(file: ConfigFile): Omit<ConsoleGatewayTarget, "token"> {
+  const oauth = activeConsoleOAuth(file);
+  const site = (oauth ? oauth.console_site : file.console_site) ?? "domestic";
+  return {
+    region: oauth?.console_region ?? file.console_region ?? defaultConsoleRegion(site),
+    site,
+    switchAgent: file.console_switch_agent,
+    gateway: oauth?.console_gateway,
+  };
 }

@@ -1,3 +1,4 @@
+import { defaultConsoleRegion } from "../auth/console-token.ts";
 import { authRetryAfter, isRateLimitCode } from "../auth/exchange.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
@@ -48,10 +49,7 @@ function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
   return REGION_GATEWAYS[region]?.[site] ?? REGION_GATEWAYS["cn-beijing"]![site];
 }
 
-/** Region default follows the site; an explicit --console-region may override it. */
-export function defaultConsoleRegion(site: ConsoleSite): string {
-  return site === "international" ? "ap-southeast-1" : "cn-beijing";
-}
+export { defaultConsoleRegion };
 
 /**
  * Align a public catalog query (e.g. the trainable `listFoundationModels`
@@ -95,8 +93,8 @@ export function effectiveConsoleGatewayConfig(
   environment?: "pre";
   consoleGateway?: string | null;
 } {
-  const consoleRegion = config.consoleRegion ?? "cn-beijing";
   const consoleSite = config.consoleSite ?? "domestic";
+  const consoleRegion = config.consoleRegion ?? defaultConsoleRegion(consoleSite);
   const consoleSwitchAgent = config.consoleSwitchAgent;
   return {
     consoleRegion,

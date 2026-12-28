@@ -616,7 +616,6 @@ export class Client {
         {
           identity,
           settings: { ...settings, timeout: Math.min(settings.timeout, 1) },
-          baseUrl: this.deps.baseUrl,
         },
         credential,
         site,

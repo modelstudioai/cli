@@ -1,5 +1,5 @@
 import { getApiKeyLoginKind, getModelProfilePreset } from "../config/profile-presets.ts";
-import { activeConsoleOAuth } from "./console-token.ts";
+import { activeConsoleOAuth, defaultConsoleRegion } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
 import { modelGateway, resolveGatewayOrigin } from "../config/model-gateway.ts";
 import type { ResolutionSources } from "../config/loader.ts";
@@ -171,12 +171,14 @@ export function resolveConsole(
   if (!token) {
     throw new CredentialError("missing-console-token", "No console access token found.");
   }
+  const site =
+    (s.flags.consoleSite as ConsoleCredential["site"]) || s.file.console_site || "domestic";
   return {
     token,
     // Reload the same gateway used at issuance so a rejected pre-release token stays rejected.
     ...(s.preControlPlane?.consoleGateway ? { gateway: s.preControlPlane.consoleGateway } : {}),
-    region: s.flags.consoleRegion || s.file.console_region || "cn-beijing",
-    site: (s.flags.consoleSite as ConsoleCredential["site"]) || s.file.console_site || "domestic",
+    region: s.flags.consoleRegion || s.file.console_region || defaultConsoleRegion(site),
+    site,
     switchAgent: s.flags.consoleSwitchAgent || s.file.console_switch_agent || undefined,
     source: "config",
   };

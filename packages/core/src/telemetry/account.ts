@@ -1,4 +1,4 @@
-import { activeConsoleOAuth } from "../auth/console-token.ts";
+import { savedConsoleScope, activeConsoleOAuth } from "../auth/console-token.ts";
 import { createOpenApiCredentialProvider } from "../auth/openapi-provider.ts";
 import { validateConsoleAccessToken } from "../auth/refresh-token.ts";
 import {
@@ -12,7 +12,6 @@ import {
   openApiAccountBinding,
   sameConsoleAccountScope,
   telemetryAccountBinding,
-  telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 import type { ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
 import type { ConfigFile, Identity } from "../config/schema.ts";
@@ -41,7 +40,7 @@ export async function resolveTelemetryAccountUid(
   const { configName, preControlPlane, flags } = sources;
   const path = sources.configPath ?? getConfigPath(preControlPlane);
   const file = readConfigFile(configName, path);
-  const scope = telemetryConsoleScope(file);
+  const scope = savedConsoleScope(file);
   const binding = telemetryAccountBinding(file);
   if (
     !binding ||

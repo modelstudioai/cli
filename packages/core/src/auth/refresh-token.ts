@@ -1,3 +1,4 @@
+import { savedConsoleScope } from "./console-token.ts";
 import type { HttpDeps } from "../client/http.ts";
 import type { ConfigFile, Identity, Settings } from "../config/schema.ts";
 import { validatePreConsoleScope } from "../config/control-plane.ts";
@@ -20,7 +21,6 @@ import {
   openApiAccountBinding,
   sameConsoleScope,
   telemetryAccountBinding,
-  telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 
 const API_VERSION = "2026-02-10";
@@ -42,15 +42,13 @@ export function resolveCLIAccessTokenTarget(
     Settings,
     "consoleRegion" | "consoleSite" | "consoleSwitchAgent" | "preControlPlane"
   >,
-  _baseUrl?: string,
 ): Omit<ConsoleGatewayTarget, "token"> {
+  const site = settings.consoleSite ?? "domestic";
+  const region = settings.consoleRegion ?? defaultConsoleRegion(site);
   if (settings.preControlPlane) {
-    const site = settings.consoleSite ?? "domestic";
-    const region = settings.consoleRegion ?? defaultConsoleRegion(site);
     validatePreConsoleScope({ region, site });
     return { region, site, switchAgent: settings.consoleSwitchAgent };
   }
-  const region = settings.consoleRegion ?? defaultConsoleRegion(settings.consoleSite ?? "domestic");
   if (!region || !MODEL_STUDIO_HOSTS.has(region)) {
     throw new BailianError(
       "Cannot resolve a supported CLI token region. / 无法确定受支持的 CLI token 地域。",
@@ -60,7 +58,7 @@ export function resolveCLIAccessTokenTarget(
   }
   return {
     region,
-    site: settings.consoleSite ?? "domestic",
+    site,
     switchAgent: settings.consoleSwitchAgent,
   };
 }
@@ -145,14 +143,14 @@ export async function identifyConsoleAccount(
 }
 
 export function getOpenApiCallerIdentity(
-  deps: { identity: Identity; settings: Settings; baseUrl: string },
+  deps: { identity: Identity; settings: Settings },
   signer: OpenApiCredential,
   site: ConsoleGatewayTarget["site"] | undefined,
 ): Promise<{ IdentityType?: unknown; UserId?: unknown; AccountId?: unknown; Success?: boolean }> {
   const client = new Client({
     identity: deps.identity,
     settings: deps.settings,
-    baseUrl: deps.baseUrl,
+    baseUrl: "",
     openApiCred: signer,
   });
   return client.openApiQueryJson({
@@ -170,7 +168,6 @@ export type GenerateCLIAccessTokenOptions = {
   identity: Identity;
   settings: Settings;
   debug?: HttpDeps["debug"];
-  baseUrl: string;
   modelStudioHost?: string;
   signal?: AbortSignal;
 } & (
@@ -184,7 +181,7 @@ export type GenerateCLIAccessTokenOptions = {
 );
 
 export async function generateCLIAccessToken(opts: GenerateCLIAccessTokenOptions) {
-  const { identity, settings, baseUrl, accessKeyId, accessKeySecret, securityToken } = opts;
+  const { identity, settings, accessKeyId, accessKeySecret, securityToken } = opts;
 
   const client =
     opts.client ??
@@ -192,7 +189,7 @@ export async function generateCLIAccessToken(opts: GenerateCLIAccessTokenOptions
       identity,
       settings,
       debug: opts.debug,
-      baseUrl,
+      baseUrl: "",
       openApiCred: {
         accessKeyId: accessKeyId!,
         accessKeySecret: accessKeySecret!,
@@ -201,7 +198,7 @@ export async function generateCLIAccessToken(opts: GenerateCLIAccessTokenOptions
       },
     });
 
-  const target = resolveCLIAccessTokenTarget(settings, baseUrl);
+  const target = resolveCLIAccessTokenTarget(settings);
   const host = opts.modelStudioHost ?? resolveModelStudioHost(target.region)!;
 
   const response = await client.openApiQueryJson<{ cliAccessToken?: unknown; Success?: boolean }>({
@@ -230,7 +227,6 @@ export async function refreshAccessToken(opts: {
   identity: Identity;
   settings: Settings;
   debug?: HttpDeps["debug"];
-  baseUrl: string;
   /** 重试原请求作为验证；独立调用时默认通过只读 loginInfo 校验。 */
   validateToken?: (token: string) => Promise<void>;
   /** Already selected by the shared credential chain; legacy callers use the selected config. */
@@ -257,7 +253,6 @@ export async function refreshAccessToken(opts: {
     identity: opts.identity,
     settings: opts.settings,
     debug: opts.debug,
-    baseUrl: opts.baseUrl,
     accessKeyId,
     accessKeySecret,
     securityToken: opts.credential ? opts.credential.securityToken : config?.security_token,
@@ -269,7 +264,7 @@ export async function refreshAccessToken(opts: {
     await opts.validateToken(token);
   } else {
     await validateConsoleAccessToken(
-      { ...resolveCLIAccessTokenTarget(opts.settings, opts.baseUrl), token },
+      { ...resolveCLIAccessTokenTarget(opts.settings), token },
       opts.settings,
       { identity: opts.identity, debug: opts.debug },
     );
@@ -323,7 +318,7 @@ export async function persistConsoleAccessToken(
       if (
         !sameConsoleProfile(file, current) ||
         !openApiAccountBinding(current, signer) ||
-        !sameConsoleScope(telemetryConsoleScope(current), scope)
+        !sameConsoleScope(savedConsoleScope(current), scope)
       )
         return undefined;
       return bindVerifiedConsoleAccount(
@@ -363,9 +358,9 @@ export async function persistOAuthConsoleAccount(
         !current.aliyun_oauth?.console_enabled ||
         credential.sessionRef !== current.aliyun_oauth.session_ref ||
         telemetryAccountBinding(original) !== telemetryAccountBinding(current) ||
-        !sameConsoleScope(telemetryConsoleScope(original), telemetryConsoleScope(current)) ||
+        !sameConsoleScope(savedConsoleScope(original), savedConsoleScope(current)) ||
         (previousToken !== undefined && current.access_token?.trim() !== previousToken) ||
-        !sameConsoleScope(telemetryConsoleScope(current), credential)
+        !sameConsoleScope(savedConsoleScope(current), credential)
       )
         return undefined;
       const next = { ...current };

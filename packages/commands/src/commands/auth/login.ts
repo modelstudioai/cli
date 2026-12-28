@@ -565,7 +565,7 @@ export default defineCommand({
         "zh-CN": "正在校验 AccessKey 凭证...",
       });
       const signer = { accessKeyId: flags.accessKeyId!, accessKeySecret: flags.accessKeySecret! };
-      const request = { identity, settings: effectiveSettings, baseUrl: ctx.client.baseUrl };
+      const request = { identity, settings: effectiveSettings };
       const patch = {
         access_key_id: signer.accessKeyId,
         access_key_secret: signer.accessKeySecret,

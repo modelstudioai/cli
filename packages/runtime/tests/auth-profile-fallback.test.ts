@@ -869,11 +869,12 @@ function mockWorkspaceCreation(
 }
 
 test.each([
-  ["domestic", "cn-beijing", "https://dashscope.aliyuncs.com"],
-  ["international", "ap-southeast-1", "https://dashscope-intl.aliyuncs.com"],
+  ["domestic", "cn-beijing", "https://dashscope.aliyuncs.com", true],
+  ["international", "ap-southeast-1", "https://dashscope-intl.aliyuncs.com", true],
+  ["international", "ap-southeast-1", "https://dashscope-intl.aliyuncs.com", false],
 ] as const)(
-  "a saved %s URL alone cannot trigger creation until it is unset",
-  async (site, region, baseUrl) => {
+  "create a key only after clearing the saved %s URL (expected %s, URL %s, explicit region %s)",
+  async (site, region, baseUrl, explicitRegion) => {
     useTempConfigDir();
     const profile = "company-plan";
     await writeConfigFile(
@@ -881,7 +882,7 @@ test.each([
         access_token: "saved-console-token",
         workspace_id: "ws_wfixture",
         console_site: site,
-        console_region: region,
+        ...(explicitRegion ? { console_region: region } : {}),
       },
       profile,
     );

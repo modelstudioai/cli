@@ -1,3 +1,4 @@
+import { savedConsoleScope } from "./console-token.ts";
 import {
   commandCredential,
   reportAuthExchange,
@@ -8,11 +9,7 @@ import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { readConfigFile, mutateConfigFile, type ResolutionSources } from "../config/loader.ts";
 import type { ConfigFile } from "../config/schema.ts";
-import {
-  consoleTokenSignerBinding,
-  sameConsoleScope,
-  telemetryConsoleScope,
-} from "../config/telemetry-account.ts";
+import { consoleTokenSignerBinding, sameConsoleScope } from "../config/telemetry-account.ts";
 import { getConfigPath } from "../config/paths.ts";
 import {
   requirePreConsoleGateway,
@@ -73,7 +70,7 @@ export function sameConsoleProfile(
     start.access_key_id !== current.access_key_id ||
     start.access_key_secret !== current.access_key_secret ||
     start.security_token !== current.security_token ||
-    !sameConsoleScope(telemetryConsoleScope(start), telemetryConsoleScope(current)) ||
+    !sameConsoleScope(savedConsoleScope(start), savedConsoleScope(current)) ||
     before?.session_ref !== after?.session_ref ||
     (before &&
       after &&

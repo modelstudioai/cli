@@ -22,12 +22,8 @@ import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
-import { hasUsableConsoleToken } from "./console-token.ts";
-import {
-  bindVerifiedConsoleAccount,
-  telemetryConsoleScope,
-  normalizeAccountUid,
-} from "../config/telemetry-account.ts";
+import { savedConsoleScope, hasUsableConsoleToken } from "./console-token.ts";
+import { bindVerifiedConsoleAccount, normalizeAccountUid } from "../config/telemetry-account.ts";
 import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 
 const LOGOUT_KEYS = {
@@ -203,7 +199,7 @@ export function makeAuthStore(
             result = {
               kind: "console",
               configName: profileName,
-              site: telemetryConsoleScope(next).site,
+              site: savedConsoleScope(next).site,
               uid: next._telemetry_account?.uid,
             };
           } else if (patch.api_key !== undefined) {
