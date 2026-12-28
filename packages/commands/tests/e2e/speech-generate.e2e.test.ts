@@ -160,12 +160,12 @@ describe("e2e: speech generate help / validation", () => {
 });
 
 describe("e2e: speech generate dry-run / mock HTTP", () => {
-  test("dry-run without --audio omits references and leaves the workspace host unresolved", async () => {
+  test("dry-run without --audio omits references and uses the dedicated endpoint", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
-      "--workspace-id",
-      "ws_test",
+      "--base-url",
+      "https://ws_test.cn-beijing.maas.aliyuncs.com",
       "--text-prompt",
       "hi",
       "--dry-run",
@@ -190,8 +190,8 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
-      "--workspace-id",
-      "ws_test",
+      "--base-url",
+      "https://ws_test.cn-beijing.maas.aliyuncs.com",
       "--text-prompt",
       "用 @voice1 的声音介绍今天的天气。",
       "--audio",

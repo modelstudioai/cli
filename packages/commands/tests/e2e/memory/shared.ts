@@ -18,11 +18,8 @@ export function memoryUserId(): string {
   return process.env.BAILIAN_E2E_MEMORY_USER_ID?.trim() || DEFAULT_E2E_MEMORY_USER_ID;
 }
 
-/**
- * Fixed workspace for offline cases: it only shapes the endpoint host, so a
- * literal keeps `--dry-run` assertions deterministic on any machine.
- */
-export const TEST_WORKSPACE_ARGS = ["--workspace-id", "ws_test"];
+// Use a dedicated endpoint independent of the local Console workspace.
+export const TEST_WORKSPACE_ARGS = ["--base-url", "https://ws_test.cn-beijing.maas.aliyuncs.com"];
 
 /**
  * Scope argv for live cases: memory library + workspace. `isMemoryE2EReady()`

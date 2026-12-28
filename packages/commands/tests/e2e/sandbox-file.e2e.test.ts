@@ -116,7 +116,7 @@ describe("e2e: Sandbox template file upload", () => {
   });
 
   test.each(["flag", "env", "profile", "workspace"])(
-    "%s determines the upload origin; dry-run does not read the local file or need credentials",
+    "upload origin with %s in dry-run requires neither a local file nor credentials",
     async (source) => {
       const selectedOrigin = `https://${source}.example.test:8443`;
       const { directory, env } = setup(
@@ -140,9 +140,8 @@ describe("e2e: Sandbox template file upload", () => {
       expect(parseStdoutJson(result.stdout)).toEqual({
         method: "POST",
         endpoint:
-          (source === "workspace"
-            ? "https://ws-files.cn-beijing.maas.aliyuncs.com"
-            : selectedOrigin) + FILE_PATH,
+          (source === "workspace" ? "https://trial.cn-beijing.maas.aliyuncs.com" : selectedOrigin) +
+          FILE_PATH,
         request: {
           source: "sandbox_template",
           file: { path, filename: "does-not-exist.json", mimeType: "application/octet-stream" },

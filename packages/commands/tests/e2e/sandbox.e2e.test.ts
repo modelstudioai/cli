@@ -10,7 +10,12 @@ import {
 } from "./helpers.ts";
 import { SANDBOX_ROUTES } from "./topic-routes.ts";
 
-const AUTH_ARGS = ["--api-key", "sk-sandbox-e2e", "--workspace-id", "ws-e2e"];
+const AUTH_ARGS = [
+  "--api-key",
+  "sk-sandbox-e2e",
+  "--base-url",
+  "https://ws-e2e.cn-beijing.maas.aliyuncs.com",
+];
 let configDirectory: string;
 
 beforeEach(() => {

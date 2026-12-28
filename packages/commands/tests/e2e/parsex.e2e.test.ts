@@ -219,7 +219,7 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
     expect(result.exitCode, result.stderr).toBe(2);
     expect(requests).toEqual([]);
   });
-  test("dry-run resolves workspace precedence and origin overrides without credentials", async () => {
+  test("dry-run ignores Workspace IDs for routing and honors explicit origins", async () => {
     const args = ["parse", "result", "--biz-id", "biz"];
     expect((await dry(args)).stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
     await writeFile(
@@ -228,12 +228,12 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
     );
     const fromProfile = await dry(args);
     expect(parseStdoutJson(fromProfile.stdout)).toMatchObject({
-      endpoint: "https://ws-profile.cn-beijing.maas.aliyuncs.com/api/v2/apps/parse-x/parse/result",
+      endpoint: "https://trial.cn-beijing.maas.aliyuncs.com/api/v2/apps/parse-x/parse/result",
     });
     const env = { ...environment, BAILIAN_WORKSPACE_ID: "ws-env" };
-    expect((await dry(args, env)).stdout).toContain("ws-env.cn-beijing");
+    expect((await dry(args, env)).stdout).toContain("trial.cn-beijing");
     expect((await dry([...args, "--workspace-id", "ws-flag"], env)).stdout).toContain(
-      "ws-flag.cn-beijing",
+      "trial.cn-beijing",
     );
     const custom = await dry([
       ...args,

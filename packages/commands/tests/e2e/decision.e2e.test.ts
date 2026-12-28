@@ -105,8 +105,8 @@ describe("e2e: decision", () => {
 
   test("dry-run 输出 workspace Endpoint 与请求体", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedDecision([
-      "--workspace-id",
-      "ws_test",
+      "--base-url",
+      "https://ws_test.cn-beijing.maas.aliyuncs.com",
       "--state",
       "这段评论是否在索要退款？",
       "--questions",
@@ -122,7 +122,7 @@ describe("e2e: decision", () => {
     expect(data.request?.state).toBe("这段评论是否在索要退款？");
   });
 
-  test("dry-run 支持新加坡地域与 BAILIAN_WORKSPACE_ID", async () => {
+  test("dry-run 根据新加坡地域选择 trial，忽略 BAILIAN_WORKSPACE_ID", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedDecision(
       [
         "--region",
@@ -139,7 +139,7 @@ describe("e2e: decision", () => {
     );
     expect(exitCode, stderr).toBe(0);
     expect(parseStdoutJson<DryRunOutput>(stdout).endpoint).toBe(
-      "https://ws_env.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/systemone",
+      "https://trial.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/systemone",
     );
   });
 

@@ -431,11 +431,15 @@ describe("e2e: managed-agent usage", () => {
     },
   );
 
-  test("a workspace ID selects the same AgentStudio endpoint in previews and requests", async () => {
+  test("the configured URL wins over the Console workspace in previews and requests", async () => {
     const configDir = temporaryDirectory();
     writeFileSync(
       join(configDir, "config.json"),
-      JSON.stringify({ api_key: API_KEY, workspace_id: "ws-profile" }),
+      JSON.stringify({
+        api_key: API_KEY,
+        base_url: "https://ws-query.cn-beijing.maas.aliyuncs.com",
+        workspace_id: "ws-profile",
+      }),
     );
     const env = { ...OFFLINE_ENV, BAILIAN_CONFIG_DIR: configDir };
     const args = [
@@ -472,9 +476,9 @@ describe("e2e: managed-agent usage", () => {
       pre: "0",
     },
     {
-      label: "pre-release with a derived workspace endpoint",
+      label: "pre-release without a configured model URL",
       baseUrl: "",
-      expectedOrigin: "https://ws-query.cn-beijing.pre-maas.aliyuncs.com",
+      expectedOrigin: "https://trial.cn-beijing.pre-maas.aliyuncs.com",
       pre: "1",
     },
   ])("uses the correct endpoint for $label", async ({ baseUrl, expectedOrigin, pre }) => {

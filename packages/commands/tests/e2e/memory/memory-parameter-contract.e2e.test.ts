@@ -382,6 +382,8 @@ describe("memory complete positive parameter contract", () => {
       const result = await runContract({ [contract.path]: contract.exportName }, [
         ...contract.path.split(" "),
         ...argv(contract.flags),
+        "--base-url",
+        "https://ws_test.cn-beijing.maas.aliyuncs.com",
         "--dry-run",
         "--output",
         "json",

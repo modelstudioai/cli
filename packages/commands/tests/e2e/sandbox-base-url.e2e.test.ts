@@ -91,11 +91,11 @@ describe("e2e: Sandbox shared base URL resolution", () => {
       expectedOrigin: "https://trial.cn-beijing.maas.aliyuncs.com",
     },
     {
-      name: "without any base URL the workspace endpoint is preserved",
+      name: "without a base URL the workspace ID does not override trial",
       args: ["--workspace-id", "ws-test"],
       envBaseUrl: "",
       config: {},
-      expectedOrigin: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      expectedOrigin: "https://trial.cn-beijing.maas.aliyuncs.com",
     },
   ])("$name", async ({ args, envBaseUrl, config, expectedOrigin }) => {
     const result = await runCommandE2e(

@@ -1900,7 +1900,7 @@ describe("model address from login through inference", () => {
             );
             expect(chat.exitCode, chat.stderr).toBe(0);
             if (mode === "preview")
-              expect(chat.stdout).toContain(ws + ".cn-beijing.maas.aliyuncs.com");
+              expect(chat.stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
           }
           const host =
             mode === "batch"

@@ -177,9 +177,9 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   });
   expect(conflict.exitCode, conflict.stderr).toBe(2);
   expect(requests).toEqual([
-    "https://ws-config.cn-beijing.maas.aliyuncs.com",
-    "https://ws-env.cn-beijing.maas.aliyuncs.com",
-    "https://ws-flag.cn-beijing.maas.aliyuncs.com",
+    trial, // Profile workspace
+    trial, // Console environment
+    trial, // Resource flag
     REGIONS.cn,
     trial,
     REGIONS.intl,

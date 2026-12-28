@@ -86,8 +86,8 @@ describe("e2e: video generate (t2v)", () => {
         "video",
         "generate",
         "--prime",
-        "--workspace-id",
-        "ws_test",
+        "--base-url",
+        "https://ws_test.cn-beijing.maas.aliyuncs.com",
         "--model",
         "wan3.0-video-prime",
         "--prompt",
@@ -611,7 +611,7 @@ test("happywan-prime-us preserves the selected gateway", async () => {
     { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
   );
   expect(exitCode, stderr).toBe(0);
-  expect(stdout).toContain("ws_test.cn-beijing.maas.aliyuncs.com");
+  expect(stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
 });
 
 test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async () => {
@@ -816,11 +816,12 @@ test("the async handoff keeps the fallback Profile key and workspace through que
     join(isolatedDirectory, "config.json"),
     JSON.stringify({
       api_key: "synthetic-default-key",
-      workspace_id: "ws_default",
+      base_url: "https://ws_default.cn-beijing.maas.aliyuncs.com",
+      workspace_id: "ws_console",
       active_config: "named",
       named: {
         api_key: "synthetic-named-key",
-        workspace_id: "ws_named",
+        base_url: "https://ws_named.cn-beijing.maas.aliyuncs.com",
         api_key_capabilities: ["video.task.get", "video.download"],
       },
     }),

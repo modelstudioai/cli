@@ -588,7 +588,7 @@ describe("e2e: managed-agent Webhook CLI configuration precedence", () => {
   );
 
   test.each(["flags", "environment", "profile"])(
-    "%s workspace supplies the default AgentStudio URL in dry-run",
+    "%s workspace does not change the default AgentStudio URL in dry-run",
     async (source) => {
       const environment = setup({ workspace_id: "ws-profile" });
       const args = source === "flags" ? ["--workspace-id", "ws-flag"] : [];
@@ -602,10 +602,8 @@ describe("e2e: managed-agent Webhook CLI configuration precedence", () => {
         true,
       );
       expect(result.exitCode, result.stderr).toBe(0);
-      const workspace =
-        source === "flags" ? "ws-flag" : source === "environment" ? "ws-env" : "ws-profile";
       expect(parseStdoutJson(result.stdout)).toMatchObject({
-        base_url: `https://${workspace}.cn-beijing.maas.aliyuncs.com${API_ROOT}`,
+        base_url: `https://trial.cn-beijing.maas.aliyuncs.com${API_ROOT}`,
       });
     },
   );

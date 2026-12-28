@@ -33,7 +33,7 @@ describe("e2e: agents security overview", () => {
     expect(stdout).toContain("https://trial.cn-beijing.maas.aliyuncs.com/");
   });
 
-  test("--dry-run 由 workspace 推导 AgentStudio 域名，不发请求", async () => {
+  test("--dry-run 使用指定的 AgentStudio 地址，不发请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       SECURITY_ROUTES,
       [
@@ -41,8 +41,8 @@ describe("e2e: agents security overview", () => {
         "security",
         "overview",
         "--dry-run",
-        "--workspace-id",
-        "ws_test",
+        "--base-url",
+        "https://ws_test.cn-beijing.maas.aliyuncs.com",
         "--output",
         "json",
       ],

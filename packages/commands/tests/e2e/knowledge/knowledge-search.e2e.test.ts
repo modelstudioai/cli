@@ -116,8 +116,8 @@ describe("e2e: knowledge search", () => {
       "什么是RAG",
       "--agent-id",
       "aid_test",
-      "--workspace-id",
-      "ws_test",
+      "--base-url",
+      "https://ws_test.cn-beijing.maas.aliyuncs.com",
       "--output",
       "json",
     ]);
