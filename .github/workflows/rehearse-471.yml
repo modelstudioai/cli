@@ -1,0 +1,136 @@
+name: Isolated release rehearsal
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.number == 471 && github.repository == 'modelstudioai/cli' && github.head_ref == 'refactor/unify-release-single-job'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [stable, channel]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/setup-release
+      - name: Prepare stable bundle without delivery
+        if: matrix.mode == 'stable'
+        run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+      - name: Build beta with local stand-ins for all destinations
+        if: matrix.mode == 'channel'
+        run: |
+          cat > "$RUNNER_TEMP/isolated.mjs" <<'JS'
+          import child from "node:child_process";
+          import {syncBuiltinESMExports,registerHooks} from "node:module";
+          import {createHash} from "node:crypto";
+          import {readFileSync,mkdirSync,writeFileSync,copyFileSync} from "node:fs";
+          import {basename,join} from "node:path";
+          import assert from "node:assert/strict";
+          const original=child.spawnSync,source=process.env.GITHUB_SHA;
+          const events=[];
+          const ok=value=>({stdout:typeof value==="string"?value:JSON.stringify(value),status:0,stderr:""});
+          const failure=stderr=>({stdout:"",status:1,stderr});
+          let draft;
+          const directory="../beta-tgzs";
+          mkdirSync(directory,{recursive:true});
+          globalThis.traceRelease=(name)=>events.push(name);
+          globalThis.fetch=()=>{throw Error("No provider network in rehearsal")};
+          registerHooks({load(url,context,next){
+            if(url.endsWith('/lib/oss-direct-upload.mjs'))return {shortCircuit:true,format:'module',source:`
+              export const syncStaticFilesToOss=async()=>({skipped:false});
+              export const maintainReleaseManifest=()=>{throw Error('stable pointers forbidden')};
+              export const mirrorReleaseAssetsToOss=async({plans})=>{
+                const paths=plans[0].paths;
+                if(paths.length===10)globalThis.traceRelease('oss');
+                else if(paths.length===1&&paths[0].endsWith('sync-release.json'))globalThis.traceRelease('cdn');
+                else throw Error('unexpected mirror');
+                return {skipped:false};
+              } `};
+            return next(url,context);
+          }});
+          child.spawnSync=(command,args,opts)=>{
+           if(command==="gh"){
+            if(args[0]==="--version")return ok('gh fixture');
+            if(args[0]==="release"&&args[1]==="view")return draft?ok({databaseId:123}):failure('release not found');
+            if(args[0]==="release"&&args[1]==="create"){
+              assert.ok(args.includes("--prerelease")&&args.includes("--draft"));
+              assert.equal(args[args.indexOf("--target")+1],source);
+              draft={draft:true,id:123,tag_name:args[2],prerelease:true,target_commitish:source,assets:args.slice(-10).map(path=>({name:basename(path),digest:"sha256:"+createHash("sha256").update(readFileSync(path)).digest("hex"),state:"uploaded"}))};
+              events.push('draft');return ok({});
+            }
+            if(args[0]==='api'&&args[1].includes('/releases/tags/'))return failure('HTTP 404');
+            if(args[0]==='api'&&args[1].endsWith('/releases/123')){
+              if(args.includes("PATCH")){assert.equal(events.at(-1),"oss");events.push("public");draft.draft=false}
+              return ok(draft);
+            }
+            if(args[0]==='api'&&args[1].includes('/git/matching-refs/tags/'))return ok([]);
+            if(args[0]==='api'&&args[1].includes('/git/ref/tags/')&&!draft.draft)return ok({object:{type:"commit",sha:source}});
+            throw Error('unexpected gh call');
+           }
+           if(command==="npm"&&args[0]==="view")return failure('E404');
+           if(command==="pnpm"&&args.includes("publish")){
+             assert.equal(args[args.indexOf('--tag')+1],"probe");
+             events.push('npm/'+args[1]);return ok('');
+           }
+           if(args.includes('publish')||args.includes('push'))throw Error("write rejected");
+           if(command==="pnpm"&&args[0]==="install")opts.env.npm_config_ignore_scripts="true";
+           const result=original(command,args,opts);
+           if(command==="pnpm"&&args.includes("pack")&&result.status===0){
+             const root=args[args.indexOf("--pack-destination")+1];
+             const file=args[1]+"-"+JSON.parse(readFileSync("packages/cli/package.json")).version+".tgz";
+             copyFileSync(join(root,file),join(directory,file));
+           }
+           return result;
+          };
+          syncBuiltinESMExports();
+          process.on("exit",status=>{
+           console.log("BETA_FLOW",events.join(" "));
+           if(status===0){assert.equal(events.length,11);assert.equal(events.at(-1),"cdn");assert.equal(new Set(events).size,11);writeFileSync('../beta-events.json',JSON.stringify(events))}
+          });
+          JS
+          node --import "$RUNNER_TEMP/isolated.mjs" tools/release/publish-channel.mjs --channel probe
+          git diff --exit-code -- 'packages/*/package.json'
+      - name: Verify all packages and archives and run the Linux executable
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          node --input-type=module <<'JS'
+          import { inspectNative } from './tools/release/migration/prepared.mjs'
+          import { verifyApprovedBundle } from './tools/release/migration/approved-bundle.mjs'
+          import { ALL_PACKAGES, readPackageJson, tarballFileName } from './tools/release/lib/packages.mjs'
+          import { execFileSync } from 'node:child_process'
+          import { readFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          import assert from 'node:assert/strict'
+          const { MODE:mode, RUNNER_TEMP:temp, GITHUB_SHA:source, GITHUB_RUN_NUMBER:run } = process.env
+          const stable = mode === 'stable'
+          const bundle = temp+'/bundle'
+          const native = stable ? bundle+'/native' : 'dist-bin'
+          const npm = stable ? bundle+'/npm' : '../beta-tgzs'
+          const version = readPackageJson(ALL_PACKAGES[0]).version+(stable?'':'-beta.'+run)
+          if(stable){
+            const digest='sha256:'+createHash('sha256').update(readFileSync(bundle+'/manifest.json')).digest('hex')
+            verifyApprovedBundle(bundle,{decision:'approve',reviewer:'fixture',source,digest},source,['fixture'])
+          }
+          assert.equal(inspectNative(native,version,mode).length,11)
+          for (const pkg of ALL_PACKAGES) {
+            const packed = JSON.parse(execFileSync('tar',['-xOf',npm+'/'+tarballFileName(pkg.name,version),'package/package.json']))
+            assert.equal(packed.version,version)
+            assert.equal(packed.name,pkg.name)
+          }
+          const file='bl-'+version+'-linux-x64'
+          execFileSync('tar',['-xzf',native+'/'+file+'.tar.gz','-C',temp])
+          const output=execFileSync(temp+'/'+file,['--version'],{encoding:'utf8'}).trim()
+          console.log(mode,version,ALL_PACKAGES.length,'packages, 9 archives, SHA256SUMS, manifest, executable',output)
+          assert.ok(output.includes(version))
+          JS
