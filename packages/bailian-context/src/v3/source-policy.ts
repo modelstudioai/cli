@@ -147,6 +147,50 @@ function verify(store: Catalog, cfg: PctxConfig) {
   )
     throw new ContextError("SCOPE_DENIED", "Identity changed / 身份或权限已变化", 403);
 }
+function purgeRestrictedRecallEntries(store: Catalog, rules: Policy) {
+  try {
+    const rows = store.db
+      .prepare(
+        `SELECT prepared.id, prepared.trace_only, record.value
+         FROM recall_prepared prepared
+         JOIN records record ON record.kind='hostMessage' AND record.id = prepared.id
+         WHERE prepared.trace_only = 1 OR prepared.id IN (SELECT DISTINCT id FROM recall_terms)`,
+      )
+      .all() as Array<{ id: string; trace_only: number; value: string }>;
+    const deleteTerms = store.db.prepare("DELETE FROM recall_terms WHERE id=?");
+    const demoteNoise = store.db.prepare("UPDATE recall_prepared SET trace_only=2 WHERE id=?");
+    for (const entry of rows) {
+      const recordId = String(entry.id);
+      const parsed = JSON.parse(String(entry.value)) as {
+        host?: string;
+        parents?: string[];
+        text?: string;
+        generation?: number;
+      };
+      if (!parsed.host || !Array.isArray(parsed.parents) || !parsed.parents.length) continue;
+      const sourceName = agentSource(parsed.host);
+      const text = typeof parsed.text === "string" ? parsed.text : "";
+      const finding = keyOf(store.scope, sourceName, recordId, digest(text), parsed.parents);
+      const grant = access(store, sourceName, [...parsed.parents, finding], undefined, rules);
+      const decision = store.get<{ result: string }>("privacyRecord", finding);
+      const privacyBlocked = decision
+        ? decision.result !== "ordinary"
+        : rules.privacy.enabled && rules.privacy.semantic;
+      if (
+        !grant.collect ||
+        grant.private ||
+        grant.generation !== (parsed.generation ?? 0) ||
+        privacyBlocked
+      ) {
+        deleteTerms.run(recordId);
+        if (Number(entry.trace_only) === 1) demoteNoise.run(recordId);
+      }
+    }
+  } catch {
+    // Legacy catalogs without recall_prepared/recall_terms skip retroactive purge.
+  }
+}
+
 export function settings(
   store: Catalog,
   cfg: PctxConfig,
@@ -219,7 +263,17 @@ export function settings(
               : sources;
         if (input.rule && !preview) store.put("scopeRevision", input.rule.id, value.version);
         for (const name of affected) value.generation[name] = value.version;
-        if (!preview) store.put("settings", "privacy-v1", value);
+        if (!preview) {
+          store.put("settings", "privacy-v1", value);
+          const restrictedRule =
+            input.rule?.scope === "private" ||
+            input.rule?.scope === "stop" ||
+            input.options?.collect === false ||
+            Boolean(input.privacy);
+          if (restrictedRule && !store.historyFallback) {
+            purgeRestrictedRecallEntries(store, value);
+          }
+        }
       }
     }
     return {

@@ -14,6 +14,26 @@ import { LocalMemoryIndex, tokenizeText } from "../store/bm25-index.ts";
 import { originalTurn } from "./origin.ts";
 import { UsageLedger, pctxWriter } from "./usage.ts";
 import type { PctxConfig } from "../shared/index.ts";
+import {
+  PREPROCESS_RULE_VERSION,
+  RECALL_WINDOW_MS,
+  cleanOrphanDirtyIds,
+  classifyNoise,
+  isCandidateText,
+  markScopePreparedState,
+  policyHashOf,
+  prepareHostMessageRecord,
+  pruneExpiredRecallTerms,
+  queryLookupTerms,
+  readScopePreparedState,
+  splitLongMessage,
+  stripLeadingHostPrefixes,
+  writePreparedHostMessageIfCurrent,
+  type ChunkSpanMeta,
+  type HostMessageRecord,
+  type NoiseCategory,
+  type PreparedHostMessage,
+} from "./recall-preprocess.ts";
 
 function safe(text: string, cfg: PctxConfig) {
   return (
@@ -62,18 +82,7 @@ function topics(text: string) {
     ),
   ].slice(0, 80);
 }
-type Message = {
-  role: string;
-  version?: string;
-  host: string;
-  project: string;
-  parents: string[];
-  text: string;
-  evidence: string;
-  id: string;
-  generation?: number;
-  at?: number;
-};
+type Message = HostMessageRecord;
 export type Request = {
   repeat?: boolean;
   dingtalkAI?: boolean;
@@ -92,7 +101,28 @@ export type Request = {
   topK?: number;
   mode?: QueryMode;
 };
-export type Item = { ref: string; text: string; source: string; score: number };
+export type Item = {
+  ref: string;
+  text: string;
+  source: string;
+  score: number;
+  parentRef?: string;
+  chunk?: { index: number; total: number; start: number; end: number };
+};
+type TurnClue = {
+  trace: string;
+  host: string;
+  project: string;
+  session?: string;
+  marker?: string;
+  at: number;
+  until: number;
+  hasHistoryClue: boolean;
+  hasRawExcerpt: boolean;
+  clueCount: number;
+  chunkCount: number;
+};
+export type FollowUpKind = "query" | "query_dingtalk_ai" | "query_citation" | "expand";
 type Detail = {
   metrics?: {
     id: string;
@@ -104,13 +134,19 @@ type Detail = {
     fallback: boolean;
     partial: boolean;
     cutoff: string;
+    cache?: number;
+    prepSetup?: number;
+    scan?: number;
     collect: number;
     extras: number;
     rank: number;
     finish: number;
     writeWait?: number;
+    recheck?: number;
     extrasRecheck?: number;
     cacheWrite?: number;
+    writeOut?: number;
+    total?: number;
     before: number;
     remote: number;
     legs?: QueryCloud;
@@ -125,6 +161,17 @@ type Detail = {
     ranked: boolean;
     writtenAtMs?: number;
     prepared?: number;
+    noiseExcluded?: number;
+    noiseByCategory?: Partial<Record<NoiseCategory, number>>;
+    chunkHits?: number;
+    chunkReturned?: number;
+    clueReturned?: boolean;
+    rawExcerptReturned?: boolean;
+    followUpLookup?: boolean;
+    followUpCount?: number;
+    followUpKinds?: FollowUpKind[];
+    followUpLagMs?: number;
+    followUpOfClue?: boolean;
   };
   hookOutput?: number;
   dreamRefs?: string[];
@@ -191,19 +238,121 @@ export function recallStats(store: Catalog, host: string) {
     cached: rows.filter((row) => row.cached).length,
     empty: rows.filter((row) => row.searched && !row.returned).length,
     tokens: rows.reduce((sum, row) => sum + row.tokens, 0),
+    chunkHits: rows.reduce((sum, row) => sum + (row.metrics?.chunkHits ?? 0), 0),
+    followUp: {
+      clueTurns: rows.filter((row) => row.channel === "automatic" && row.metrics?.clueReturned)
+        .length,
+      followedTurns: rows.filter(
+        (row) => row.channel === "automatic" && row.metrics?.followUpLookup,
+      ).length,
+      totalFollowUps: rows.reduce(
+        (sum, row) => sum + (row.channel === "automatic" ? (row.metrics?.followUpCount ?? 0) : 0),
+        0,
+      ),
+    },
     recent: recentRecall(store, host),
   };
 }
+export function recordFollowUpLookup(
+  store: Catalog,
+  host: string,
+  cwd: string,
+  kind: FollowUpKind,
+  session?: string,
+): { matched: boolean; lagMs?: number } {
+  const canonicalCwd = realpathSyncSafe(cwd);
+  if (!canonicalCwd) return { matched: false };
+  const project = keyOf("project", store.scope, canonicalCwd);
+  const now = store.now();
+  const isLiveClue = (clue: TurnClue | undefined): clue is TurnClue => {
+    if (!clue || clue.until <= now || (!clue.hasHistoryClue && !clue.hasRawExcerpt)) {
+      return false;
+    }
+    if (clue.session && clue.marker) {
+      const sessionState = store.get<{ prompt?: string; answered?: boolean }>(
+        "hostSession",
+        clue.session,
+      );
+      if (sessionState && (sessionState.prompt !== clue.marker || sessionState.answered)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  let clue: TurnClue | undefined;
+  if (session) {
+    const direct = store.get<TurnClue>("recallTurnClue", keyOf(host, project, session));
+    if (isLiveClue(direct)) clue = direct;
+  } else {
+    const candidates = store.db
+      .prepare(
+        `SELECT value FROM records
+         WHERE kind='recallTurnClue'
+           AND json_extract(value,'$.host')=?
+           AND json_extract(value,'$.project')=?
+           AND json_extract(value,'$.until')>?`,
+      )
+      .all(host, project, now)
+      .map((row) => JSON.parse(String(row.value)) as TurnClue)
+      .filter(isLiveClue)
+      .sort((left, right) => right.at - left.at);
+    clue = candidates[0];
+  }
+  if (!clue) return { matched: false };
+
+  const lagMs = Math.max(0, now - clue.at);
+  let matched = false;
+  store.atomic(() => {
+    const statsKey = keyOf(host);
+    const rows = store.get<Detail[]>("recallStats", statsKey) ?? [];
+    const entry = rows.find((row) => row.trace === clue.trace && row.channel === "automatic");
+    if (!entry) return;
+    matched = true;
+    if (entry.metrics) {
+      entry.metrics.followUpLookup = true;
+      entry.metrics.followUpCount = (entry.metrics.followUpCount ?? 0) + 1;
+      entry.metrics.followUpKinds = [...new Set([...(entry.metrics.followUpKinds ?? []), kind])];
+      entry.metrics.followUpLagMs ??= lagMs;
+    }
+    if (entry.diagnostics) {
+      entry.diagnostics.followUpLookup = true;
+      entry.diagnostics.followUpCount =
+        entry.metrics?.followUpCount ?? (entry.diagnostics.followUpCount ?? 0) + 1;
+    }
+    store.put("recallStats", statsKey, rows);
+  });
+  return matched ? { matched: true, lagMs } : { matched: false };
+}
 export function report(store: Catalog, host: string, row: Detail) {
   store.atomic(() => {
+    const now = store.now();
     store.db
       .prepare(
-        "DELETE FROM records WHERE kind IN ('recallRanks','recallFlight','dreamTurn') AND json_extract(value,'$.until')<=?",
+        "DELETE FROM records WHERE kind IN ('recallRanks','recallFlight','dreamTurn','recallTurnClue') AND json_extract(value,'$.until')<=?",
       )
-      .run(store.now());
+      .run(now);
     store.db
       .prepare("DELETE FROM records WHERE kind='recallSeen' AND CAST(value AS INTEGER)<=?")
-      .run(store.now());
+      .run(now);
+    if (!store.historyFallback) {
+      try {
+        const lastPruneRow = store.db
+          .prepare("SELECT value FROM recall_prep_state WHERE key='last_terms_prune_at'")
+          .get() as { value: string } | undefined;
+        const lastPrune = lastPruneRow ? Number(lastPruneRow.value) : 0;
+        if (!Number.isFinite(lastPrune) || now - lastPrune >= 3600_000 || now < lastPrune) {
+          pruneExpiredRecallTerms(store, now - RECALL_WINDOW_MS);
+          store.db
+            .prepare(
+              "INSERT OR REPLACE INTO recall_prep_state(key, value) VALUES ('last_terms_prune_at', ?)",
+            )
+            .run(String(now));
+        }
+      } catch {
+        // Legacy catalogs without recall_prep_state skip term pruning.
+      }
+    }
     const key = keyOf(host);
     store.put(
       "recallStats",
@@ -214,7 +363,13 @@ export function report(store: Catalog, host: string, row: Detail) {
       logRecall(store, "automatic_local", !!row.returned, row.reason, row.cached, row.metrics?.id);
   });
 }
-export function hookWritten(store: Catalog, host: string, trace: string, count: number) {
+export function hookWritten(
+  store: Catalog,
+  host: string,
+  trace: string,
+  count: number,
+  writeOutMs?: number,
+) {
   store.atomic(() => {
     const key = keyOf(host);
     const rows = store.get<Detail[]>("recallStats", key) ?? [];
@@ -232,7 +387,10 @@ export function hookWritten(store: Catalog, host: string, trace: string, count: 
           store.put("dreamExposure", id, { ...event, written: true });
       }
       entry.hookOutput = count;
-      if (entry.metrics) entry.metrics.writtenAtMs = Math.round(performance.now());
+      if (entry.metrics) {
+        entry.metrics.writtenAtMs = Math.round(performance.now());
+        if (writeOutMs !== undefined) entry.metrics.writeOut = Math.round(writeOutMs);
+      }
       store.put("recallStats", key, rows);
     }
   });
@@ -322,15 +480,18 @@ export function localKeywords(text: string) {
 }
 
 function classify(raw: string, cfg: PctxConfig, automatic: boolean) {
-  const prompt = automatic ? userQuestion(raw) : originalTurn(raw).trim();
-  if (!prompt) return { reason: "no_question" };
+  const rawPrompt = automatic ? userQuestion(raw) : originalTurn(raw).trim();
+  if (!rawPrompt) return { reason: "no_question" };
   if (
     unsafeText(raw, cfg) ||
     externalChatReference(raw) ||
-    !ordinary(prompt, cfg) ||
-    /<(?:system|developer|pctx_|instructions)|^# AGENTS\.md/imu.test(prompt)
+    !ordinary(rawPrompt, cfg) ||
+    /<(?:system|developer|pctx_|instructions)|^# AGENTS\.md/imu.test(rawPrompt)
   )
     return { reason: "privacy" };
+  const prompt = stripLeadingHostPrefixes(rawPrompt).body;
+  if (!prompt) return { reason: "no_question" };
+  if (!ordinary(prompt, cfg)) return { reason: "privacy" };
   if (greeting.test(prompt)) return { reason: "inapplicable" };
   const sample = prompt.length > 4096 ? prompt.slice(-2048) + " " + prompt.slice(0, 2048) : prompt;
   const keywords = topical(sample).replace(loadTest, " 压测 ");
@@ -495,8 +656,10 @@ export type Cloud = {
   valid: () => boolean;
 };
 type Supplies = {
+  ruleVersion?: string;
   documents?: import("../engine/context-engine.ts").ContextEngine["documents"];
   read?: <T>(work: () => T) => T;
+  extrasStamp?: () => string | { stamp: string; nextExpiryAt?: number } | undefined;
   extras?: (
     project: string,
     proofs: ReadonlySet<string>,
@@ -594,10 +757,18 @@ export function prepareRecall(
       ? req.prompt
       : undefined;
   const classified = classify(req.prompt, cfg, !active);
+  const strippedActivePrompt = active ? stripLeadingHostPrefixes(req.prompt).body : "";
   const input = citation
     ? { prompt: citation, terms: [citation], intent: "history" }
-    : active && classified.reason === "inapplicable" && safeQuery(req.prompt, cfg)
-      ? { prompt: req.prompt, terms: [req.prompt.toLowerCase()], intent: "task" }
+    : active &&
+        classified.reason === "inapplicable" &&
+        strippedActivePrompt &&
+        safeQuery(strippedActivePrompt, cfg)
+      ? {
+          prompt: strippedActivePrompt,
+          terms: [strippedActivePrompt.toLowerCase()],
+          intent: "task",
+        }
       : classified;
   const denied =
     !cfg.v3 ||
@@ -655,18 +826,230 @@ export function prepareRecall(
     !!citation || terms.some((term) => matchesTerm(text.toLowerCase(), term));
   let privateTurn = false;
   let extrasHash: string | undefined;
+  let extrasStampBefore: string | undefined;
+  let extrasNextExpiryAt = Infinity;
+  let extrasCheckedAt = 0;
   let ranked = false;
   let skippedExtras = false;
   const checks = store.textChecks();
   let saveRanks: (() => void) | undefined;
   let waitingSince = 0;
   const localElapsed = () => (waitingSince || performance.now()) - start;
-  function collect() {
-    const policyKey = keyOf("history-text-v1", cfg.controls?.sensitiveTerms);
-    const collectStart = performance.now();
-    const reserve = Math.min(20, limits.localMs / 5);
+  const ruleVersion = supply.ruleVersion ?? PREPROCESS_RULE_VERSION;
+  const currentPolicyHash = policyHashOf(cfg, ruleVersion);
+  const stagedPreparedMap = new Map<string, PreparedHostMessage>();
+  let syncCompletedWithoutCutoff = false;
+  let hadOrphanDirty = false;
+  let hasAuthorizedCandidatePool = false;
+  let cacheMs = 0;
+
+  function verifyAndEmitHostRow(
+    recordId: string,
+    raw: string,
+    projectScope: string,
+    policyKey: string,
+    matchedChunkIndices: Set<number> | undefined,
+    precomputed:
+      | {
+          traceOnly?: boolean;
+          noiseCategory?: NoiseCategory;
+          chunks?: ChunkSpanMeta[];
+          textHash?: string;
+          ruleVersion?: string;
+          policyHash?: string;
+        }
+      | undefined,
+  ): { excludedAsNoise: boolean; noiseCategory?: NoiseCategory; emitted: boolean } {
+    const row = JSON.parse(raw) as Message;
+    if (
+      !Array.isArray(row.parents) ||
+      !row.parents.includes(projectScope) ||
+      !row.parents.includes(scopeId(store, source, host, row.id ?? ""))
+    )
+      return { excludedAsNoise: false, emitted: false };
+    const sessionKey = keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision);
+    const prior = store.get<{ since: number; cwd: string; logGeneration?: number }>(
+      "hostSession",
+      sessionKey,
+    );
+    const at = row.at ?? prior?.since;
+    if (
+      !prior ||
+      // The identical request path was resolved on entry and is resolved
+      // again before delivery. Resolve every distinct spelling separately.
+      (prior.cwd !== requestedPath && realpathSyncSafe(prior.cwd) !== cwd) ||
+      !at ||
+      at > store.now() ||
+      store.now() - at > RECALL_WINDOW_MS
+    )
+      return { excludedAsNoise: false, emitted: false };
+    const hash = digest(row.text);
+    const finding = keyOf(store.scope, source, recordId, hash, row.parents);
+    const grant = access(store, source, [...row.parents, finding], undefined, rules);
+    const decision = store.get<{ result: string }>("privacyRecord", finding);
+    const isCurrentTurn = Boolean(
+      session && req.marker && row.version === req.marker && sessionKey === session,
+    );
+    if (isCurrentTurn) {
+      privateTurn ||=
+        !grant.sync ||
+        grant.private ||
+        grant.generation !== (row.generation ?? 0) ||
+        (!!decision && decision.result !== "ordinary");
+      verdicts.set(finding, keyOf(decision));
+    }
+    if (!grant.collect || grant.private || grant.generation !== (row.generation ?? 0))
+      return { excludedAsNoise: false, emitted: false };
+    if (decision ? decision.result !== "ordinary" : rules.privacy.enabled && rules.privacy.semantic)
+      return { excludedAsNoise: false, emitted: false };
+    const proof = row.evidence ? store.get<Evidence>("evidence", row.evidence) : undefined;
+    if (
+      !proof ||
+      proof.hash !== hash ||
+      proof.source !== store.get("binding", keyOf("agent", recordId))
+    )
+      return { excludedAsNoise: false, emitted: false };
+    try {
+      if (registry.verify(proof, ["read", "retain"]).hash !== proof.hash)
+        return { excludedAsNoise: false, emitted: false };
+    } catch {
+      return { excludedAsNoise: false, emitted: false };
+    }
+    // A valid parent proves project membership without making its raw text displayable.
+    if (store.containsDwsCopy(row.text)) return { excludedAsNoise: false, emitted: false };
+    proofs.set(proof.key, proof);
+    originals.set(recordId, raw);
+    verdicts.set(finding, keyOf(decision));
+    if (grant.sync && registry.check(proof.source, ["read"]).rights.includes("publish"))
+      parentsForCloud.add(proof.key);
+    // Privacy & safety ALWAYS run on the full original message; chunks inherit parent verdict.
+    if (!checks.check(keyOf(policyKey, row.text), () => evidenceText(row.text, cfg)))
+      return { excludedAsNoise: false, emitted: false };
+
+    const precomputedValid = Boolean(
+      precomputed &&
+      precomputed.textHash === hash &&
+      precomputed.ruleVersion === ruleVersion &&
+      precomputed.policyHash === currentPolicyHash,
+    );
+    const noiseResult =
+      precomputedValid && precomputed?.traceOnly !== undefined
+        ? {
+            traceOnly: precomputed.traceOnly,
+            category: precomputed.noiseCategory ?? row.noiseCategory,
+          }
+        : classifyNoise(row.text);
+
+    if (parentsForCloud.has(proof.key)) publishable.set(proof.key, row.text);
+
+    // Citation lookup can trace original authorized records even when marked trace-only.
+    if (citation) {
+      if ("pctx-ref-" + proof.key === citation) {
+        candidates.push({
+          ref: "pctx-ref-" + proof.key,
+          source: "agent",
+          text: row.text.slice(0, 800),
+          score: 0,
+        });
+        return { excludedAsNoise: false, emitted: true };
+      }
+      return { excludedAsNoise: false, emitted: false };
+    }
+
+    if (noiseResult.traceOnly) {
+      return { excludedAsNoise: true, noiseCategory: noiseResult.category, emitted: false };
+    }
+
+    // Never echo the current turn or a record whose full body matches the current prompt.
+    const trimmedRowText = row.text.trim();
+    const strippedRowBody = stripLeadingHostPrefixes(trimmedRowText).body;
+    if (
+      isCurrentTurn ||
+      trimmedRowText === input.prompt ||
+      trimmedRowText === req.prompt.trim() ||
+      (Boolean(strippedRowBody) && strippedRowBody === input.prompt)
+    ) {
+      return { excludedAsNoise: false, emitted: false };
+    }
+
+    // Only break ties among literal local matches. Never turn history into
+    // a query, a new candidate, or a cloud/cache key containing cleartext.
+    if (
+      session &&
+      req.marker &&
+      row.version !== req.marker &&
+      row.at &&
+      sessionKey === session &&
+      row.at > store.now() - ttl &&
+      row.at > (recentTopic?.at ?? 0) &&
+      terms.length <= 2 &&
+      safeQuery(row.text, cfg) &&
+      !store.get("recallEcho", keyOf(session, row.text.trim()))
+    ) {
+      recentTopic = {
+        at: row.at,
+        words: topics(topical(row.text))
+          .filter((word) => !noise.test(word) && !terms.includes(word))
+          .slice(0, 12),
+      };
+    }
+
+    // Emit matching candidate chunks (single unsplit chunk for body <= 800 chars).
+    const chunkList: ChunkSpanMeta[] =
+      precomputedValid && precomputed?.chunks
+        ? precomputed.chunks
+        : splitLongMessage(row.text).map((chunk) => ({
+            index: chunk.index,
+            total: chunk.total,
+            start: chunk.start,
+            end: chunk.end,
+            hash: chunk.hash,
+            candidateOk: chunk.candidateOk,
+          }));
+
+    const indicesToEmit =
+      matchedChunkIndices ??
+      new Set(chunkList.filter((chunk) => chunk.candidateOk).map((chunk) => chunk.index));
+    if (chunkList.some((chunk) => chunk.candidateOk)) hasAuthorizedCandidatePool = true;
+    const parentRef = "pctx-ref-" + proof.key;
+    let emitted = false;
+    for (const chunkIndex of indicesToEmit) {
+      const chunkMeta = chunkList[chunkIndex];
+      if (!chunkMeta || !chunkMeta.candidateOk) continue;
+      const chunkText = row.text.slice(chunkMeta.start, chunkMeta.end);
+      if (!chunkText.trim() || chunkText.trim() === input.prompt) continue;
+      if (chunkMeta.total === 1 && !isCandidateText(chunkText)) continue;
+      emitted = true;
+      if (chunkMeta.total === 1) {
+        candidates.push({
+          ref: parentRef,
+          source: "agent",
+          text: chunkText.slice(0, 800),
+          score: 0,
+        });
+      } else {
+        candidates.push({
+          ref: parentRef,
+          parentRef,
+          chunk: {
+            index: chunkMeta.index,
+            total: chunkMeta.total,
+            start: chunkMeta.start,
+            end: chunkMeta.end,
+          },
+          source: "agent",
+          text: chunkText.slice(0, 800),
+          score: 0,
+        });
+      }
+    }
+    return { excludedAsNoise: false, emitted };
+  }
+
+  function collectFallback(projectScope: string, policyKey: string, reserve: number) {
     let inspected = 0;
-    const projectScope = scopeId(store, source, host, cwd);
+    let noiseExcluded = 0;
+    const noiseByCategory: Partial<Record<NoiseCategory, number>> = {};
     const rows = store.userHistory(project, host);
     for (const record of rows) {
       if (performance.now() - start >= limits.localMs - reserve) {
@@ -676,117 +1059,667 @@ export function prepareRecall(
         break;
       }
       inspected++;
-      const row = JSON.parse(String(record.value)) as Message;
-      if (
-        !Array.isArray(row.parents) ||
-        !row.parents.includes(projectScope) ||
-        !row.parents.includes(scopeId(store, source, host, row.id))
-      )
-        continue;
-      const sessionKey = keyOf(host, install!.token, row.id, cfg.v3?.epoch, revision);
-      const prior = store.get<{ since: number; cwd: string; logGeneration?: number }>(
-        "hostSession",
-        sessionKey,
+      const outcome = verifyAndEmitHostRow(
+        String(record.id),
+        String(record.value),
+        projectScope,
+        policyKey,
+        undefined,
+        undefined,
       );
-      const at = row.at ?? prior?.since;
-      if (
-        !prior ||
-        // The identical request path was resolved on entry and is resolved
-        // again before delivery. Resolve every distinct spelling separately.
-        (prior.cwd !== requestedPath && realpathSyncSafe(prior.cwd) !== cwd) ||
-        !at ||
-        at > store.now() ||
-        store.now() - at > 30 * 86400000
-      )
-        continue;
-      const hash = digest(row.text);
-      const finding = keyOf(store.scope, source, record.id, hash, row.parents);
-      const grant = access(store, source, [...row.parents, finding], undefined, rules);
-      const decision = store.get<{ result: string }>("privacyRecord", finding);
-      if (session && req.marker && row.version === req.marker && sessionKey === session) {
-        privateTurn ||=
-          !grant.sync ||
-          grant.private ||
-          grant.generation !== (row.generation ?? 0) ||
-          (!!decision && decision.result !== "ordinary");
-        verdicts.set(finding, keyOf(decision));
+      if (outcome.excludedAsNoise) {
+        noiseExcluded++;
+        if (outcome.noiseCategory) {
+          noiseByCategory[outcome.noiseCategory] =
+            (noiseByCategory[outcome.noiseCategory] ?? 0) + 1;
+        }
       }
-      if (!grant.collect || grant.private || grant.generation !== (row.generation ?? 0)) continue;
-      if (
-        decision ? decision.result !== "ordinary" : rules.privacy.enabled && rules.privacy.semantic
-      )
-        continue;
-      const proof = store.get<Evidence>("evidence", row.evidence);
-      if (
-        !proof ||
-        proof.hash !== hash ||
-        proof.source !== store.get("binding", keyOf("agent", record.id))
-      )
-        continue;
-      try {
-        if (registry.verify(proof, ["read", "retain"]).hash !== proof.hash) continue;
-      } catch {
-        continue;
-      }
-      // A valid parent proves project membership without making its raw text displayable.
-      if (store.containsDwsCopy(row.text)) continue;
-      proofs.set(proof.key, proof);
-      originals.set(String(record.id), String(record.value));
-      verdicts.set(finding, keyOf(decision));
-      if (grant.sync && registry.check(proof.source, ["read"]).rights.includes("publish"))
-        parentsForCloud.add(proof.key);
-      if (!checks.check(keyOf(policyKey, row.text), () => evidenceText(row.text, cfg))) continue;
-      // Only break ties among literal local matches. Never turn history into
-      // a query, a new candidate, or a cloud/cache key containing cleartext.
-      if (
-        session &&
-        req.marker &&
-        row.version !== req.marker &&
-        row.at &&
-        sessionKey === session &&
-        row.at > store.now() - ttl &&
-        row.at > (recentTopic?.at ?? 0) &&
-        terms.length <= 2 &&
-        safeQuery(row.text, cfg) &&
-        !store.get("recallEcho", keyOf(session, row.text.trim()))
-      ) {
-        recentTopic = {
-          at: row.at,
-          words: topics(topical(row.text))
-            .filter((word) => !noise.test(word) && !terms.includes(word))
-            .slice(0, 12),
-        };
-      }
-      if (parentsForCloud.has(proof.key)) publishable.set(proof.key, row.text);
-      if (
-        row.text.trim() === input.prompt ||
-        /[?？]|上次|怎么|如何|帮我|请问|什么|^(?:请|修复|使用|实现|排查|(?:can|could|how|what|fix|implement)\b)/iu.test(
-          row.text.trim(),
-        ) ||
-        !/(?:默认|约定|规范|固定|长期|采用|根因|解决方案|偏好|习惯|决定|结论|已修复|应当|使用|default|convention|prefer|resolved|decision|fixed\b)/iu.test(
-          row.text,
-        )
-      )
-        continue;
-      if (/(?:偏好|习惯|约定|规范|根因|解决方案|结论)[。！.\s]*$/u.test(row.text)) continue;
-      candidates.push({
-        ref: "pctx-ref-" + proof.key,
-        source: "agent",
-        text: row.text.slice(0, 800),
-        score: 0,
-      });
     }
-    metrics.inspected = inspected;
+    return { inspected, noiseExcluded, noiseByCategory };
+  }
+
+  function collectIndexed(projectScope: string, policyKey: string, reserve: number) {
+    store.ensureReadPragmas();
+    const cacheStart = performance.now();
+    const windowStartAt = store.now() - RECALL_WINDOW_MS;
+    const prepState = readScopePreparedState(store, host, project);
+    const needsScopeSync =
+      !prepState.backfilled ||
+      prepState.ruleVersion !== ruleVersion ||
+      prepState.policyHash !== currentPolicyHash;
+    const hasDirty =
+      !needsScopeSync && !!store.db.prepare("SELECT 1 FROM recall_prep_dirty LIMIT 1").get();
+
+    let hitSyncCutoff = false;
+    const hostCache = new Map<string, { token?: string; revision?: unknown }>();
+    if (needsScopeSync || hasDirty) {
+      const staleRows = needsScopeSync
+        ? store.db
+            .prepare(
+              `SELECT record.id, record.value FROM records record
+               LEFT JOIN recall_prepared prepared ON prepared.id = record.id
+               WHERE record.kind='hostMessage'
+                 AND json_extract(record.value,'$.project')=?
+                 AND json_extract(record.value,'$.host')=?
+                 AND json_extract(record.value,'$.role')='user'
+                 AND (json_extract(record.value,'$.at') IS NULL OR json_extract(record.value,'$.at') >= ?)
+                 AND (prepared.id IS NULL OR prepared.rule_version <> ? OR prepared.policy_hash <> ? OR record.id IN (SELECT id FROM recall_prep_dirty))
+               ORDER BY record.id`,
+            )
+            .iterate(project, host, windowStartAt, ruleVersion, currentPolicyHash)
+        : store.db
+            .prepare(
+              `SELECT dirty.id AS dirty_id, record.value AS value
+               FROM recall_prep_dirty dirty
+               LEFT JOIN records record ON record.kind='hostMessage' AND record.id = dirty.id`,
+            )
+            .iterate();
+
+      for (const stale of staleRows) {
+        if (performance.now() - start >= limits.localMs - reserve) {
+          metrics.cutoff = "collect";
+          privateTurn = true;
+          hitSyncCutoff = true;
+          break;
+        }
+        const recordId = String(needsScopeSync ? stale.id : stale.dirty_id);
+        const rawValue = stale.value;
+        if (!rawValue) {
+          hadOrphanDirty = true;
+          continue;
+        }
+        const parsed = JSON.parse(String(rawValue)) as Message;
+        if (parsed.role !== "user") {
+          hadOrphanDirty = true;
+          continue;
+        }
+        const prepared = prepareHostMessageRecord(store, cfg, recordId, parsed, {
+          ruleVersion,
+          checks,
+          rules,
+          hostCache,
+        });
+        stagedPreparedMap.set(recordId, prepared);
+      }
+      syncCompletedWithoutCutoff = needsScopeSync && !hitSyncCutoff;
+    }
+
+    if (hitSyncCutoff) {
+      cacheMs += elapsed(cacheStart);
+      return { inspected: 0, noiseExcluded: 0, noiseByCategory: {} };
+    }
+
+    // Read authorized noise exclusion counts within the active 30-day window + staged overrides.
+    const noiseByCategory: Partial<Record<NoiseCategory, number>> = {};
+    let noiseExcluded = 0;
+    const persistedNoiseRows = store.db
+      .prepare(
+        `SELECT noise_category, COUNT(*) AS total FROM recall_prepared
+         WHERE host=? AND project=? AND role='user' AND trace_only=1
+           AND at >= ?
+         GROUP BY noise_category`,
+      )
+      .all(host, project, windowStartAt) as Array<{ noise_category: string | null; total: number }>;
+    for (const row of persistedNoiseRows) {
+      const count = Number(row.total);
+      noiseExcluded += count;
+      if (row.noise_category) {
+        const category = row.noise_category as NoiseCategory;
+        noiseByCategory[category] = (noiseByCategory[category] ?? 0) + count;
+      }
+    }
+    if (stagedPreparedMap.size) {
+      const priorNoiseStmt = store.db.prepare(
+        "SELECT trace_only, noise_category, at FROM recall_prepared WHERE id=? AND host=? AND project=? AND role='user'",
+      );
+      for (const prepared of stagedPreparedMap.values()) {
+        if (prepared.host !== host || prepared.project !== project || prepared.role !== "user") {
+          continue;
+        }
+        const prior = priorNoiseStmt.get(prepared.id, host, project) as
+          | { trace_only: number; noise_category: string | null; at: number | null }
+          | undefined;
+        const priorInWindow = prior && prior.at !== null && prior.at >= windowStartAt;
+        if (prior?.trace_only === 1 && priorInWindow) {
+          noiseExcluded = Math.max(0, noiseExcluded - 1);
+          if (prior.noise_category) {
+            const oldCategory = prior.noise_category as NoiseCategory;
+            const remaining = (noiseByCategory[oldCategory] ?? 1) - 1;
+            if (remaining <= 0) delete noiseByCategory[oldCategory];
+            else noiseByCategory[oldCategory] = remaining;
+          }
+        }
+        const nextAuthorizedNoise =
+          prepared.traceOnly &&
+          prepared.traceOnlyAuthorized !== false &&
+          prepared.at !== null &&
+          prepared.at >= windowStartAt;
+        if (nextAuthorizedNoise) {
+          noiseExcluded++;
+          if (prepared.noiseCategory) {
+            noiseByCategory[prepared.noiseCategory] =
+              (noiseByCategory[prepared.noiseCategory] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    cacheMs += elapsed(cacheStart);
+
+    // Distinct-term priority & per-chunk tracking prevent multi-chunk score inflation.
+    const MAX_CHUNKS_PER_RECORD = 4;
+    const POSTINGS_PAGE_SIZE = 256;
+    const MAX_POSTINGS_PAGES = 16;
+
+    const recordTermWeights = new Map<string, Map<string, number>>();
+    const recordChunkTerms = new Map<string, Map<number, Set<string>>>();
+    const mustVerifyIds = new Set<string>();
+    const pendingTermIds = new Set<string>();
+    const verifiedIds = new Set<string>();
+
+    const registerChunkTermMatch = (
+      recordId: string,
+      chunkIndex: number,
+      term: string,
+      weight: number,
+    ) => {
+      let termMap = recordTermWeights.get(recordId);
+      if (!termMap) {
+        termMap = new Map<string, number>();
+        recordTermWeights.set(recordId, termMap);
+      }
+      if (!termMap.has(term) || (termMap.get(term) ?? 0) < weight) {
+        termMap.set(term, weight);
+      }
+      let chunkMap = recordChunkTerms.get(recordId);
+      if (!chunkMap) {
+        chunkMap = new Map<number, Set<string>>();
+        recordChunkTerms.set(recordId, chunkMap);
+      }
+      let chunkTerms = chunkMap.get(chunkIndex);
+      if (!chunkTerms) {
+        chunkTerms = new Set<string>();
+        chunkMap.set(chunkIndex, chunkTerms);
+      }
+      chunkTerms.add(term);
+      if (!verifiedIds.has(recordId)) pendingTermIds.add(recordId);
+    };
+
+    const recordPriority = (recordId: string): number => {
+      const termMap = recordTermWeights.get(recordId);
+      if (!termMap || !termMap.size) return 0;
+      let distinctTermScore = 0;
+      for (const weight of termMap.values()) distinctTermScore += weight;
+      let bestChunkScore = 0;
+      const chunkMap = recordChunkTerms.get(recordId);
+      if (chunkMap) {
+        for (const chunkTerms of chunkMap.values()) {
+          let chunkScore = 0;
+          for (const term of chunkTerms) chunkScore += termMap.get(term) ?? 1;
+          if (chunkScore > bestChunkScore) bestChunkScore = chunkScore;
+        }
+      }
+      return bestChunkScore + 0.1 * distinctTermScore;
+    };
+
+    const topChunksForRecord = (recordId: string): Set<number> => {
+      const chunkMap = recordChunkTerms.get(recordId);
+      if (!chunkMap || !chunkMap.size) return new Set<number>();
+      if (chunkMap.size <= MAX_CHUNKS_PER_RECORD) return new Set<number>(chunkMap.keys());
+      const termMap = recordTermWeights.get(recordId);
+      const scoredChunks = [...chunkMap.entries()].map(([chunkIndex, chunkTerms]) => {
+        let score = 0;
+        for (const term of chunkTerms) score += termMap?.get(term) ?? 1;
+        return { chunkIndex, score };
+      });
+      scoredChunks.sort(
+        (left, right) => right.score - left.score || left.chunkIndex - right.chunkIndex,
+      );
+      return new Set<number>(
+        scoredChunks.slice(0, MAX_CHUNKS_PER_RECORD).map((entry) => entry.chunkIndex),
+      );
+    };
+
+    if (citation) {
+      const targetEvidence = citation.slice("pctx-ref-".length);
+      for (const row of store.db
+        .prepare("SELECT id FROM recall_prepared WHERE evidence_key=? AND host=? AND project=?")
+        .all(targetEvidence, host, project)) {
+        const recordId = String(row.id);
+        if (!stagedPreparedMap.has(recordId)) {
+          mustVerifyIds.add(recordId);
+        }
+      }
+      for (const prepared of stagedPreparedMap.values()) {
+        if (
+          prepared.host === host &&
+          prepared.project === project &&
+          prepared.evidenceKey === targetEvidence
+        ) {
+          mustVerifyIds.add(prepared.id);
+        }
+      }
+    }
+
+    // Always inspect current turn marker so privateTurn & verdicts match live state.
+    if (session && req.marker) {
+      for (const row of store.db
+        .prepare("SELECT id FROM recall_prepared WHERE host=? AND project=? AND msg_version=?")
+        .all(host, project, req.marker)) {
+        const recordId = String(row.id);
+        if (!stagedPreparedMap.has(recordId)) {
+          mustVerifyIds.add(recordId);
+        }
+      }
+      for (const prepared of stagedPreparedMap.values()) {
+        if (
+          prepared.host === host &&
+          prepared.project === project &&
+          prepared.msgVersion === req.marker
+        ) {
+          mustVerifyIds.add(prepared.id);
+        }
+      }
+    }
+
+    // Inspect recent verified same-session messages for recentTopic tie-breaking.
+    if (session && req.marker && terms.length <= 2) {
+      const cutoffAt = store.now() - ttl;
+      for (const row of store.db
+        .prepare(
+          `SELECT id FROM recall_prepared
+           WHERE host=? AND project=? AND role='user' AND recent_topic_ok=1 AND at > ?
+           ORDER BY at DESC LIMIT 16`,
+        )
+        .all(host, project, cutoffAt)) {
+        const recordId = String(row.id);
+        if (!stagedPreparedMap.has(recordId)) {
+          mustVerifyIds.add(recordId);
+        }
+      }
+      for (const prepared of stagedPreparedMap.values()) {
+        if (
+          prepared.host === host &&
+          prepared.project === project &&
+          prepared.role === "user" &&
+          prepared.recentTopicOk &&
+          prepared.at !== null &&
+          prepared.at > cutoffAt
+        ) {
+          mustVerifyIds.add(prepared.id);
+        }
+      }
+    }
+
+    // Populate publishable proofs for cloud search AND cloud hostOrigin citation resolution.
+    // Keep hostOriginIds separate from mustVerifyIds so high-priority term matches run FIRST
+    // and hostOrigin records never consume candidate verification slots.
+    const hostOriginIds = new Set<string>();
+    const mayResolveCloudCitation =
+      Boolean(citation) &&
+      requested &&
+      ["smart", "parallel"].includes(permission.strategy) &&
+      (store.get<number>("recallCited", keyOf(version, citation)) ?? 0) > store.now();
+    if ((!citation && requested && strategy !== "local") || mayResolveCloudCitation) {
+      for (const row of store.db
+        .prepare(
+          `SELECT prepared.id FROM recall_prepared prepared
+           WHERE prepared.host=? AND prepared.project=? AND prepared.role='user'
+             AND prepared.evidence_key IN (SELECT json_extract(value,'$.evidence') FROM records WHERE kind='hostOrigin')`,
+        )
+        .all(host, project)) {
+        const recordId = String(row.id);
+        if (!stagedPreparedMap.has(recordId)) {
+          hostOriginIds.add(recordId);
+        }
+      }
+      if (stagedPreparedMap.size) {
+        const originKeys = new Set(
+          store.db
+            .prepare(
+              "SELECT json_extract(value,'$.evidence') AS evidence FROM records WHERE kind='hostOrigin'",
+            )
+            .all()
+            .map((row) => String(row.evidence)),
+        );
+        for (const prepared of stagedPreparedMap.values()) {
+          if (
+            prepared.host === host &&
+            prepared.project === project &&
+            originKeys.has(prepared.evidenceKey)
+          ) {
+            hostOriginIds.add(prepared.id);
+          }
+        }
+      }
+    }
+
+    const metaStmt = store.db.prepare(
+      "SELECT trace_only, noise_category, text_hash, rule_version, policy_hash, chunks_json FROM recall_prepared WHERE id=?",
+    );
+    let inspected = 0;
+    let verifiedRecordCount = 0;
+    const targetVerifiedRecords = Math.max(
+      24,
+      Math.min(req.topK ?? limits.results, limits.results) * 4,
+    );
+    const maxVerifiedRecords = Math.max(64, targetVerifiedRecords * 2);
+
+    const verifyRecordById = (recordId: string, proofsOnly = false): boolean => {
+      if (verifiedIds.has(recordId)) return false;
+      verifiedIds.add(recordId);
+      const raw = store.rawValue("hostMessage", recordId);
+      if (!raw) return false;
+      inspected++;
+      const staged = stagedPreparedMap.get(recordId);
+      let precomputed:
+        | {
+            traceOnly?: boolean;
+            noiseCategory?: NoiseCategory;
+            chunks?: ChunkSpanMeta[];
+            textHash?: string;
+            ruleVersion?: string;
+            policyHash?: string;
+          }
+        | undefined;
+      if (staged) {
+        precomputed = {
+          traceOnly: staged.traceOnly,
+          noiseCategory: staged.noiseCategory,
+          chunks: staged.chunks,
+          textHash: staged.textHash,
+          ruleVersion: staged.ruleVersion,
+          policyHash: staged.policyHash,
+        };
+      } else {
+        const storedMeta = metaStmt.get(recordId) as
+          | {
+              trace_only: number;
+              noise_category: string | null;
+              text_hash: string;
+              rule_version: string;
+              policy_hash: string;
+              chunks_json: string;
+            }
+          | undefined;
+        if (storedMeta) {
+          precomputed = {
+            traceOnly: storedMeta.trace_only >= 1,
+            noiseCategory: storedMeta.noise_category
+              ? (storedMeta.noise_category as NoiseCategory)
+              : undefined,
+            textHash: String(storedMeta.text_hash),
+            ruleVersion: String(storedMeta.rule_version),
+            policyHash: String(storedMeta.policy_hash),
+            chunks: JSON.parse(String(storedMeta.chunks_json)) as ChunkSpanMeta[],
+          };
+        }
+      }
+      const outcome = verifyAndEmitHostRow(
+        recordId,
+        raw,
+        projectScope,
+        policyKey,
+        proofsOnly ? new Set<number>() : topChunksForRecord(recordId),
+        precomputed,
+      );
+      if (!proofsOnly && outcome.emitted) {
+        verifiedRecordCount++;
+        return true;
+      }
+      return false;
+    };
+
+    const lookupTerms = !citation && terms.length ? queryLookupTerms(terms) : [];
+    if (lookupTerms.length && stagedPreparedMap.size) {
+      const lookupSet = new Set(lookupTerms);
+      for (const prepared of stagedPreparedMap.values()) {
+        if (
+          prepared.host !== host ||
+          prepared.project !== project ||
+          prepared.role !== "user" ||
+          prepared.traceOnly ||
+          prepared.at === null ||
+          prepared.at < windowStartAt
+        ) {
+          continue;
+        }
+        for (const posting of prepared.postings) {
+          if (lookupSet.has(posting.term)) {
+            registerChunkTermMatch(prepared.id, posting.chunkIndex, posting.term, 1.5);
+          }
+        }
+      }
+    }
+
+    type TermCursor = {
+      term: string;
+      exhausted: boolean;
+      cursorAt: number;
+      cursorId: string;
+      cursorChunk: number;
+      weight: number;
+    };
+    const termCursors: TermCursor[] = lookupTerms.map((lookupTerm) => ({
+      term: lookupTerm,
+      exhausted: false,
+      cursorAt: 0,
+      cursorId: "",
+      cursorChunk: 0,
+      weight: 1,
+    }));
+
+    const firstPageStmt = store.db.prepare(
+      `SELECT id, chunk_index, at FROM recall_terms
+       WHERE host=? AND project=? AND term=? AND at >= ?
+       ORDER BY at DESC, id ASC, chunk_index ASC
+       LIMIT ?`,
+    );
+    const nextPageStmt = store.db.prepare(
+      `SELECT id, chunk_index, at FROM recall_terms
+       WHERE host=? AND project=? AND term=? AND at >= ? AND at <= ?
+         AND (at < ? OR (at = ? AND (id > ? OR (id = ? AND chunk_index > ?))))
+       ORDER BY at DESC, id ASC, chunk_index ASC
+       LIMIT ?`,
+    );
+
+    const fetchTermPage = (pageIndex: number): boolean => {
+      let fetchedAny = false;
+      for (const cursor of termCursors) {
+        if (cursor.exhausted) continue;
+        if (performance.now() - start >= limits.localMs - reserve) {
+          metrics.cutoff = "collect";
+          privateTurn = true;
+          return fetchedAny;
+        }
+        const termRows = (
+          pageIndex === 0
+            ? firstPageStmt.all(host, project, cursor.term, windowStartAt, POSTINGS_PAGE_SIZE)
+            : nextPageStmt.all(
+                host,
+                project,
+                cursor.term,
+                windowStartAt,
+                cursor.cursorAt,
+                cursor.cursorAt,
+                cursor.cursorAt,
+                cursor.cursorId,
+                cursor.cursorId,
+                cursor.cursorChunk,
+                POSTINGS_PAGE_SIZE,
+              )
+        ) as Array<{ id: string; chunk_index: number; at: number }>;
+
+        if (pageIndex === 0) {
+          cursor.weight = 1 + 1 / Math.max(1, termRows.length);
+        }
+        if (termRows.length < POSTINGS_PAGE_SIZE) {
+          cursor.exhausted = true;
+        }
+        if (termRows.length > 0) {
+          fetchedAny = true;
+          const lastRow = termRows[termRows.length - 1];
+          cursor.cursorAt = Number(lastRow.at);
+          cursor.cursorId = String(lastRow.id);
+          cursor.cursorChunk = Number(lastRow.chunk_index);
+          for (const row of termRows) {
+            const recordId = String(row.id);
+            if (stagedPreparedMap.has(recordId)) continue;
+            registerChunkTermMatch(recordId, Number(row.chunk_index), cursor.term, cursor.weight);
+          }
+        }
+      }
+      return fetchedAny;
+    };
+
+    // Fetch page 0 across all lookup terms first so multi-term matches combine before verification.
+    if (termCursors.length) {
+      fetchTermPage(0);
+    }
+
+    // Always verify mustVerifyIds (citation, current marker, recentTopic, hostOrigin) first.
+    for (const recordId of [...mustVerifyIds].sort()) {
+      if (performance.now() - start >= limits.localMs - reserve) {
+        metrics.cutoff = "collect";
+        privateTurn = true;
+        break;
+      }
+      pendingTermIds.delete(recordId);
+      verifyRecordById(recordId);
+    }
+
+    // Verify term-matched candidates in distinct-term priority order, paginating through
+    // recall_terms when earlier candidates fail live permission/privacy/withdrawal checks.
+    const verifyPendingBatch = () => {
+      const orderedPending = [...pendingTermIds].sort(
+        (left, right) => recordPriority(right) - recordPriority(left) || left.localeCompare(right),
+      );
+      pendingTermIds.clear();
+      for (const recordId of orderedPending) {
+        if (
+          verifiedRecordCount >= maxVerifiedRecords ||
+          (verifiedRecordCount >= targetVerifiedRecords && recordPriority(recordId) < 2)
+        ) {
+          break;
+        }
+        if (performance.now() - start >= limits.localMs - reserve) {
+          metrics.cutoff = "collect";
+          privateTurn = true;
+          break;
+        }
+        verifyRecordById(recordId);
+      }
+    };
+
+    verifyPendingBatch();
+
+    for (let page = 1; page < MAX_POSTINGS_PAGES; page++) {
+      if (metrics.cutoff || verifiedRecordCount >= targetVerifiedRecords) break;
+      if (!termCursors.some((cursor) => !cursor.exhausted)) break;
+      const fetched = fetchTermPage(page);
+      if (!fetched && pendingTermIds.size === 0) break;
+      verifyPendingBatch();
+    }
+
+    // Finally, supplement cloud publishable proofs for remaining unverified hostOrigins
+    // without emitting weak candidates or consuming verifiedRecordCount budget.
+    for (const recordId of [...hostOriginIds].sort()) {
+      if (verifiedIds.has(recordId)) continue;
+      if (performance.now() - start >= limits.localMs - reserve) {
+        metrics.cutoff = "collect";
+        privateTurn = true;
+        break;
+      }
+      verifyRecordById(recordId, true);
+    }
+
+    // Preserve exact reason distinction (`no_match` vs `no_candidates` vs `no_authorized_candidates`).
+    if (!hasAuthorizedCandidatePool && verifiedRecordCount === 0 && !citation && !metrics.cutoff) {
+      const probeRows = store.db
+        .prepare(
+          `SELECT id FROM recall_prepared
+           WHERE host=? AND project=? AND role='user' AND trace_only=0
+             AND (at >= ? OR at IS NULL)
+           ORDER BY candidate_ok DESC, at DESC
+           LIMIT 8`,
+        )
+        .all(host, project, windowStartAt) as Array<{ id: string }>;
+      const probeIds: string[] = [];
+      for (const row of probeRows) {
+        const recordId = String(row.id);
+        if (!stagedPreparedMap.has(recordId)) probeIds.push(recordId);
+      }
+      for (const prepared of stagedPreparedMap.values()) {
+        if (
+          prepared.host === host &&
+          prepared.project === project &&
+          prepared.role === "user" &&
+          !prepared.traceOnly &&
+          (prepared.at === null || prepared.at >= windowStartAt)
+        ) {
+          probeIds.push(prepared.id);
+        }
+      }
+      for (const probeId of probeIds.slice(0, 8)) {
+        if (performance.now() - start >= limits.localMs - reserve) {
+          metrics.cutoff = "collect";
+          privateTurn = true;
+          break;
+        }
+        verifyRecordById(probeId);
+        if (hasAuthorizedCandidatePool || proofs.size > 0) break;
+      }
+    }
+
+    return { inspected, noiseExcluded, noiseByCategory };
+  }
+
+  function collect() {
+    const policyKey = keyOf("history-text-v1", cfg.controls?.sensitiveTerms);
+    const collectStart = performance.now();
+    const reserve = Math.min(20, limits.localMs / 5);
+    const projectScope = scopeId(store, source, host, cwd);
+    let outcome: {
+      inspected: number;
+      noiseExcluded: number;
+      noiseByCategory: Partial<Record<NoiseCategory, number>>;
+    };
+    if (!store.historyFallback) {
+      try {
+        outcome = collectIndexed(projectScope, policyKey, reserve);
+      } catch {
+        store.historyFallback = true;
+        stagedPreparedMap.clear();
+        candidates.length = 0;
+        outcome = collectFallback(projectScope, policyKey, reserve);
+      }
+    } else {
+      outcome = collectFallback(projectScope, policyKey, reserve);
+    }
+    metrics.inspected = outcome.inspected;
     metrics.misses = checks.misses;
     metrics.fallback = store.historyFallback;
     metrics.collect = elapsed(collectStart);
-    diagnostics.unverifiedHistory = inspected - originals.size;
+    metrics.scan = metrics.collect;
+    metrics.noiseExcluded = outcome.noiseExcluded;
+    if (Object.keys(outcome.noiseByCategory).length) {
+      metrics.noiseByCategory = outcome.noiseByCategory;
+    }
+    diagnostics.noiseExcluded = outcome.noiseExcluded;
+    diagnostics.unverifiedHistory = outcome.inspected - originals.size;
   }
   function rank() {
     if (ranked || detail.reason) return;
     ranked = true;
     const extrasStart = performance.now();
     skippedExtras = metrics.cutoff === "collect";
+    const stampBeforeResult = !skippedExtras ? supply.extrasStamp?.() : undefined;
+    extrasStampBefore =
+      typeof stampBeforeResult === "string" ? stampBeforeResult : stampBeforeResult?.stamp;
+    extrasNextExpiryAt =
+      typeof stampBeforeResult === "object" && stampBeforeResult?.nextExpiryAt !== undefined
+        ? stampBeforeResult.nextExpiryAt
+        : Infinity;
+    extrasCheckedAt = store.now();
     const extras = skippedExtras
       ? []
       : (supply.extras?.(project, new Set(proofs.keys()), relevant, checks) ?? []);
@@ -810,6 +1743,8 @@ export function prepareRecall(
       const match = candidates.find((item) => item.ref === citation);
       if (match) local.push(match);
       detail.local = local.length;
+      metrics.chunkHits = local.filter((item) => item.chunk !== undefined).length;
+      diagnostics.chunkHits = metrics.chunkHits;
       return;
     }
     const context = privateTurn ? undefined : recentTopic?.words;
@@ -817,7 +1752,7 @@ export function prepareRecall(
       input.prompt ?? "",
     );
     const cache = keyOf(
-      "keyword-v6",
+      "keyword-v7",
       procedural,
       active,
       diagnostics.includePrivate,
@@ -826,7 +1761,9 @@ export function prepareRecall(
       candidates,
       context,
     );
+    const rankCacheStart = performance.now();
     const stored = store.get<{ until: number; ranks: [number, number][] }>("recallRanks", cache);
+    cacheMs += elapsed(rankCacheStart);
     if (stored && stored.until > store.now()) {
       detail.cached = true;
       for (const [index, score] of stored.ranks) local.push({ ...candidates[index], score });
@@ -837,7 +1774,7 @@ export function prepareRecall(
       indexer.rebuild(
         candidates.map((item, index) => ({
           id: String(index),
-          relPath: item.ref + ".md",
+          relPath: `${index}-${item.ref}.md`,
           absPath: "",
           scope: "default",
           kind: "personal",
@@ -883,11 +1820,15 @@ export function prepareRecall(
       diagnostics.localFiltered =
         Object.values(diagnostics.localRaw).reduce((sum, count) => sum + count, 0) - local.length;
     metrics.rank = elapsed(rankStart);
+    metrics.cache = cacheMs;
+    metrics.chunkHits = local.filter((item) => item.chunk !== undefined).length;
+    diagnostics.chunkHits = metrics.chunkHits;
     if (localTime() >= limits.localMs) metrics.cutoff ||= "rank";
     detail.local = local.length;
   }
   const publishable = new Map<string, string>();
   const parentsForCloud = new Set<string>();
+  metrics.prepSetup = elapsed(start);
   if (denied || !fresh) detail.reason = "denied";
   else if (input.reason) detail.reason = input.reason;
   else {
@@ -900,6 +1841,7 @@ export function prepareRecall(
       local.length = 0;
     }
   }
+  metrics.cache = cacheMs;
   metrics.prepared = elapsed(start);
   waitingSince = performance.now();
   const term = active ? req.prompt : hookTerms(input.prompt ?? "");
@@ -985,6 +1927,21 @@ export function prepareRecall(
       metrics.writeWait = elapsed(finishing);
       const extrasChanged = () => {
         const began = performance.now();
+        if (extrasStampBefore !== undefined && supply.extrasStamp) {
+          const now = store.now();
+          if (
+            now >= extrasCheckedAt &&
+            now - extrasCheckedAt < 60_000 &&
+            now < extrasNextExpiryAt
+          ) {
+            const afterResult = supply.extrasStamp();
+            const currentStamp = typeof afterResult === "string" ? afterResult : afterResult?.stamp;
+            if (currentStamp !== undefined && currentStamp === extrasStampBefore) {
+              metrics.extrasRecheck = elapsed(began);
+              return false;
+            }
+          }
+        }
         const current = supply.extras?.(project, new Set(proofs.keys()), relevant, checks) ?? [];
         metrics.extrasRecheck = elapsed(began);
         return extrasHash !== keyOf(current);
@@ -993,16 +1950,32 @@ export function prepareRecall(
       const refs = new Set(
         candidates.filter((item) => item.source === "dream").map((item) => item.ref),
       );
+      const recheckStart = performance.now();
       if (
         !detail.reason &&
         (!valid() || (!skippedExtras && extrasChanged()) || (remote.length && !cloud?.valid()))
       )
         detail.reason = "denied";
+      metrics.recheck = elapsed(recheckStart);
       if (!detail.reason) {
         // Cache writes share the existing final transaction. They must not
         // contend for a writer while other hooks are still collecting.
         const cacheStart = performance.now();
         checks.flush();
+        if (!store.historyFallback) {
+          if (stagedPreparedMap.size) {
+            const liveRules = readPolicy(store);
+            for (const prepared of stagedPreparedMap.values()) {
+              writePreparedHostMessageIfCurrent(store, prepared, { rules: liveRules });
+            }
+          }
+          if (hadOrphanDirty && !store.historyFallback) {
+            cleanOrphanDirtyIds(store);
+          }
+          if (syncCompletedWithoutCutoff && !store.historyFallback) {
+            markScopePreparedState(store, host, project, ruleVersion, currentPolicyHash, true);
+          }
+        }
         saveRanks?.();
         metrics.cacheWrite = elapsed(cacheStart);
         metrics.fallback = store.historyFallback;
@@ -1105,7 +2078,7 @@ export function prepareRecall(
               ? "timeout"
               : detail.cloud === "error"
                 ? "error"
-                : detail.candidates
+                : detail.candidates || hasAuthorizedCandidatePool
                   ? "no_match"
                   : proofs.size
                     ? "no_candidates"
@@ -1146,11 +2119,62 @@ export function prepareRecall(
           });
         }
       }
+      const chunkReturned = items.filter((item) => item.chunk !== undefined).length;
+      const clueReturned = items.some((item) =>
+        ["agent", "dws", "wiki", "daily", "dream", "dingtalk", "memory", "knowledge"].includes(
+          item.source,
+        ),
+      );
+      const rawExcerptReturned = items.some(
+        (item) => item.chunk !== undefined || ["agent", "dws", "daily"].includes(item.source),
+      );
+      metrics.chunkReturned = chunkReturned;
+      metrics.clueReturned = clueReturned;
+      metrics.rawExcerptReturned = rawExcerptReturned;
+      diagnostics.chunkReturned = chunkReturned;
+      diagnostics.clueReturned = clueReturned;
+
+      if (cfg.v3?.detail && detail.reason !== "denied") {
+        if (session) {
+          const clueKey = keyOf(host, project, session);
+          if (clueReturned || rawExcerptReturned) {
+            store.put<TurnClue>("recallTurnClue", clueKey, {
+              trace: traceId,
+              host,
+              project,
+              session,
+              marker: req.marker,
+              at: detail.at,
+              until: store.now() + ttl,
+              hasHistoryClue: clueReturned,
+              hasRawExcerpt: rawExcerptReturned,
+              clueCount: items.length,
+              chunkCount: chunkReturned,
+            });
+          } else {
+            store.drop("recallTurnClue", clueKey);
+          }
+        } else {
+          try {
+            const followUpKind: FollowUpKind = citation
+              ? "query_citation"
+              : req.dingtalkAI === true
+                ? "query_dingtalk_ai"
+                : "query";
+            const followUp = recordFollowUpLookup(store, host, cwd, followUpKind);
+            if (followUp.matched) metrics.followUpOfClue = true;
+          } catch {
+            // Observational metric only; never affect query execution.
+          }
+        }
+      }
+
       const block = render(items, refs, receipt);
       detail.returned = items.length;
       detail.tokens = session ? estimateTokens(block) : 0;
       metrics.finish = elapsed(finishing);
       metrics.partial = !!metrics.cutoff && !!items.length;
+      metrics.total = elapsed(start);
       report(store, host, detail);
       const response: QueryResponse = {
         traceId,
@@ -1158,7 +2182,7 @@ export function prepareRecall(
         cloud: detail.reason === "denied" ? cloudState(mode, "denied") : status,
         mode,
         scopes: diagnostics.includePrivate ? ["default", "private"] : ["default"],
-        latencyMs: elapsed(start),
+        latencyMs: metrics.total,
         approxTokens: estimateTokens(block),
         items: items.map((item) =>
           item.source === "dingtalk"
@@ -1177,6 +2201,7 @@ export function prepareRecall(
                 content: item.text,
                 score: item.score,
                 expandable: false,
+                ...(item.chunk ? { parentRef: item.parentRef, chunk: item.chunk } : {}),
               },
         ),
       };

@@ -269,6 +269,17 @@ export class Registry {
           this.store.put("job", job.key, { ...job, state: "cancelled" });
       }
       this.store.put("cleanup", key, { source: evidence.source, evidence: key, state: "pending" });
+      if (!this.store.historyFallback) {
+        try {
+          this.store.db
+            .prepare(
+              "DELETE FROM recall_terms WHERE id IN (SELECT id FROM recall_prepared WHERE evidence_key=?)",
+            )
+            .run(key);
+        } catch {
+          // Legacy catalogs without recall_prepared/recall_terms skip cleanup.
+        }
+      }
     });
   }
   revoke(source: string, deleted = false) {
@@ -296,6 +307,17 @@ export class Registry {
         state: "pending",
         deleted,
       });
+      if (!this.store.historyFallback) {
+        try {
+          this.store.db
+            .prepare(
+              "DELETE FROM recall_terms WHERE id IN (SELECT id FROM recall_prepared WHERE source_id=?)",
+            )
+            .run(source);
+        } catch {
+          // Legacy catalogs without recall_prepared/recall_terms skip cleanup.
+        }
+      }
     });
   }
 }

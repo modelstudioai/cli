@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { lookup } from "./plugins/dingtalk-dws/search.ts";
 import { keyOf, digest } from "./v3/store.ts";
 import {
@@ -12,7 +14,7 @@ import {
 } from "./adapters/bailian/index.ts";
 import { HeuristicLlmProvider, type LlmProvider } from "./adapters/llm/index.ts";
 import { LocalContext } from "./v3/local-context.ts";
-import { prepareRecall, report } from "./v3/recall.ts";
+import { prepareRecall, recordFollowUpLookup, report } from "./v3/recall.ts";
 import { recordMaterial, readMaterials } from "./v3/recall-material.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
 import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
@@ -344,16 +346,120 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
       }
     };
   if (archive && writable)
+    engine.onExpandLookup = (rawHost, _ids, explicitCwd) => {
+      if (!archive.registry.scopeValid() || !engine.getConfig().v3?.detail || !rawHost) return;
+      const host =
+        rawHost === "claude-code" ? "claude" : rawHost === "agy" ? "antigravity" : rawHost;
+      const cwd = explicitCwd ?? engine.managedProject ?? engine.mdStore.paths.home;
+      recordFollowUpLookup(archive.store, host, cwd, "expand");
+    };
+  if (archive && writable) {
+    const fileBoundaryCache = new Map<string, { validFrom?: number; validUntil?: number }>();
     engine.projectRecall = async (request) => {
       const live = () => engine.getConfig();
       const config = live();
       if (!archive.registry.scopeValid()) throw Error("Identity changed / 身份已变化");
+      const extrasStamp = () => {
+        if (archive.store.historyFallback) return undefined;
+        const rev = archive.store.extrasRevision();
+        if (!rev) return undefined;
+        const now = archive.store.now();
+        let nextExpiryAt = archive.store.earliestSourceEvidenceExpiry(now, rev);
+        const trackBoundary = (timestamp: number | undefined) => {
+          if (
+            typeof timestamp === "number" &&
+            Number.isFinite(timestamp) &&
+            timestamp > now &&
+            timestamp < nextExpiryAt
+          ) {
+            nextExpiryAt = timestamp;
+          }
+        };
+        const liveConfig = live();
+        const homeRoot = engine.mdStore.paths.home;
+        const seenFiles = new Set<string>();
+        const fileStats: string[] = [];
+        const addFileStat = (relFile: string) => {
+          if (!relFile || seenFiles.has(relFile)) return;
+          seenFiles.add(relFile);
+          const fullPath = join(homeRoot, relFile);
+          try {
+            const stat = lstatSync(fullPath);
+            const sig = `${relFile}:${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+            fileStats.push(sig);
+            let boundaries = fileBoundaryCache.get(sig);
+            if (!boundaries) {
+              try {
+                const doc = engine.mdStore.loadDocument(fullPath);
+                const validFrom = doc.frontmatter.valid_from
+                  ? Date.parse(doc.frontmatter.valid_from)
+                  : undefined;
+                const validUntil = doc.frontmatter.valid_until
+                  ? Date.parse(doc.frontmatter.valid_until)
+                  : undefined;
+                boundaries = { validFrom, validUntil };
+              } catch {
+                boundaries = {};
+              }
+              if (fileBoundaryCache.size > 128) fileBoundaryCache.clear();
+              fileBoundaryCache.set(sig, boundaries);
+            }
+            trackBoundary(boundaries.validFrom);
+            trackBoundary(boundaries.validUntil);
+          } catch {
+            fileStats.push(`${relFile}:missing`);
+          }
+        };
+        for (const row of archive.store.db
+          .prepare(
+            "SELECT json_extract(value,'$.file') AS file FROM records WHERE kind IN ('projectMaterial','projection')",
+          )
+          .all()) {
+          if (typeof row.file === "string") addFileStat(row.file);
+        }
+        for (const row of archive.store.db
+          .prepare(
+            "SELECT json_extract(value,'$.journal') AS journal FROM records WHERE kind='dreamNote' AND json_extract(value,'$.journal') LIKE 'daily/%'",
+          )
+          .all()) {
+          if (typeof row.journal === "string") addFileStat(row.journal);
+        }
+        const privateDigest =
+          !request.session &&
+          request.includePrivate === true &&
+          liveConfig.scopes.profiles[request.host]?.includes("private")
+            ? engine.index
+                .listAll()
+                .filter((doc) => doc.scope === "private" && doc.kind !== "daily")
+                .map((doc) => {
+                  trackBoundary(
+                    doc.frontmatter.valid_from ? Date.parse(doc.frontmatter.valid_from) : undefined,
+                  );
+                  trackBoundary(
+                    doc.frontmatter.valid_until
+                      ? Date.parse(doc.frontmatter.valid_until)
+                      : undefined,
+                  );
+                  try {
+                    const stat = lstatSync(doc.absPath);
+                    return `${doc.id}:${doc.mtimeMs}:${doc.raw.length}:${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+                  } catch {
+                    return `${doc.id}:missing`;
+                  }
+                })
+            : [];
+        return {
+          stamp: keyOf(rev, liveConfig, fileStats.sort(), privateDigest),
+          nextExpiryAt,
+        };
+      };
       return engine
         .recallRead(() =>
           prepareRecall(archive.store, config, request, {
             read: (work) => engine.recallRead(work),
             live,
             documents: engine.documents,
+            extrasStamp,
             extras: (project, _proofs, matches, checks) => [
               ...(request.publicOnly
                 ? (archive.cloudDream?.publicClaims(matches, checks) ?? [])
@@ -403,6 +509,7 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
         )
         .execute();
     };
+  }
   // Provisioning is a closed workflow. Its transport is never given to plugins or legacy writers.
   const initializeCloud: RuntimeBundle["initializeCloud"] = (request) => {
     const initTransport = meter.bind(

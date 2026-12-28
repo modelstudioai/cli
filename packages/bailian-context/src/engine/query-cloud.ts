@@ -22,6 +22,12 @@ export type SearchDiagnostics = {
   localRaw?: Record<string, number>;
   localFiltered?: number;
   unverifiedHistory?: number;
+  noiseExcluded?: number;
+  chunkHits?: number;
+  chunkReturned?: number;
+  clueReturned?: boolean;
+  followUpLookup?: boolean;
+  followUpCount?: number;
   invalid?: number;
   duplicate?: number;
   truncated?: number;

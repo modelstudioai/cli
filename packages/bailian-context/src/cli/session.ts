@@ -12,6 +12,13 @@ import { Catalog, keyOf, digest } from "../v3/store.ts";
 import { externalChatReference, hardRestriction, unsafeText } from "../v3/privacy.ts";
 import { Registry } from "../v3/registry.ts";
 import { prepareRecall, logRecall, recordSkip, type Request } from "../v3/recall.ts";
+import {
+  classifyNoise,
+  markAllPreparedState,
+  prepareHostMessageRecord,
+  readPreparedState,
+  writePreparedHostMessage,
+} from "../v3/recall-preprocess.ts";
 import { ownerSubmission } from "./orca-origin.ts";
 import { originalTurn } from "../v3/origin.ts";
 import { recordDocument } from "../v3/originals.ts";
@@ -651,6 +658,9 @@ export function receive(
     const project = keyOf("project", store.scope, realpathSync(cwd));
     let recall: string | undefined;
     let request: Request | undefined;
+    const receiveChecks = store.textChecks();
+    let inlinePreparedCount = 0;
+    const MAX_INLINE_PREPARE_PER_RECEIVE = 8;
     if (submit && (!canRecall || citedBlock(input)))
       recordSkip(store, host, !canRecall ? "denied" : "privacy");
     const codex = host === "codex";
@@ -804,19 +814,37 @@ export function receive(
         speaker: own ? keyOf(store.principal, host, binding) : role,
         self: role === "assistant" ? "other" : own ? "self" : "unknown",
       });
-      store.put("hostMessage", object, {
+      const noise = classifyNoise(text);
+      const storedMessage = {
         at: store.now(),
         generation: limits.generation,
         project,
         parents,
         host,
-        id,
+        id: id as string,
         role,
         text,
         version,
         evidence: proof.key,
         turn: codex && turnId ? keyOf(key, "turn", turnId) : session.turn,
-      });
+        ...(noise.traceOnly ? { traceOnly: true, noiseCategory: noise.category } : {}),
+      };
+      store.put("hostMessage", object, storedMessage);
+      if (
+        role === "user" &&
+        !store.historyFallback &&
+        inlinePreparedCount < MAX_INLINE_PREPARE_PER_RECEIVE
+      ) {
+        const prepared = prepareHostMessageRecord(store, cfg, object, storedMessage, {
+          checks: receiveChecks,
+        });
+        writePreparedHostMessage(store, prepared);
+        inlinePreparedCount++;
+        const prepState = readPreparedState(store);
+        if (prepState.backfilled && !prepState.ruleVersion) {
+          markAllPreparedState(store, prepared.ruleVersion, prepared.policyHash, true);
+        }
+      }
       rememberObject(store, cfg, sourceName, parents.at(-2)!, "项目", basename(cwd), proof.key);
       rememberObject(store, cfg, sourceName, parents.at(-1)!, "会话", undefined, proof.key);
       if (grant) store.put("hostQueue", object, { object, grant });
@@ -1074,6 +1102,7 @@ export function receive(
           store.put("documentSkip", keyOf(key, file), { reason: "invalid_document" });
         }
     }
+    if (inlinePreparedCount > 0) receiveChecks.flush();
     store.put("hostSession", key, session);
     store.put("hostHealth", host, status);
     const bootstrap = canRecall && start && !prior && cfg.scopes.default === "default";

@@ -213,6 +213,7 @@ export class ContextEngine {
   publicClaims?: () => import("../v3/recall.ts").Item[];
   allowCloudHit?: (item: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) => boolean;
   recordCacheHit?: (kind: "memory" | "knowledge") => void;
+  onExpandLookup?: (host: string | undefined, ids: string[], cwd?: string) => void;
 
   readonly stateStore: StateStore;
   readonly mdStore: MarkdownStore;
@@ -778,7 +779,7 @@ export class ContextEngine {
 
   async expand(
     ids: string[],
-    options: { host?: string; scope?: Scope } = {},
+    options: { host?: string; scope?: Scope; cwd?: string; internal?: boolean } = {},
   ): Promise<ExpandResultItem[]> {
     const start = Date.now();
     const cfg = this.getConfig();
@@ -903,6 +904,14 @@ export class ContextEngine {
       approxTokens: estimateTokens(JSON.stringify(results)),
     });
 
+    if (!options.internal) {
+      try {
+        this.onExpandLookup?.(options.host, ids, options.cwd);
+      } catch {
+        // Observational metric only; never affect expand execution.
+      }
+    }
+
     return results;
   }
 
@@ -918,7 +927,7 @@ export class ContextEngine {
       const item = this.localContext?.active().find((row) => row.id === id && row.kind === "skill");
       if (item) return { id, found: true, origin: "local", content: item.value };
     }
-    const [first] = await this.expand([id], options);
+    const [first] = await this.expand([id], { ...options, internal: true });
     if (!first || !first.found) {
       throw new ContextError("NOT_FOUND", first?.message ?? `Skill "${id}" not found.`, 404);
     }

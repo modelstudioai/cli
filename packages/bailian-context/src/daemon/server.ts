@@ -736,6 +736,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       const data = await engine.expand(ids, {
         host: typeof body["host"] === "string" ? body["host"] : undefined,
         scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+        cwd: typeof body["cwd"] === "string" ? body["cwd"] : undefined,
       });
       sendJson(res, 200, { items: data });
       return;

@@ -686,7 +686,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       }
       if (managedHook) {
         let response: unknown = {};
-        let emitted: (() => void) | undefined;
+        let emitted: ((writeOutMs: number) => void) | undefined;
         try {
           const host = canonical(flag("host") ?? "");
           const { hookInput } = await import("./document-hook.ts");
@@ -710,12 +710,13 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                   )
                 : undefined;
               if (resultBlock?.block)
-                emitted = () =>
+                emitted = (writeOutMs: number) =>
                   hookWritten(
                     catalog,
                     host,
                     resultBlock.response.traceId,
                     resultBlock.response.items.length,
+                    writeOutMs,
                   );
               const additionalContext = [
                 result.bootstrap
@@ -769,11 +770,12 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             /* Fail open for the host. */
           }
         }
+        const writeOutStart = performance.now();
         await new Promise<void>((resolveWrite) =>
           process.stdout.write(JSON.stringify(response) + "\n", (error) => {
             if (!error)
               try {
-                emitted?.();
+                emitted?.(performance.now() - writeOutStart);
               } catch {
                 /* best-effort delivery receipt */
               }
@@ -2276,15 +2278,24 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     }
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
+    const expandCwd = process.cwd();
+    if (
+      hostProfile &&
+      [...hosts, "claude-code", "agy"].includes(hostProfile) &&
+      bundle.archive?.store.get("hostInstall", canonical(hostProfile))
+    ) {
+      engine.managedProject = expandCwd;
+    }
     const items = daemonClient
       ? (
           await daemonClient.request<{ items: ExpandResultItem[] }>("POST", "/v1/expand", {
             ids,
             scope,
             host: hostProfile,
+            cwd: expandCwd,
           })
         ).items
-      : await engine.expand(ids, { scope, host: hostProfile });
+      : await engine.expand(ids, { scope, host: hostProfile, cwd: expandCwd });
     const text = items
       .map((it) =>
         it.found

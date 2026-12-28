@@ -44,6 +44,13 @@ export interface CompactRecallItem {
   relPath?: string;
   inlinks?: string[];
   outlinks?: string[];
+  parentRef?: string;
+  chunk?: {
+    index: number;
+    total: number;
+    start: number;
+    end: number;
+  };
 }
 
 export interface StashedFullItem {
@@ -57,6 +64,13 @@ export interface StashedFullItem {
   relPath?: string;
   inlinks?: string[];
   outlinks?: string[];
+  parentRef?: string;
+  chunk?: {
+    index: number;
+    total: number;
+    start: number;
+    end: number;
+  };
 }
 
 export function rrfFuse(
