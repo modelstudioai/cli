@@ -10,6 +10,7 @@ import {
   ExitCode,
   normalizeConfigName,
   readConfigFile,
+  reconcileModelConnection,
   mutateConfigFile,
   deleteConfigProfile,
   DEFAULT_LANGUAGE,
@@ -661,6 +662,7 @@ export function createConfigUiServer(
         await mutateConfigFile(
           (current) => {
             saved = mergeUnmanagedProfileFields(current as Record<string, unknown>, cleaned);
+            reconcileModelConnection(current, saved);
             return saved;
           },
           normalized,

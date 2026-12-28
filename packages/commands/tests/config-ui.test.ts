@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Script } from "node:vm";
+import { createHash } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import {
   activateConfigProfile,
@@ -470,5 +471,35 @@ test("Save & Activate 创建并激活 Profile；删除激活项后切回 default
     expect(deleted.status).toBe(200);
     expect(deleted.json.activeProfile).toBe("default");
     expect(readConfigProfiles().active).toBe("default");
+  });
+});
+
+test("表单保存不把旧 Key 自动生成的地址传给新 Key，清空地址时不恢复绑定", async () => {
+  await withServer(async (port) => {
+    const apiKey = "sk-ui-fixture";
+    const baseUrl = "https://ws-example.cn-beijing.maas.aliyuncs.com";
+    const initial = {
+      api_key: apiKey,
+      base_url: baseUrl,
+      _model_key_origin: {
+        origin: "https://dashscope.aliyuncs.com" as const,
+        binding: createHash("sha256").update(apiKey).digest("hex"),
+        workspaceId: "ws-example",
+        workspaceOrigin: baseUrl,
+      },
+    };
+    const save = async (key: string, url: string) => {
+      await writeConfigFile(initial, "stage");
+      const response = await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
+        body: { name: "stage", data: { api_key: key, base_url: url, timeout: 60 } },
+      });
+      expect(response.status).toBe(200);
+      return readConfigFile("stage");
+    };
+    expect((await save(apiKey, baseUrl))._model_key_origin).toEqual(initial._model_key_origin);
+    expect((await save("sk-other", baseUrl)).base_url).toBeUndefined();
+    expect((await save("", baseUrl)).base_url).toBeUndefined();
+    expect((await save(apiKey, ""))._model_key_origin).toBeUndefined();
+    expect((await save("sk-other", "https://example.org")).base_url).toBe("https://example.org");
   });
 });

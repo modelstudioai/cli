@@ -3,6 +3,7 @@ import { httpTransport } from "../src/client/transport.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { createHash } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import { makeConfigStore } from "../src/config/store.ts";
 import { makeAuthStore } from "../src/auth/store.ts";
@@ -812,5 +813,36 @@ test("default 配置不对自身应用 capability fallback", async () => {
     const selected = selectApiKeyResolutionSources(defaultSources, "text.chat");
     expect(selected.fallbackFrom).toBeUndefined();
     expect(selected.sources.file.api_key).toBe("sk-default");
+  });
+});
+
+test("重复保存同一地址保留自动绑定，切换和清空时只删除旧绑定", async () => {
+  await inTempConfigDir(async () => {
+    const store = makeConfigStore();
+    const apiKey = "sk-fixture";
+    const baseUrl = "https://ws-alias.cn-beijing.maas.aliyuncs.com";
+    const binding = {
+      origin: "https://dashscope.aliyuncs.com" as const,
+      binding: createHash("sha256").update(apiKey).digest("hex"),
+      workspaceId: "ws-logical",
+      workspaceOrigin: baseUrl,
+    };
+    const initial = { api_key: apiKey, base_url: baseUrl, _model_key_origin: binding };
+    await writeConfigFile(initial);
+    await store.write({ base_url: baseUrl + "/" });
+    expect(store.read()._model_key_origin).toEqual(binding);
+    const auth = makeAuthStore(buildSources({}));
+    await auth.login({ api_key: apiKey, base_url: baseUrl + "/compatible-mode/v1" });
+    expect(store.read()._model_key_origin).toEqual(binding);
+    await auth.login({ api_key: "sk-replacement", base_url: baseUrl });
+    expect(store.read().base_url).toBe(baseUrl);
+    expect(store.read()._model_key_origin).toBeUndefined();
+    await writeConfigFile(initial);
+    await store.write({ api_key: "sk-another" });
+    expect(store.read().base_url).toBeUndefined();
+    expect(store.read()._model_key_origin).toBeUndefined();
+    await writeConfigFile(initial);
+    await store.unset(["base_url"]);
+    expect(store.read()._model_key_origin).toBeUndefined();
   });
 });

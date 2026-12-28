@@ -13,7 +13,6 @@ export function visibleConfig({
   _telemetry_account: _account,
   _telemetry_openapi: _openapiAccount,
   _console_token_signer: _consoleSigner,
-  _model_key_request: _keyRequest,
   _rejected_console_tokens: _rejectedConsoleTokens,
   _auth_exchange_cooldowns: _authExchangeCooldowns,
   _model_key_origin: _keyOrigin,
@@ -23,7 +22,6 @@ export function visibleConfig({
   | "_telemetry_account"
   | "_telemetry_openapi"
   | "_console_token_signer"
-  | "_model_key_request"
   | "_rejected_console_tokens"
   | "_auth_exchange_cooldowns"
   | "_model_key_origin"

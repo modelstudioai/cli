@@ -74,7 +74,6 @@ export interface ConfigFile {
   _telemetry_openapi?: TelemetryAccount;
   /** Proof for concurrent automatic renewal only. Never used to select the next signer. */
   _console_token_signer?: string;
-  _model_key_request?: string;
   _rejected_console_tokens?: string[];
   _auth_exchange_cooldowns?: Record<string, AuthExchangeCooldown>;
   _model_key_origin?: {
@@ -116,7 +115,6 @@ export const CONFIG_FILE_KEYS = [
   "_telemetry_account",
   "_telemetry_openapi",
   "_console_token_signer",
-  "_model_key_request",
   "_rejected_console_tokens",
   "_auth_exchange_cooldowns",
   "_model_key_origin",
@@ -261,12 +259,6 @@ export function parseConfigFile(
     /^[a-f0-9]{64}$/u.test(obj._console_token_signer)
   )
     out._console_token_signer = obj._console_token_signer;
-  if (
-    !out.api_key &&
-    typeof obj._model_key_request === "string" &&
-    /^[a-f0-9-]{36}$/u.test(obj._model_key_request)
-  )
-    out._model_key_request = obj._model_key_request;
   if (Array.isArray(obj._rejected_console_tokens)) {
     const rejected = obj._rejected_console_tokens
       .filter(

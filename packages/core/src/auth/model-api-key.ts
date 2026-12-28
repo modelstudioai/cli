@@ -266,7 +266,6 @@ export async function ensureModelApiKey(
             ...current,
             api_key: apiKey,
             base_url: workspaceOrigin,
-            _model_key_request: undefined,
             _model_key_origin: {
               origin,
               binding: modelKeyOriginBinding(apiKey),

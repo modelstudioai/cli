@@ -180,6 +180,8 @@ export async function mutateConfigFile(
       if (configName) raw[configName] = next;
       else {
         for (const key of CONFIG_FILE_KEYS) delete raw[key];
+        // Retire the legacy local key-creation marker on the next write.
+        if (typeof raw._model_key_request === "string") delete raw._model_key_request;
         // The parser migrates this legacy scalar to access_token. Leaving the
         // old key behind would restore the credential after signing out.
         if (typeof raw.accessToken === "string") delete raw.accessToken;
