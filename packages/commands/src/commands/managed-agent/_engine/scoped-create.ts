@@ -163,12 +163,7 @@ export async function loadScopedCreateProject(
     );
   }
   const provider = "bailian";
-  if (!host.settings.dryRun)
-    assertProviderCredentials(
-      loaded.config.providers,
-      (args) => formatCommand(host.identity, args),
-      [provider],
-    );
+  if (!host.settings.dryRun) assertProviderCredentials(loaded.config.providers, [provider]);
   installSdkTransport();
   const stateBackend = new LocalFileStateBackend({ configPath: loaded.configPath });
   return {

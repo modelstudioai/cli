@@ -1,12 +1,11 @@
 import {
-  REGIONS,
+  modelStudioRegionOverride,
   PRE_MODEL_STUDIO_HOST,
   PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type AcsQueryParams,
   type Client,
   type Language,
-  type Region,
   BailianError,
   ExitCode,
 } from "bailian-cli-core";
@@ -35,13 +34,6 @@ export interface ModelStudioOpenApiResponse {
   Data?: unknown;
 }
 
-function resolveDashScopeRegion(baseUrl: string): Region {
-  for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
-    if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
-  }
-  return "cn";
-}
-
 /**
  * Resolve ModelStudio OpenAPI region.
  * Priority: explicit override → BAILIAN_MODELSTUDIO_REGION → DashScope base URL preset.
@@ -50,7 +42,7 @@ export function resolveModelStudioRegionId(opts: {
   baseUrl: string;
   regionOverride?: string;
 }): ModelStudioRegionId {
-  const override = opts.regionOverride?.trim() || process.env.BAILIAN_MODELSTUDIO_REGION?.trim();
+  const override = modelStudioRegionOverride(opts.baseUrl, opts.regionOverride);
   if (override) {
     if (override === "cn-hangzhou") {
       throw new BailianError(
@@ -65,9 +57,6 @@ export function resolveModelStudioRegionId(opts: {
     );
   }
 
-  const dashScopeRegion = resolveDashScopeRegion(opts.baseUrl);
-  if (dashScopeRegion === "intl") return "ap-southeast-1";
-  if (dashScopeRegion === "us") return "us-east-1";
   return "cn-beijing";
 }
 

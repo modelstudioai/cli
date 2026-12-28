@@ -1,5 +1,4 @@
-import { formatCommand } from "bailian-cli-core";
-import { defineCommand, BailianError, ExitCode } from "bailian-cli-core";
+import { defineCommand } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
 import { displayWidth, padEnd } from "bailian-cli-runtime";
 import { formatNumber } from "../shared/format.ts";
@@ -100,7 +99,7 @@ export default defineCommand({
   },
   exampleArgs: ["", "--page 2", "--page-size 20", "--model qwen-turbo", "--output json"],
   async run(ctx) {
-    const { identity, settings, flags } = ctx;
+    const { settings, flags } = ctx;
     const page = Number(flags.page) || 1;
     const pageSize = Number(flags.pageSize) || 10;
     const modelFilter = flags.model || undefined;
@@ -115,20 +114,7 @@ export default defineCommand({
       return;
     }
 
-    let result: unknown;
-    try {
-      result = await ctx.client.console(HISTORY_API, requestData);
-    } catch (err) {
-      if (err instanceof BailianError && err.message.includes("NotLogined")) {
-        throw new BailianError(
-          "session expired.",
-          ExitCode.AUTH,
-          `Run \`${formatCommand(identity, "auth login --console")}\` to re-authenticate.`,
-        );
-      }
-      throw err;
-    }
-
+    const result = await ctx.client.console(HISTORY_API, requestData);
     const resp = extractResponseData(result as Record<string, unknown>);
     let records = (resp.records as LimitApplicationItem[]) ?? [];
     const total = (resp.items as number) ?? records.length;
