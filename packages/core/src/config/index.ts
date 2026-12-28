@@ -6,6 +6,7 @@ export {
   DEFAULT_LANGUAGE,
   DOCS_HOSTS,
   REGIONS,
+  modelStudioRegionOverride,
   SUPPORTED_LANGUAGES,
   isApiKeyCapability,
   normalizeApiKeyCapabilities,

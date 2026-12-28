@@ -1,5 +1,5 @@
-import { formatCommand, type Identity, type LocalizedText } from "bailian-cli-core";
-import { akskGuidePage } from "bailian-cli-runtime";
+import { formatCommand, type CommandOutput, type LocalizedText } from "bailian-cli-core";
+import { akskGuidePage, openApiPasteCommand } from "bailian-cli-runtime";
 import { isOpenPathTimeout, openInBrowser } from "../shared/local-server.ts";
 import { resolveConsoleOrigin, type LoginDeps } from "./login-console.ts";
 
@@ -17,12 +17,11 @@ export interface OpenApiGuideOptions {
   noBrowser?: boolean;
 }
 
-export interface OpenApiPasteOptions {
-  site?: string;
-  config?: string;
-}
+type GuideDeps = Omit<LoginDeps, "output"> & {
+  output: Pick<CommandOutput, "result" | "warning">;
+};
 
-function localizeGuide(deps: LoginDeps, text: LocalizedText): string {
+function localizeGuide(deps: GuideDeps, text: LocalizedText): string {
   if (typeof text === "string") return text;
   return deps.localize ? deps.localize(text) : text["en-US"];
 }
@@ -32,57 +31,47 @@ export function resolveAkskGuideUrl(site?: string): string {
   return akskGuidePage(resolveConsoleOrigin(site));
 }
 
-/** Paste-ready command after the browser guide completes. */
-export function openApiPasteCommand(identity: Identity, options: OpenApiPasteOptions = {}): string {
-  const parts = ["auth login --open-api --access-key-id <id> --access-key-secret <secret>"];
-  // Always echo the resolved site. It is exactly the site the guide page targeted,
-  // so pinning it can never be wrong; omitting it lets a Profile default override an
-  // explicit choice (e.g. file `console_site: international` + `--console-site domestic`
-  // would otherwise save the credential to the international gateway).
-  if (options.site) {
-    parts.push(`--console-site ${options.site}`);
-  }
-  if (options.config?.trim()) {
-    parts.push(`--config ${options.config.trim()}`);
-  }
-  return formatCommand(identity, parts.join(" "));
-}
-
-/**
- * Open (or print) the AK/SK guide page. Does not wait for a callback — SecretKey
- * never returns through the browser. The URL and the paste-ready command are printed
- * before awaiting the opener, so a slow or hanging `open` / `xdg-open` never withholds
- * what the user needs to act on — the same ordering rule `login-console.ts` follows by
- * registering the callback before opening the browser.
- *
- * The wait is capped via `openInBrowser(url, { timeoutMs })`: on desktops where
- * `xdg-open` stays attached to the browser, an uncapped await would keep the prompt
- * away and the user could not paste the follow-up command. An opener killed at that
- * cap is an unconfirmed outcome — never reported as a failure, never as a success.
- */
+/** The guide never receives credentials or waits for an authorization callback. */
 export async function runOpenApiGuide(
-  deps: LoginDeps,
+  deps: GuideDeps,
   options: OpenApiGuideOptions = {},
 ): Promise<{ url: string; browserOpened: boolean }> {
   const url = resolveAkskGuideUrl(options.site);
-  const paste = openApiPasteCommand(deps.identity, {
-    site: options.site,
-    config: options.config,
-  });
+  const paste = openApiPasteCommand(formatCommand(deps.identity), options);
+  const data = {
+    action: "auth.login",
+    method: "open-api-guide",
+    url,
+    paste_command: paste,
+    no_browser: !!options.noBrowser,
+    config_file: deps.authStore.path,
+  };
+  if (deps.settings.dryRun) {
+    const preview = options.noBrowser
+      ? localizeGuide(deps, {
+          "en-US":
+            "Would print the AccessKey setup URL and follow-up command without opening a browser:",
+          "zh-CN": "将打印 AccessKey 配置地址与后续命令，不自动打开浏览器：",
+        })
+      : localizeGuide(deps, {
+          "en-US":
+            "Would open the AccessKey setup URL in your browser and print the follow-up command:",
+          "zh-CN": "将在浏览器中打开 AccessKey 配置地址并打印后续命令：",
+        });
+    deps.output.result(data, { text: `${preview}\n${url}\n${paste}` });
+    return { url, browserOpened: false };
+  }
 
-  deps.output.info(
-    `${localizeGuide(deps, {
-      "en-US": "Open the following URL in your browser:",
-      "zh-CN": "请在浏览器中打开以下地址：",
-    })}\n${url}`,
-  );
-
-  deps.output.info(
-    localizeGuide(deps, {
-      "en-US": `After finishing the guide, return here and paste your AccessKey:\n    ${paste}`,
-      "zh-CN": `按照引导完成操作后，回到当前命令行粘贴AccessKey：\n    ${paste}`,
-    }),
-  );
+  // Print text before a slow OS opener can block it. JSON needs the opener's outcome.
+  const result = { ...data, config: deps.settings.configName ?? "default" };
+  if (deps.settings.output === "text") {
+    deps.output.result(result, {
+      text: localizeGuide(deps, {
+        "en-US": `Open the AccessKey setup page in your browser:\n${url}\nAfter setup, replace the placeholders and run this command locally to save the pair:\n${paste}`,
+        "zh-CN": `请在浏览器中打开 AccessKey 配置页面：\n${url}\n完成向导后，请替换占位符并在本地运行以下命令保存密钥对：\n${paste}`,
+      }),
+    });
+  }
 
   let browserOpened = false;
   if (!options.noBrowser) {
@@ -94,22 +83,25 @@ export async function runOpenApiGuide(
         deps.output.warning(
           localizeGuide(deps, {
             "en-US":
-              "Could not confirm the browser opened: the system open command did not return in time. Open the URL above manually if no tab appeared.",
+              "Could not confirm the browser opened: the system open command did not return in time. Open the setup URL manually if no tab appeared.",
             "zh-CN":
-              "未能确认浏览器是否打开：系统打开命令超时未返回。若没有新标签页，请手动打开上方地址。",
+              "未能确认浏览器是否打开：系统打开命令超时未返回。若没有新标签页，请手动打开配置地址。",
           }),
         );
       } else {
         const reason = error instanceof Error ? error.message : String(error);
         deps.output.warning(
           localizeGuide(deps, {
-            "en-US": `Could not open a browser automatically (${reason}). Open the URL above manually.`,
-            "zh-CN": `无法自动打开浏览器（${reason}）。请手动打开上方地址。`,
+            "en-US": `Could not open a browser automatically (${reason}). Open the setup URL manually.`,
+            "zh-CN": `无法自动打开浏览器（${reason}）。请手动打开配置地址。`,
           }),
         );
       }
     }
   }
 
+  if (deps.settings.output === "json") {
+    deps.output.result({ ...result, browser_opened: browserOpened });
+  }
   return { url, browserOpened };
 }

@@ -311,6 +311,8 @@ export function visibleGlobalFlags(cmd?: {
 export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Explicit runtime confirmation. A read-only planner may skip lookups used solely to classify risk. */
   readonly confirmed?: boolean;
+  /** Check whether the current product exposes a recovery command. */
+  hasCommand?: (path: string) => boolean;
   /** Resolve a unique registered product path; older hosts may omit this capability. */
   commandPath?: (command: AnyCommand) => string[] | undefined;
   /** Read-only preparation result, supplied only after the runtime confirmation gate. */

@@ -40,6 +40,7 @@ import {
   resolveRecoveryConfigName,
   describeAuthState,
   resolveModelBaseUrlState,
+  modelStudioRegionOverride,
   makeConfigStore,
   makeAuthStore,
   flushTelemetry,
@@ -468,6 +469,29 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               }
             }
           }
+          const modelEndpoint = resolveModelBaseUrlState(sources);
+          const openApiRegion =
+            res.command.flags?.regionId && !preControlPlane
+              ? modelStudioRegionOverride(
+                  modelEndpoint.baseUrl,
+                  typeof ownFlags.regionId === "string" ? ownFlags.regionId : undefined,
+                )
+              : undefined;
+          const setRecoveryConfigName = (name: string | undefined, selected: ResolutionSources) => {
+            const endpoint =
+              selected === sources ? modelEndpoint : resolveModelBaseUrlState(selected);
+            reporter.setRecoveryConfigName(name, {
+              openApiRegion,
+              consoleRegion:
+                selected === sources ? settings.consoleRegion : selected.file.console_region,
+              consoleSite: selected === sources ? settings.consoleSite : selected.file.console_site,
+              baseUrl:
+                endpoint.baseUrlIsDefault && !selected.file._model_key_origin
+                  ? undefined
+                  : endpoint.baseUrl,
+            });
+          };
+          setRecoveryConfigName(settings.recoveryConfigName, sources);
           const ctx: RunContext = {
             hasCommand,
             withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
@@ -494,12 +518,12 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               warning: (diagnostic) => reporter.output.warning(diagnostic),
             }),
             commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
-            setRecoveryConfigName: (name) => reporter.setRecoveryConfigName(name),
+            setRecoveryConfigName,
             client: new Client({
               identity,
               settings,
               debug: (diagnostic) => reporter.output.debug(diagnostic),
-              ...resolveModelBaseUrlState(sources),
+              ...modelEndpoint,
               // `auth: "none"` commands keep this Client, so it needs its own
               // per-run record; the other auth domains get a fresh one from
               // authStage.
