@@ -4,6 +4,11 @@ import { normalizeModelBaseUrl } from "./model-base-url.ts";
 import { ORDINARY_WORKSPACE_REGIONS } from "./model-endpoints.ts";
 export { modelGateway, type ModelGateway } from "./model-endpoints.ts";
 
+export function validateModelWorkspaceId(workspaceId: string): void {
+  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId) || /^(trial|token-plan)$/i.test(workspaceId))
+    throw new UsageError("Invalid Workspace ID. / 工作空间 ID 无效。");
+}
+
 export function resolveGatewayOrigin({
   configured,
   workspaceId,
@@ -19,8 +24,7 @@ export function resolveGatewayOrigin({
       "Unsupported model region. Set --base-url. / 模型地域不支持，请指定 --base-url。",
     );
   if (workspaceId) {
-    if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId) || /^(trial|token-plan)$/i.test(workspaceId))
-      throw new UsageError("Invalid Workspace ID. / 工作空间 ID 无效。");
+    validateModelWorkspaceId(workspaceId);
     return workspaceMaaSOrigin(workspaceId, region);
   }
   return workspaceMaaSOrigin("trial", region);

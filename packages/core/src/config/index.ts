@@ -86,4 +86,9 @@ export {
   rewriteUrlForPre,
   type PreControlPlane,
 } from "./control-plane.ts";
-export { modelGateway, resolveGatewayOrigin, type ModelGateway } from "./model-gateway.ts";
+export {
+  modelGateway,
+  resolveGatewayOrigin,
+  validateModelWorkspaceId,
+  type ModelGateway,
+} from "./model-gateway.ts";

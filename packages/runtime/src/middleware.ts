@@ -40,6 +40,7 @@ import {
   resolveTelemetryAccountUid,
   resolveTelemetrySite,
   selectApiKeyResolutionSources,
+  validateModelWorkspaceId,
   trackCommandExecution,
 } from "bailian-cli-core";
 import { maybeShowStatusBar } from "./output/status-bar.ts";
@@ -239,6 +240,7 @@ function selectApiKeyTarget(ctx: RunContext) {
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
   const selection = selectApiKeyResolutionSources(sources, capability);
   if (!command.requiresOpenApi && typeof ctx.flags?.workspaceId === "string") {
+    validateModelWorkspaceId(ctx.flags.workspaceId);
     selection.sources = {
       ...selection.sources,
       flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
