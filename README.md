@@ -359,6 +359,8 @@ In China, Skill installation activates inactive MCP dependencies by default, whi
 
 By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
 
+QwenWork uses `~/.qwenworkcn/skills`. Run `bl skill add --name bailian-protocol,bailian-gen --agent qwenwork` to install only in QwenWork. Automatic distribution preserves independently installed QwenWork skills with the same name and prints a warning.
+
 **MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.
