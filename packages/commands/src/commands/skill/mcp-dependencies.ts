@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BailianError, fetchSkillsIndex, type CommandContext } from "bailian-cli-core";
+import { BailianError, ExitCode, fetchSkillsIndex, type CommandContext } from "bailian-cli-core";
 import { prepareLifecycle, writeServer, type LifecyclePlan } from "../mcp/server-lifecycle.ts";
 import type { McpRequestContext } from "../mcp/server-response.ts";
 import type { Revision, unpackRevision } from "./packages.ts";
@@ -121,12 +121,37 @@ export class SkillAddPackages {
   }
   async plan(ctx: Context, skills: Set<string>) {
     const codes = [...this.owners(skills).keys()];
-    this.steps = codes.length
-      ? (await prepareLifecycle(ctx, codes.join(","), "activate")).data
-      : [];
+    this.steps =
+      codes.length && ctx.client.hasApiKey
+        ? (await prepareLifecycle(ctx, codes.join(","), "activate")).data
+        : [];
   }
-  async report(ctx: Context, skills: Set<string>, preview: boolean) {
+  async report(ctx: Context, skills: Set<string>, preview: boolean, required: boolean) {
     const owners = this.owners(skills);
+    if (owners.size && !ctx.client.hasApiKey) {
+      const status = required ? "failed" : "skipped";
+      return {
+        fields: {
+          mcp_dependency_status: status,
+          mcp_dep_results: [...owners].map(([code, names]) => ({
+            code,
+            skills: names,
+            status,
+            reason: "missing_credentials",
+          })),
+        },
+        firstError: required
+          ? new BailianError(
+              this.localize({
+                "en-US":
+                  "MCP activation requires credentials. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
+                "zh-CN": "开通 MCP 需要鉴权，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+              }),
+              ExitCode.AUTH,
+            )
+          : undefined,
+      };
+    }
     const results = [];
     let firstError: BailianError | undefined;
     for (const step of this.steps) {

@@ -58,7 +58,7 @@ async function dependencyReport(
   preview: boolean,
 ) {
   return staged
-    ? staged.report(ctx, successfulSkills(report), preview)
+    ? staged.report(ctx, successfulSkills(report), preview, ctx.flags.withMcp === true)
     : { fields: { mcp_dep_results: [], mcp_dependency_status: "disabled" }, firstError: undefined };
 }
 function outputReport(
@@ -66,6 +66,17 @@ function outputReport(
   report: AddReport,
   deps: Awaited<ReturnType<typeof dependencyReport>>,
 ) {
+  if (deps.fields.mcp_dependency_status === "skipped") {
+    ctx.output.warning({
+      code: "MCP_CREDENTIALS_MISSING",
+      message: {
+        "en-US":
+          "Skipping MCP activation. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together to activate dependencies.",
+        "zh-CN":
+          "已跳过 MCP 开通。如需开通依赖，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+      },
+    });
+  }
   const text =
     "text" in report && !deps.fields.mcp_dep_results.length ? { text: report.text } : undefined;
   ctx.output.result(
@@ -98,9 +109,9 @@ export default defineSkillCommand<typeof flags, SkillAddPackages | undefined>({
   notes: [
     {
       "en-US":
-        "Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.",
+        "Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Missing credentials skip MCP activation unless explicitly requested with --with-mcp true. Use --with-mcp false to install only.",
       "zh-CN":
-        "用 --dry-run 查看所选版本声明的依赖及开通计划。开通依赖可能产生费用。国际站安装 OSS 包时默认跳过，需开通可加 --with-mcp true。公开 OSS 包可免鉴权安装，检查其 MCP 服务需要百炼 API Key。只安装 Skill 可用 --with-mcp false。",
+        "用 --dry-run 查看所选版本声明的依赖及开通计划。开通依赖可能产生费用。国际站安装 OSS 包时默认跳过，需开通可加 --with-mcp true。公开 OSS 包可免鉴权安装，凭证不全时默认跳过 MCP 开通，显式指定 --with-mcp true 则报错。只安装 Skill 可用 --with-mcp false。",
     },
   ],
   validate(flags) {

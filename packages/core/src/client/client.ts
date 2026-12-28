@@ -156,6 +156,10 @@ export class Client {
     return { identity: this.deps.identity, settings: this.deps.settings, debug: this.deps.debug };
   }
 
+  get hasApiKey(): boolean {
+    return Boolean(this.deps.apiCred);
+  }
+
   private requireApi(): ApiKeyCredential {
     if (!this.deps.apiCred) {
       throw new BailianError("This command needs a model-domain API key.", ExitCode.AUTH);

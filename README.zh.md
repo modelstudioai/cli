@@ -340,7 +340,7 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
 
-安装 Skill 时默认配置包内声明的 MCP 依赖。国际站安装公开 OSS 包时默认跳过，需要配置时加 `--with-mcp true`。开通服务可能产生费用。使用 `--dry-run` 预览，或加 `--with-mcp false` 跳过配置。
+安装 Skill 时默认配置包内声明的 MCP 依赖。凭证不全时，公开 OSS 包仍会安装并提示跳过 MCP。显式要求开通依赖时会返回鉴权错误。国际站安装公开 OSS 包时默认跳过，需要配置时加 `--with-mcp true`。开通服务可能产生费用。使用 `--dry-run` 预览，或加 `--with-mcp false` 跳过配置。
 
 默认情况下，`bl skill init`、`bl skill add` 和 `bl skill update` 会把 Skill 安装到 `~/.bailian/skills`，并链接到检测到的每个编程 Agent。如果只想保留在 `~/.bailian/skills`，执行 `bl config set --key skill_fanout --value false`；显式指定 `--agent <id>` 时仍会安装到该 Agent。
 

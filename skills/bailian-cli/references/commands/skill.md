@@ -46,7 +46,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Checking their declared MCP services requires a Bailian API key. Use --with-mcp false to install only.
+- Use --dry-run to inspect the selected package versions and preview MCP activation. Activating dependencies may incur charges. International OSS installs skip activation unless you pass --with-mcp true. Public OSS packages install without a key. Missing credentials skip MCP activation unless explicitly requested with --with-mcp true. Use --with-mcp false to install only.
 
 #### Examples
 

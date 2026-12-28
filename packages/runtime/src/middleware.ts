@@ -425,8 +425,12 @@ export const authStage: Middleware = async (ctx, next) => {
         !externalMcp
       ) {
         missingKey = err;
-      } else if (requireCredential && !(missing && apiKeyRequirement === "optional")) {
-        throw err;
+      } else if (requireCredential) {
+        const optionalMissing =
+          apiKeyRequirement === "optional" &&
+          err instanceof CredentialError &&
+          (missing || err.reason === "missing-model-url");
+        if (!optionalMissing) throw err;
       }
     }
     if (

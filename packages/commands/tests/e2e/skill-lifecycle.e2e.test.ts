@@ -1061,15 +1061,54 @@ test("OSS dependency activation uses the paired gateway over the environment wor
   ]);
 });
 
+test.each([["--name", "reader"], ["--all"]])(
+  "OSS %s installs without MCP when only an ordinary Key is set",
+  async (...selector) => {
+    const { run, requests, home } = fixture();
+    const result = await run(["add", ...selector], { DASHSCOPE_BASE_URL: "" });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(existsSync(join(home, "config", "skills", "reader", "SKILL.md"))).toBe(true);
+    expect(requests).toEqual(["/index.json", "/reader/skill.tar.br"]);
+    expect(result.stderr).not.toContain("MCP_CREDENTIALS_MISSING");
+  },
+);
+
+test("OSS skips optional MCP with an unpaired key but explicit activation and cloud still fail", async () => {
+  const { run, requests, state } = fixture();
+  state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+  const env = { DASHSCOPE_BASE_URL: "" };
+  const args = ["add", "--name", "reader"];
+  const result = await run(args, env);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    mcp_dependency_status: "skipped",
+    mcp_dep_results: [
+      {
+        code: "market-finance",
+        status: "skipped",
+        reason: "missing_credentials",
+        skills: ["reader"],
+      },
+    ],
+  });
+  expect(result.stderr).toContain("DASHSCOPE_BASE_URL");
+  const enabled = await run([...args, "--with-mcp", "true"], env);
+  expect(enabled.exitCode).toBe(3);
+  expect(enabled.stderr).toContain("DASHSCOPE_BASE_URL");
+  const cloud = await run(["add", "--code", id], env);
+  expect(cloud.exitCode).toBe(3);
+  expect(requests.every((path) => !path.startsWith("/api/"))).toBe(true);
+});
+
 test("OSS fan-out reads the same manifest, supports explicit credentials and keeps installation available without a key", async () => {
   const { home, run, requests, state } = fixture();
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
   const args = ["add", "--name", "reader"];
   const offline = await run(args, { DASHSCOPE_API_KEY: "" });
-  expect(offline.exitCode, offline.stderr).toBe(3);
+  expect(offline.exitCode, offline.stderr).toBe(0);
   expect(JSON.parse(offline.stdout)).toMatchObject({
     summary: { succeeded: 1 },
-    mcp_dep_results: [{ code: "market-finance", status: "failed" }],
+    mcp_dep_results: [{ code: "market-finance", status: "skipped" }],
   });
   expect(existsSync(join(home, "config", "skills", "reader", "mcp-config.json"))).toBe(true);
   expect(requests).toEqual(["/index.json", "/reader/skill.tar.br"]);
