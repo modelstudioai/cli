@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.29.0] - 2026-12-28
+
+### Skills
+
+- [Added] **Evaluation and ops skills**: New `bailian-eval` and `bailian-ops` skills index command manuals and scenario guides by task; `bl skill init` installs them with the family.
+- [Added] **QwenWork install target**: Skill commands detect QwenWork (`~/.qwenworkcn`) apart from Qwen Code; use `--agent qwenwork`. Independently installed QwenWork skills are preserved with a `QWENWORK_SKILL_PRESERVED` warning.
+- [Changed] **Command manual ownership**: eval, monitor, log, alert, doctor, ticket and quota manuals move to the new skills; cmodel moves to bailian-finetune. Refresh installed skills with `bl skill update --source oss`.
+- [Changed] **On-demand skill installation**: When a task needs a missing domain skill, agents ask once and install only that skill (`bl skill add --name <skill> --agent <agent-id> --scope <scope>`); when skipped, they continue with `--help`.
+- [Changed] **Per-skill version checks**: Each official skill's version is checked on first use; agents ask before updating and re-verify afterwards instead of refreshing silently.
+
+### CLI updates
+
+- [Fixed] **Workspace setup hints**: Missing-workspace errors suggested the invalid `config set workspace_id <id>`; they now show the working `config set --key workspace_id --value <id>`.
+- [Fixed] **Help matches real commands**: Hints and examples now use actual paths such as `flow-agent workflow save` and `deploy text create`; `log trace get --hours` documents its real 24-hour default; `speech synthesize` usage marks `--voice` required.
+
 ## [2.28.0] - 2026-12-25
 
 ### Music generation
