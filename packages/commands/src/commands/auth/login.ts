@@ -92,7 +92,7 @@ export default defineCommand({
       description: {
         "en-US":
           "Model API base URL, required for ordinary API keys and optional for Token Plan (sk-sp-)",
-        "zh-CN": "模型 API 地址，普通 Key 必填，Token Plan（sk-sp-）可省略",
+        "zh-CN": "模型 API 的 Base URL，普通 API Key 必填，Token Plan 订阅 Key（sk-sp-）可省略",
       },
     },
     console: {
@@ -150,7 +150,7 @@ export default defineCommand({
         "en-US":
           "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Obtains STS credentials and a Console session on demand",
         "zh-CN":
-          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。首次调用时按需兑换 STS 凭证和控制台会话",
+          "推荐使用阿里云 OAuth 登录。默认使用中国站，国际站请传入 --console-site international。登录后按需获取 STS 凭证和 Console Token",
       },
     },
     ...ALIYUN_OAUTH_LOGIN_FLAGS,
@@ -195,13 +195,13 @@ export default defineCommand({
       "en-US":
         "Interactive Console or OpenAPI: prefer --oauth. It obtains a console session and temporary STS on demand — no permanent AccessKey required.",
       "zh-CN":
-        "交互式 Console / OpenAPI：优先 --oauth。登录后按需自动兑换临时 STS 和控制台会话，兑换时提示所用凭证。",
+        "交互式使用 Console 或 OpenAPI 时，推荐通过 --oauth 登录。CLI 会按需自动获取 STS 凭证和 Console Token，并提示所用的凭证来源。",
     },
     {
       "en-US":
         "When neither a model API key nor a base URL is set, the first model command can create an ordinary key and save it with its workspace endpoint. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.",
       "zh-CN":
-        "未配置 API Key 和 Base URL 时，首次调用模型可自动创建普通 API Key，并将它与工作空间地址一起保存。导入普通 Key 须同时传入 --api-key 和 --base-url。Token Plan（sk-sp-）可省略地址。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
+        "未配置 API Key 和 Base URL 时，首次调用模型可自动创建普通 API Key，并将它与工作空间地址一起保存。手动导入普通 API Key 时，请同时传入 --api-key 和 --base-url。Token Plan 订阅 Key（sk-sp-）可省略 --base-url，仅用于调用模型，不能管理席位或成员。",
     },
     {
       "en-US":

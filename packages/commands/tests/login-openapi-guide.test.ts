@@ -145,8 +145,16 @@ test("runOpenApiGuide 在打开器被上限杀掉时报「未确认」而不是�
 test("runOpenApiGuide with --no-browser skips openInBrowser", async () => {
   openInBrowser.mockReset();
 
-  const result = await runOpenApiGuide(makeDeps(), { noBrowser: true });
+  const infos: string[] = [];
+  const result = await runOpenApiGuide(
+    {
+      ...makeDeps({ infos }),
+      localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
+    },
+    { noBrowser: true },
+  );
 
+  expect(infos.join("\n")).toContain("粘贴 AccessKey：");
   expect(result.browserOpened).toBe(false);
   expect(openInBrowser).not.toHaveBeenCalled();
 });

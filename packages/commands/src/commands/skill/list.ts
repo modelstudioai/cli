@@ -137,7 +137,7 @@ export default defineSkillCommand({
     {
       "en-US":
         "The Skill API uses the configured base URL. International sites default to the public OSS registry.",
-      "zh-CN": "Skill API 使用当前配置的服务地址。国际站默认查询公开 OSS Registry。",
+      "zh-CN": "Skill API 使用当前配置的服务地址。国际站默认查询公开 OSS 目录。",
     },
     {
       "en-US":

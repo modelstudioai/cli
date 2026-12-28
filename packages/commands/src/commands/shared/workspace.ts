@@ -19,7 +19,7 @@ export const WORKSPACE_FLAG = {
       "en-US":
         "Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.",
       "zh-CN":
-        "工作空间 ID。仅用于选择网关的用法已废弃，请改用 --base-url。业务资源仍可指定空间 ID。",
+        "工作空间 ID。通过此参数选择网关的用法已废弃，请改用 --base-url。仍可用此参数指定业务资源所属的空间。",
     },
   },
 } satisfies FlagsDef;

@@ -80,7 +80,7 @@ export async function runOpenApiGuide(
   deps.output.info(
     localizeGuide(deps, {
       "en-US": `After finishing the guide, return here and paste your AccessKey:\n    ${paste}`,
-      "zh-CN": `按照引导完成操作后，回到当前命令行粘贴AccessKey：\n    ${paste}`,
+      "zh-CN": `按照引导完成操作后，回到当前命令行粘贴 AccessKey：\n    ${paste}`,
     }),
   );
 

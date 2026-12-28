@@ -82,7 +82,7 @@ export default defineSkillCommand({
       "en-US":
         "Searching with --source store uses the configured base URL and a Bailian API key. International sites default to the public OSS registry. For OSS results, use skill_name with --name to get or install a skill.",
       "zh-CN":
-        "使用 --source store 搜索时使用已配置的服务地址和百炼 API Key。国际站默认搜索公开 OSS Registry。查看或安装 OSS 搜索结果时，将 skill_name 传给 --name。",
+        "指定 --source store 时，CLI 使用已配置的服务地址和百炼 API Key 搜索。国际站默认搜索公开 OSS 目录。查看或安装 OSS 搜索结果时，将 skill_name 传给 --name。",
     },
     {
       "en-US":
