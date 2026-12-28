@@ -6,6 +6,21 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.29.0] - 2026-12-28
+
+### Skills
+
+- [新增] **评测与运维 Skill**：新增 `bailian-eval` 和 `bailian-ops`，按任务索引命令手册与场景指南；`bl skill init` 会一并安装。
+- [新增] **QwenWork 安装目标**：Skill 命令识别千问办公（`~/.qwenworkcn`），与 Qwen Code 区分，可用 `--agent qwenwork` 定向安装；其独立安装的 Skill 会被保留并提示 `QWENWORK_SKILL_PRESERVED`。
+- [变更] **命令手册归属调整**：eval、monitor、log、alert、doctor、ticket、quota 手册移入新 Skill，cmodel 移入 bailian-finetune；运行 `bl skill update --source oss` 刷新已安装 Skill。
+- [变更] **缺失 Skill 按需补装**：任务缺少领域 Skill 时先询问一次，只安装所需 Skill（`bl skill add --name <skill> --agent <agent-id> --scope <scope>`）；跳过时改用 `--help` 继续。
+- [变更] **按 Skill 校验版本**：首次使用每个官方 Skill 时单独比对版本；更新前先询问、更新后复核，不再静默刷新。
+
+### CLI 更新
+
+- [修复] **workspace-id 配置提示**：缺工作空间时的提示原先是无法执行的 `config set workspace_id <id>`，现改为可用的 `config set --key workspace_id --value <id>`。
+- [修复] **帮助与示例对齐实际命令**：提示和示例改用 `flow-agent workflow save`、`deploy text create` 等真实路径；`log trace get --hours` 标明实际默认 24 小时；`speech synthesize` 用法标明 `--voice` 必填。
+
 ## [2.28.0] - 2026-12-25
 
 ### 音乐生成
