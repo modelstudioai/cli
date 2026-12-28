@@ -50,13 +50,10 @@ describe("e2e: memory node show", () => {
 
 describe.skipIf(!isMemoryE2EReady())("e2e: memory node show (live)", () => {
   test("不存在的节点被服务端拒绝（非 0 退出）", async () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID?.trim() ?? "";
     const { exitCode, stderr } = await runCommandE2e(MEMORY_NODE_SHOW_ROUTES, [
       "memory",
       "node",
       "show",
-      "--workspace-id",
-      workspaceId,
       "--node-id",
       `no-such-node-${Date.now()}`,
       "--output",

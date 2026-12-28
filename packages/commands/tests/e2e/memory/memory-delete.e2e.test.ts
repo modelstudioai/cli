@@ -194,13 +194,10 @@ describe.skipIf(!isMemoryE2EReady())("e2e: memory delete (live)", () => {
       expect(listedNode.meta_data?.marker).toBe(marker);
 
       // node show 只有 workspace 作用域（无 --library-id flag）
-      const workspaceId = process.env.BAILIAN_WORKSPACE_ID?.trim() ?? "";
       const showRes = await runCommandE2e(MEMORY_DELETE_ROUTES, [
         "memory",
         "node",
         "show",
-        "--workspace-id",
-        workspaceId,
         "--node-id",
         addedNodeId,
         "--output",

@@ -33,7 +33,7 @@ pnpm run test:journey            # 全部 journey（无凭证时全部 skip）
 vp test packages/commands/tests/e2e/knowledge/journeys/j1-cold-start.e2e.test.ts
 ```
 
-live 运行需 `.env`：`BAILIAN_E2E=1` + DashScope API key + `BAILIAN_WORKSPACE_ID`；J5 另需 `BAILIAN_E2E_CONNECTOR=1`。
+live 运行需 `.env`：`BAILIAN_E2E=1` + DashScope API key + `DASHSCOPE_BASE_URL`；J5 另需 `BAILIAN_E2E_CONNECTOR=1`。
 
 J6 还需要显式设置 `BAILIAN_E2E_INIT_JOURNEY=1`，使用专用测试 Workspace。知识库创建即可能计费，标准版共享免费额度不保证本次免费，样例模型调用另计：
 
@@ -47,7 +47,7 @@ pnpm exec vp test packages/commands/tests/e2e/knowledge/journeys/j6-init.e2e.tes
 
 ## 目录同步远端契约（独立开启）
 
-`../knowledge-sync-contract.e2e.test.ts` 验证同名文件新旧版本共存、标签到 fileId/docId 的唯一关联、分页和索引删除最终一致性。它会创建一个专用知识库和三份测试文件；创建即可能计费，模型调用费用另计。使用专用测试 Workspace，并同时设置 `BAILIAN_E2E=1`、可用的 API Key、`BAILIAN_WORKSPACE_ID` 和 `BAILIAN_E2E_SYNC_CONTRACT=1`。
+`../knowledge-sync-contract.e2e.test.ts` 验证同名文件新旧版本共存、标签到 fileId/docId 的唯一关联、分页和索引删除最终一致性。它会创建一个专用知识库和三份测试文件；创建即可能计费，模型调用费用另计。使用专用测试 Workspace，并同时设置 `BAILIAN_E2E=1`、可用的 API Key、`DASHSCOPE_BASE_URL` 和 `BAILIAN_E2E_SYNC_CONTRACT=1`。
 
 ```sh
 pnpm exec vp test packages/commands/tests/e2e/knowledge/knowledge-sync-contract.e2e.test.ts
@@ -88,11 +88,11 @@ pnpm exec vp test packages/commands/tests/e2e/knowledge/journeys/rag-media.e2e.t
 
 ## J7 目录同步验收（独立开启）
 
-配置知识库 API Key 与 `BAILIAN_WORKSPACE_ID` 后，通过 `BAILIAN_E2E_SYNC_JOURNEY=1` 单独开启 `j7-doc-sync.e2e.test.ts`。测试新建独立知识库（可能产生运行时长及模型费用），验证添加、无变复跑、替换确认、本地删除保留与显式删除；每一步核对未托管哨兵仍存在。测试结束先删除知识库，成功后才删除本次源文件；资源清理结果写入 `resources.json`。只有完整真实测试通过才构成旅程验收，默认跳过不代表通过。
+配置知识库 API Key 与 `DASHSCOPE_BASE_URL` 后，通过 `BAILIAN_E2E_SYNC_JOURNEY=1` 单独开启 `j7-doc-sync.e2e.test.ts`。测试新建独立知识库（可能产生运行时长及模型费用），验证添加、无变复跑、替换确认、本地删除保留与显式删除；每一步核对未托管哨兵仍存在。测试结束先删除知识库，成功后才删除本次源文件；资源清理结果写入 `resources.json`。只有完整真实测试通过才构成旅程验收，默认跳过不代表通过。
 
 ## F02-03 WebM 跳过验证（独立开启）
 
-配置知识库 API Key、`BAILIAN_WORKSPACE_ID` 和 `BAILIAN_E2E=1`，并安装 `ffmpeg` 后运行：
+配置知识库 API Key、`DASHSCOPE_BASE_URL` 和 `BAILIAN_E2E=1`，并安装 `ffmpeg` 后运行：
 
 ```bash
 BAILIAN_E2E_SYNC_WEBM=1 pnpm exec vp test packages/commands/tests/e2e/knowledge/journeys/sync-webm.e2e.test.ts

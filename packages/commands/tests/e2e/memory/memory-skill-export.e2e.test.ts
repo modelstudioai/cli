@@ -50,13 +50,10 @@ describe("e2e: memory skill export", () => {
 
 describe.skipIf(!isMemoryE2EReady())("e2e: memory skill export (live)", () => {
   test("不存在的节点被服务端拒绝（非 0 退出）", async () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID?.trim() ?? "";
     const { exitCode, stderr } = await runCommandE2e(MEMORY_SKILL_EXPORT_ROUTES, [
       "memory",
       "skill",
       "export",
-      "--workspace-id",
-      workspaceId,
       "--node-id",
       `no-such-node-${Date.now()}`,
       "--output",

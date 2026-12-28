@@ -79,17 +79,8 @@ export async function pollUntil<T>(
 export async function deleteKbWithRetry(
   runner: (args: string[]) => Promise<RunCliResult>,
   indexId: string,
-  workspaceId: string,
 ): Promise<RunCliResult> {
-  const args = [
-    "knowledge",
-    "delete",
-    "--index-id",
-    indexId,
-    "--yes",
-    "--workspace-id",
-    workspaceId,
-  ];
+  const args = ["knowledge", "delete", "--index-id", indexId, "--yes"];
   let deleteRun = await runner(args);
   for (let retry = 0; retry < 5 && deleteRun.exitCode !== 0; retry++) {
     if (!deleteRun.stderr.includes("IndexStatusError")) break; // other errors are not retried
@@ -295,7 +286,6 @@ export async function createKbWithDocs(
   routes: E2eRouteExports,
   journeyId: string,
   markers: string[],
-  workspaceId: string,
 ): Promise<KbFixture> {
   const fileIds: string[] = [];
   for (const [markerIndex, marker] of markers.entries()) {
@@ -306,8 +296,6 @@ export async function createKbWithDocs(
       "upload",
       "--file",
       filePath,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -330,8 +318,6 @@ export async function createKbWithDocs(
     "--description",
     `journey ${journeyId} fixture knowledge base (safe to delete)`,
     ...fileIds.flatMap((fileId) => ["--doc-id", fileId]),
-    "--workspace-id",
-    workspaceId,
     "--wait",
     "--output",
     "json",
@@ -358,13 +344,11 @@ export async function cleanupKbFixture(
   reporter: JourneyReporter,
   routes: E2eRouteExports,
   fixture: Partial<KbFixture>,
-  workspaceId: string,
 ): Promise<void> {
   if (fixture.indexId) {
     const deleteRun = await deleteKbWithRetry(
       (args) => reporter.runStep("cleanup: kb delete", routes, args),
       fixture.indexId,
-      workspaceId,
     );
     if (deleteRun.exitCode === 0) reporter.markCleaned(fixture.indexId);
   }
@@ -376,8 +360,6 @@ export async function cleanupKbFixture(
       "--file-id",
       fileId,
       "--yes",
-      "--workspace-id",
-      workspaceId,
     ]);
     if (fileDeleteRun.exitCode === 0) reporter.markCleaned(fileId);
   }
@@ -427,7 +409,6 @@ export async function patchSearchServiceRetrievalConfig(
   reporter: JourneyReporter,
   routes: E2eRouteExports,
   agentId: string,
-  workspaceId: string,
 ): Promise<void> {
   const getRun = await reporter.runStep("service get (patch retrieval config)", routes, [
     "knowledge",
@@ -437,8 +418,6 @@ export async function patchSearchServiceRetrievalConfig(
     agentId,
     "--agent-version",
     "beta",
-    "--workspace-id",
-    workspaceId,
     "--output",
     "json",
   ]);
@@ -468,8 +447,6 @@ export async function patchSearchServiceRetrievalConfig(
     agentId,
     "--config-file",
     configFile,
-    "--workspace-id",
-    workspaceId,
   ]);
   if (updateRun.exitCode !== 0) {
     throw new Error(`service update failed while patching retrieval config: ${updateRun.stderr}`);

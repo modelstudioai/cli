@@ -91,14 +91,10 @@ interface KbListResponse {
 }
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("list 返回 rows 数组", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(KNOWLEDGE_KB_LIST_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -112,8 +108,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
     const jsonRun = await runCommandE2e(KNOWLEDGE_KB_LIST_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -121,8 +115,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
     const quietRun = await runCommandE2e(KNOWLEDGE_KB_LIST_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -136,8 +128,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
     const jsonRun = await runCommandE2e(KNOWLEDGE_KB_LIST_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -151,8 +141,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
       "list",
       "--name",
       firstName,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -168,8 +156,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb list (live)", () => {
       "1",
       "--page-size",
       "1",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);

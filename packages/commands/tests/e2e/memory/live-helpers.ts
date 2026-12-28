@@ -39,14 +39,13 @@ export function memoryJourney(
     makeE2eOutputDir("memory-live"),
     `${userId}-${libraryId || "default"}.jsonl`,
   );
-  const workspace = process.env.BAILIAN_WORKSPACE_ID!.trim();
-  const scope = ["--workspace-id", workspace, ...(libraryId ? ["--library-id", libraryId] : [])];
+  const scope = libraryId ? ["--library-id", libraryId] : [];
   async function invoke<T>(args: string[]): Promise<T> {
     const workspaceOnly = args[0] === "node" || args[0] === "skill";
     const result = await runCommandE2e(routes, [
       "memory",
       ...args,
-      ...(workspaceOnly ? ["--workspace-id", workspace] : scope),
+      ...(workspaceOnly ? [] : scope),
       "--output",
       "json",
     ]);

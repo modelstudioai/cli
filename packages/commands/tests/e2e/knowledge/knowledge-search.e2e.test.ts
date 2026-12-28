@@ -196,7 +196,6 @@ interface SearchResponse {
 
 describe.skipIf(!isSearchE2EReady())("e2e: knowledge search (live)", () => {
   const agentId = process.env.BAILIAN_E2E_SEARCH_AGENT_ID!;
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
 
   test("search returns results in JSON mode", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(KNOWLEDGE_SEARCH_ROUTES, [
@@ -206,8 +205,6 @@ describe.skipIf(!isSearchE2EReady())("e2e: knowledge search (live)", () => {
       "什么是大模型",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -234,8 +231,6 @@ describe.skipIf(!isSearchE2EReady())("e2e: knowledge search (live)", () => {
       "RAG",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "text",
     ]);
@@ -252,8 +247,6 @@ describe.skipIf(!isSearchE2EReady())("e2e: knowledge search (live)", () => {
       "test",
       "--agent-id",
       "aid-invalid-not-exist",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -268,7 +261,6 @@ describe.skipIf(!isSearchE2EReady())("e2e: knowledge search (live)", () => {
 describe.skipIf(!isMultimodalSearchE2EReady())(
   "e2e: knowledge search --image live (常驻 fixture)",
   () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
     const imageSearchAgentId = process.env.BAILIAN_E2E_IMAGE_SEARCH_AGENT_ID!;
 
     test("多模态服务接受 --image 并返回 Success", async () => {
@@ -281,8 +273,6 @@ describe.skipIf(!isMultimodalSearchE2EReady())(
         "图里有什么",
         "--agent-id",
         imageSearchAgentId,
-        "--workspace-id",
-        workspaceId,
         "--image",
         "https://dashscope.oss-cn-beijing.aliyuncs.com/images/dog_and_girl.jpeg",
         "--output",
@@ -299,7 +289,6 @@ describe.skipIf(!isMultimodalSearchE2EReady())(
 describe.skipIf(!isTableSearchE2EReady())(
   "e2e: knowledge search 表格库 live (常驻 fixture)",
   () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
     const tableSearchAgentId = process.env.BAILIAN_E2E_TABLE_SEARCH_AGENT_ID!;
 
     test("表格行召回: 命中 fixture 已知单元格值", async () => {
@@ -311,8 +300,6 @@ describe.skipIf(!isTableSearchE2EReady())(
         "颜色填充",
         "--agent-id",
         tableSearchAgentId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -335,8 +322,6 @@ describe.skipIf(!isTableSearchE2EReady())(
         tableSearchAgentId,
         "--agent-version",
         "not-a-version",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);

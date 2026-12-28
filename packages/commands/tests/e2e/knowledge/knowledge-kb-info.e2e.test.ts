@@ -50,14 +50,10 @@ interface KbListResult {
 }
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb info (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("先 list 取 id 再 info 断言分组字段", async () => {
     const listRun: KbListResult = await runCommandE2e(KNOWLEDGE_KB_INFO_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -69,8 +65,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb info (live)", () => {
       "info",
       "--index-id",
       firstId,
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toMatch(/Basic:/);
@@ -85,8 +79,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb info (live)", () => {
       "info",
       "--index-id",
       "idx-not-exist-e2e",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(exitCode).not.toBe(0);
     expect(stderr).toMatch(/not found/i);

@@ -7,8 +7,7 @@
  * No hardcoded fallback on purpose: a stale ID would make live cases fail with
  * a confusing InvalidParameter instead of skipping via `isMemoryE2EReady()`.
  *
- * The memory API is served on a workspace-specific host, so every case that
- * reaches `run()` — including `--dry-run` — needs a workspace ID.
+ * The model connection comes from the paired environment credentials.
  */
 
 const DEFAULT_E2E_MEMORY_USER_ID = "e2e-vp-test";
@@ -21,17 +20,10 @@ export function memoryUserId(): string {
 // Use a dedicated endpoint independent of the local Console workspace.
 export const TEST_WORKSPACE_ARGS = ["--base-url", "https://ws_test.cn-beijing.maas.aliyuncs.com"];
 
-/**
- * Scope argv for live cases: memory library + workspace. `isMemoryE2EReady()`
- * guarantees both env vars are set.
- */
+/** The connection already selects the workspace. */
 export function memoryScopeCliArgs(): string[] {
   const libraryId = process.env.BAILIAN_E2E_MEMORY_LIBRARY_ID?.trim();
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID?.trim();
-  return [
-    ...(libraryId ? ["--library-id", libraryId] : []),
-    ...(workspaceId ? ["--workspace-id", workspaceId] : []),
-  ];
+  return libraryId ? ["--library-id", libraryId] : [];
 }
 
 /**

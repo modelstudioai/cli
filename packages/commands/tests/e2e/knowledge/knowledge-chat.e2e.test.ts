@@ -364,7 +364,6 @@ interface ChatJsonResult {
 
 describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
   const agentId = process.env.BAILIAN_E2E_CHAT_AGENT_ID!;
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
 
   test("chat (JSON mode) returns answer", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(KNOWLEDGE_CHAT_ROUTES, [
@@ -374,8 +373,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "什么是大模型？",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -395,8 +392,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "什么是RAG？",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "text",
     ]);
@@ -413,8 +408,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "什么是检索增强生成？",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -434,8 +427,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "什么是向量检索？",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "text",
     ]);
@@ -456,8 +447,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "它有哪些应用场景？",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -476,8 +465,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
       "test",
       "--agent-id",
       "aid-invalid-not-exist",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -492,7 +479,6 @@ describe.skipIf(!isChatE2EReady())("e2e: knowledge chat (live)", () => {
 describe.skipIf(!isMultimodalChatE2EReady())(
   "e2e: knowledge chat --image live (常驻 fixture)",
   () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
     const imageChatAgentId = process.env.BAILIAN_E2E_IMAGE_CHAT_AGENT_ID!;
 
     test("多模态问答接受 --image 并返回非空回答", async () => {
@@ -505,8 +491,6 @@ describe.skipIf(!isMultimodalChatE2EReady())(
         "https://dashscope.oss-cn-beijing.aliyuncs.com/images/dog_and_girl.jpeg",
         "--agent-id",
         imageChatAgentId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);

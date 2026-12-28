@@ -537,14 +537,11 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
 
 describe.skipIf(!isSpeechGenerateE2EReady())("e2e: speech generate (live)", () => {
   test("generate downloads a decodable wav via workspace MaaS", async () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!.trim();
     const outDir = makeE2eOutputDir("speech-generate-live");
     const savedPath = join(outDir, "live-sample.wav");
     const result = await runCommandE2e(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
-      "--workspace-id",
-      workspaceId,
       "--text-prompt",
       "用轻松的语气说一句：今天天气不错。",
       "--out-dir",

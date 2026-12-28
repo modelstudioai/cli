@@ -75,8 +75,6 @@ describe("e2e: knowledge kb delete", () => {
 });
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("upload → create → update → upload --index-id → delete → list 验证消失", async () => {
     // Mid-chain failures must not leak the base / data-center files — track created
     // resources and best-effort clean them in finally (only when the chain aborted)
@@ -94,8 +92,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "upload",
         "--file",
         filePath,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -117,8 +113,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "e2e fixture knowledge base (safe to delete)",
         "--doc-id",
         fileId,
-        "--workspace-id",
-        workspaceId,
         "--wait",
         "--poll-interval",
         "3",
@@ -143,8 +137,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "e2e chain updated description",
         "--rerank-min-score",
         "0.3",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(updateRun.exitCode, updateRun.stderr).toBe(0);
       expect(updateRun.stdout).toMatch(/updated/);
@@ -156,8 +148,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "info",
         "--index-id",
         indexId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -187,8 +177,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "--index-id",
         indexId,
         "--wait",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -215,8 +203,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
         "list",
         "--index-id",
         indexId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -236,7 +222,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
       const deleteRun = await deleteKbWithRetry(
         (args) => runCommandE2e(KNOWLEDGE_KB_DELETE_ROUTES, args),
         indexId,
-        workspaceId,
       );
       expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
       expect(deleteRun.stdout).toMatch(/deleted/);
@@ -251,8 +236,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
           "--file-id",
           cleanupFileId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(fileDeleteRun.exitCode, fileDeleteRun.stderr).toBe(0);
       }
@@ -261,8 +244,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
       const listRun = await runCommandE2e(KNOWLEDGE_KB_DELETE_ROUTES, [
         "knowledge",
         "list",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -280,7 +261,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
           await deleteKbWithRetry(
             (args) => runCommandE2e(KNOWLEDGE_KB_DELETE_ROUTES, args),
             indexId,
-            workspaceId,
           );
         }
         for (const cleanupFileId of fixtureFileIds) {
@@ -291,8 +271,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge kb 写链路 (live, 自清
             "--file-id",
             cleanupFileId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
         }
       }

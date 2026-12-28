@@ -1,3 +1,4 @@
+import { liveModelOrigin } from "e2e/gating";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -129,8 +130,6 @@ export class MemoryJourney {
     const result = await runCommandE2e(routes, [
       "memory",
       ...args,
-      "--workspace-id",
-      process.env.BAILIAN_WORKSPACE_ID!.trim(),
       "--output",
       "json",
       "--timeout",
@@ -295,7 +294,7 @@ export class MemoryJourney {
     const result = await eventually(
       async () => {
         const response = await fetch(
-          `https://${process.env.BAILIAN_WORKSPACE_ID!.trim()}.cn-beijing.maas.aliyuncs.com/api/v2/apps/memory/events/${encodeURIComponent(eventId)}`,
+          `${liveModelOrigin()}/api/v2/apps/memory/events/${encodeURIComponent(eventId)}`,
           {
             headers: { Authorization: `Bearer ${process.env.DASHSCOPE_API_KEY}` },
             signal: AbortSignal.timeout(30_000),

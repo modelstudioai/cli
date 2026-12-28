@@ -50,15 +50,13 @@ function markerNodeDisplayFlag(stdout: string, marker: string): boolean | undefi
 }
 
 describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("chunk exclude → 排除标志生效 → include 恢复", async () => {
     const reporter = createJourneyReporter(import.meta.url);
     const marker = uniqueMarker("j3");
     const fixture: Partial<KbFixture> = {};
     try {
       // 1) Create the base and confirm the marker is visible (baseline for judging exclude)
-      const kb = await createKbWithDocs(reporter, JOURNEY_J3_ROUTES, "j3", [marker], workspaceId);
+      const kb = await createKbWithDocs(reporter, JOURNEY_J3_ROUTES, "j3", [marker]);
       Object.assign(fixture, kb);
 
       const chunkListArgs = [
@@ -67,8 +65,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
         "list",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--page-size",
         "100",
         "--output",
@@ -88,8 +84,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
         "list",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -117,8 +111,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
         "--doc-id",
         chunkDocId,
         "--exclude",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(excludeRun.exitCode, excludeRun.stderr).toBe(0);
 
@@ -143,8 +135,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
         "--doc-id",
         chunkDocId,
         "--include",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(includeRun.exitCode, includeRun.stderr).toBe(0);
 
@@ -174,8 +164,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
           "--chunk-id",
           "chunk_nonexistent_e2e_0000",
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ],
       );
       expect(badDeleteRun.exitCode, "不存在的 chunk id 应被服务端拒绝").not.toBe(0);
@@ -192,7 +180,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J3: 检索精修 (live, 自清理
         `失败的删除误伤: ${marker} 不再可见`,
       ).toBe(true);
     } finally {
-      await cleanupKbFixture(reporter, JOURNEY_J3_ROUTES, fixture, workspaceId);
+      await cleanupKbFixture(reporter, JOURNEY_J3_ROUTES, fixture);
       reporter.finalize();
     }
     // Base creation plus three polling phases — timeout sized for the worst path

@@ -894,8 +894,6 @@ describe("e2e: kb stats / category / file / connector / import-oss (静态)", ()
 describe.skipIf(!isKbAdminE2EReady())(
   "e2e: chunk/category/file live (chunk 链路 + category/file 读)",
   () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
     test("file get 不存在的 file-id: 服务端错误原样透传 (非零退出)", async () => {
       const { stderr, exitCode } = await runCommandE2e(KNOWLEDGE_CHUNK_CATEGORY_FILE_ROUTES, [
         "knowledge",
@@ -903,8 +901,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "get",
         "--file-id",
         "file_nonexistent_e2e_0000",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(exitCode).not.toBe(0);
       // Verified live: HTTP 200 + InvalidParameter with a "cant find" message
@@ -922,8 +918,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "get",
         "--name",
         connectorName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -942,8 +936,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           connectorName,
           "--description",
           "e2e fixture connector (PLATFORM, reused across runs)",
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -961,8 +953,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "get",
         "--collection-id",
         connectorId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -982,8 +972,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "list",
         "--max-result",
         "1",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1005,8 +993,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "1",
         "--next-token",
         nextToken,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1028,8 +1014,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "add",
         "--name",
         categoryName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1047,8 +1031,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "list",
         "--name",
         categoryName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1074,8 +1056,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           categoryId,
           "--tag",
           "e2e-upload-tag",
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1089,8 +1069,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--category-id",
           categoryId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1108,8 +1086,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "get",
           "--file-id",
           fileId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1132,8 +1108,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "e2e fixture knowledge base (safe to delete)",
           "--category-id",
           categoryId,
-          "--workspace-id",
-          workspaceId,
           "--wait",
           "--quiet",
           "--output",
@@ -1146,7 +1120,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         const kbDeleteRun = await deleteKbWithRetry(
           (args) => runCommandE2e(KNOWLEDGE_KB_DELETE_ROUTES, args),
           categoryKbId,
-          workspaceId,
         );
         expect(kbDeleteRun.exitCode, kbDeleteRun.stderr).toBe(0);
 
@@ -1158,8 +1131,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--file-id",
           fileId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
 
@@ -1170,8 +1141,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--category-id",
           categoryId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1191,8 +1160,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--category-id",
           categoryId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(categoryDeleteRun.exitCode, categoryDeleteRun.stderr).toBe(0);
 
@@ -1203,8 +1170,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--name",
           categoryName,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1231,8 +1196,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "upload",
         "--file",
         filePath,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1252,8 +1215,6 @@ describe.skipIf(!isKbAdminE2EReady())(
         "e2e fixture knowledge base (safe to delete)",
         "--doc-id",
         fileId,
-        "--workspace-id",
-        workspaceId,
         "--wait",
         "--quiet",
         "--output",
@@ -1275,8 +1236,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           fileId,
           "--content",
           `e2e manual chunk content ${Date.now()}`,
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(addRun.exitCode, addRun.stderr).toBe(0);
 
@@ -1287,8 +1246,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1311,8 +1268,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           fileId,
           "--content",
           "e2e updated chunk content",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(updateRun.exitCode, updateRun.stderr).toBe(0);
 
@@ -1323,8 +1278,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1353,8 +1306,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--doc-id",
           fileId,
           "--exclude",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(excludeRun.exitCode, excludeRun.stderr).toBe(0);
 
@@ -1365,8 +1316,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1388,8 +1337,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "stats",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1418,8 +1365,6 @@ describe.skipIf(!isKbAdminE2EReady())(
             fileId,
             "--content",
             `e2e batch chunk content ${extraIndex}`,
-            "--workspace-id",
-            workspaceId,
             "--quiet",
           ]);
           expect(extraAddRun.exitCode, extraAddRun.stderr).toBe(0);
@@ -1432,8 +1377,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           indexId,
           "--page-size",
           "100",
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1451,8 +1394,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           indexId,
           ...allChunkIds.flatMap((chunkId) => ["--chunk-id", chunkId]),
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
         expect(deleteRun.stdout).toMatch(
@@ -1468,8 +1409,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1488,8 +1427,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1513,8 +1450,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--doc-id",
           fullDocId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(docDeleteRun.exitCode, docDeleteRun.stderr).toBe(0);
         expect(docDeleteRun.stdout).toMatch(new RegExp(fullDocId));
@@ -1532,8 +1467,6 @@ describe.skipIf(!isKbAdminE2EReady())(
             "list",
             "--index-id",
             indexId,
-            "--workspace-id",
-            workspaceId,
             "--quiet",
             "--output",
             "json",
@@ -1557,8 +1490,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--file-id",
           fileId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         let cleanupRun = await runCommandE2e(KNOWLEDGE_KB_DELETE_ROUTES, [
           "knowledge",
@@ -1566,8 +1497,6 @@ describe.skipIf(!isKbAdminE2EReady())(
           "--index-id",
           indexId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         for (let retry = 0; retry < 5 && cleanupRun.exitCode !== 0; retry++) {
           if (!cleanupRun.stderr.includes("IndexStatusError")) break;
@@ -1578,8 +1507,6 @@ describe.skipIf(!isKbAdminE2EReady())(
             "--index-id",
             indexId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
         }
       }
@@ -1593,8 +1520,6 @@ describe.skipIf(!isKbAdminE2EReady())(
 // chunk add/update --content-file + chunk list --doc-id. All in one self-cleaning
 // chain to minimize API calls.
 describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("file list(name/file-id/max-result/next-token) + category list(parent-id/collection-id) + chunk add/update --content-file + chunk list --doc-id", async () => {
     // ── setup: create category → upload file ──
     const categoryName = `e2e-param-${Date.now() % 100000000}`;
@@ -1604,8 +1529,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
       "add",
       "--name",
       categoryName,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -1623,8 +1546,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
       "list",
       "--category-id",
       categoryId,
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(emptyCategoryListRun.exitCode, emptyCategoryListRun.stderr).toBe(0);
     expect(emptyCategoryListRun.stdout).toMatch(/No files found\./);
@@ -1643,8 +1564,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
       filePath,
       "--category-id",
       categoryId,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -1667,8 +1586,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
             categoryId,
             "--name",
             fileStem,
-            "--workspace-id",
-            workspaceId,
             "--quiet",
             "--output",
             "json",
@@ -1694,8 +1611,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         categoryId,
         "--file-id",
         fileId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1716,8 +1631,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         categoryId,
         "--max-result",
         "1",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1736,8 +1649,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         categoryId,
         "--max-result",
         "1",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1755,8 +1666,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           categoryId,
           "--next-token",
           fileNextToken,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -1771,8 +1680,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         "list",
         "--parent-id",
         categoryId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1788,8 +1695,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         "list",
         "--collection-id",
         "col_nonexistent_e2e",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1807,8 +1712,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         "e2e fixture knowledge base (safe to delete)",
         "--doc-id",
         fileId,
-        "--workspace-id",
-        workspaceId,
         "--wait",
         "--quiet",
         "--output",
@@ -1835,8 +1738,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           fileId,
           "--content-file",
           chunkContentFile,
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(chunkAddFileRun.exitCode, chunkAddFileRun.stderr).toBe(0);
 
@@ -1847,8 +1748,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           "list",
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1877,8 +1776,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           indexId,
           "--doc-id",
           fileId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -1905,8 +1802,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           indexId,
           "--page-number",
           "99",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(chunkListEmptyPageRun.exitCode, chunkListEmptyPageRun.stderr).toBe(0);
         expect(chunkListEmptyPageRun.stdout).toMatch(/No chunks found\./);
@@ -1925,8 +1820,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
           fileId,
           "--content",
           "content for a chunk id that should not exist",
-          "--workspace-id",
-          workspaceId,
         ]);
         expect(chunkUpdateMissingRun.exitCode).not.toBe(0);
         expect(chunkUpdateMissingRun.stderr).toMatch(/chunkId|InvalidParameter/i);
@@ -1949,25 +1842,13 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
             fileId,
             "--content-file",
             updateContentFile,
-            "--workspace-id",
-            workspaceId,
           ]);
           expect(chunkUpdateFileRun.exitCode, chunkUpdateFileRun.stderr).toBe(0);
 
           // chunk list read-back: verify content changed
           const chunkListAfterUpdateRun = await runCommandE2e(
             KNOWLEDGE_CHUNK_CATEGORY_FILE_ROUTES,
-            [
-              "knowledge",
-              "chunk",
-              "list",
-              "--index-id",
-              indexId,
-              "--workspace-id",
-              workspaceId,
-              "--output",
-              "json",
-            ],
+            ["knowledge", "chunk", "list", "--index-id", indexId, "--output", "json"],
           );
           expect(chunkListAfterUpdateRun.exitCode, chunkListAfterUpdateRun.stderr).toBe(0);
           const chunkListAfterUpdateData = parseStdoutJson<{
@@ -1992,8 +1873,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
             "--index-id",
             indexId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
           for (let retry = 0; retry < 5 && cleanupRun.exitCode !== 0; retry++) {
             if (!cleanupRun.stderr.includes("IndexStatusError")) break;
@@ -2004,8 +1883,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
               "--index-id",
               indexId,
               "--yes",
-              "--workspace-id",
-              workspaceId,
             ]);
           }
         }
@@ -2019,8 +1896,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         "--file-id",
         fileId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       await runCommandE2e(KNOWLEDGE_CHUNK_CATEGORY_FILE_ROUTES, [
         "knowledge",
@@ -2029,8 +1904,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: chunk/category/file 参数补全 (li
         "--category-id",
         categoryId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
     }
     // kb create --wait adds a full import phase — generous timeout
@@ -2044,7 +1917,6 @@ interface ChunkListNodes {
 // Long-lived console-created fixture: the CLI can only create document-type bases,
 // so the field channel (table/image bases) rides on BAILIAN_E2E_TABLE_INDEX_ID.
 describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻 fixture)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
   const tableIndexId = process.env.BAILIAN_E2E_TABLE_INDEX_ID!;
 
   test("field 闭环: 取 doc_id → add --field → list 回读命中 → delete", async () => {
@@ -2057,8 +1929,6 @@ describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻
       "list",
       "--index-id",
       tableIndexId,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -2077,8 +1947,6 @@ describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻
       tableIndexId,
       "--field",
       "ZH=missing-doc-id-probe",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(noDocIdRun.exitCode).not.toBe(0);
 
@@ -2096,8 +1964,6 @@ describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻
       `ZH=${marker}`,
       "--field",
       "KO=e2e-probe",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(addRun.exitCode, addRun.stderr).toBe(0);
 
@@ -2114,8 +1980,6 @@ describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻
         String(pageNumber),
         "--page-size",
         "100",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -2137,15 +2001,12 @@ describe.skipIf(!isTableKbE2EReady())("e2e: chunk --field 表格库 live (常驻
       "--chunk-id",
       markerChunkId,
       "--yes",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
   }, 120_000);
 });
 
 describe.skipIf(!isImageKbE2EReady())("e2e: 图片库 chunk 回读 live (常驻 fixture)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
   const imageIndexId = process.env.BAILIAN_E2E_IMAGE_INDEX_ID!;
 
   test("chunk list 返回 image_url 数组与可见性标志", async () => {
@@ -2157,8 +2018,6 @@ describe.skipIf(!isImageKbE2EReady())("e2e: 图片库 chunk 回读 live (常驻 
       imageIndexId,
       "--page-size",
       "2",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -2176,7 +2035,6 @@ describe.skipIf(!isImageKbE2EReady())("e2e: 图片库 chunk 回读 live (常驻 
 // Requires a bucket pre-authorized to the platform service role with a fixed test
 // object in place (see .env BAILIAN_E2E_OSS_BUCKET/REGION/KEY)
 describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket fixture)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
   const ossBucket = process.env.BAILIAN_E2E_OSS_BUCKET!;
   const ossRegion = process.env.BAILIAN_E2E_OSS_REGION!;
   const ossKey = process.env.BAILIAN_E2E_OSS_KEY!;
@@ -2194,8 +2052,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       ossRegion,
       "--oss-key",
       ossKey,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -2217,8 +2073,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "--oss-key",
       ossKey,
       "--overwrite",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -2235,8 +2089,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "get",
       "--file-id",
       firstFileId,
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(staleGetRun.exitCode).not.toBe(0);
 
@@ -2248,8 +2100,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "--file-id",
       overwriteFileId,
       "--yes",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
   }, 120_000);
@@ -2265,8 +2115,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "get",
       "--name",
       connectorName,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -2291,8 +2139,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
         process.env.BAILIAN_E2E_OSS_REGION!,
         "--oss-bucket",
         process.env.BAILIAN_E2E_OSS_BUCKET!,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -2311,8 +2157,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "get",
       "--collection-id",
       connectorId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -2334,8 +2178,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
       "add",
       "--name",
       categoryName,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -2360,8 +2202,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
         categoryId,
         "--tag",
         "e2e-oss-tag",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -2378,8 +2218,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
           "list",
           "--category-id",
           categoryId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -2398,8 +2236,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
           "get",
           "--file-id",
           fileId,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ]);
@@ -2417,8 +2253,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
           "--file-id",
           fileId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
       }
     } finally {
@@ -2429,8 +2263,6 @@ describe.skipIf(!isOssImportE2EReady())("e2e: doc import-oss live (授权 bucket
         "--category-id",
         categoryId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
     }
   }, 120_000);

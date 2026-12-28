@@ -195,15 +195,11 @@ describe("e2e: agents security alerts", () => {
 // require a service-linked role the test account lacks (errorCode 12000092 →
 // AUTH exit 3), which is a correct server-driven outcome, so both 0 and 3 pass.
 describe.skipIf(!isKbAdminE2EReady())("e2e: agents security (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("overview 返回解包后的 JSON 或权限错误", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(SECURITY_ROUTES, [
       "agents",
       "security",
       "overview",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -219,8 +215,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: agents security (live)", () => {
       "agents",
       "security",
       "alerts",
-      "--workspace-id",
-      workspaceId,
       "--page-size",
       "5",
       "--output",

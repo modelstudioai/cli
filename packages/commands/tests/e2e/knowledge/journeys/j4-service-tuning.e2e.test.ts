@@ -23,8 +23,6 @@ import {
 } from "./journey-helpers.ts";
 
 describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("draft 可用 → update 落库 → deploy → 正式版详情携带修改且可用", async () => {
     const reporter = createJourneyReporter(import.meta.url);
     const marker = uniqueMarker("j4");
@@ -32,7 +30,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
     let agentId = "";
     try {
       // 1) Create the base + a retrieval service bound to it (initial draft/beta)
-      const kb = await createKbWithDocs(reporter, JOURNEY_J4_ROUTES, "j4", [marker], workspaceId);
+      const kb = await createKbWithDocs(reporter, JOURNEY_J4_ROUTES, "j4", [marker]);
       Object.assign(fixture, kb);
 
       const createServiceRun = await reporter.runStep(
@@ -48,8 +46,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           "search",
           "--index-id",
           kb.indexId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -62,7 +58,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
 
       // Server gotcha: a minimally created search service is missing required
       // retrieval parameters — backfill before calling (see journey-helpers)
-      await patchSearchServiceRetrievalConfig(reporter, JOURNEY_J4_ROUTES, agentId, workspaceId);
+      await patchSearchServiceRetrievalConfig(reporter, JOURNEY_J4_ROUTES, agentId);
 
       // 2) Draft search recalls (hard, polling to absorb index/service propagation lag)
       const betaSearchArgs = [
@@ -74,8 +70,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ];
@@ -104,8 +98,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           newDescription,
           "--temperature",
           String(tunedTemperature),
-          "--workspace-id",
-          workspaceId,
         ],
       );
       expect(updateRun.exitCode, updateRun.stderr).toBe(0);
@@ -118,8 +110,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -153,17 +143,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
       const configUpdateRun = await reporter.runStep(
         "service update --config-file (kb_search_configs)",
         JOURNEY_J4_ROUTES,
-        [
-          "knowledge",
-          "service",
-          "update",
-          "--agent-id",
-          agentId,
-          "--config-file",
-          configFile,
-          "--workspace-id",
-          workspaceId,
-        ],
+        ["knowledge", "service", "update", "--agent-id", agentId, "--config-file", configFile],
       );
       expect(configUpdateRun.exitCode, configUpdateRun.stderr).toBe(0);
 
@@ -178,8 +158,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           agentId,
           "--agent-version",
           "beta",
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ],
@@ -213,8 +191,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
         "--agent-id",
         agentId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -235,8 +211,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           agentId,
           "--agent-version",
           deployedVersion,
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ],
@@ -275,8 +249,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
             marker,
             "--agent-id",
             agentId,
-            "--workspace-id",
-            workspaceId,
             "--output",
             "json",
           ]),
@@ -301,8 +273,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           agentId,
           "--agent-version",
           "999",
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ],
@@ -318,12 +288,10 @@ describe.skipIf(!isKbAdminE2EReady())("journey J4: 问答服务调优 (live, 自
           "--agent-id",
           agentId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         if (deleteRun.exitCode === 0) reporter.markCleaned(agentId);
       }
-      await cleanupKbFixture(reporter, JOURNEY_J4_ROUTES, fixture, workspaceId);
+      await cleanupKbFixture(reporter, JOURNEY_J4_ROUTES, fixture);
       reporter.finalize();
     }
     // Base creation plus two polling phases plus deploy — timeout sized for the worst path

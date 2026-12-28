@@ -139,8 +139,6 @@ describe.skipIf(!isMemoryE2EReady())("e2e: memory profile list (live)", () => {
       "list",
       "--library-id",
       "no-such-library-000000000000000",
-      "--workspace-id",
-      process.env.BAILIAN_WORKSPACE_ID!,
       "--output",
       "json",
     ]);

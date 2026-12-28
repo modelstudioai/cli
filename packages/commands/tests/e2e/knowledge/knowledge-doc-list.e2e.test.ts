@@ -68,14 +68,10 @@ describe("e2e: knowledge doc list", () => {
 });
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc list (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("对真实库列出文档 (可为空)", async () => {
     const listRun = await runCommandE2e(KNOWLEDGE_DOC_LIST_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -89,8 +85,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc list (live)", () => {
       "list",
       "--index-id",
       firstIndexId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -109,8 +103,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc list (live)", () => {
       "1",
       "--page-size",
       "10",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);

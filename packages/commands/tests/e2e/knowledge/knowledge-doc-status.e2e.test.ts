@@ -101,8 +101,6 @@ describe("e2e: knowledge doc status", () => {
 
 // Live: --wait + --poll-interval on a real job_id produced by upload --index-id --wait
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("不存在的 index/job: 服务端错误原样透传 (非零退出)", async () => {
     const { stderr, exitCode } = await runCommandE2e(KNOWLEDGE_DOC_STATUS_ROUTES, [
       "knowledge",
@@ -112,8 +110,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
       "idx_nonexistent_e2e",
       "--job-id",
       "job_nonexistent_e2e",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(exitCode).not.toBe(0);
     // Verified live: Index.IndexNotExist for an unknown index; a real index with
@@ -133,8 +129,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
       "upload",
       "--file",
       filePathA,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -156,8 +150,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
         "e2e fixture knowledge base (safe to delete)",
         "--doc-id",
         fileIdA,
-        "--workspace-id",
-        workspaceId,
         "--wait",
         "--quiet",
         "--output",
@@ -181,8 +173,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
         "--wait",
         "--poll-interval",
         "3",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -209,8 +199,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
         "--wait",
         "--poll-interval",
         "3",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -231,8 +219,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
           "--file-id",
           fileIdB,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
       }
       if (indexId) {
@@ -242,8 +228,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
           "--index-id",
           indexId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
       }
       await runCommandE2e(KNOWLEDGE_DOC_STATUS_ROUTES, [
@@ -253,8 +237,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc status (live, 自清�
         "--file-id",
         fileIdA,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
     }
     // kb create --wait adds a full import phase — generous timeout

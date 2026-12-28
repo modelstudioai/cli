@@ -1,3 +1,4 @@
+import { liveModelOrigin } from "e2e/gating";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -52,10 +53,9 @@ const routes = {
 test.skipIf(!isRagMediaWriteE2EReady())(
   "RAG media: one sample, one parsing task, shared read assertions",
   async () => {
-    const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
     const source = process.env.BAILIAN_E2E_RAG_MEDIA_FILE!;
     validateMediaSample(source);
-    const workspaceKey = createHash("sha256").update(workspaceId).digest("hex").slice(0, 20);
+    const workspaceKey = createHash("sha256").update(liveModelOrigin()).digest("hex").slice(0, 20);
     const runKey = createHash("sha256")
       .update(process.env.BAILIAN_E2E_RAG_MEDIA_RUN_ID!)
       .digest("hex")
@@ -73,8 +73,6 @@ test.skipIf(!isRagMediaWriteE2EReady())(
     async function query(args: string[]): Promise<MediaPayload> {
       const result = await reporter.runStep(args.slice(0, 3).join(" "), routes, [
         ...args,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -269,8 +267,6 @@ test.skipIf(!isRagMediaWriteE2EReady())(
             "--agent-id",
             agentId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
           if (result.exitCode === 0) reporter.markCleaned(agentId);
         }
@@ -282,8 +278,6 @@ test.skipIf(!isRagMediaWriteE2EReady())(
             "--index-id",
             indexId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
           if (result.exitCode === 0) reporter.markCleaned(indexId);
         }
@@ -300,8 +294,6 @@ test.skipIf(!isRagMediaWriteE2EReady())(
             "--file-id",
             fileId,
             "--yes",
-            "--workspace-id",
-            workspaceId,
           ]);
           if (result.exitCode === 0) reporter.markCleaned(fileId);
         }

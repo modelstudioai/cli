@@ -1,3 +1,4 @@
+import { getApiKeyLoginKind, modelGateway, normalizeModelBaseUrl } from "bailian-cli-core";
 import { hasConsoleSeedCredential } from "./isolation.ts";
 
 /** 显式开启后才跑真实网络 E2E */
@@ -5,10 +6,24 @@ export function isBailianE2EEnabled(): boolean {
   return process.env.BAILIAN_E2E === "1";
 }
 
-/** 可调 DashScope 的 API Key。只认 `.env` / 进程环境里的 `DASHSCOPE_API_KEY`。 */
+/** Resolve the origin for fixture reads just as a CLI using the paired environment does. */
+export function liveModelOrigin(): string {
+  return normalizeModelBaseUrl(process.env.DASHSCOPE_BASE_URL);
+}
+
+/** State files for sync/init require a workspace label, unlike ordinary inference. */
+export function liveModelWorkspaceId(): string | undefined {
+  return isDashScopeE2EReady() && process.env.DASHSCOPE_BASE_URL?.trim()
+    ? modelGateway(liveModelOrigin()).workspaceId
+    : undefined;
+}
+
 export function isDashScopeE2EReady(): boolean {
   if (!isBailianE2EEnabled()) return false;
-  return !!process.env.DASHSCOPE_API_KEY?.trim();
+  const key = process.env.DASHSCOPE_API_KEY?.trim();
+  return (
+    !!key && (!!process.env.DASHSCOPE_BASE_URL?.trim() || getApiKeyLoginKind(key) === "token-plan")
+  );
 }
 
 /** Console-gateway 命令 E2E 就绪检查：静态 access_token 或 OAuth 会话缓存的 console token。 */
@@ -32,16 +47,8 @@ export function isBailianE2EMediaEnabled(): boolean {
   return isBailianE2EEnabled();
 }
 
-/**
- * `speech generate` live: media gate + API key + workspace (default MaaS host).
- * Missing workspace must skip the suite, not early-return a green pass.
- */
 export function isSpeechGenerateE2EReady(): boolean {
-  return (
-    isBailianE2EMediaEnabled() &&
-    isDashScopeE2EReady() &&
-    !!process.env.BAILIAN_WORKSPACE_ID?.trim()
-  );
+  return isBailianE2EMediaEnabled() && isDashScopeE2EReady();
 }
 
 /** 文生视频 / 图生视频等（耗时长，默认关闭） */
@@ -52,23 +59,18 @@ export function isBailianE2EVideoEnabled(): boolean {
 /** 知识检索 E2E 就绪 */
 export function isSearchE2EReady(): boolean {
   if (!isDashScopeE2EReady()) return false;
-  return (
-    !!process.env.BAILIAN_E2E_SEARCH_AGENT_ID?.trim() && !!process.env.BAILIAN_WORKSPACE_ID?.trim()
-  );
+  return !!process.env.BAILIAN_E2E_SEARCH_AGENT_ID?.trim();
 }
 
 /** 知识问答 E2E 就绪 */
 export function isChatE2EReady(): boolean {
   if (!isDashScopeE2EReady()) return false;
-  return (
-    !!process.env.BAILIAN_E2E_CHAT_AGENT_ID?.trim() && !!process.env.BAILIAN_WORKSPACE_ID?.trim()
-  );
+  return !!process.env.BAILIAN_E2E_CHAT_AGENT_ID?.trim();
 }
 
 /** Knowledge admin commands (kb/doc/chunk/service/category/file) E2E readiness */
 export function isKbAdminE2EReady(): boolean {
-  if (!isDashScopeE2EReady()) return false;
-  return !!process.env.BAILIAN_WORKSPACE_ID?.trim();
+  return isDashScopeE2EReady() && !!process.env.DASHSCOPE_BASE_URL?.trim();
 }
 
 /** connector has no delete API, so live artifacts cannot be cleaned up — only enable explicitly for a full manual regression */
@@ -81,13 +83,12 @@ export function isConnectorE2EReady(): boolean {
  *
  * 记忆 API 没有「列出记忆库」接口，ID 只能从控制台抄，因此必须显式配置；
  * 另外记忆服务需要在账号上单独开通，未开通时服务端返回 ServiceNotOpened。
- * 记忆 API 部署在 workspace 专属域名上，所以还需要 BAILIAN_WORKSPACE_ID。
  */
 export function isMemoryE2EReady(): boolean {
   return (
     isDashScopeE2EReady() &&
     !!process.env.BAILIAN_E2E_MEMORY_LIBRARY_ID?.trim() &&
-    !!process.env.BAILIAN_WORKSPACE_ID?.trim()
+    !!process.env.DASHSCOPE_BASE_URL?.trim()
   );
 }
 

@@ -19,8 +19,6 @@ import {
 } from "./journey-helpers.ts";
 
 describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("upload → create → search(beta) → chat(beta) 回路闭合", async () => {
     const reporter = createJourneyReporter(import.meta.url);
     const marker = uniqueMarker("j1");
@@ -28,7 +26,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
     const serviceAgentIds: string[] = [];
     try {
       // 1) Upload + create the knowledge base (--wait for the initial import)
-      const kb = await createKbWithDocs(reporter, JOURNEY_J1_ROUTES, "j1", [marker], workspaceId);
+      const kb = await createKbWithDocs(reporter, JOURNEY_J1_ROUTES, "j1", [marker]);
       Object.assign(fixture, kb);
 
       // 3) Create a retrieval service (initial draft/beta); search on the draft recalls (hard assertion)
@@ -45,8 +43,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
           "search",
           "--index-id",
           kb.indexId,
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -60,12 +56,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
 
       // Server gotcha: a minimally created search service is missing required
       // retrieval parameters — backfill before calling (see journey-helpers)
-      await patchSearchServiceRetrievalConfig(
-        reporter,
-        JOURNEY_J1_ROUTES,
-        searchAgentId,
-        workspaceId,
-      );
+      await patchSearchServiceRetrievalConfig(reporter, JOURNEY_J1_ROUTES, searchAgentId);
 
       const searchPoll = await pollUntil(
         () =>
@@ -78,8 +69,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
             searchAgentId,
             "--agent-version",
             "beta",
-            "--workspace-id",
-            workspaceId,
             "--output",
             "json",
           ]),
@@ -101,8 +90,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
         "chat",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -122,8 +109,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
         chatAgentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -152,8 +137,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
           chatAgentId,
           "--agent-version",
           "999",
-          "--workspace-id",
-          workspaceId,
           "--output",
           "json",
         ],
@@ -168,20 +151,11 @@ describe.skipIf(!isKbAdminE2EReady())("journey J1: 冷启动首答 (live, 自清
         const deleteRun = await reporter.runStep(
           `cleanup: service delete ${agentId}`,
           JOURNEY_J1_ROUTES,
-          [
-            "knowledge",
-            "service",
-            "delete",
-            "--agent-id",
-            agentId,
-            "--yes",
-            "--workspace-id",
-            workspaceId,
-          ],
+          ["knowledge", "service", "delete", "--agent-id", agentId, "--yes"],
         );
         if (deleteRun.exitCode === 0) reporter.markCleaned(agentId);
       }
-      await cleanupKbFixture(reporter, JOURNEY_J1_ROUTES, fixture, workspaceId);
+      await cleanupKbFixture(reporter, JOURNEY_J1_ROUTES, fixture);
       reporter.finalize();
     }
     // Observed create times vary widely plus search polling — timeout sized for the worst path

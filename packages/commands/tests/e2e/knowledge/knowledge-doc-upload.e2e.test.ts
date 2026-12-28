@@ -235,8 +235,6 @@ describe("e2e: knowledge doc upload", () => {
 
 // Live write artifacts (data-center files) are cleaned up in place via the file delete command.
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("0KB 空文件被服务端拒绝：非零退出且透传服务端原因", async () => {
     const emptyPath = join(fixtureDir, `empty-${Date.now()}.md`);
     writeFileSync(emptyPath, "");
@@ -246,8 +244,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
       "upload",
       "--file",
       emptyPath,
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(exitCode).not.toBe(0);
     // Server message passed through verbatim (lease rejects an empty SizeInBytes)
@@ -265,8 +261,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
       "upload",
       "--file",
       verboseDir,
-      "--workspace-id",
-      workspaceId,
       "--verbose",
     ]);
     expect(exitCode, stderr).toBe(0);
@@ -285,8 +279,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
       "--file-id",
       fileId!,
       "--yes",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(fileDeleteRun.exitCode, fileDeleteRun.stderr).toBe(0);
   }, 120_000);
@@ -304,8 +296,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
       livePathA,
       "--file",
       livePathB,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -326,8 +316,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
         "--file-id",
         fileId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(fileDeleteRun.exitCode, fileDeleteRun.stderr).toBe(0);
     }
@@ -339,8 +327,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
     const listRun = await runCommandE2e(KNOWLEDGE_DOC_UPLOAD_ROUTES, [
       "knowledge",
       "list",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -362,8 +348,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
       "--wait",
       "--poll-interval",
       "3",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -382,8 +366,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc upload (live)", () => 
         "--file-id",
         pollFileId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
     }
   }, 120_000);

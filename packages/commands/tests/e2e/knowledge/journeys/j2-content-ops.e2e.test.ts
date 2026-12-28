@@ -20,8 +20,6 @@ import {
 } from "./journey-helpers.ts";
 
 describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("建库(双文档) → list/status/tag → 删除其一 → 召回可见性闭环", async () => {
     const reporter = createJourneyReporter(import.meta.url);
     const markerA = uniqueMarker("j2a");
@@ -30,13 +28,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
     let searchAgentId: string | undefined;
     try {
       // 1) Create the base with two documents
-      const kb = await createKbWithDocs(
-        reporter,
-        JOURNEY_J2_ROUTES,
-        "j2",
-        [markerA, markerB],
-        workspaceId,
-      );
+      const kb = await createKbWithDocs(reporter, JOURNEY_J2_ROUTES, "j2", [markerA, markerB]);
       Object.assign(fixture, kb);
       const serviceRun = await reporter.runStep("service create (search)", JOURNEY_J2_ROUTES, [
         "knowledge",
@@ -48,8 +40,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         "search",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -59,7 +49,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
       searchAgentId = agentId;
       expect(agentId).toMatch(/^aid-/);
       reporter.trackResource("service", agentId);
-      await patchSearchServiceRetrievalConfig(reporter, JOURNEY_J2_ROUTES, agentId, workspaceId);
+      await patchSearchServiceRetrievalConfig(reporter, JOURNEY_J2_ROUTES, agentId);
 
       const [fileIdA, fileIdB] = kb.fileIds as [string, string];
 
@@ -70,8 +60,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         "list",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -89,8 +77,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         kb.indexId,
         "--job-id",
         kb.jobId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -104,17 +90,7 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
       const badJobStatusRun = await reporter.runStep(
         "doc status unknown job (expect reject)",
         JOURNEY_J2_ROUTES,
-        [
-          "knowledge",
-          "doc",
-          "status",
-          "--index-id",
-          kb.indexId,
-          "--job-id",
-          "job_nonexistent_e2e",
-          "--workspace-id",
-          workspaceId,
-        ],
+        ["knowledge", "doc", "status", "--index-id", kb.indexId, "--job-id", "job_nonexistent_e2e"],
       );
       expect(badJobStatusRun.exitCode, "不存在的 job id 应被服务端拒绝").not.toBe(0);
       expect(badJobStatusRun.stderr).toMatch(/not exist/i);
@@ -125,8 +101,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         "stats",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -154,8 +128,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         fileIdB,
         "--tag",
         tagValue,
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(docTagRun.exitCode, docTagRun.stderr).toBe(0);
       const tagReadbackRun = await reporter.runStep("doc list (tag readback)", JOURNEY_J2_ROUTES, [
@@ -164,8 +136,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         "list",
         "--index-id",
         kb.indexId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -186,8 +156,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
               agentId,
               "--agent-version",
               "beta",
-              "--workspace-id",
-              workspaceId,
               "--query",
               marker,
               "--output",
@@ -211,8 +179,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         "--doc-id",
         fileIdB,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(docDeleteRun.exitCode, docDeleteRun.stderr).toBe(0);
 
@@ -225,8 +191,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
             agentId,
             "--agent-version",
             "beta",
-            "--workspace-id",
-            workspaceId,
             "--query",
             markerB,
             "--output",
@@ -245,8 +209,6 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--query",
         markerA,
         "--output",
@@ -266,12 +228,10 @@ describe.skipIf(!isKbAdminE2EReady())("journey J2: 内容运维 (live, 自清理
           "--agent-id",
           searchAgentId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
         if (deleteRun.exitCode === 0) reporter.markCleaned(searchAgentId);
       }
-      await cleanupKbFixture(reporter, JOURNEY_J2_ROUTES, fixture, workspaceId);
+      await cleanupKbFixture(reporter, JOURNEY_J2_ROUTES, fixture);
       reporter.finalize();
     }
     // Base creation plus several polling phases — timeout sized for the worst path

@@ -468,8 +468,6 @@ describe.skipIf(!isMemoryE2EReady())("e2e: memory search (live)", () => {
       "search",
       "--library-id",
       "no-such-library-000000000000000",
-      "--workspace-id",
-      process.env.BAILIAN_WORKSPACE_ID!,
       "--user-id",
       memoryUserId(),
       "--query",

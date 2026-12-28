@@ -613,20 +613,11 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
   });
 });
 
-const liveReady =
-  isDashScopeE2EReady() &&
-  Boolean(process.env.BAILIAN_WORKSPACE_ID && process.env.BAILIAN_E2E_PARSEX_FILE_URL);
+const liveReady = isDashScopeE2EReady() && Boolean(process.env.BAILIAN_E2E_PARSEX_FILE_URL);
 describe.skipIf(!liveReady)("e2e: ParseX (live, explicit source URL required)", () => {
   test("parse → query → extract parsed result → query", async () => {
     const execute = (args: string[]) =>
-      runCommandE2e(PARSEX_ROUTES, [
-        "parsex",
-        ...args,
-        "--workspace-id",
-        process.env.BAILIAN_WORKSPACE_ID!,
-        "--output",
-        "json",
-      ]);
+      runCommandE2e(PARSEX_ROUTES, ["parsex", ...args, "--output", "json"]);
     const parsed = await execute([
       "parse",
       "submit",

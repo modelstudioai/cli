@@ -41,7 +41,7 @@ ALIBABA_CLOUD_ACCESS_KEY_SECRET=
 # -------------------------------
 BAILIAN_E2E_VIDEO_TASK_ID=b499a8cb-1fc4-4d43-9495-e23c7f78ae0d
 # -------------------------------
-# Workspace ID
+# Console / OpenAPI resource workspace, independent of DASHSCOPE_BASE_URL
 BAILIAN_WORKSPACE_ID=
 # -------------------------------
 # 知识库检索Agent ID

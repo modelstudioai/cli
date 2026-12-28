@@ -1,3 +1,4 @@
+import { liveModelOrigin } from "e2e/gating";
 import { readServiceMutationField } from "./service-response.ts";
 // service group, 7 commands: the static group covers help/missing-args/dry-run per
 // command; the live group runs the full lifecycle (create → scalar update → get
@@ -5,7 +6,7 @@ import { readServiceMutationField } from "./service-response.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ragEndpoint, RAG_PATHS, type RagAgentGetResponse } from "bailian-cli-core";
+import { RAG_PATHS, type RagAgentGetResponse } from "bailian-cli-core";
 import { describe, expect, test } from "vite-plus/test";
 import {
   isKbAdminE2EReady,
@@ -552,8 +553,6 @@ describe("e2e: knowledge service deploy / delete (危险)", () => {
 // Path gotcha: the actual gateway prefix is rag/app/; the rag/agent/ prefix from the
 // public API docs is not routed (it returns console HTML).
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("create → update → get 断言 → deploy → copy → delete×2", async () => {
     const serviceName = `e2e-svc-${Date.now() % 100000000}`;
 
@@ -566,8 +565,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       serviceName,
       "--scene",
       "chat",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -585,8 +582,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       "chat",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -603,8 +598,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       agentId,
       "--temperature",
       "0.55",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(updateRun.exitCode, updateRun.stderr).toBe(0);
 
@@ -617,8 +610,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       agentId,
       "--agent-version",
       "beta",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -636,8 +627,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       "--agent-id",
       agentId,
       "--yes",
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -652,8 +641,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       "get",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -672,8 +659,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
       "copy",
       "--agent-id",
       agentId,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -692,8 +677,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
         "--agent-id",
         idToDelete,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
     }
@@ -709,8 +692,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
         "chat",
         "--agent-id",
         idToVerify,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -722,15 +703,11 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 生命周期 (live
 });
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: agent_config boolean switches (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   async function serviceCommand(...args: string[]) {
     const result = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
       "knowledge",
       "service",
       ...args,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -777,7 +754,7 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: agent_config boolean switches (live)
 
       async function assertBetaConfig(expected: Record<string, boolean>) {
         // The CLI normalizes legacy strings. Inspect the wire response independently.
-        const raw = await fetch(ragEndpoint(workspaceId, RAG_PATHS.agentGet), {
+        const raw = await fetch(liveModelOrigin() + RAG_PATHS.agentGet, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${process.env.DASHSCOPE_API_KEY}`,
@@ -822,8 +799,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: agent_config boolean switches (live)
 // via `service get --output json`. Read-back fields are confirmed present in
 // the get response by the existing lifecycle test and service detail rendering.
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("create --description → update(name/model/policy×2/version-desc) → list(status×3/scene/name/index-id) → deploy → published update --version-desc → delete", async () => {
     const serviceName = `e2e-svc-param-${Date.now() % 100000000}`;
     let agentId: string | undefined;
@@ -840,8 +815,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "chat",
         "--description",
         "e2e param coverage",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -857,8 +830,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "get",
         "--agent-id",
         agentId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -879,8 +850,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "draft",
         "--agent-id",
         agentId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -895,8 +864,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "list",
         "--scene",
         "search",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -912,8 +879,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "chat",
         "--name",
         serviceName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -930,8 +895,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "search",
         "--index-id",
         "idx_nonexistent_e2e",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -949,8 +912,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -978,8 +939,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "--version-desc",
         "beta-v1",
         ...(targetModel === undefined ? [] : ["--model", targetModel]),
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(updateScalarRun.exitCode, updateScalarRun.stderr).toBe(0);
 
@@ -991,8 +950,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1023,8 +980,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--policy",
         "turbo",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(updateTurboRun.exitCode, updateTurboRun.stderr).toBe(0);
 
@@ -1036,8 +991,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1063,8 +1016,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "agentic",
         "--max-llm-calls",
         "10",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(updateAgenticRun.exitCode, updateAgenticRun.stderr).toBe(0);
 
@@ -1076,8 +1027,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--agent-version",
         "beta",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1099,8 +1048,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "--agent-id",
         agentId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1117,8 +1064,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "deployed",
         "--agent-id",
         agentId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1137,8 +1082,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "1",
         "--version-desc",
         "published-v1-desc",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(updatePublishedRun.exitCode, updatePublishedRun.stderr).toBe(0);
 
@@ -1151,8 +1094,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--agent-version",
         "1",
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1173,8 +1114,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         agentId,
         "--temperature",
         "0.43",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(editDraft.exitCode, editDraft.stderr).toBe(0);
       const listEdited = await runCommandE2e(KNOWLEDGE_SERVICE_ROUTES, [
@@ -1187,8 +1126,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "edited",
         "--agent-id",
         agentId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -1204,8 +1141,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "--agent-id",
         agentId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(deleteRun.exitCode, deleteRun.stderr).toBe(0);
 
@@ -1217,8 +1152,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
         "chat",
         "--agent-id",
         agentId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -1235,8 +1168,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge service 参数全覆盖 (l
           "--agent-id",
           agentId,
           "--yes",
-          "--workspace-id",
-          workspaceId,
         ]);
       }
     }

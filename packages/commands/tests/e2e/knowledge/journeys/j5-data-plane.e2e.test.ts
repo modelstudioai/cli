@@ -17,8 +17,6 @@ import { JOURNEY_J5_ROUTES } from "../../topic-routes.ts";
 import { createJourneyReporter, uniqueMarker, writeMarkerFixture } from "./journey-helpers.ts";
 
 describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自清理)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("collection → category → file 读写 → 类目清理闭环", async () => {
     const reporter = createJourneyReporter(import.meta.url);
     let categoryId = "";
@@ -33,8 +31,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "get",
         "--name",
         collectionName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -53,8 +49,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
           collectionName,
           "--description",
           "journey J5 fixture collection (PLATFORM, reused across runs)",
-          "--workspace-id",
-          workspaceId,
           "--quiet",
           "--output",
           "json",
@@ -75,8 +69,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "add",
         "--name",
         categoryName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -93,8 +85,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "list",
         "--name",
         categoryName,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -118,8 +108,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         filePath,
         "--category-id",
         categoryId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -135,8 +123,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "list",
         "--category-id",
         categoryId,
-        "--workspace-id",
-        workspaceId,
         "--quiet",
         "--output",
         "json",
@@ -154,8 +140,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "get",
         "--file-id",
         fileId,
-        "--workspace-id",
-        workspaceId,
         "--output",
         "json",
       ]);
@@ -170,8 +154,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         "--file-id",
         fileId,
         "--yes",
-        "--workspace-id",
-        workspaceId,
       ]);
       expect(fileDeleteRun.exitCode, fileDeleteRun.stderr).toBe(0);
       reporter.markCleaned(fileId);
@@ -182,16 +164,7 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
       const repeatDeleteRun = await reporter.runStep(
         "file delete again (expect reject)",
         JOURNEY_J5_ROUTES,
-        [
-          "knowledge",
-          "file",
-          "delete",
-          "--file-id",
-          fileId,
-          "--yes",
-          "--workspace-id",
-          workspaceId,
-        ],
+        ["knowledge", "file", "delete", "--file-id", fileId, "--yes"],
       );
       expect(repeatDeleteRun.exitCode, "重复删除已不存在的文件应被服务端拒绝").not.toBe(0);
       expect(repeatDeleteRun.stderr).toMatch(/cant find|InvalidParameter/i);
@@ -202,16 +175,7 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
         const categoryDeleteRun = await reporter.runStep(
           "cleanup: category delete",
           JOURNEY_J5_ROUTES,
-          [
-            "knowledge",
-            "category",
-            "delete",
-            "--category-id",
-            categoryId,
-            "--yes",
-            "--workspace-id",
-            workspaceId,
-          ],
+          ["knowledge", "category", "delete", "--category-id", categoryId, "--yes"],
         );
         if (categoryDeleteRun.exitCode === 0) {
           reporter.markCleaned(categoryId);
@@ -224,8 +188,6 @@ describe.skipIf(!isConnectorE2EReady())("journey J5: 数据面治理 (live, 自�
               "list",
               "--name",
               categoryName,
-              "--workspace-id",
-              workspaceId,
               "--quiet",
               "--output",
               "json",

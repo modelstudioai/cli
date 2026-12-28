@@ -183,8 +183,6 @@ describe("e2e: knowledge doc tag", () => {
 });
 
 describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
-  const workspaceId = process.env.BAILIAN_WORKSPACE_ID!;
-
   test("不存在的 doc-id: 服务端静默成功契约 (已知行为锁定)", async () => {
     // The tag API currently reports success for an unknown doc id (verified
     // live) — the CLI passes the server result through without an existence
@@ -198,8 +196,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "file_nonexistent_e2e_0000",
       "--tag",
       "e2e-nonexistent-doc",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toMatch(/tagged: 1 file\(s\)/);
@@ -215,8 +211,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "upload",
       "--file",
       filePath,
-      "--workspace-id",
-      workspaceId,
       "--quiet",
       "--output",
       "json",
@@ -232,8 +226,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       fileId,
       "--tag",
       "e2e-tag",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -248,8 +240,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "get",
       "--file-id",
       fileId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -268,8 +258,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "e2e-tag-final",
       "--mode",
       "overwrite",
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -284,8 +272,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "get",
       "--file-id",
       fileId,
-      "--workspace-id",
-      workspaceId,
       "--output",
       "json",
     ]);
@@ -305,8 +291,6 @@ describe.skipIf(!isKbAdminE2EReady())("e2e: knowledge doc tag (live)", () => {
       "--file-id",
       fileId,
       "--yes",
-      "--workspace-id",
-      workspaceId,
     ]);
     expect(fileDeleteRun.exitCode, fileDeleteRun.stderr).toBe(0);
   }, 120_000);
