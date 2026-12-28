@@ -199,7 +199,27 @@ test("workflow keeps the required check, complete four-way matrix, and failure-s
   expect(workflow.jobs.check.if).toBe(
     "${{ always() && github.event_name != 'pull_request_review' }}",
   );
-  expect(workflow.jobs.check.needs).toEqual(["quality", "test"]);
+  expect(workflow.jobs.check.needs).toEqual(["release", "quality", "test"]);
+  const release = workflow.jobs.release;
+  expect(release.if).toContain("github.event_name == 'pull_request'");
+  expect(release.if).toContain("github.event.pull_request.user.login == vars.RELEASE_BOT_LOGIN");
+  expect(release.if).toContain(
+    "github.event.pull_request.head.repo.full_name == github.repository",
+  );
+  expect(release.steps[0].with.ref).toBe("${{ github.event.pull_request.base.sha }}");
+  expect(release.steps[0].with["persist-credentials"]).toBe(false);
+  expect(release.steps.at(-1).run).toBe("node tools/ci/release-candidate.mjs");
+  for (const job of [workflow.jobs.quality, workflow.jobs.test]) {
+    expect(job.needs).toBe("release");
+    expect(job.if).toContain("!cancelled()");
+    expect(job.if).toContain("needs.release.outputs.verified != 'true'");
+  }
+  const [confirm, ...ordinary] = workflow.jobs.check.steps;
+  expect(confirm.if).toContain("env.RELEASE_VERIFIED == 'true'");
+  expect(confirm.run).toContain('test "$RELEASE_RESULT" = success');
+  expect(confirm.run).toContain('test "$QUALITY_RESULT" = skipped');
+  expect(confirm.run).toContain('test "$TEST_RESULT" = skipped');
+  for (const step of ordinary) expect(step.if).toContain("env.RELEASE_VERIFIED != 'true'");
   expect(workflow.jobs["memory-sync"]).toBeUndefined();
   expect(workflow.jobs.test.strategy.matrix.shard).toEqual([1, 2, 3, 4]);
   expect(workflow.jobs.test.strategy["fail-fast"]).toBe(false);
@@ -218,7 +238,7 @@ test("workflow keeps the required check, complete four-way matrix, and failure-s
   const verify = workflow.jobs.check.steps.find(
     (step) => step.name === "Verify complete shard coverage",
   );
-  expect(verify.if).toBe("${{ always() }}");
+  expect(verify.if).toContain("always()");
   expect(verify.env.QUALITY_RESULT).toBe("${{ needs.quality.result }}");
   expect(verify.env.TEST_RESULT).toBe("${{ needs.test.result }}");
   expect(verify["continue-on-error"]).not.toBe(true);

@@ -2,6 +2,12 @@
 
 Start releases from **Publish** with `repair` empty. See the [workflow diagram](../../../docs/agents/publish.md). Choosing `beta 版` (channel) keeps the selected branch, npm tag, GitHub prerelease, OSS mirror and shared sync-release.json. Use an up-to-date branch. Anyone with repository write access can start a stable or major release on `main`. Only the original initiator can rerun the request. For minor/patch choose `正式版`. The App records the generated commit, and the Gate checks it against CI and the published baseline. For a major choose `大版本（需开源审批）`. After external clearance a reviewer listed by login in `RELEASE_APPROVERS` and numeric ID in `RELEASE_REVIEWER_IDS` must submit an approving review on the current head with exactly `开源审批已通过 v3.0.0 OSS-123` (replace version and public reference). Never post internal links or documents. A replacement inherits its original policy and requires new clearance for a major. Historical test receipts cannot authorize a live release.
 
+## Release PR checks and draft uploads
+
+Ordinary PRs and main pushes retain full CI. Only a single bot release commit on a fully tested main SHA may reuse that push run. Follow the release check log to the source run. Missing proof, a changed file outside the release contract, or a major bump selects full CI. Gate still validates the candidate and approvals independently.
+
+Stable draft uploads run up to three at a time. A failure stops new work and waits for outstanding uploads to settle. Inspect all ten assets before selecting a repair, since the completed files may be out of order. Matching digests are reused. An unresolved mismatch blocks the OSS step.
+
 ## Single-runner delivery
 
 After Gate, one delivery job admits the request, builds once, archives the bundle for seven days and consumes the same verified files locally. Each phase keeps its own ledger checks. Repair restores the original approved archive once, without rebuilding. Manual OSS reconciliation remains a separate, mutually exclusive job. The final success marker is `Confirm automatic delivery`. Recovery recognizes both historical job records and the new named steps.

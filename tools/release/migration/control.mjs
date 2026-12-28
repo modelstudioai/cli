@@ -18,7 +18,7 @@ import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mj
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
 import { claimRelease } from "./ownership.mjs";
-import { deliverGithubAsset } from "./github-delivery.mjs";
+import { deliverGithubAssets } from "./github-delivery.mjs";
 import { getRelease, verifyVersionRelease } from "../lib/gh-release.mjs";
 import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
@@ -34,7 +34,6 @@ import {
   recordNpmSuccess,
 } from "./repository-ledger.mjs";
 import { validateSelection } from "./dispatch-policy.mjs";
-import { matrixAssetNames } from "../lib/binary-build.mjs";
 
 const repo = "modelstudioai/cli";
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
@@ -401,13 +400,9 @@ async function deliver() {
         assert.ok(release?.draft && !release.prerelease, "Expected a stable draft");
         if (state.githubReleaseId !== undefined) assert.equal(release.id, state.githubReleaseId);
       }
-      const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
-      const selected = selector === "all" ? names : [selector];
-      assert.ok(selected.every((x) => names.includes(x)));
-      for (const item of selected) {
-        const status = await deliverGithubAsset(dir, plan, item, repo);
-        console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
-      }
+      await deliverGithubAssets(dir, plan, selector, repo, (result) => {
+        console.log(JSON.stringify({ phase, ...result, digest, source, artifactId }));
+      });
     }
   }
 }
