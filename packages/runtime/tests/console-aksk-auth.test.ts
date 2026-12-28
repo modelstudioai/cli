@@ -157,7 +157,8 @@ test("local-input model commands skip OpenAPI and Console workspace discovery wi
       .mockRejectedValue(new Error("unexpected remote lookup"));
     await authStage(ctx, async () => {
       expect(ctx.openApiClient).toBeUndefined();
-      expect(ctx.client.baseUrl).toBe("https://ws-test.cn-beijing.maas.aliyuncs.com");
+      expect(ctx.client.baseUrl).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
+      expect(ctx.client.modelWorkspaceId).toBeUndefined();
     });
     expect(fetch).not.toHaveBeenCalled();
   });

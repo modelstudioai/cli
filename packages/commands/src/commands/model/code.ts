@@ -181,9 +181,8 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Samples use a `[workspace-id]` placeholder in the base URL — replace it, or set BAILIAN_WORKSPACE_ID and use the DashScope endpoint.",
-      "zh-CN":
-        "示例中的 base URL 含 `[workspace-id]` 占位符，请替换为实际 Workspace ID，或设置 BAILIAN_WORKSPACE_ID 后使用 DashScope 域名。",
+        "Replace the sample base URL containing `[workspace-id]` with your workspace endpoint.",
+      "zh-CN": "请将示例中包含 `[workspace-id]` 的地址替换为工作空间专属地址。",
     },
     {
       "en-US":

@@ -363,7 +363,7 @@ bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.
 bl auth login --api-key "sk-sp-..."
 ```
 
-命令行传入普通 Key 时需同时提供 `--api-key` 和 `--base-url`。脚本中同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。旧配置保留原地址。只有 Key、没有地址和空间信息的旧 Profile 使用所在地域的 trial 入口。请求失败后直接报错。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间，手动导入的模型地址独立保存。
+命令行传入普通 Key 时需同时提供 `--api-key` 和 `--base-url`。脚本中同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。旧配置保留原地址。旧 Profile 有 Key 但没有地址和绑定记录时使用所在地域的 trial 入口。`BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id` 仅用于 Console、OpenAPI 和自动建 Key。已有 Key 的模型地址和空间归属不读取这两个配置。请求失败后直接报错。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间，手动导入的模型地址独立保存。
 
 托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` 查询单个 Session 的累计用量。省略 `--base-url` 时沿用与 Key 一起保存的地址。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 

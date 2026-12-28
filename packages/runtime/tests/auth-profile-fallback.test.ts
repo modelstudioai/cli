@@ -734,7 +734,8 @@ test("service routing runs before provisioning and shares the selected flags wit
     ["catalog"],
     { config: "company-plan" },
     {
-      BAILIAN_WORKSPACE_ID: "public",
+      DASHSCOPE_BASE_URL: "https://public.cn-beijing.maas.aliyuncs.com",
+      BAILIAN_WORKSPACE_ID: "ws-console",
     },
     command,
   );
@@ -1106,7 +1107,7 @@ test.each([undefined, "https://dashscope.aliyuncs.com"])(
       await runAuth(ctx);
       expect(ctx.client.exportApiCredential()).toMatchObject({
         token: "sk-existing",
-        baseUrl: base_url ?? "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
+        baseUrl: base_url ?? "https://trial.cn-beijing.maas.aliyuncs.com",
       });
     }
     expect(calls).toEqual([]);
@@ -1130,8 +1131,10 @@ test("Key with a workspace ID resolves locally without probing Console", async (
   ctx.provisionModelKey = true;
   await runAuth(ctx);
   expect(ctx.client.exportApiCredential()?.baseUrl).toBe(
-    "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
+    "https://trial.cn-beijing.maas.aliyuncs.com",
   );
+  expect(ctx.client.modelWorkspaceId).toBeUndefined();
+  expect(ctx.settings.workspaceId).toBe("ws_wfixture");
   expect(calls).toEqual([]);
 });
 

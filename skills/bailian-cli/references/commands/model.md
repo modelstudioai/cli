@@ -36,7 +36,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - Text output is the snippet alone, so it can be redirected straight into a file. Use --output json for the snippet plus its metadata.
-- Samples use a `[workspace-id]` placeholder in the base URL — replace it, or set BAILIAN_WORKSPACE_ID and use the DashScope endpoint.
+- Replace the sample base URL containing `[workspace-id]` with your workspace endpoint.
 - Available combinations are published per model; pass an unknown value to see the list for that model.
 
 #### Examples

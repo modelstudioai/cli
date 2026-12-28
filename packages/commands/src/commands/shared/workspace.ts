@@ -47,8 +47,10 @@ export function workspaceApiSite(
 }
 
 /** Resumable workflows use the resolved workspace as part of their checkpoint identity. */
-export function resolveWorkspaceId(ctx: Pick<CommandContext, "client" | "localize">): string {
-  const workspaceId = ctx.client.modelWorkspaceId;
+export function resolveWorkspaceId(
+  ctx: Pick<CommandContext<typeof WORKSPACE_FLAG>, "client" | "localize" | "flags">,
+): string {
+  const workspaceId = ctx.client.modelWorkspaceId ?? ctx.flags.workspaceId?.trim();
   if (!workspaceId)
     throw new BailianError(
       ctx.localize({

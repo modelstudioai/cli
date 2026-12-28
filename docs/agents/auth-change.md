@@ -72,7 +72,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 解析分工:
 
 - `resolveApiKey()` — `auth: "apiKey"` 命令;优先级 `--api-key` > `DASHSCOPE_API_KEY` > config `api_key`。注入普通 Key 时，同一来源必须提供对应地址，不能借用 Profile 地址或空间 ID。已保存的 Key 可单独覆盖地址。注入订阅 Key 时，缺少同源地址就使用订阅预设，不借用低优先级的普通 Key 地址。固定地址请求保留专用规则。
-- `resolveModelBaseUrl()` 统一解析 `--base-url` > `DASHSCOPE_BASE_URL` > Profile `base_url`。显式值按 origin 归一化。缺省时优先使用订阅入口或已绑定的工作空间地址，再用空间 ID 和地域生成地址。业务代码只使用生效 Client 拼接路径。
+- `resolveModelBaseUrl()` 统一解析 `--base-url` > `DASHSCOPE_BASE_URL` > Profile `base_url`。显式值按 origin 归一化。缺省时优先使用订阅入口或已绑定的工作空间地址，旧 Key 无绑定时按地域使用 trial。模型选址和空间归属均不得读取 Console 的环境变量或配置字段。业务代码只使用生效 Client 拼接路径。
 - `--config` 只选择 config 文件 block，不提升该 block 的字段优先级。对 `auth: "apiKey"` 命令，runtime 会先按叶子命令路径检查所选 Profile 的 `api_key_capabilities`:
   - `--api-key` / `--base-url` 或 `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` 任一显式连接覆盖存在时，完全跳过自动降级，继续走统一的 flag > env > selected config file > 默认值
   - 配置文件显式声明 `api_key_capabilities` 后，命中能力时保留所选 Profile，未命中时仅把 file-backed `api_key` / `base_url` 来源切到顶层 `default`，其他 Settings 仍来自所选 Profile
@@ -168,7 +168,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
   - 必要时新增 `*_AUTH_FLAGS`
   - `workspace_id` 是作用域字段而非 credential,不要把它放进 `ConsoleCredential`;读取方式按命令 `auth` 域区分:
     - `auth: "console"` 命令通过 `CONSOLE_AUTH_FLAGS` 自动获得 `--workspace-id`,由 `buildSettings()` 解析到 `settings.workspaceId`,命令统一从 `settings.workspaceId` 读取
-    - `auth: "apiKey"` 命令沿用 `client.baseUrl` 和 `client.modelWorkspaceId`。为兼容旧脚本，选址用的 `--workspace-id` 仍可解析，新示例统一用 `--base-url`。需要保存本地进度的命令使用已解析的空间 ID。普通调用不能仅因缺少展示用的空间 ID 而拦截请求。
+    - `auth: "apiKey"` 命令沿用 `client.baseUrl` 和 `client.modelWorkspaceId`。`--workspace-id` 只用于显式业务参数或创建 Key，网关统一用 `--base-url`。知识库进度从专属地址、同地域公共网关下当前 Key 的绑定或显式资源参数获取空间 ID。普通调用不能仅因缺少展示用的空间 ID 而拦截请求。
     - `auth: "openapi"` 和 `"none"` 命令如需 `--workspace-id`，自声明业务参数并从 `ctx.flags.workspaceId` 读取。
 - [ ] `packages/core/src/auth/types.ts`:
   - 新增 credential 类型 / source / scope 字段

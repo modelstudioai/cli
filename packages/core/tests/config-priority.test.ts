@@ -395,7 +395,7 @@ test.each([
   expect(resolveApiKey(sources).baseUrl).toBe("https://trial." + region + ".maas.aliyuncs.com");
 });
 
-test("trial uses the control region until a workspace is configured", () => {
+test("trial keeps the region but ignores Console workspace settings", () => {
   const sources = src({
     file: { api_key: "sk-saved", access_token: "console-token", console_region: "us-east-1" },
   });
@@ -404,7 +404,10 @@ test("trial uses the control region until a workspace is configured", () => {
   );
   expect(resolveConsole(sources).region).toBe("us-east-1");
   sources.file.workspace_id = "ws-us";
-  expect(resolveApiKey(sources).baseUrl).toBe("https://ws-us.us-east-1.maas.aliyuncs.com");
+  sources.env = { BAILIAN_WORKSPACE_ID: "ws-env" };
+  expect(resolveApiKey(sources).baseUrl).toBe("https://trial.us-east-1.maas.aliyuncs.com");
+  expect(resolveModelBaseUrlState(sources).modelWorkspaceId).toBeUndefined();
+  expect(buildSettings(sources).workspaceId).toBe("ws-env");
 });
 
 test("a model key and URL remain independent of the Console workspace", () => {
@@ -746,9 +749,7 @@ test("workspace routing respects the selected region, binding, and saved explici
     workspace_id: "ws-one",
     console_region: "ap-southeast-1",
   };
-  expect(resolveModelBaseUrl(src({ file }))).toBe(
-    "https://ws-one.ap-southeast-1.maas.aliyuncs.com",
-  );
+  expect(resolveModelBaseUrl(src({ file }))).toBe("https://trial.ap-southeast-1.maas.aliyuncs.com");
   file._model_key_origin = {
     binding: "fixture",
     origin: "https://dashscope-intl.aliyuncs.com",
@@ -769,4 +770,54 @@ test("workspace routing respects the selected region, binding, and saved explici
   });
   file.base_url = "https://dashscope.aliyuncs.com";
   expect(resolveModelBaseUrl(src({ file }))).toBe(file.base_url);
+});
+
+test.each(["https://trial.cn-beijing.maas.aliyuncs.com", "https://dashscope.aliyuncs.com"])(
+  "public endpoint keeps only a confirmed binding for the selected key (%s)",
+  (baseUrl) => {
+    const file: ConfigFile = {
+      api_key: "sk-test",
+      workspace_id: "ws-console",
+      _model_key_origin: {
+        binding: "fixture",
+        origin: "https://dashscope.aliyuncs.com",
+        workspaceId: "ws-bound",
+        workspaceOrigin: "https://alias.cn-beijing.maas.aliyuncs.com",
+      },
+    };
+    const env = { BAILIAN_WORKSPACE_ID: "ws-other" };
+    expect(resolveModelBaseUrlState(src({ flags: { baseUrl }, env, file }))).toMatchObject({
+      baseUrl,
+      modelWorkspaceId: "ws-bound",
+    });
+    expect(
+      resolveModelBaseUrlState(src({ flags: { baseUrl, apiKey: "sk-temp" }, env, file }))
+        .modelWorkspaceId,
+    ).toBeUndefined();
+    expect(
+      resolveModelBaseUrlState(
+        src({ env: { ...env, DASHSCOPE_API_KEY: "sk-temp", DASHSCOPE_BASE_URL: baseUrl }, file }),
+      ).modelWorkspaceId,
+    ).toBeUndefined();
+  },
+);
+
+test.each(["https://proxy.example.org", "https://token-plan.cn-beijing.maas.aliyuncs.com"])(
+  "does not treat Console scope as model metadata on %s",
+  (baseUrl) => {
+    expect(
+      resolveModelBaseUrlState(
+        src({
+          env: { BAILIAN_WORKSPACE_ID: "ws-other" },
+          file: { workspace_id: "ws-c", api_key: "sk-test", base_url: baseUrl },
+        }),
+      ).modelWorkspaceId,
+    ).toBeUndefined();
+  },
+);
+
+test("an explicit resource ID alone does not choose a model domain", () => {
+  const sources = src({ file: { api_key: "sk-saved" }, flags: { workspaceId: "ws-resource" } });
+  expect(resolveApiKey(sources).baseUrl).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
+  expect(buildSettings(sources).explicitWorkspaceId).toBe("ws-resource");
 });

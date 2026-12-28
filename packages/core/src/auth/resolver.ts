@@ -80,8 +80,8 @@ export function resolveModelBaseUrlState(
     key && getApiKeyLoginKind(key) === "token-plan"
       ? getModelProfilePreset("token-plan")
       : undefined;
-  const requestedId = flags.workspaceId || env.BAILIAN_WORKSPACE_ID || file.workspace_id;
-  const workspaceId = bound?.workspaceId || requestedId;
+  // Console scope selects resources and the destination for new keys only.
+  const workspaceId = bound?.workspaceId;
   const registered = bound?.workspaceOrigin;
   const oauth = activeConsoleOAuth(file, sources.preControlPlane?.consoleGateway);
   const region =
@@ -96,11 +96,12 @@ export function resolveModelBaseUrlState(
     region,
   });
   // The Console-assigned hostname can differ from the logical workspace ID.
-  // A different explicit endpoint must never inherit the old Key's binding.
-  const modelWorkspaceId =
-    (registered === baseUrl && bound?.workspaceId) ||
-    modelGateway(baseUrl).workspaceId ||
-    requestedId;
+  // A shared official endpoint can keep a verified binding for this same Key.
+  const gateway = modelGateway(baseUrl);
+  const useBinding =
+    registered === baseUrl ||
+    ((gateway.kind === "legacy" || gateway.kind === "trial") && gateway.region === region);
+  const modelWorkspaceId = (useBinding && workspaceId) || gateway.workspaceId;
   return {
     modelWorkspaceId,
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
