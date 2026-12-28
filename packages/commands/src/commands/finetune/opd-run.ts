@@ -258,7 +258,7 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const model = flags.baseModel;
-    const workspaceId = ctx.client.modelWorkspaceId;
+    const workspaceId = flags.workspaceId;
 
     // Explicit inputs only: file values first, CLI overrides on top. Omitted
     // hyper keys stay omitted for server/teacher resolution; charge_type is the

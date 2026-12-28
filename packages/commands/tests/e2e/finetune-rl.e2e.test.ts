@@ -802,6 +802,88 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     expect(opdMiniBatchLimit({ ppo_mini_batch_size: 16, batch_size: 64 })).toBeUndefined();
   });
 
+  test.each([false, true])(
+    "opd run forwards the workspace header only on explicit request (flag %s)",
+    async (explicit) => {
+      const calls: string[] = [];
+      const headers: Headers[] = [];
+      const transport = vi
+        .spyOn(core.httpTransport, "fetch")
+        .mockImplementation(async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          const call = (init?.method ?? "GET") + " " + url.pathname;
+          calls.push(call);
+          headers.push(new Headers(init?.headers));
+          switch (call) {
+            case "GET /api/v1/fine-tunes/fine-tunes-params":
+              return Response.json({
+                output: {
+                  hyper_params: [
+                    {
+                      name: "batch_size",
+                      type: "intInputNumber",
+                      data_range: ["1", "64"],
+                      editable: true,
+                    },
+                  ],
+                },
+              });
+            case "POST /compatible-mode/v1/files":
+              return Response.json({ id: "file-opd" });
+            case "POST /api/v1/fine-tunes":
+              return Response.json({ output: { job_id: "ft-opd" } });
+            default:
+              throw new Error("Unexpected request: " + call);
+          }
+        });
+      try {
+        const trainFile = fileURLToPath(new URL("./fixtures/opd-train-12.jsonl", import.meta.url));
+        const { exitCode, stderr } = await runCommandInProcess(
+          FINETUNE_ROUTES,
+          [
+            "finetune",
+            "opd",
+            "run",
+            "--base-model",
+            "qwen3.5-9b",
+            "--teacher-model",
+            "qwen3.5-397b-a17b",
+            "--datasets",
+            trainFile,
+            "--mtu-spec",
+            "MTU4",
+            "--mtu-count",
+            "24",
+            "--hp",
+            "batch_size=8",
+            "--yes",
+            "--output",
+            "json",
+            ...(explicit ? ["--workspace-id", "ws-model"] : []),
+          ],
+          {
+            DASHSCOPE_API_KEY: "offline-test-only",
+            DASHSCOPE_BASE_URL: "https://ws-model.cn-beijing.maas.aliyuncs.com",
+            BAILIAN_WORKSPACE_ID: "ws-console",
+          },
+        );
+        expect(exitCode, stderr).toBe(0);
+        expect(calls).toEqual([
+          "GET /api/v1/fine-tunes/fine-tunes-params",
+          "GET /api/v1/fine-tunes/fine-tunes-params",
+          "POST /compatible-mode/v1/files",
+          "POST /api/v1/fine-tunes",
+        ]);
+        for (const requestHeaders of headers) {
+          expect(requestHeaders.get("Authorization")).toBe("Bearer offline-test-only");
+          expect(requestHeaders.get("X-DashScope-WorkSpace")).toBe(explicit ? "ws-model" : null);
+        }
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
   test("opd run emits warmup/interval warnings before the upload attempt", async () => {
     // Loopback schema server: the batch-fit warnings must surface before any
     // upload; the upload itself hits the mock 404 and fails (no real network).
@@ -905,7 +987,7 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     expect(stderr).toMatch(/base-model/i);
   });
 
-  test("opd params uses the endpoint workspace instead of the Console workspace", async () => {
+  test("opd params does not infer a workspace header from the endpoint or Console", async () => {
     const result = await runCommandInProcess(
       FINETUNE_ROUTES,
       [
@@ -924,7 +1006,7 @@ describe("e2e: finetune rl/opd offline contracts", () => {
       { BAILIAN_WORKSPACE_ID: "ws-console" },
     );
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(parseStdoutJson(result.stdout)).toMatchObject({ workspace_id: "ws-model" });
+    expect(parseStdoutJson(result.stdout)).not.toHaveProperty("workspace_id");
   });
 
   test("opd params dry-run previews the pg_opd query without network", async () => {
