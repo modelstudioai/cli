@@ -11,11 +11,11 @@
  */
 import {
   formatCommand,
+  decisionPath,
   type DecisionResponse,
   type DoctorRequest,
   type DoctorReport,
 } from "bailian-cli-core";
-import { resolveDecisionEndpoint } from "../decision/shared.ts";
 import { createTicketTitleLlm, type DoctorContext } from "./shared.ts";
 
 /** 大模型服务平台百炼 (verified against `ticket product`). */
@@ -51,7 +51,7 @@ export interface TicketPrefill {
 /** Never rejects: any failure resolves to the general consulting category. */
 async function decideCategory(ctx: DoctorContext, message: string): Promise<number> {
   try {
-    const endpoint = resolveDecisionEndpoint(ctx.client);
+    const endpoint = ctx.client.url(decisionPath());
     const response = await ctx.client.requestJson<DecisionResponse>({
       path: endpoint,
       method: "POST",

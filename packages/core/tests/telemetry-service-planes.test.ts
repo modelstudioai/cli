@@ -308,7 +308,7 @@ test("a run-level record is shared with derived Clients", () => {
   expect(client.lastResolvedOrigin).toBe(`https://${workspaceId}.cn-beijing.maas.aliyuncs.com`);
 });
 
-test("a workspace client shares its parent's private request record", () => {
+test("a derived client also shares a private request record without injected signals", () => {
   const client = new Client({
     identity,
     settings: { telemetry: true, timeout: 30 } as Settings,
@@ -316,9 +316,8 @@ test("a workspace client shares its parent's private request record", () => {
     baseUrlIsDefault: true,
   });
   const workspaceOrigin = `https://${workspaceId}.cn-beijing.maas.aliyuncs.com`;
-  const workspaceClient = client.withDefaultBaseUrl(() => workspaceOrigin);
-
-  workspaceClient.url("/api/v1/indices/rag/index/list");
+  const derived = client.withConsoleSwitchAgent(12345678);
+  derived.url("/api/v1/indices/rag/index/list", () => workspaceOrigin);
 
   expect(client.lastResolvedOrigin).toBe(workspaceOrigin);
   expect(client.productSite).toBe("domestic");

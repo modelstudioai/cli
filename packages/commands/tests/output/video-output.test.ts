@@ -128,9 +128,6 @@ async function invoke(
       modelConfigName: "default",
       usesTokenPlanEndpoint: () => false,
       usesTokenPlanConnection: () => false,
-      withDefaultBaseUrl() {
-        return this;
-      },
       url: (path: string) => new URL(path, "https://api.invalid").href,
       uploadFile: async (url: string) => url,
       resolveImageInput: async (url: string) => url,

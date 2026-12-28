@@ -1,3 +1,4 @@
+import predict from "../src/commands/decision/predict.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,6 @@ import {
   buildDecisionInput,
   formatDecisionAnswers,
   formatDecisionStats,
-  resolveDecisionEndpoint,
 } from "../src/commands/decision/shared.ts";
 
 const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
@@ -161,14 +161,29 @@ describe("decision command helpers", () => {
     ).toThrow(/Invalid decision request/);
   });
 
-  test("Endpoint 直接使用所选网关或代理", () => {
+  test("决策预览沿用 Client 选定的网关和请求路径", async () => {
     for (const baseUrl of [
       "https://trial.cn-beijing.maas.aliyuncs.com",
       "https://dashscope.aliyuncs.com",
       "https://ws_test.ap-southeast-1.maas.aliyuncs.com",
       "https://example.test",
     ]) {
-      expect(resolveDecisionEndpoint({ baseUrl })).toBe(baseUrl + "/compatible-mode/v1/systemone");
+      let preview: unknown;
+      await predict.run({
+        flags: {
+          state: "x",
+          questions: JSON.stringify({ refund: { type: "noul", instructions: "Refund?" } }),
+        },
+        settings: { dryRun: true },
+        localize,
+        client: { url: (path: string) => baseUrl + path },
+        output: {
+          result: (result: unknown) => {
+            preview = result;
+          },
+        },
+      } as unknown as Parameters<typeof predict.run>[0]);
+      expect(preview).toMatchObject({ endpoint: baseUrl + "/compatible-mode/v1/systemone" });
     }
   });
 

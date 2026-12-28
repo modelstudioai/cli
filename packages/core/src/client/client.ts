@@ -299,20 +299,6 @@ export class Client {
     return this.url(chatPath(), batchChatBaseUrl, "mode");
   }
 
-  /** Bind a service default for the whole command, including delegated requests. */
-  withDefaultBaseUrl(resolveDefault: () => string | undefined): Client {
-    if (!this.deps.baseUrlIsDefault) return this;
-    const baseUrl = resolveDefault();
-    if (!baseUrl || baseUrl === this.baseUrl) return this;
-    return new Client({
-      ...this.deps,
-      requestSignals: this.requestSignals,
-      baseUrl,
-      baseUrlIsDefault: false,
-      apiCred: this.deps.apiCred && { ...this.deps.apiCred, baseUrl },
-    });
-  }
-
   private toOpts({ path, ...rest }: ClientRequestOpts): RequestOpts {
     const cred = this.requireApi();
     const rawUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;

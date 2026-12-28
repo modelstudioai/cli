@@ -5,6 +5,7 @@ import {
   DEFAULT_DECISION_MODEL,
   DEFAULT_DECISION_REGION,
   type DecisionRequest,
+  decisionPath,
   type DecisionResponse,
 } from "bailian-cli-core";
 
@@ -13,7 +14,6 @@ import {
   decisionInputFlagsError,
   formatDecisionAnswers,
   formatDecisionStats,
-  resolveDecisionEndpoint,
 } from "./shared.ts";
 
 export default defineCommand({
@@ -138,7 +138,7 @@ export default defineCommand({
       state: input.state,
       questions: input.questions,
     };
-    const endpoint = resolveDecisionEndpoint(ctx.client);
+    const endpoint = ctx.client.url(decisionPath());
     const format = settings.output;
 
     if (settings.dryRun) {

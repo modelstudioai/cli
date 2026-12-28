@@ -2,14 +2,12 @@ import { extname } from "path";
 import {
   BailianError,
   ExitCode,
-  decisionPath,
   inspectDecisionQuestions,
   inspectDecisionState,
   isDecisionObject,
   readTextFromPathOrStdin,
   stripDecisionTrainingFields,
   unwrapDecisionQuestions,
-  type Client,
   type DecisionAnswer,
   type DecisionQuestion,
   type DecisionResponse,
@@ -170,10 +168,6 @@ export function buildDecisionInput(flags: DecisionInputFlags, localize: Localize
     questions: questions as Record<string, DecisionQuestion>,
     model: raw.model,
   };
-}
-
-export function resolveDecisionEndpoint(client: Pick<Client, "baseUrl">): string {
-  return client.baseUrl + decisionPath();
 }
 
 function formatProbability(value: unknown): string {

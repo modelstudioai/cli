@@ -23,7 +23,7 @@ function makeContext(overrides: { token?: string; requestJson?: () => Promise<un
     localize: (text: Record<string, string>) => text["zh-CN"],
     client: {
       baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
-      url: (_path: string, fallback: () => string) => fallback(),
+      url: (path: string) => new URL(path, "https://ws-test.cn-beijing.maas.aliyuncs.com").href,
       exportApiCredential: () => ({ token: overrides.token ?? "sk-unit-test" }),
       requestJson:
         overrides.requestJson ??
