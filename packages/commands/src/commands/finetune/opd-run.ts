@@ -612,11 +612,18 @@ export default defineCommand({
     }
 
     const response = await createFineTune(ctx.client, buildBody(), undefined, workspaceId);
-    emitRlResult(ctx, response);
+    if (flags.watch !== true) {
+      emitRlResult(ctx, response);
+      return;
+    }
 
-    if (flags.watch !== true) return;
+    // The reporter accepts a single final result; with --watch it is the
+    // terminal job state written by followRlJob, not the submit response.
     const jobId = (response.output ?? response.data)?.job_id;
-    if (!jobId) return;
+    if (!jobId) {
+      emitRlResult(ctx, response);
+      return;
+    }
     await followRlJob(ctx, jobId, {
       pollTimeoutSec: flags.waitTimeout,
       jobLabel: "OPD job",

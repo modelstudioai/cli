@@ -1065,6 +1065,123 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     }
   });
 
+  // Loopback fine-tunes backend for `opd run --watch`: params + submit always
+  // succeed, the first status poll already reports `jobStatus` (no real wait).
+  async function startOpdWatchServer(
+    jobStatus: string,
+  ): Promise<{ port: number; close: () => Promise<void> }> {
+    const { createServer } = await import("node:http");
+    const server = createServer((request, response) => {
+      request.resume();
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      response.setHeader("content-type", "application/json");
+      if (url.pathname === "/api/v1/fine-tunes/fine-tunes-params") {
+        response.end(
+          JSON.stringify({
+            output: {
+              hyper_params: [{ name: "batch_size", type: "intInputNumber", editable: true }],
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/fine-tunes" && request.method === "POST") {
+        response.end(JSON.stringify({ output: { job_id: "ft-opd-watch", status: "PENDING" } }));
+        return;
+      }
+      if (url.pathname === "/api/v1/fine-tunes/ft-opd-watch") {
+        response.end(JSON.stringify({ output: { job_id: "ft-opd-watch", status: jobStatus } }));
+        return;
+      }
+      response.statusCode = 404;
+      response.end('{"message":"unexpected path"}');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a local TCP server.");
+    return {
+      port: address.port,
+      close: async () => {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    };
+  }
+
+  async function runOpdWatch(port: number) {
+    return runCommandInProcess(
+      FINETUNE_ROUTES,
+      [
+        "finetune",
+        "opd",
+        "run",
+        "--base-model",
+        "qwen3.5-9b",
+        "--teacher-model",
+        "qwen3.5-397b-a17b",
+        "--datasets",
+        "ft-file-id-1",
+        "--mtu-spec",
+        "MTU4",
+        "--mtu-count",
+        "24",
+        "--yes",
+        "--watch",
+        ...DUMMY_KEY,
+        "--output",
+        "json",
+      ],
+      {
+        DASHSCOPE_API_KEY: "offline-test-only",
+        DASHSCOPE_BASE_URL: `http://127.0.0.1:${port}`,
+        BAILIAN_WORKSPACE_ID: "",
+        NODE_OPTIONS: "",
+        HTTP_PROXY: "",
+        HTTPS_PROXY: "",
+        ALL_PROXY: "",
+        NO_PROXY: "",
+        http_proxy: "",
+        https_proxy: "",
+        all_proxy: "",
+        no_proxy: "",
+        NODE_USE_ENV_PROXY: "",
+      },
+    );
+  }
+
+  test("opd run --watch writes the terminal job state as the only final result", async () => {
+    const server = await startOpdWatchServer("SUCCEEDED");
+    try {
+      const { stdout, stderr, exitCode } = await runOpdWatch(server.port);
+      expect(exitCode, stderr).toBe(0);
+      expect(stderr).not.toMatch(/already been written/);
+      expect(parseStdoutJson(stdout)).toMatchObject({
+        output: { job_id: "ft-opd-watch", status: "SUCCEEDED" },
+      });
+      expect(stdout).not.toMatch(/PENDING/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("opd run --watch reports a FAILED job instead of a duplicate-result error", async () => {
+    const server = await startOpdWatchServer("FAILED");
+    try {
+      const { stdout, stderr, exitCode } = await runOpdWatch(server.port);
+      expect(exitCode).toBe(1);
+      expect(stderr).toMatch(/ended in status FAILED/);
+      expect(stderr).not.toMatch(/already been written/);
+      expect(parseStdoutJson(stdout)).toMatchObject({
+        output: { job_id: "ft-opd-watch", status: "FAILED" },
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
   test("opd params without --base-model is a usage error (2)", async () => {
     const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
       "finetune",
