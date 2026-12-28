@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
-  mkdtempSync,
+  mkdirSync,
   rmSync,
   readFileSync,
   openSync,
@@ -10,7 +10,6 @@ import {
   createReadStream,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { releaseSummary } from "../release-policy.mjs";
 import { requireDeliveryWorkflow } from "../release-automation.mjs";
@@ -19,7 +18,8 @@ import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mj
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
 import { claimRelease } from "./ownership.mjs";
-import { deliverGithubAsset, verifyStableRelease } from "./github-delivery.mjs";
+import { deliverGithubAsset } from "./github-delivery.mjs";
+import { getRelease, verifyVersionRelease } from "../lib/gh-release.mjs";
 import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
@@ -141,24 +141,29 @@ assert.equal(art.workflow_run.id, runId);
 assert.equal(art.digest, artifactDigest);
 assert.equal(art.name, "prepared-" + runId + "-" + attempt);
 
-const dir = mkdtempSync(join(tmpdir(), "release-control-"));
-try {
-  {
-    const zip = join(dir, "artifact.zip");
-    const fd = openSync(zip, "wx", 0o600);
-    try {
-      execFileSync("gh", ["api", "repos/" + repo + "/actions/artifacts/" + artifactId + "/zip"], {
-        stdio: ["ignore", fd, "pipe"],
-      });
-    } finally {
-      closeSync(fd);
-    }
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(zip)) hash.update(chunk);
-    assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
-    execFileSync("unzip", ["-q", zip, "-d", dir]);
-    rmSync(zip);
+// Normal delivery reads the exact prepared files from this job. Repair restores
+// once from the protected receipt. Every phase still authenticates the manifest
+// and all its files independently before touching any destination.
+const dir = join(process.env.RUNNER_TEMP, recovery ? "repair-" + artifactId : "bundle");
+if (recovery && (phase === "claim" || phase === "oss-reconcile")) {
+  mkdirSync(dir, { mode: 0o700 });
+  const zip = join(dir, "artifact.zip");
+  const fd = openSync(zip, "wx", 0o600);
+  try {
+    execFileSync("gh", ["api", "repos/" + repo + "/actions/artifacts/" + artifactId + "/zip"], {
+      stdio: ["ignore", fd, "pipe"],
+    });
+  } finally {
+    closeSync(fd);
   }
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(zip)) hash.update(chunk);
+  assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
+  execFileSync("unzip", ["-q", zip, "-d", dir]);
+  rmSync(zip);
+}
+
+async function deliver() {
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   assert.equal(plan.mode, "stable");
   assert.equal(plan.distTag, "latest");
@@ -230,10 +235,10 @@ try {
       if (target !== "confirm-cdn") assert.ok(!state.cdnExecution, "Only CDN confirmation remains");
     } else if (phase === "github-public") {
       assert.ok(state.oss?.complete);
-      verifyStableRelease(plan, repo, true);
+      verifyVersionRelease(plan, repo, { publish: true, expectedId: state.githubReleaseId });
     } else if (phase === "cdn" || phase === "complete") {
       assert.ok(state.oss?.complete && state.cdnExecution);
-      verifyStableRelease(plan, repo);
+      verifyVersionRelease(plan, repo, { expectedId: state.githubReleaseId });
       requireNpmGrants(state);
       currentTip();
       if (phase === "cdn") {
@@ -259,7 +264,11 @@ try {
       }
     } else if (phase === "github-pointer") {
       assert.equal(state.oss, null);
-      change((state) => ({ ...state, github: true }));
+      const githubReleaseId = verifyVersionRelease(plan, repo, {
+        requireDraft: true,
+        expectedId: state.githubReleaseId,
+      });
+      change((current) => ({ ...current, github: true, githubReleaseId }));
     } else if (phase === "oss-reserve") {
       const predecessor = await previousPointers(plan);
       change((state) => {
@@ -329,7 +338,7 @@ try {
       }
     } else if (phase.startsWith("npm-")) {
       assert.ok(state.oss?.complete && !state.cdnExecution);
-      verifyStableRelease(plan, repo);
+      verifyVersionRelease(plan, repo, { expectedId: state.githubReleaseId });
       if (phase === "npm-confirm") {
         change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
       } else {
@@ -364,18 +373,9 @@ try {
         const commit = t.type === "tag" ? api("git/tags/" + t.sha).object : t;
         assert.equal(commit.type, "commit");
         assert.equal(commit.sha, source);
-        let release;
-        try {
-          release = gh(
-            "release",
-            "view",
-            plan.tag,
-            "--repo",
-            repo,
-            "--json",
-            "tagName,isPrerelease,isDraft",
-          );
-        } catch {
+        let release = getRelease(plan.tag, repo);
+        if (!release) {
+          assert.equal(state.githubReleaseId, undefined, "Recorded release disappeared");
           const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
             .split(/^## /m)
             .find((s) => s.startsWith("[" + plan.version + "]"));
@@ -396,21 +396,10 @@ try {
               body,
             );
           } catch {}
-          release = gh(
-            "release",
-            "view",
-            plan.tag,
-            "--repo",
-            repo,
-            "--json",
-            "tagName,isPrerelease,isDraft",
-          );
+          release = getRelease(plan.tag, repo);
         }
-        assert.deepEqual(JSON.parse(release), {
-          tagName: plan.tag,
-          isPrerelease: plan.prerelease,
-          isDraft: true,
-        });
+        assert.ok(release?.draft && !release.prerelease, "Expected a stable draft");
+        if (state.githubReleaseId !== undefined) assert.equal(release.id, state.githubReleaseId);
       }
       const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
       const selected = selector === "all" ? names : [selector];
@@ -421,6 +410,5 @@ try {
       }
     }
   }
-} finally {
-  rmSync(dir, { recursive: true, force: true });
 }
+await deliver();

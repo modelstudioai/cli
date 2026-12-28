@@ -149,10 +149,11 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
   );
   assert.match(
     w.jobs.reconcile.if,
-    /github.event_name == 'workflow_dispatch' && needs.route.outputs.destination == 'reconcile-oss'/,
+    /github.event_name == 'workflow_dispatch'.*contains\(inputs.repair, ':reconcile-oss:'\)/,
   );
-  assert.match(w.jobs.claim.if, /needs.route.outputs.destination != 'reconcile-oss'/);
-  assert.match(w.jobs.admission.steps[0].run, /reconcile-oss/);
+  assert.match(w.jobs.delivery.if, /!contains\(inputs.repair, ':reconcile-oss:'\)/);
+  assert.deepEqual(w.jobs.reconcile.steps[0], w.jobs.delivery.steps[0]);
+  assert.match(w.jobs.delivery.steps[0].run, /reconcile-oss/);
   assert.equal(w.on.workflow_dispatch.inputs.approval_source, undefined);
   assert.match(w.concurrency.group, /release-prepared-writers/);
   assert.deepEqual(w.jobs.reconcile.permissions, {

@@ -49,6 +49,10 @@ flowchart TD
     O --> Q[更新 sync-release.json]
 ```
 
+正式版合并后的正常交付在一个 Job 内按步骤执行。构建后上传一份七天有效的原始归档，后续步骤在同一台机器上校验并使用本地产物。只有补发时才下载原始归档，保留原版本、摘要与台账绑定。人工 OSS 对账单独执行。Beta 继续通过业务分支的独立 Job 发布。
+
+两种模式共享构建工具和 GitHub Release 校验。Beta 草稿可能尚未生成 git tag，按标签查不到时通过 Release ID 读取。公开之前校验来源、版本、类型和全部附件摘要，OSS 镜像成功后按同一 ID 公开并回读。Beta 重跑时，已存在的 npm 版本必须仍由指定渠道指向，否则停止并核对归属。
+
 Stable 使用通过校验的产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
 
 中途失败会保留已发布的包，后续包和默认 CDN 指针暂停。先核对原运行，再用 `PR号:finish-npm` 补缺。独立恢复只跳过 SHA-512 与原包相符且 `latest` 已就位的版本。内容冲突、标签不符或状态不明时先停下核实。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
@@ -169,13 +173,13 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 - 所有目标包需要新增指向 `modelstudioai/cli` / `cleanup-npm-tags.yml` 的 Trusted Publisher，开启 **Allow npm dist-tag**；保留原 `publish.yml` 配置。清理入口使用 npm 11.21.0、`id-token: write` 和 GitHub 托管 runner，不使用长效 npm token。
 - 新增手动 workflow 需先进入默认分支才能触发。新 Trusted Publisher 有 48 小时首次验证期限；2026-10-15 首次试跑仅删除 `bailian-cli` 的 `release-test`，npm 页面确认该清理连接已变为 `Valid`，没有发布新版本。其他连接仍需查看各包页面确认，不能由清理成功推断 `Valid`。不要为验证自动发布 beta。
 
-- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 作业单独使用 OIDC 向 FC 证明身份（见上文「OSS 通道」）
+- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 步骤使用 OIDC 向 FC 证明身份（见上文「OSS 通道」）
 - **GitHub Release**：`contents: write` + `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`（stable / channel 均需）
 - **Node 版本**：24（npm 11.5+ 才支持 OIDC token 交换）
 - **Bun**：`oven-sh/setup-bun`，版本钉死在 workflow 中。目标以 `tools/release/lib/binary-build.mjs` 的 `BINARY_TARGETS` 为准，含 glibc 的 `bun-linux-arm64`（x64 runner 交叉编译）
 - **darwin 签名**：编完后 `binary-codesign.mjs` 对 darwin Mach-O 做 ad-hoc 重签，并按 Apple 的方式重算每一页 SHA-256（末页不补零）。对不上就中止发布。macOS runner 额外跑 `codesign --verify --strict`。Linux runner 用 `rcodesign 0.29.0 sign`；不要用 `rcodesign verify`（会拒绝 Apple 已通过的 ad-hoc 签名）。漏签时 Apple Silicon 会在启动时 SIGKILL
 - **Actions 版本**：checkout/setup-node/pnpm-action 均为 v6（Node 24 兼容）
-- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
+- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-automation` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
 
 ## `check.mjs` 不覆盖的（手动确认）
 

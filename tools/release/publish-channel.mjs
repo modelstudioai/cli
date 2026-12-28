@@ -5,7 +5,7 @@ import { parseArgs } from "util";
 import { checkManualWindow } from "./migration/repository-ledger.mjs";
 import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
-import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
+import { npmViewExists, pnpmPublish, readRegistryTags } from "./lib/npm.mjs";
 import {
   ALL_PACKAGES,
   packageJsonPath,
@@ -78,6 +78,8 @@ try {
   const published = new Map();
   for (const pkg of packages) {
     const exists = npmViewExists(pkg.name, betaVersion);
+    if (exists && !dryRun && (await readRegistryTags(pkg.name))[channel] !== betaVersion)
+      throw new Error(pkg.name + "@" + betaVersion + " exists but does not own tag " + channel);
     published.set(pkg.key, exists);
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
@@ -101,7 +103,8 @@ try {
     step(
       `publish binary GitHub Release (mode=channel, npm-tag=${channel}, CDN=sync-release, version=${betaVersion})`,
     );
-    await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
+    const result = await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
+    if (result?.mirrorSkipped && !dryRun) log("OSS mirror skipped. No binary files were uploaded to OSS.");
   }
 
   // 2) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)
@@ -118,7 +121,8 @@ try {
   // 3) Rolling CDN pointer sync-release.json moves only after npm landed.
   if (!skipBinary) {
     step("finalize rolling CDN pointer sync-release.json (after npm)");
-    await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
+    const result = await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
+    if (result?.skipped && !dryRun) log("CDN pointer sync-release.json was not updated.");
   }
 
   const parts = ["npm"];
