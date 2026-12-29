@@ -54,7 +54,7 @@ import {
   pinRecordStatus,
   readPinnedVersion,
 } from "./utils/update-checker.ts";
-import { ConfirmationRequiredError, confirmationHint } from "./confirm.ts";
+import { ConfirmationRequiredError, confirmationHint, confirmationTarget } from "./confirm.ts";
 import { runPreparedCommand } from "./preparation.ts";
 
 /**
@@ -78,7 +78,7 @@ export interface RunContext {
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
   /** Keep early failures (especially confirmation requests) as a single diagnostic. */
-  readonly flagWarnings?: readonly OutputDiagnostic[];
+  flagWarnings?: readonly OutputDiagnostic[];
   /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
   positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
@@ -127,10 +127,10 @@ function formatApiKeyFallbackNotice(
   });
 }
 
-function writeApiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): void {
+function apiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): OutputDiagnostic {
   const commandPath = ctx.path.join(" ");
   const message = formatApiKeyFallbackNotice(ctx, fallbackFrom, commandPath);
-  ctx.output.warning({
+  return {
     code: "PROFILE_API_KEY_FALLBACK",
     message,
     details: {
@@ -139,7 +139,13 @@ function writeApiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): void 
       fallback_profile: "default",
       credential_fields: ["api_key", "base_url"],
     },
-  });
+  };
+}
+
+function connectionWarning(ctx: RunContext, warning: OutputDiagnostic): void {
+  if (ctx.command.prepare && ctx.command.risk && !ctx.confirmed && !ctx.settings.dryRun) {
+    ctx.flagWarnings = [...(ctx.flagWarnings ?? []), warning];
+  } else ctx.output.warning(warning);
 }
 
 function describeCredentialSourceLabel(
@@ -196,7 +202,7 @@ function writeModelConnectionMismatchNotice(
   apiKeySource: CredentialSource,
   baseUrlSource: CredentialSource,
 ): void {
-  ctx.output.warning({
+  connectionWarning(ctx, {
     code: "API_KEY_BASE_URL_SOURCE_MISMATCH",
     message: formatModelConnectionMismatchNotice(ctx, apiKeySource, baseUrlSource),
     details: { api_key_source: apiKeySource, base_url_source: baseUrlSource },
@@ -245,10 +251,10 @@ export function authExchangeReporter(output: CommandOutput): AuthExchangeReporte
 }
 
 /** Choose the effective Profile first. A regional default can switch the command to anonymous access. */
-function selectApiKeyTarget(ctx: RunContext) {
-  const { command, sources, settings } = ctx;
+function selectLocalApiKeyTarget(ctx: RunContext) {
+  const { command, sources } = ctx;
   if (command.auth !== "apiKey") return;
-  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
+  const apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
   if (!apiKeyRequirement) return;
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
   const selection = selectApiKeyResolutionSources(sources, capability);
@@ -261,9 +267,14 @@ function selectApiKeyTarget(ctx: RunContext) {
   }
   if (command.modelRegion)
     selection.sources = { ...selection.sources, modelRegion: command.modelRegion(ctx.flags) };
-  if (!command.resolveApiTarget) return { capability, selection, apiKeyRequirement };
+  return { capability, selection, apiKeyRequirement };
+}
 
-  const effective = selection.sources;
+function selectApiKeyTarget(ctx: RunContext) {
+  const local = selectLocalApiKeyTarget(ctx);
+  const { command, settings } = ctx;
+  if (!local || !command.resolveApiTarget) return local;
+  const effective = local.selection.sources;
   const oauth = activeConsoleOAuth(effective.file);
   const endpoint = resolveModelBaseUrlState(effective);
   const target = command.resolveApiTarget({
@@ -276,12 +287,11 @@ function selectApiKeyTarget(ctx: RunContext) {
     consoleRegion: oauth?.console_region ?? effective.file.console_region,
     consoleSite: oauth ? (oauth.console_site ?? "domestic") : effective.file.console_site,
   });
-  if (target?.flags) {
-    ctx.flags = target.flags;
-    apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
-    if (!apiKeyRequirement) return;
-  }
-  return { capability, selection, apiKeyRequirement };
+  if (!target?.flags) return local;
+  ctx.flags = target.flags;
+  const apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
+  if (!apiKeyRequirement) return;
+  return { ...local, apiKeyRequirement };
 }
 
 /**
@@ -438,7 +448,7 @@ export const authStage: Middleware = async (ctx, next) => {
     const externalMcp = capability.split(".")[0] === "mcp" && Boolean(ctx.flags.url);
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
-      writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
+      connectionWarning(ctx, apiKeyFallbackNotice(ctx, selection.fallbackFrom));
       // API Key now comes from default; recovery commands must pin default, not
       // the profile that was selected and then bypassed.
       ctx.setRecoveryConfigName?.("default", apiSources);
@@ -772,14 +782,20 @@ export const confirmationStage: Middleware = async (ctx, next) => {
     return;
   }
 
+  const selection = selectLocalApiKeyTarget(ctx)?.selection;
+  const warnings = [...(ctx.flagWarnings ?? [])];
+  if (selection?.fallbackFrom) warnings.push(apiKeyFallbackNotice(ctx, selection.fallbackFrom));
   throw new ConfirmationRequiredError({
     message: ctx.localize(ctx.command.risk.message),
     hint: ctx.localize(confirmationHint()),
+    target: confirmationTarget(ctx, selection?.sources),
+    notices: warnings.length
+      ? warnings.map(({ code, message }) => ({ code, message: ctx.localize(message) }))
+      : undefined,
   });
 };
 
 /** Innermost stage: hand control to the command with its full context. */
 export const runCommandStage: Middleware = async (ctx) => {
-  for (const warning of ctx.flagWarnings ?? []) ctx.output.warning(warning);
   await runPreparedCommand(ctx);
 };

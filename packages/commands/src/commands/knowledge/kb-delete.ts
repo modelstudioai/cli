@@ -23,6 +23,7 @@ export default defineCommand({
     "zh-CN": "删除知识库及其所有文档和 Chunk",
   },
   auth: "apiKey",
+  confirmationResourceId: (flags) => flags.indexId,
   risk: {
     level: "high",
     message: {

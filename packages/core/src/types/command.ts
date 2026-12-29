@@ -468,6 +468,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * remote request or local write; runtime only owns the confirmation gate.
    */
   risk?: CommandRisk;
+  /** Opt in a non-sensitive resource identifier for the confirmation prompt. Never echo raw argv. */
+  confirmationResourceId?: (flags: ParsedFlags<F>) => string | undefined;
   /** Read-only planning. Temporary package inspection must be cleaned up via dispose; do not change installed files or remote resources. */
   prepare?: (ctx: CommandContext<F>) => Promise<CommandPreparation<Prepared>>;
   /** Usage line arg portion, e.g. "--prompt <text> [flags]". Manually written. */

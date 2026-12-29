@@ -1,10 +1,15 @@
 import {
   BailianError,
   ExitCode,
+  resolveApiKey,
+  rewriteUrlForPre,
+  type ResolutionSources,
+  type CredentialSource,
   type CommandRisk,
   type FlagsDef,
   type LocalizedText,
 } from "bailian-cli-core";
+import type { RunContext } from "./middleware.ts";
 
 /** Runtime-owned flag: commands declare risk, never their own confirmation flag. */
 export const CONFIRMATION_FLAGS = {
@@ -29,20 +34,66 @@ export function confirmationHint(): LocalizedText {
   };
 }
 
+interface ModelConfirmationTarget {
+  config: string;
+  base_url: string | null;
+  api_key_source?: CredentialSource;
+  resource_id?: string;
+}
+
+/** Local resolution only. Never provision a Key or assume trial before a workspace lookup. */
+export function confirmationTarget(
+  ctx: RunContext,
+  sources?: ResolutionSources,
+): ModelConfirmationTarget | undefined {
+  if (!sources) return;
+  const resourceId = ctx.command.confirmationResourceId?.(ctx.flags);
+  const target: ModelConfirmationTarget = {
+    config: sources.configName ?? "default",
+    base_url: null,
+    ...(resourceId ? { resource_id: resourceId } : {}),
+  };
+  if (ctx.modelSources) {
+    target.base_url = ctx.client.baseUrl;
+    target.api_key_source = ctx.client.modelApiKeySource;
+    return target;
+  }
+  try {
+    const credential = resolveApiKey(sources);
+    target.base_url = ctx.settings.preControlPlane
+      ? rewriteUrlForPre(credential.baseUrl)
+      : credential.baseUrl;
+    target.api_key_source = credential.source;
+  } catch (error) {
+    // Credential/config errors remain the auth stage's responsibility after --yes.
+    if (
+      !(error instanceof BailianError) ||
+      (error.exitCode !== ExitCode.AUTH && error.exitCode !== ExitCode.USAGE)
+    )
+      throw error;
+  }
+  return target;
+}
+
 interface ConfirmationRequiredErrorOptions {
   message: string;
   hint: string;
   plan?: unknown;
-  notices?: readonly unknown[];
+  target?: ModelConfirmationTarget;
+  notices?: readonly { message: string }[];
 }
 
 /** Semantic runtime error consumed by both humans and Agent callers. */
 export class ConfirmationRequiredError extends BailianError {
-  private readonly confirmationDetails: Pick<ConfirmationRequiredErrorOptions, "plan" | "notices">;
+  private readonly confirmationDetails: Pick<
+    ConfirmationRequiredErrorOptions,
+    "plan" | "notices" | "target"
+  >;
   constructor(options: ConfirmationRequiredErrorOptions) {
     super(options.message, ExitCode.CONFIRMATION_REQUIRED, options.hint);
     this.name = "ConfirmationRequiredError";
     this.confirmationDetails = {
+      ...(options.target ? { target: options.target } : {}),
       ...(options.plan !== undefined ? { plan: options.plan } : {}),
       ...(options.notices !== undefined ? { notices: options.notices } : {}),
     };

@@ -1701,9 +1701,14 @@ describe("custom MCP management", () => {
     expect(preview.exitCode, preview.stderr).toBe(0);
     expect(JSON.parse(preview.stdout).plan.connected_agents).toEqual(["codex"]);
     detail();
-    const refused = await run(["delete", ...target], env);
+    const refused = await run(["delete", ...target, "--workspace-id", "ws-ignored"], env);
     expect(refused.exitCode).toBe(7);
-    expect(refused.stderr).toContain("requires_confirmation");
+    expect(JSON.parse(refused.stderr).error).toMatchObject({
+      type: "requires_confirmation",
+      target: { base_url: origin, config: "default" },
+      plan: { connected_agents: ["codex"] },
+      notices: [{ code: "MODEL_WORKSPACE_ID_DEPRECATED" }],
+    });
     detail();
     reply({ mcp_code: code, server_status: "DELETED" });
     const deleted = await run(["delete", ...target, "--yes"], env);

@@ -140,6 +140,21 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
         const lines: string[] = [];
         if (failure instanceof ConfirmationRequiredError) {
           const details = failure.toJSON().error;
+          if (details.target) {
+            const { config, base_url, resource_id, api_key_source } = details.target;
+            if (resource_id) lines.push(`ID: ${JSON.stringify(resource_id)}`);
+            lines.push(`Profile: ${config}`);
+            if (api_key_source && api_key_source !== "config")
+              lines.push(
+                `API Key: ${api_key_source === "env" ? "DASHSCOPE_API_KEY" : "--api-key"}`,
+              );
+            lines.push(
+              `Base URL: ${base_url ?? localize({ "en-US": "Undetermined. Check credentials before confirming.", "zh-CN": "尚未确定，请先核对凭证再确认。" })}`,
+            );
+          }
+          if (details.plan === undefined) {
+            for (const notice of details.notices ?? []) lines.push(notice.message);
+          }
           if (details.plan !== undefined) {
             lines.push(
               JSON.stringify({ plan: details.plan, notices: details.notices ?? [] }, null, 2),

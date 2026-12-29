@@ -2,11 +2,17 @@ import { readUploadedFileIds } from "./document-response.ts";
 import type { RagCreateIndexV2Response, RagIndexListResponse } from "bailian-cli-core";
 // The live group chains the full lifecycle: upload → create → update → upload --index-id
 // (import orchestration) → delete → list to verify removal.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { isKbAdminE2EReady, parseStdoutJson, runCommandHelp, runCommandE2e } from "../helpers.ts";
+import {
+  isKbAdminE2EReady,
+  parseStdoutJson,
+  runCommandHelp,
+  runCommandE2e,
+  runCommandInProcess,
+} from "../helpers.ts";
 import { deleteKbWithRetry } from "./journeys/journey-helpers.ts";
 import { KNOWLEDGE_KB_DELETE_ROUTES } from "../topic-routes.ts";
 
@@ -68,9 +74,77 @@ describe("e2e: knowledge kb delete", () => {
       error: {
         code: 7,
         type: "requires_confirmation",
+        target: { base_url: null, resource_id: "idx_test" },
+        notices: [{ code: "MODEL_WORKSPACE_ID_DEPRECATED" }],
         hint: expect.stringContaining("--yes"),
       },
     });
+  });
+
+  test("首次确认展示实际网关、资源和 Profile 回退，同时兼容显式 Profile 和文本输出", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bl-knowledge-confirm-"));
+    try {
+      const base = "https://ws-a.cn-beijing.maas.aliyuncs.com";
+      const other = "https://ws-b.cn-beijing.maas.aliyuncs.com";
+      writeFileSync(
+        join(dir, "config.json"),
+        JSON.stringify({
+          api_key: "sk-fake-default",
+          base_url: base,
+          active_config: "limited",
+          limited: {
+            api_key: "sk-fake-limited",
+            base_url: other,
+            api_key_capabilities: ["text.chat"],
+          },
+        }),
+      );
+      const run = (...args: string[]) =>
+        runCommandInProcess(
+          KNOWLEDGE_KB_DELETE_ROUTES,
+          [
+            "knowledge",
+            "delete",
+            "--index-id",
+            "idx-example",
+            "--workspace-id",
+            "ws-ignored",
+            ...args,
+          ],
+          {
+            BAILIAN_CONFIG_DIR: dir,
+            DASHSCOPE_API_KEY: "",
+            DASHSCOPE_BASE_URL: "",
+            BAILIAN_PRE: "0",
+          },
+        );
+      const result = await run("--output", "json");
+      expect(result.exitCode, result.stderr).toBe(7);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).not.toMatch(/sk-fake|ws-ignored|ws-b\./);
+      expect(JSON.parse(result.stderr).error).toMatchObject({
+        target: { config: "default", base_url: base, resource_id: "idx-example" },
+        notices: expect.arrayContaining([
+          expect.objectContaining({ code: "PROFILE_API_KEY_FALLBACK" }),
+          expect.objectContaining({ code: "MODEL_WORKSPACE_ID_DEPRECATED" }),
+        ]),
+      });
+      const pinned = await run("--config", "limited", "--output", "text");
+      expect(pinned.exitCode).toBe(7);
+      for (const detail of ["limited", other, "idx-example", "--workspace-id", "--yes"])
+        expect(pinned.stderr).toContain(detail);
+      expect(pinned.stderr).not.toContain(base);
+      const explicit = await run(
+        "--output",
+        "json",
+        "--base-url",
+        "https://user:password@proxy.example.com/path?token=private",
+      );
+      expect(JSON.parse(explicit.stderr).error.target.base_url).toBe("https://proxy.example.com");
+      expect(explicit.stderr).not.toMatch(/password|private|sk-fake/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

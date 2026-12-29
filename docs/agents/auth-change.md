@@ -62,6 +62,8 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 配置页面只提交改动字段。换普通 Key 时须填写或确认地址。无效地址在表单中标为异常，保存其他字段要保留原值，只有主动清空时才能删除。
 
+模型域的高风险确认展示实际 Profile、网关和废弃参数提示。静态确认只读本地配置，不换票或创建 Key，地址无法确定时返回 `target.base_url: null`。有 `prepare` 的命令沿用只读计划和已解析的客户端。只用 `confirmationResourceId` 声明可公开的资源 ID，禁止回显整组参数。
+
 #### 空间 ID 的三种用途
 
 同一 Profile 的模型 Key、OAuth、AK/SK 可能属于不同账号。控制台选 B、模型地址指向 A 时，对话仍发往 A。

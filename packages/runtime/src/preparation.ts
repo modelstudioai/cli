@@ -1,8 +1,15 @@
 import type { RunContext } from "./middleware.ts";
-import { ConfirmationRequiredError, confirmationHint } from "./confirm.ts";
+import { ConfirmationRequiredError, confirmationHint, confirmationTarget } from "./confirm.ts";
 
 /** Keep resources acquired for planning scoped to this invocation. */
 export async function runPreparedCommand(context: RunContext): Promise<void> {
+  const warnings = context.flagWarnings ?? [];
+  const deferWarnings =
+    context.command.prepare &&
+    context.command.risk &&
+    !context.confirmed &&
+    !context.settings.dryRun;
+  if (!deferWarnings) for (const warning of warnings) context.output.warning(warning);
   if (!context.command.prepare) return context.command.run(context);
   const preparation = await context.command.prepare({ ...context, prepared: undefined });
   try {
@@ -20,9 +27,14 @@ export async function runPreparedCommand(context: RunContext): Promise<void> {
         message: context.localize(preparation.risk.message),
         hint: context.localize(confirmationHint()),
         plan: preparation.preview,
-        notices,
+        target: confirmationTarget(context, context.modelSources),
+        notices: [
+          ...warnings.map(({ code, message }) => ({ code, message: context.localize(message) })),
+          ...notices,
+        ],
       });
     }
+    if (deferWarnings) for (const warning of warnings) context.output.warning(warning);
     for (const notice of notices) {
       context.output.warning({
         code: notice.code,
