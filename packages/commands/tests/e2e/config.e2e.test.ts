@@ -674,8 +674,31 @@ describe("e2e: config", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ would_set?: { access_key_id?: string } }>(stdout);
-    expect(data.would_set?.access_key_id).toBe("LTAI-config-placeholder");
+    expect(data.would_set?.access_key_id).toBe("LTAI...lder");
   });
+
+  test.each(["api-key", "access_key_secret", "access-token", "security_token"])(
+    "config set --dry-run masks %s",
+    async (key) => {
+      const secret = "sk-sp-test-only-1234";
+      const { stdout, stderr, exitCode } = await runCommandInProcess(CONFIG_ROUTES, [
+        "config",
+        "set",
+        "--dry-run",
+        "--key",
+        key,
+        "--value",
+        secret,
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(stdout + stderr).not.toContain(secret);
+      expect(parseStdoutJson(stdout)).toMatchObject({
+        would_set: { [key.replaceAll("-", "_")]: "sk-s...1234" },
+      });
+    },
+  );
 
   test("config set 不接受旧 OpenAPI AccessKey 字段名", async () => {
     const { stderr, exitCode } = await runCommandE2e(CONFIG_ROUTES, [

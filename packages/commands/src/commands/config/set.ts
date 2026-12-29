@@ -40,10 +40,11 @@ export default defineCommand({
     // Resolve hyphen aliases to underscore keys and validate/coerce the value.
     const resolvedKey: string = resolveKey(key);
     const coerced = validateAndCoerce(key, value);
+    const shown = SECRET_KEYS.has(resolvedKey) ? maskToken(String(coerced)) : coerced;
 
     if (settings.dryRun) {
       ctx.output.result({
-        would_set: { [resolvedKey]: coerced },
+        would_set: { [resolvedKey]: shown },
         config: settings.configName ?? "default",
         config_file: ctx.configStore.path,
       });
@@ -54,7 +55,6 @@ export default defineCommand({
       [resolvedKey]: coerced,
     } as Partial<ConfigFile>);
 
-    const shown = SECRET_KEYS.has(resolvedKey) ? maskToken(String(coerced)) : coerced;
     ctx.output.result({
       [resolvedKey]: shown,
       config: settings.configName ?? "default",
