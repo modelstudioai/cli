@@ -46,17 +46,17 @@ description: >-
 
 ### Agent 基础设施
 
-| 用户意图                       | 命令或领域 Skill        | 命令手册                                                                                    | 场景指南与边界                                          |
-| ------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 应用调用、管理、画布保存与发布 | `bl flow-agent`         | [flow-agent](references/commands/flow-agent.md) · [旧 app 别名](references/commands/app.md) | [应用与工作流](references/guides/workflow-canvas.md)    |
-| MCP 工具发现、调用、激活与连接 | `bl mcp`                | [mcp](references/commands/mcp.md)                                                           | 北京工具检索可能触发下单，先预览。国际站看 tools / call |
-| 工作空间连接器                 | `bl connector`          | [connector](references/commands/connector.md)                                               | tools → schema → call，沿用 traceId 和授权实例          |
-| Skill 搜索、详情、安装与更新   | `bl skill`              | [skill](references/commands/skill.md)                                                       | 区分 store 和 OSS 及安装宿主，同名记录保留来源          |
-| 联网检索                       | `bailian-web-search`    | [search](references/commands/search.md)                                                     | 执行前先读路由规则                                      |
-| 知识库、持续接入历史资料       | `bailian-knowledge`     | —                                                                                           | 单次附件不自动建库                                      |
-| 个人记忆或应用记忆             | `bailian-memory`        | —                                                                                           | 核实启用及上传授权                                      |
-| 托管 Agent、会话及其用量       | `bailian-managed-agent` | —                                                                                           | apply / destroy 先 plan 再确认                          |
-| 沙箱实例、模板                 | `bailian-sandbox`       | —                                                                                           | —                                                       |
+| 用户意图                       | 命令或领域 Skill        | 命令手册                                                                                    | 场景指南与边界                                                   |
+| ------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| 应用调用、管理、画布保存与发布 | `bl flow-agent`         | [flow-agent](references/commands/flow-agent.md) · [旧 app 别名](references/commands/app.md) | [应用与工作流](references/guides/workflow-canvas.md)             |
+| MCP 工具发现、调用、激活与连接 | `bl mcp`                | [mcp](references/commands/mcp.md)                                                           | 北京工具检索可能触发下单，先预览。国际站看 tools / call          |
+| 工作空间连接器                 | `bl connector`          | [connector](references/commands/connector.md)                                               | tools → connection 授权 → schema → call，支持批量调用和 feedback |
+| Skill 搜索、详情、安装与更新   | `bl skill`              | [skill](references/commands/skill.md)                                                       | 区分 store 和 OSS 及安装宿主，同名记录保留来源                   |
+| 联网检索                       | `bailian-web-search`    | [search](references/commands/search.md)                                                     | 执行前先读路由规则                                               |
+| 知识库、持续接入历史资料       | `bailian-knowledge`     | —                                                                                           | 单次附件不自动建库                                               |
+| 个人记忆或应用记忆             | `bailian-memory`        | —                                                                                           | 核实启用及上传授权                                               |
+| 托管 Agent、会话及其用量       | `bailian-managed-agent` | —                                                                                           | apply / destroy 先 plan 再确认                                   |
+| 沙箱实例、模板                 | `bailian-sandbox`       | —                                                                                           | —                                                                |
 
 `bl mcp connect` 默认激活未开通的服务，国内站 `bl skill add` 默认激活 MCP 依赖，可能产生费用。先用 `--dry-run` 预览并确认授权。仅连接已激活服务用 `--and-activate=false`，只安装 Skill 用 `--with-mcp false`。
 
