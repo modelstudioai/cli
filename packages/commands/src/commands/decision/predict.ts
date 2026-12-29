@@ -3,7 +3,6 @@ import {
   defineCommand,
   DECISION_REGIONS,
   DEFAULT_DECISION_MODEL,
-  DEFAULT_DECISION_REGION,
   type DecisionRequest,
   decisionPath,
   type DecisionResponse,
@@ -82,8 +81,8 @@ export default defineCommand({
       valueHint: "<region>",
       choices: DECISION_REGIONS,
       description: {
-        "en-US": `Endpoint region: ${DECISION_REGIONS.join(", ")} (default: ${DEFAULT_DECISION_REGION})`,
-        "zh-CN": `请求地域：${DECISION_REGIONS.join("、")}（默认：${DEFAULT_DECISION_REGION}）`,
+        "en-US": `A configured Base URL takes precedence. This region (${DECISION_REGIONS.join(", ")}) only sets the default endpoint. Use --base-url to override it.`,
+        "zh-CN": `已配置的 Base URL 优先。仅在推导默认地址时使用此地域（${DECISION_REGIONS.join("、")}）。如需切换地址，请用 --base-url。`,
       },
     },
   },

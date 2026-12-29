@@ -58,6 +58,7 @@ describe("e2e: decision", () => {
     expect(stderr).toMatch(/deprecated|废弃/i);
     expect(stderr).toMatch(/--base-url/);
     expect(stderr).toMatch(/--region/);
+    expect(stderr).toMatch(/configured Base URL takes precedence|已配置的 Base URL 优先/i);
   });
 
   test("缺少 state 时报参数错误", async () => {
@@ -105,8 +106,10 @@ describe("e2e: decision", () => {
     );
   });
 
-  test("dry-run 输出 workspace Endpoint 与请求体", async () => {
+  test("dry-run 指定的 Workspace Base URL 优先于 --region", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedDecision([
+      "--region",
+      "ap-southeast-1",
       "--base-url",
       "https://ws_test.cn-beijing.maas.aliyuncs.com",
       "--state",

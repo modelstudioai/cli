@@ -19,7 +19,11 @@ test("the full generator migrates knowledge ownership and uses the introspection
     writeReference(directory);
     expect(await readdir(hub)).not.toContain("knowledge.md");
     expect(await readFile(join(hub, "asset.txt"), "utf8")).toBe("preserve");
-    expect(await readFile(join(hub, "index.md"), "utf8")).not.toContain("knowledge.md");
+    const index = await readFile(join(hub, "index.md"), "utf8");
+    expect(index).not.toContain("knowledge.md");
+    expect(index).toContain("`DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`");
+    expect(index).toContain("bl auth login --api-key <key> --base-url <url>");
+    expect(index).toContain("sk-sp-");
     const knowledge = join(directory, "bailian-knowledge", "references", "commands");
     expect((await readdir(knowledge)).sort()).toEqual(["index.md", "knowledge.md", "kscli.md"]);
     const schemas = knowledgeReferenceSchemas();

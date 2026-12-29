@@ -26,18 +26,18 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                                    | Type   | Required | Description                                                                              |
-| --------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--model <model>`                       | string | no       | Decision model ID (default: decision-model)                                              |
-| `--state <text>`                        | string | no       | Business state to decide on, sent as a string                                            |
-| `--state-file <path>`                   | string | no       | Read state from a file (.json is parsed as an object/array, others as text; - for stdin) |
-| `--questions <json>`                    | string | no       | Question table JSON, keyed by question ID                                                |
-| `--questions-file <path>`               | string | no       | Read the question table from a JSON file ({...} or {"questions":{...}})                  |
-| `--request-file <path>`                 | string | no       | Full request JSON {state, questions}; label/target are stripped                          |
-| `--workspace-id <id>`                   | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.   |
-| `--region <cn-beijing\|ap-southeast-1>` | string | no       | Endpoint region: cn-beijing, ap-southeast-1 (default: cn-beijing)                        |
-| `--api-key <key>`                       | string | no       | API key                                                                                  |
-| `--base-url <url>`                      | string | no       | API base URL                                                                             |
+| Flag                                    | Type   | Required | Description                                                                                                                                     |
+| --------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <model>`                       | string | no       | Decision model ID (default: decision-model)                                                                                                     |
+| `--state <text>`                        | string | no       | Business state to decide on, sent as a string                                                                                                   |
+| `--state-file <path>`                   | string | no       | Read state from a file (.json is parsed as an object/array, others as text; - for stdin)                                                        |
+| `--questions <json>`                    | string | no       | Question table JSON, keyed by question ID                                                                                                       |
+| `--questions-file <path>`               | string | no       | Read the question table from a JSON file ({...} or {"questions":{...}})                                                                         |
+| `--request-file <path>`                 | string | no       | Full request JSON {state, questions}; label/target are stripped                                                                                 |
+| `--workspace-id <id>`                   | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                          |
+| `--region <cn-beijing\|ap-southeast-1>` | string | no       | A configured Base URL takes precedence. This region (cn-beijing, ap-southeast-1) only sets the default endpoint. Use --base-url to override it. |
+| `--api-key <key>`                       | string | no       | API key                                                                                                                                         |
+| `--base-url <url>`                      | string | no       | API base URL                                                                                                                                    |
 
 #### Notes
 
