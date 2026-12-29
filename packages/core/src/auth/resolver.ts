@@ -290,8 +290,9 @@ export function describeAuthState(s: ResolutionSources): AuthState {
   if (s.file.aliyun_oauth) state.aliyunOAuth = s.file.aliyun_oauth;
   try {
     state.apiKey = resolveApiKey(s);
-  } catch {
-    /* no model credential */
+  } catch (error) {
+    if (error instanceof InvalidModelBaseUrlError)
+      state.invalidModelBaseUrlSource = resolveModelBaseUrlSource(s);
   }
   try {
     state.console = resolveConsole(s);

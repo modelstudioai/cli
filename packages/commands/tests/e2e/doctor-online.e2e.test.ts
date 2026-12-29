@@ -173,6 +173,59 @@ async function runDoctorAuthWithConfig(
   }
 }
 
+test.each(["auth", "account"])(
+  "doctor %s isolates an invalid model URL from Console probes",
+  async (topic) => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-doctor-bad-model-url-"));
+    const path = join(directory, "config.json");
+    const file = JSON.stringify({
+      language: "en-US",
+      api_key: "sk-doctor-fixture",
+      base_url: "broken?token=invalid-secret",
+      access_token: "console-probe-fixture",
+      console_region: "cn-beijing",
+      console_site: "domestic",
+    });
+    writeFileSync(path, file);
+    const calls: string[] = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      calls.push(url.searchParams.get("api") ?? url.pathname);
+      return Response.json({
+        data: { success: true, DataV2: { data: { success: true, data: { list: [], total: 0 } } } },
+      });
+    });
+    try {
+      const result = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", topic, "--output", "json"],
+        { ...doctorEnv(directory), DASHSCOPE_BASE_URL: undefined },
+      );
+      expect(result.exitCode, result.stderr).toBe(1);
+      const report = parseStdoutJson<DoctorJson>(result.stdout);
+      const model = report.findings.find(
+        (row) => row.id === (topic === "auth" ? "auth.api_key" : "account.model_limits"),
+      );
+      expect(model).toMatchObject({
+        status: "fail",
+        reasonCode: null,
+        structured: { issue: "invalid_model_base_url", source: "config" },
+      });
+      expect(model?.headline).toMatch(/Base URL/i);
+      expect(report.credentials.console).toBe("resolved");
+      expect(calls.some((action) => action.includes("listMyWorkSpaces"))).toBe(true);
+      expect(calls.join(" ")).not.toMatch(/createApiKey|models\/limits|\/api\/v1\/models/i);
+      expect(result.stdout + result.stderr).not.toMatch(
+        /invalid-secret|sk-doctor-fixture|console-probe-fixture/,
+      );
+      expect(readFileSync(path, "utf8")).toBe(file);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test("doctor auth keeps model fallback and Console recovery on separate Profiles", async () => {
   const run = await runDoctorAuthWithConfig(
     {

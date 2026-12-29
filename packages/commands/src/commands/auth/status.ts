@@ -7,6 +7,7 @@ import {
   profileSite,
 } from "bailian-cli-core";
 import { credentialGuidance, isTokenPlanProfile } from "bailian-cli-runtime";
+import { invalidModelBaseUrlHint } from "../shared/model-base-url.ts";
 
 export default defineCommand({
   description: {
@@ -99,23 +100,27 @@ export default defineCommand({
       consoleRegion: settings.consoleRegion ?? auth.aliyunOAuth?.console_region,
       baseUrl: ctx.client.baseUrlIsDefault ? undefined : ctx.client.baseUrl,
     };
-    const modelKeyHint = apiKey
-      ? undefined
-      : [
-          localize(
-            !pre && consoleCred && !isTokenPlanProfile(options)
-              ? {
-                  "en-US":
-                    "No model API key is configured. With a saved Console login, the first model command can create an ordinary key.",
-                  "zh-CN": "尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。",
-                }
-              : {
-                  "en-US": "No model API key is configured.",
-                  "zh-CN": "尚未配置模型 API Key。",
-                },
-          ),
-          credentialGuidance("apiKey", prefix, localize, options),
-        ].join(" ");
+    const invalidUrl = auth.invalidModelBaseUrlSource;
+    const modelKeyHint = invalidUrl
+      ? localize(invalidModelBaseUrlHint(invalidUrl))
+      : apiKey
+        ? undefined
+        : [
+            localize(
+              !pre && consoleCred && !isTokenPlanProfile(options)
+                ? {
+                    "en-US":
+                      "No model API key is configured. With a saved Console login, the first model command can create an ordinary key.",
+                    "zh-CN":
+                      "尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。",
+                  }
+                : {
+                    "en-US": "No model API key is configured.",
+                    "zh-CN": "尚未配置模型 API Key。",
+                  },
+            ),
+            credentialGuidance("apiKey", prefix, localize, options),
+          ].join(" ");
     // Missing Console sessions are actionable on Console commands. The OpenAPI
     // hint already suggests OAuth when no control-plane credential is configured.
     const openApiHint = openapi
@@ -187,6 +192,8 @@ export default defineCommand({
           "zh-CN": `  模型 API Key：  ${apiKey.source}  ${apiKey.masked}`,
         }),
       );
+    } else if (invalidUrl) {
+      lines.push(`  ${modelKeyHint}`);
     } else {
       lines.push(
         localize({

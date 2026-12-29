@@ -19,6 +19,7 @@ import type {
 } from "bailian-cli-core";
 import {
   CredentialError,
+  InvalidModelBaseUrlError,
   UsageError,
   activeConsoleOAuth,
   formatCommand,
@@ -465,6 +466,7 @@ export const authStage: Middleware = async (ctx, next) => {
     };
     let cred: ApiKeyCredential | undefined;
     let missingKey: CredentialError | undefined;
+    const diagnostic = command.readOnlyCredentials && apiKeyRequirement === "optional";
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
       cred = resolveApiKey(apiSources, externalMcp);
@@ -483,7 +485,7 @@ export const authStage: Middleware = async (ctx, next) => {
           apiKeyRequirement === "optional" &&
           err instanceof CredentialError &&
           (missing || err.reason === "missing-model-url");
-        if (!optionalMissing) throw err;
+        if (!optionalMissing && !(diagnostic && err instanceof InvalidModelBaseUrlError)) throw err;
       }
     }
     if (
@@ -504,7 +506,10 @@ export const authStage: Middleware = async (ctx, next) => {
     // From here on this is the credential surface the injected client uses, so a
     // diagnostic that describes the run must read the same value.
     ctx.modelSources = apiSources;
-    const modelEndpoint = resolveModelBaseUrlState(apiSources);
+    // An invalid model address must not block independent read-only control-plane probes.
+    const modelEndpoint = diagnostic
+      ? optionalModelBaseUrlState(apiSources)
+      : resolveModelBaseUrlState(apiSources);
     const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
     const boundWorkspace = modelEndpoint.modelWorkspaceId;
     if (

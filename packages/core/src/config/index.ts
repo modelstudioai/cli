@@ -45,6 +45,7 @@ export {
   type ApiKeyLoginKind,
 } from "./profile-presets.ts";
 export {
+  InvalidModelBaseUrlError,
   normalizeModelBaseUrl,
   parseModelBaseUrl,
   reconcileModelConnection,

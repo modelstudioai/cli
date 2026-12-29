@@ -1506,6 +1506,37 @@ describe("e2e: auth", () => {
     expect(stderr).not.toContain("Cleared api_key");
   });
 
+  test("auth status 指出模型地址无效，不误报缺 Key 或泄露原值", async () => {
+    const configDir = makeE2eOutputDir("auth-status-invalid-url");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        language: "zh-CN",
+        access_token: "console-test-token",
+        api_key: "sk-model-fixture",
+        base_url: "bad?private=secret-raw",
+      }),
+    );
+    for (const output of ["json", "text"]) {
+      const result = await runCommandInProcess(
+        AUTH_ROUTES,
+        ["auth", "status", "--output", output],
+        {
+          BAILIAN_CONFIG_DIR: configDir,
+          DASHSCOPE_API_KEY: undefined,
+          DASHSCOPE_BASE_URL: undefined,
+        },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain("Base URL 无效");
+      expect(result.stdout + result.stderr).not.toMatch(
+        /尚未配置模型 API Key|sk-model-fixture|secret-raw|自动创建/,
+      );
+      if (output === "json")
+        expect(parseStdoutJson(result.stdout)).toMatchObject({ authenticated: true });
+    }
+  });
+
   test("auth status 在只有控制台会话时标明模型 API Key 仍未配置", async () => {
     const configDir = makeE2eOutputDir("auth-status-console-only");
     writeFileSync(

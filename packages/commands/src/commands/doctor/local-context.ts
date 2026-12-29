@@ -1,6 +1,10 @@
 import {
   configEnvironmentMatches,
   describeAuthState,
+  DoctorStatus,
+  localizedHeadline,
+  type CredentialSource,
+  type LocalizedText,
   getConfigPath,
   getInstallMethod,
   isModelConnectionSourceMismatch,
@@ -16,6 +20,7 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { readFileSync } from "node:fs";
+import { invalidModelBaseUrlHint } from "../shared/model-base-url.ts";
 
 /**
  * A read-only snapshot of everything the offline checks need, resolved from the
@@ -55,6 +60,18 @@ export interface DoctorLocalContextOptions {
   modelSources?: ResolutionSources;
   /** Pre-release control-plane sources when Console/OpenAPI come from another profile. */
   controlSources?: ResolutionSources;
+}
+
+export function invalidModelAddressFinding(
+  source: CredentialSource,
+  localize: (text: LocalizedText) => string,
+) {
+  return {
+    status: DoctorStatus.Fail,
+    reason: null,
+    ...localizedHeadline(localize, invalidModelBaseUrlHint(source)),
+    structured: { issue: "invalid_model_base_url", source },
+  };
 }
 
 /** Credential presence for the shared DoctorReport envelope. */
@@ -133,6 +150,9 @@ function mergeAuthState(model: AuthState, control: AuthState): AuthState {
   return {
     ...(aliyunOAuth ? { aliyunOAuth } : {}),
     ...(model.apiKey ? { apiKey: model.apiKey } : {}),
+    ...(model.invalidModelBaseUrlSource
+      ? { invalidModelBaseUrlSource: model.invalidModelBaseUrlSource }
+      : {}),
     ...(consoleCred ? { console: consoleCred } : {}),
     ...(openapi ? { openapi } : {}),
   };

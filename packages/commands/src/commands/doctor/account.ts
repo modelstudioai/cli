@@ -78,6 +78,7 @@ import {
   buildDoctorLocalContext,
   credentialReplayFields,
   doctorCredentialState,
+  invalidModelAddressFinding,
 } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import { loginRecoveryCommand } from "./recovery.ts";
@@ -1726,6 +1727,13 @@ export default defineCommand({
             )
           : skippedConsole(fieldOf("account.identity"), localize, identity, consoleSkipOptions),
       "account.model_limits": async () => {
+        if (localContext.auth.invalidModelBaseUrlSource)
+          return {
+            id: "account.model_limits",
+            section: DoctorSection.Account,
+            scope: localize(fieldOf("account.model_limits").scope),
+            ...invalidModelAddressFinding(localContext.auth.invalidModelBaseUrlSource, localize),
+          };
         if (!model) {
           return fieldResult(
             fieldOf("account.model_limits"),

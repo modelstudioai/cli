@@ -21,6 +21,7 @@
 - Doctor 实现放在 `packages/commands/src/commands/doctor/`，报告结构放在 `packages/core/src/doctor/`。
 - 裸 `doctor` 和 `doctor agent` 只读本地文件，不发网络请求。
 - `doctor auth/account` 只使用静态 AK/SK、已有 API Key 或有效缓存会话；不得刷新、换票、写配置、写遥测账号或自动开通服务。
+- 模型地址无效时，`doctor auth` 的 `auth.api_key` 和 `doctor account` 的 `account.model_limits` 报告 `invalid_model_base_url`，只说明配置来源。继续独立的控制面检查，不向 trial 发请求。普通模型调用仍严格校验地址。
 - 缓存不存在与缓存读取失败分别报告；Console 可换票不等于已有 Console 会话。普通命令不传只读标记时保持原有鉴权路径。
 - 建议命令只在 doctor 内格式化，不修改全局 `formatCommand`。
 - 修改命令元数据后运行 `pnpm run sync:skill-assets`；修改测试前阅读 [测试维护规范](cli-e2e-tests.md)。
