@@ -616,23 +616,25 @@
     ]
   },
   "dataset upload preview": {
-    "stdout": "{\n  \"action\": \"dataset.upload\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"purpose\": \"fine-tune\",\n  \"max_bytes\": 314572800,\n  \"validate\": false,\n  \"schema\": \"auto\"\n}\n",
+    "stdout": "{\n  \"action\": \"dataset.upload\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"purpose\": \"fine-tune\",\n  \"max_bytes\": 314572800,\n  \"validate\": false,\n  \"schema\": \"auto\",\n  \"refresh_type_config\": false\n}\n",
     "data": {
       "action": "dataset.upload",
       "file": "/tmp/output-training-fixture.jsonl",
       "purpose": "fine-tune",
       "max_bytes": 314572800,
       "validate": false,
-      "schema": "auto"
+      "schema": "auto",
+      "refresh_type_config": false
     },
     "requests": []
   },
   "dataset validate preview": {
-    "stdout": "{\n  \"action\": \"dataset.validate\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"schema\": \"auto\"\n}\n",
+    "stdout": "{\n  \"action\": \"dataset.validate\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"schema\": \"auto\",\n  \"refresh_type_config\": false\n}\n",
     "data": {
       "action": "dataset.validate",
       "file": "/tmp/output-training-fixture.jsonl",
-      "schema": "auto"
+      "schema": "auto",
+      "refresh_type_config": false
     },
     "requests": []
   },

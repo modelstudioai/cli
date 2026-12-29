@@ -179,6 +179,7 @@ bl log audit enable --output json
 #### Notes
 
 - Audit entries carry call metadata plus the raw audit record; request/response content lives in the inference log (`log inference get`).
+- When no audit log exists for the request in the time range, the command exits 0 with a null result instead of failing; requests rejected before reaching the model (throttling, invalid credentials) have no audit log.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 
@@ -416,6 +417,7 @@ bl log inference enable --output json
 #### Notes
 
 - The origin content is fetched back by request ID from the inference log store, so inference log delivery must have been enabled when the call happened.
+- When no inference log exists for the request in the time range, the command exits 0 with a null result instead of failing; requests rejected before reaching the model, or made while inference log delivery was off, have no inference log.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 
@@ -548,6 +550,7 @@ bl log status --output json
 
 #### Notes
 
+- When no trace exists for the trace ID in the time range, the command exits 0 with a null result instead of failing; widen the window with --hours/--start-time if the call may be older than 24 hours.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 

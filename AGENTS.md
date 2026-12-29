@@ -57,33 +57,34 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 
 按任务查阅下表。新增、修改或下线用户可见功能时，同时阅读 [Skill 维护清单](docs/agents/skill-change.md#功能开发时同步维护)。
 
-| 场景           | 何时进入                                                                    | 详见                                                                           |
-| -------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| 命令增删改     | 增加 / 删除 / 重命名 `bl xxx` 或入口命令路径                                | [docs/agents/command-add-remove.md](docs/agents/command-add-remove.md)         |
-| 测试维护与性能 | 新增/修改任意单测、输出契约测试或 E2E；选择 runner、fixture、计时方式       | [docs/agents/cli-e2e-tests.md](docs/agents/cli-e2e-tests.md)                   |
-| 测试隔离       | 单测/E2E 受本地 HOME、语言、系统目录干扰；统一隔离基建                      | [docs/agents/test-isolation.md](docs/agents/test-isolation.md)                 |
-| 输出契约       | 新增输出、quiet/verbose、JSON 错误或流式输出                                | [docs/agents/output-contract.md](docs/agents/output-contract.md)               |
-| 批量压测       | 改/跑多能力并发压测、`test:stress`、fixtures                                | [docs/agents/stress-batch-tests.md](docs/agents/stress-batch-tests.md)         |
-| 选项变更       | 给已有命令加 `--flag` 或改默认值                                            | [docs/agents/command-flag-change.md](docs/agents/command-flag-change.md)       |
-| 模型上下架     | 增加新模型 / 改默认模型 / 废弃旧模型                                        | [docs/agents/model-add-remove.md](docs/agents/model-add-remove.md)             |
-| Skill 维护     | 功能变更、任务路由、手写指南、命令手册或安装方式变更                        | [docs/agents/skill-change.md](docs/agents/skill-change.md)                     |
-| 能力触达       | 改 protocol 能力清单 / reach 契约 / 领域 skill 引用；T1 tip 与 INSTALL 对齐 | [docs/agents/capability-reach.md](docs/agents/capability-reach.md)             |
-| 错误文案变更   | 改 `BailianError` 的 message 或 hint                                        | [docs/agents/error-hint-change.md](docs/agents/error-hint-change.md)           |
-| URL / 渠道变更 | 控制台域名 / 文档站 / 追踪参数                                              | [docs/agents/url-change.md](docs/agents/url-change.md)                         |
-| 埋点变更       | 改 AEM 命令事件、后端渠道 header、User-Agent                                | [docs/agents/telemetry-change.md](docs/agents/telemetry-change.md)             |
-| 鉴权扩展       | 加 OAuth / SSO / 换 token 来源                                              | [docs/agents/auth-change.md](docs/agents/auth-change.md)                       |
-| 配置项扩展     | 新 env var 或 `~/.bailian/config.json` 字段                                 | [docs/agents/config-add.md](docs/agents/config-add.md)                         |
-| Profile / 激活 | 改命名 Profile、预设或 `active_config`                                      | [docs/agents/config-profile-change.md](docs/agents/config-profile-change.md)   |
-| 安装文档       | 改安装、鉴权、验证流程或线上 install 页面                                   | [docs/agents/install-doc-change.md](docs/agents/install-doc-change.md)         |
-| 发布           | channel / stable 发布到 npm（CI 驱动）                                      | [docs/agents/publish.md](docs/agents/publish.md)                               |
-| Change Log     | 发版说明 / 历史版本说明                                                     | [docs/agents/changelog-write.md](docs/agents/changelog-write.md)               |
-| 公开内容检查   | 公开前检查凭证、真实资源、内部文档及 Git 历史                               | [docs/agents/public-content-review.md](docs/agents/public-content-review.md)   |
-| 工具链调整     | lint 规则 / 构建配置 / 依赖升级                                             | [docs/agents/lint-toolchain.md](docs/agents/lint-toolchain.md)                 |
-| Command Pack   | 扩展包 / 白名单 / plugin 管理命令                                           | [docs/agents/command-pack.md](docs/agents/command-pack.md)                     |
-| dsh 插件       | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布       | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                         |
-| RL / OPD 沙箱  | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机   | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                         |
-| 分支合并评审   | 评估合并冲突、兼容性和用户影响                                              | [docs/agents/branch-merge-review.md](docs/agents/branch-merge-review.md)       |
-| 维护开发指南   | 增删场景、调整入口或跨文档引用                                              | [docs/agents/maintaining-agent-docs.md](docs/agents/maintaining-agent-docs.md) |
+| 场景           | 何时进入                                                                     | 详见                                                                           |
+| -------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 命令增删改     | 增加 / 删除 / 重命名 `bl xxx` 或入口命令路径                                 | [docs/agents/command-add-remove.md](docs/agents/command-add-remove.md)         |
+| 数据集类型配置 | 改 `dataset validate/upload` 的本地预检、`--schema` 解析、类型识别或配置快照 | [docs/agents/dataset-type-config.md](docs/agents/dataset-type-config.md)       |
+| 测试维护与性能 | 新增/修改任意单测、输出契约测试或 E2E；选择 runner、fixture、计时方式        | [docs/agents/cli-e2e-tests.md](docs/agents/cli-e2e-tests.md)                   |
+| 测试隔离       | 单测/E2E 受本地 HOME、语言、系统目录干扰；统一隔离基建                       | [docs/agents/test-isolation.md](docs/agents/test-isolation.md)                 |
+| 输出契约       | 新增输出、quiet/verbose、JSON 错误或流式输出                                 | [docs/agents/output-contract.md](docs/agents/output-contract.md)               |
+| 批量压测       | 改/跑多能力并发压测、`test:stress`、fixtures                                 | [docs/agents/stress-batch-tests.md](docs/agents/stress-batch-tests.md)         |
+| 选项变更       | 给已有命令加 `--flag` 或改默认值                                             | [docs/agents/command-flag-change.md](docs/agents/command-flag-change.md)       |
+| 模型上下架     | 增加新模型 / 改默认模型 / 废弃旧模型                                         | [docs/agents/model-add-remove.md](docs/agents/model-add-remove.md)             |
+| Skill 维护     | 功能变更、任务路由、手写指南、命令手册或安装方式变更                         | [docs/agents/skill-change.md](docs/agents/skill-change.md)                     |
+| 能力触达       | 改 protocol 能力清单 / reach 契约 / 领域 skill 引用；T1 tip 与 INSTALL 对齐  | [docs/agents/capability-reach.md](docs/agents/capability-reach.md)             |
+| 错误文案变更   | 改 `BailianError` 的 message 或 hint                                         | [docs/agents/error-hint-change.md](docs/agents/error-hint-change.md)           |
+| URL / 渠道变更 | 控制台域名 / 文档站 / 追踪参数                                               | [docs/agents/url-change.md](docs/agents/url-change.md)                         |
+| 埋点变更       | 改 AEM 命令事件、后端渠道 header、User-Agent                                 | [docs/agents/telemetry-change.md](docs/agents/telemetry-change.md)             |
+| 鉴权扩展       | 加 OAuth / SSO / 换 token 来源                                               | [docs/agents/auth-change.md](docs/agents/auth-change.md)                       |
+| 配置项扩展     | 新 env var 或 `~/.bailian/config.json` 字段                                  | [docs/agents/config-add.md](docs/agents/config-add.md)                         |
+| Profile / 激活 | 改命名 Profile、预设或 `active_config`                                       | [docs/agents/config-profile-change.md](docs/agents/config-profile-change.md)   |
+| 安装文档       | 改安装、鉴权、验证流程或线上 install 页面                                    | [docs/agents/install-doc-change.md](docs/agents/install-doc-change.md)         |
+| 发布           | channel / stable 发布到 npm（CI 驱动）                                       | [docs/agents/publish.md](docs/agents/publish.md)                               |
+| Change Log     | 发版说明 / 历史版本说明                                                      | [docs/agents/changelog-write.md](docs/agents/changelog-write.md)               |
+| 公开内容检查   | 公开前检查凭证、真实资源、内部文档及 Git 历史                                | [docs/agents/public-content-review.md](docs/agents/public-content-review.md)   |
+| 工具链调整     | lint 规则 / 构建配置 / 依赖升级                                              | [docs/agents/lint-toolchain.md](docs/agents/lint-toolchain.md)                 |
+| Command Pack   | 扩展包 / 白名单 / plugin 管理命令                                            | [docs/agents/command-pack.md](docs/agents/command-pack.md)                     |
+| dsh 插件       | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布        | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                         |
+| RL / OPD 沙箱  | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机    | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                         |
+| 分支合并评审   | 评估合并冲突、兼容性和用户影响                                               | [docs/agents/branch-merge-review.md](docs/agents/branch-merge-review.md)       |
+| 维护开发指南   | 增删场景、调整入口或跨文档引用                                               | [docs/agents/maintaining-agent-docs.md](docs/agents/maintaining-agent-docs.md) |
 
 如果当前任务无法对应任何场景,先按经验完成,然后**回来评估这是不是一类新场景** —— 是就新增 `docs/agents/<scenario>.md`,把清单沉淀下来。
 

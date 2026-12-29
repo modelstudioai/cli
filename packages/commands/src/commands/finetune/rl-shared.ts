@@ -581,6 +581,7 @@ export async function followRlJob<F extends FlagsDef>(
   const controller = new AbortController();
   const onSigint = () => controller.abort();
   process.on("SIGINT", onSigint);
+  let lastResponse: Awaited<ReturnType<typeof getFineTune>> | undefined;
 
   try {
     let lastStatus = "";
@@ -589,6 +590,7 @@ export async function followRlJob<F extends FlagsDef>(
     // eslint-disable-next-line no-constant-condition
     while (true) {
       const response = await getFineTune(ctx.client, jobId, controller.signal, options.workspaceId);
+      lastResponse = response;
       const job = response.output ?? response.data;
       const status = String(job?.status ?? "").toUpperCase();
 
@@ -625,6 +627,9 @@ export async function followRlJob<F extends FlagsDef>(
   } catch (error) {
     if (controller.signal.aborted) {
       ctx.output.info({ "en-US": "Interrupted.", "zh-CN": "已中断。" });
+      // Callers emit no result before following, so the last observed job
+      // state (with its job_id) must still reach stdout on Ctrl-C.
+      if (lastResponse) emitRlResult(ctx, lastResponse);
       return;
     }
     throw error;

@@ -2,14 +2,14 @@ import {
   formatCommand,
   defineCommand,
   uploadDataset,
-  validateDataset,
-  parseDatasetSchemaFlag,
   formatIssue,
+  parseLegacyDatasetSchema,
   resolveDatasetMaxBytesForFile,
   BailianError,
   ExitCode,
   type FlagsDef,
 } from "bailian-cli-core";
+import { preValidateDataset } from "./shared.ts";
 
 const UPLOAD_FLAGS = {
   file: {
@@ -36,9 +36,17 @@ const UPLOAD_FLAGS = {
     valueHint: "<s>",
     description: {
       "en-US":
-        'Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), or "video" (video generation). Default auto-detects per record.',
+        "Dataset type: a type name or number from the dataset type configuration, or a legacy alias (chatml, dpo, cpt, decision, tts, tts-eval, image, video). Omit to recognize the type from the first record; without a type configuration the legacy per-record detection is used.",
       "zh-CN":
-        '记录 Schema："chatml"（SFT）、"dpo"（chosen/rejected）、"cpt"（原始文本）、"decision"（state/questions 决策数据）、"tts"（音频）、"image"（图片生成）或 "video"（视频生成）。默认逐条自动识别。',
+        "数据集类型：类型配置中的名称或编号、旧版别名（chatml、dpo、cpt、decision、tts、tts-eval、image、video）。省略时按首条记录自动判型；无类型配置时回退旧版逐条识别。",
+    },
+  },
+  refreshTypeConfig: {
+    type: "switch",
+    description: {
+      "en-US":
+        "Refresh the dataset type configuration from the console before validating; otherwise the cached snapshot is reused",
+      "zh-CN": "校验前从控制台刷新数据集类型配置；否则复用本地缓存的快照",
     },
   },
   noValidate: {
@@ -65,7 +73,7 @@ export default defineCommand({
   },
   auth: "apiKey",
   usageArgs:
-    "--file <path> [--purpose <name>] [--schema <chatml|dpo|cpt|decision|tts|image|video>] [--no-validate] [--full-validate]",
+    "--file <path> [--purpose <name>] [--schema <name|numCode|alias>] [--no-validate] [--full-validate] [--refresh-type-config]",
   flags: UPLOAD_FLAGS,
   exampleArgs: [
     "--file train.jsonl",
@@ -75,6 +83,7 @@ export default defineCommand({
     "--file audio.zip --schema tts",
     "--file train.jsonl --full-validate",
     "--file train.jsonl --no-validate",
+    "--file train.jsonl --schema train_sft",
   ],
   notes: [
     {
@@ -106,16 +115,20 @@ export default defineCommand({
     const { identity, settings, flags } = ctx;
     const filePath = flags.file;
     const purpose = flags.purpose || "fine-tune";
-    const schema = parseDatasetSchemaFlag(flags.schema);
-    // 大小上限按 --schema 区分：图像/视频 ZIP 1GB，其余文本类 300MB；未传 --schema 时先嗅探 ZIP 内容。
-    // 与 dataset validate 共用同一解析。
-    const maxBytes = await resolveDatasetMaxBytesForFile(schema, filePath);
+    // Legacy size cap (image/video ZIP 1GB, text 300MB) — used by the legacy
+    // checker path and shown in the dry-run preview; the configuration path
+    // applies the type's own max_size instead.
+    const legacySchema = parseLegacyDatasetSchema(flags.schema);
+    const legacyMaxBytes = await resolveDatasetMaxBytesForFile(legacySchema, filePath);
 
     if (!flags.noValidate) {
-      const result = await validateDataset(filePath, {
+      const { result } = await preValidateDataset(ctx, {
+        file: filePath,
+        schemaFlag: flags.schema,
         fullValidate: flags.fullValidate,
-        schema,
-        maxBytes,
+        refreshTypeConfig: flags.refreshTypeConfig === true,
+        resolveLegacyMaxBytes: (schema) =>
+          Promise.resolve(resolveDatasetMaxBytesForFile(schema ?? legacySchema, filePath)),
       });
       if (!result.valid) {
         const lines = [
@@ -150,9 +163,10 @@ export default defineCommand({
         action: "dataset.upload",
         file: filePath,
         purpose,
-        max_bytes: maxBytes,
+        max_bytes: legacyMaxBytes,
         validate: !flags.noValidate,
-        schema: schema ?? "auto",
+        schema: flags.schema ?? "auto",
+        refresh_type_config: flags.refreshTypeConfig === true,
       };
       ctx.output.result(
         resultData1,

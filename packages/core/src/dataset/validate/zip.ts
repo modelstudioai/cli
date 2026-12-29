@@ -89,7 +89,7 @@ export function openZipAndFindEntry(
  * Collect all entry paths from a ZIP archive using yauzl.
  * Returns normalised forward-slash paths.
  */
-function collectZipEntries(zipPath: string): Promise<string[]> {
+export function collectZipEntries(zipPath: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
     yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
       if (err || !zipfile) {

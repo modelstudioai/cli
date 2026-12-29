@@ -1,5 +1,5 @@
-import { BailianError, ExitCode } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
+import { formatDateTime } from "../shared/format.ts";
 import {
   defineTelemetryCommand,
   telemetryGatewayPreview,
@@ -63,6 +63,12 @@ export default defineTelemetryCommand({
         "The origin content is fetched back by request ID from the inference log store, so inference log delivery must have been enabled when the call happened.",
       "zh-CN": "原始内容按请求 ID 从推理日志存储回捞，因此调用发生时须已开启推理日志投递。",
     },
+    {
+      "en-US":
+        "When no inference log exists for the request in the time range, the command exits 0 with a null result instead of failing; requests rejected before reaching the model, or made while inference log delivery was off, have no inference log.",
+      "zh-CN":
+        "所选时间范围内没有该请求的推理日志时，命令正常退出并返回 null，不视为失败；在到达模型前就被拒绝的请求，或未开启推理日志投递期间的调用，不会产生推理日志。",
+    },
   ],
   validate: (flags) => {
     return validateRequestIdLength(flags.requestId) ?? validateHoursFlag(flags.hours);
@@ -103,11 +109,15 @@ export default defineTelemetryCommand({
     });
     const entry = ((resp.list as ModelLogEntry[]) ?? [])[0];
     if (!entry) {
-      throw new BailianError(
-        `No inference log found for request ${flags.requestId} in the selected range.`,
-        ExitCode.GENERAL,
-        "Widen the window with --hours/--start-time, or check the request ID.",
-      );
+      // An empty answer is a normal result: a non-zero exit made agents retry
+      // the same query, which cannot change the outcome.
+      ctx.output.result(null, {
+        text: ctx.localize({
+          "en-US": `No inference log found for request ${flags.requestId} between ${formatDateTime(startTime)} and ${formatDateTime(endTime)}.`,
+          "zh-CN": `所选时间范围（${formatDateTime(startTime)} 至 ${formatDateTime(endTime)}）内未查到请求 ${flags.requestId} 的推理日志。`,
+        }),
+      });
+      return;
     }
 
     // The list API never returns full content; fetch it back by request ID.

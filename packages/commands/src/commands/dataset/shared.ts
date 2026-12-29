@@ -10,6 +10,12 @@ import {
   BailianError,
   ExitCode,
   MIN_SPLIT_RECORDS,
+  parseLegacyDatasetSchema,
+  datasetFileLayout,
+  resolveDatasetSchemaSelection,
+  resolveDatasetTypeConfig,
+  validateDataset,
+  validateDatasetByTypeConfig,
   agreementRatio,
   balanceReport,
   buildManifest,
@@ -21,12 +27,137 @@ import {
   workloadIdFields,
   type AgreementTally,
   type CommandOutput,
+  type CommandContext,
+  type DatasetSchema,
+  type DatasetSchemaSelection,
+  type TypeConfigValidateResult,
   type ManifestInput,
   type RawLabelRow,
   type TrainingRecord,
   type UsageSummary,
   type WorkloadConfig,
 } from "bailian-cli-core";
+
+export interface DatasetPreValidationInput {
+  file: string;
+  /** Raw `--schema` value; evaluation-set formats must be routed before calling this. */
+  schemaFlag: string | undefined;
+  fullValidate: boolean;
+  /** Force a fresh type configuration instead of the cached snapshot. */
+  refreshTypeConfig: boolean;
+  /** Legacy size cap, used only when the type configuration is unavailable. */
+  resolveLegacyMaxBytes?: (schema: DatasetSchema | undefined) => Promise<number | undefined>;
+  model?: string;
+}
+
+export interface DatasetPreValidationOutcome {
+  result: TypeConfigValidateResult;
+  /** "config": rules from the type configuration; "legacy": original checkers (explicit alias or configuration unavailable). */
+  path: "config" | "legacy";
+  /** How the type was chosen when the configuration path ran. */
+  selection?: DatasetSchemaSelection;
+  config?: { fetchedAt: string; stale: boolean; source: "cache" | "network" };
+}
+
+/**
+ * Shared local pre-validation for `dataset validate` / `dataset upload`.
+ *
+ * An explicit legacy alias keeps the original checker. Otherwise the dataset
+ * type configuration (cached snapshot, refreshed through the console when
+ * possible) drives recognition and the rules; when no configuration can be
+ * obtained at all, auto mode degrades to the legacy per-record detection with
+ * an explicit warning, and an explicit non-alias `--schema` is an error.
+ */
+export async function preValidateDataset(
+  ctx: Pick<CommandContext, "client" | "output">,
+  input: DatasetPreValidationInput,
+): Promise<DatasetPreValidationOutcome> {
+  const legacyAlias = parseLegacyDatasetSchema(input.schemaFlag);
+  const legacyMaxBytes = input.resolveLegacyMaxBytes
+    ? await input.resolveLegacyMaxBytes(legacyAlias)
+    : undefined;
+  if (legacyAlias) {
+    const result: TypeConfigValidateResult = await validateDataset(input.file, {
+      fullValidate: input.fullValidate,
+      schema: legacyAlias,
+      model: input.model,
+      ...(legacyMaxBytes !== undefined ? { maxBytes: legacyMaxBytes } : {}),
+    });
+    result.type = {
+      name: legacyAlias,
+      source: "legacy",
+      layout: datasetFileLayout(input.file) ?? "singleFile",
+    };
+    return { result, path: "legacy" };
+  }
+  let resolution: Awaited<ReturnType<typeof resolveDatasetTypeConfig>>;
+  try {
+    resolution = await resolveDatasetTypeConfig({
+      call: (api, data) => ctx.client.console(api, data),
+      refresh: input.refreshTypeConfig,
+    });
+  } catch {
+    // No snapshot and no console access: handled below like "unavailable".
+    resolution = undefined;
+  }
+
+  if (!resolution) {
+    if (input.schemaFlag !== undefined && input.schemaFlag.trim() !== "") {
+      throw usageError(
+        `Unsupported --schema "${input.schemaFlag}": the dataset type configuration is unavailable (no cached snapshot and no console login), so the value cannot be resolved as a type name or number. Run bl auth login --console once, or use a legacy alias (chatml, dpo, cpt, decision, tts, tts-eval, image, video).`,
+        `不支持的 --schema "${input.schemaFlag}"：数据集类型配置不可用（无本地快照且未登录控制台），无法按类型名称或编号解析。请先执行 bl auth login --console，或使用旧版别名（chatml、dpo、cpt、decision、tts、tts-eval、image、video）。`,
+      );
+    }
+    ctx.output.warning({
+      code: "DATASET_TYPE_CONFIG_UNAVAILABLE",
+      message: {
+        "en-US":
+          "Dataset type configuration unavailable (no cached snapshot, no console login); falling back to the legacy per-record detection. Run bl auth login --console once to enable configuration-driven type recognition.",
+        "zh-CN":
+          "数据集类型配置不可用（无本地快照且未登录控制台），回退到旧版逐条自动识别。执行一次 bl auth login --console 后即可启用基于类型配置的判型。",
+      },
+    });
+    const result = await validateDataset(input.file, {
+      fullValidate: input.fullValidate,
+      schema: undefined,
+      model: input.model,
+      ...(legacyMaxBytes !== undefined ? { maxBytes: legacyMaxBytes } : {}),
+    });
+    return { result, path: "legacy" };
+  }
+
+  if (resolution.stale) {
+    ctx.output.warning({
+      code: "DATASET_TYPE_CONFIG_STALE",
+      message: {
+        "en-US": `Using the dataset type configuration cached at ${resolution.snapshot.fetchedAt}; the refresh failed (${resolution.staleReason}).`,
+        "zh-CN": `使用 ${resolution.snapshot.fetchedAt} 缓存的数据集类型配置；刷新失败（${resolution.staleReason}）。`,
+      },
+    });
+  }
+
+  const selection = resolveDatasetSchemaSelection(input.schemaFlag, resolution.config);
+  const result = await validateDatasetByTypeConfig(
+    input.file,
+    selection,
+    resolution.config,
+    {
+      fullValidate: input.fullValidate,
+      model: input.model,
+    },
+    { fetchedAt: resolution.snapshot.fetchedAt, stale: Boolean(resolution.stale) },
+  );
+  return {
+    result,
+    path: "config",
+    selection,
+    config: {
+      fetchedAt: resolution.snapshot.fetchedAt,
+      stale: Boolean(resolution.stale),
+      source: resolution.source,
+    },
+  };
+}
 
 export function usageError(english: string, chinese: string): BailianError {
   return new BailianError(`${english} / ${chinese}`, ExitCode.USAGE);
