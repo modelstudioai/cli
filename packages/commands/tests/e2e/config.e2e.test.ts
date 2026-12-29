@@ -67,6 +67,21 @@ describe("e2e: config", () => {
       expect(JSON.parse(readFileSync(path, "utf8")).stage.base_url).toBe(
         "https://token-plan.cn-beijing.maas.aliyuncs.com",
       );
+      const singapore = "https://token-plan.ap-southeast-1.maas.aliyuncs.com";
+      const rotate = ["--key", "api_key", "--value", "sk-sp-rotated"];
+      const regional = await set(...rotate, "--base-url", singapore);
+      expect(regional.exitCode, regional.stderr).toBe(0);
+      const next = ["--key", "api-key", "--value", "sk-sp-next"];
+      const previewPlan = await set(...next, "--dry-run");
+      expect(parseStdoutJson(previewPlan.stdout)).toMatchObject({
+        would_set: { base_url: singapore },
+      });
+      const rotated = await set(...next);
+      expect(rotated.exitCode, rotated.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).stage).toMatchObject({
+        api_key: "sk-sp-next",
+        base_url: singapore,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

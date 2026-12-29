@@ -171,7 +171,11 @@ function applyProfilePatch(current: ConfigFile, data: Record<string, unknown>): 
   const suppliedUrl = typeof data.base_url === "string" || typeof data["base-url"] === "string";
   const replacingKey = Boolean(next.api_key && next.api_key !== current.api_key);
   if (next.api_key && replacingKey)
-    next.base_url = configKeyBaseUrl(next.api_key, suppliedUrl ? next.base_url : undefined);
+    next.base_url = configKeyBaseUrl(
+      next.api_key,
+      suppliedUrl ? next.base_url : undefined,
+      suppliedUrl ? undefined : current.base_url,
+    );
   reconcileModelConnection(current, next, replacingKey);
   return next;
 }

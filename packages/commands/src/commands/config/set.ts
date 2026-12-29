@@ -10,8 +10,9 @@ export default defineCommand({
       ...MODEL_AUTH_FLAGS.baseUrl,
       description: {
         "en-US":
-          "Save with --key api_key. Required for ordinary API keys. Token Plan keys use their dedicated URL by default.",
-        "zh-CN": "与 --key api_key 一起保存，普通 Key 必填，Token Plan Key 默认使用专属地址。",
+          "Save with --key api_key. Required for ordinary API keys. Token Plan keys keep the saved official Token Plan URL or use the plan default.",
+        "zh-CN":
+          "与 --key api_key 一起保存，普通 Key 必填。订阅 Key 沿用已保存的官方 Token Plan 地址，未配置时使用套餐默认地址。",
       },
     },
     key: {
@@ -54,7 +55,9 @@ export default defineCommand({
     const resolvedKey: string = resolveKey(key);
     const coerced = validateAndCoerce(key, value);
     const connection =
-      resolvedKey === "api_key" ? { base_url: configKeyBaseUrl(value, flags.baseUrl) } : {};
+      resolvedKey === "api_key"
+        ? { base_url: configKeyBaseUrl(value, flags.baseUrl, ctx.configStore.read().base_url) }
+        : {};
     const shown = SECRET_KEYS.has(resolvedKey) ? maskToken(String(coerced)) : coerced;
     const preview = { [resolvedKey]: shown, ...connection };
 

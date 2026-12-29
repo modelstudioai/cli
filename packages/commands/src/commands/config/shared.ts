@@ -4,6 +4,7 @@ import {
   getApiKeyLoginKind,
   getModelProfilePreset,
   isApiKeyCapability,
+  KNOWN_MODEL_BASE_URLS,
   normalizeModelBaseUrl,
   parseBooleanValue,
   SUPPORTED_LANGUAGES,
@@ -193,13 +194,16 @@ export function resolveKey(key: string): string {
   return KEY_ALIASES[key] || key;
 }
 
-/** Only use an address supplied alongside the new key, never the old Profile or env. */
-export function configKeyBaseUrl(apiKey: string, baseUrl?: string): string {
+/** Only a known Token Plan origin can be reused when rotating a subscription key. */
+export function configKeyBaseUrl(apiKey: string, baseUrl?: string, savedUrl?: string): string {
   if (!apiKey.trim())
     throw new BailianError("API Key cannot be empty. / API Key 不能为空。", ExitCode.USAGE);
   if (baseUrl !== undefined) return normalizeModelBaseUrl(baseUrl);
-  const preset = getApiKeyLoginKind(apiKey) === "token-plan" && getModelProfilePreset("token-plan");
-  if (preset) return preset.baseUrl;
+  if (getApiKeyLoginKind(apiKey) === "token-plan") {
+    if (savedUrl && KNOWN_MODEL_BASE_URLS["token-plan"].includes(savedUrl)) return savedUrl;
+    const preset = getModelProfilePreset("token-plan");
+    if (preset) return preset.baseUrl;
+  }
   throw new BailianError(
     "Provide a Base URL with the new API Key (--base-url). / 设置普通 API Key 时请同时提供 Base URL（--base-url）。",
     ExitCode.USAGE,

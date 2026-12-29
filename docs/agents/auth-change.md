@@ -62,6 +62,8 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 配置页面只提交改动字段。换普通 Key 时须填写或确认地址。无效地址在表单中标为异常，保存其他字段要保留原值，只有主动清空时才能删除。
 
+在配置页或 `config set` 更换订阅 Key，显式地址优先。未指定时仅沿用同一 Profile 的官方 Token Plan 地址，其他情况使用套餐默认地址，避免意外切换地域或继承旧代理。
+
 模型域的高风险确认展示实际 Profile、网关和废弃参数提示。静态确认只读本地配置，不换票或创建 Key，地址无法确定时返回 `target.base_url: null`。有 `prepare` 的命令沿用只读计划和已解析的客户端。只用 `confirmationResourceId` 声明可公开的资源 ID，禁止回显整组参数。
 
 #### 空间 ID 的三种用途

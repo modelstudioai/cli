@@ -90,7 +90,7 @@ bl config list --output json
 
 | Flag               | Type   | Required | Description                                                                                                                                                                                                         |
 | ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--base-url <url>` | string | no       | Save with --key api_key. Required for ordinary API keys. Token Plan keys use their dedicated URL by default.                                                                                                        |
+| `--base-url <url>` | string | no       | Save with --key api_key. Required for ordinary API keys. Token Plan keys keep the saved official Token Plan URL or use the plan default.                                                                            |
 | `--key <key>`      | string | yes      | Config key (language, base_url, output, output_dir, timeout, watermark, api_key, api_key_capabilities, access_token, access_key_id, access_key_secret, security_token, default_*_model, workspace_id, skill_fanout) |
 | `--value <value>`  | string | yes      | Value to set                                                                                                                                                                                                        |
 

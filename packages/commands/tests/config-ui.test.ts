@@ -383,6 +383,21 @@ test("UI requires an address alongside a replacement key and preserves unrelated
     expect(readConfigFile("stage").base_url).toBe(
       "https://token-plan.cn-beijing.maas.aliyuncs.com",
     );
+    const singapore = "https://token-plan.ap-southeast-1.maas.aliyuncs.com";
+    expect((await save({ base_url: singapore })).status).toBe(200);
+    expect((await save({ api_key: "sk-sp-rotated" })).status).toBe(200);
+    expect(readConfigFile("stage")).toMatchObject({
+      api_key: "sk-sp-rotated",
+      base_url: singapore,
+    });
+    expect(
+      (await save({ base_url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com.example.org" }))
+        .status,
+    ).toBe(200);
+    expect((await save({ api_key: "sk-sp-newer" })).status).toBe(200);
+    expect(readConfigFile("stage").base_url).toBe(
+      "https://token-plan.cn-beijing.maas.aliyuncs.com",
+    );
   });
 });
 
