@@ -1,5 +1,12 @@
 import type { CredentialSource, LocalizedText } from "bailian-cli-core";
 
+export const unpairedEnvKeyHint: LocalizedText = {
+  "en-US":
+    "DASHSCOPE_API_KEY overrides the saved API key. Set DASHSCOPE_BASE_URL or unset DASHSCOPE_API_KEY to use the saved configuration.",
+  "zh-CN":
+    "环境变量 DASHSCOPE_API_KEY 优先于已保存的 API Key。请补齐 DASHSCOPE_BASE_URL，或取消设置 DASHSCOPE_API_KEY 以使用已保存的配置。",
+};
+
 /** Name the input to fix, never the potentially sensitive address. */
 export function invalidModelBaseUrlHint(source: CredentialSource): LocalizedText {
   const field =

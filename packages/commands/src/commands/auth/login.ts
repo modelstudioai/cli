@@ -24,6 +24,7 @@ import {
   runConsoleTokenLogin,
 } from "./login-console.ts";
 import { runOpenApiGuide } from "./login-openapi-guide.ts";
+import { unpairedEnvKeyHint } from "../shared/model-base-url.ts";
 
 const LOGIN_MODE_HINT =
   "Choose exactly one login mode: --api-key, --console, --open-api, or --oauth. / 请恰好选择一种登录方式：--api-key、--console、--open-api 或 --oauth。";
@@ -331,16 +332,23 @@ export default defineCommand({
       output: ctx.output,
       debug: (record: Parameters<typeof ctx.output.debug>[0]) => ctx.output.debug(record),
     };
-    const finish = (method: string, text: string) =>
+    const finish = (method: string, text: string) => {
+      const saved = store.lastLogin;
+      const hint =
+        saved?.kind === "apiKey" && saved.missingEnvBaseUrl
+          ? ctx.localize(unpairedEnvKeyHint)
+          : undefined;
       ctx.output.result(
         {
           authenticated: true,
           method,
-          config: settings.configName ?? "default",
+          config: saved?.configName ?? settings.configName ?? "default",
           config_file: store.path,
+          ...(hint ? { hint } : {}),
         },
-        { text },
+        { text: hint ? `${text}\n${hint}` : text },
       );
+    };
     const key = flags.apiKey;
     const baseUrl = flags.baseUrl ? normalizeModelBaseUrl(flags.baseUrl) : undefined;
 

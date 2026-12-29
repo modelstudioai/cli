@@ -21,7 +21,7 @@ import { reconcileModelConnection, normalizeModelBaseUrl } from "../config/model
 import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
-import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
+import { describeAuthState, isUnpairedModelKey, resolveModelBaseUrl } from "./resolver.ts";
 import { savedConsoleScope, hasUsableConsoleToken } from "./console-token.ts";
 import { bindVerifiedConsoleAccount, normalizeAccountUid } from "../config/telemetry-account.ts";
 import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
@@ -72,7 +72,7 @@ export type AuthPersistPatch = Pick<
 
 type AuthLoginResult = { configName: string } & (
   | { kind: "console"; site: ConsoleSite; uid?: string }
-  | { kind: "apiKey"; baseUrl?: string }
+  | { kind: "apiKey"; baseUrl?: string; missingEnvBaseUrl?: boolean }
 );
 
 /**
@@ -207,6 +207,10 @@ export function makeAuthStore(
               kind: "apiKey",
               configName: profileName,
               baseUrl: next.base_url,
+              missingEnvBaseUrl: isUnpairedModelKey(
+                sources.env.DASHSCOPE_API_KEY,
+                sources.env.DASHSCOPE_BASE_URL,
+              ),
             };
           }
           return next;

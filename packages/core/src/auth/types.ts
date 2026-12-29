@@ -56,6 +56,7 @@ export interface OpenApiCredential {
 export interface AuthState {
   /** The rejected address is deliberately excluded from diagnostics. */
   invalidModelBaseUrlSource?: CredentialSource;
+  missingModelBaseUrlSource?: CredentialSource;
   aliyunOAuth?: AliyunOAuthProfile;
   apiKey?: ApiKeyCredential;
   console?: ConsoleCredential;

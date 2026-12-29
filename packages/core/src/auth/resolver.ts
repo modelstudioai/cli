@@ -128,6 +128,11 @@ export function resolveModelBaseUrl(s: ResolutionSources, fallback?: string): st
   return resolveModelBaseUrlState(s, fallback).baseUrl;
 }
 
+export function isUnpairedModelKey(key?: string, baseUrl?: string): boolean {
+  const token = key?.trim();
+  return !!token && !baseUrl?.trim() && getApiKeyLoginKind(token) !== "token-plan";
+}
+
 /**
  * Model-domain credential from sources. Priority: `--api-key` flag >
  * `DASHSCOPE_API_KEY` env > config.json `api_key`. baseUrl: configured origin, registered workspace, or regional default.
@@ -135,13 +140,8 @@ export function resolveModelBaseUrl(s: ResolutionSources, fallback?: string): st
 export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKeyCredential {
   const envKey = s.env.DASHSCOPE_API_KEY?.trim();
   const injectedKey = s.flags.apiKey || envKey;
-  const pairedUrl = s.flags.apiKey ? s.flags.baseUrl?.trim() : s.env.DASHSCOPE_BASE_URL?.trim();
-  if (
-    !fixedTarget &&
-    injectedKey &&
-    !pairedUrl &&
-    getApiKeyLoginKind(injectedKey) !== "token-plan"
-  ) {
+  const pairedUrl = s.flags.apiKey ? s.flags.baseUrl : s.env.DASHSCOPE_BASE_URL;
+  if (!fixedTarget && isUnpairedModelKey(injectedKey, pairedUrl)) {
     throw new CredentialError(
       "missing-model-url",
       s.flags.apiKey
@@ -293,6 +293,8 @@ export function describeAuthState(s: ResolutionSources): AuthState {
   } catch (error) {
     if (error instanceof InvalidModelBaseUrlError)
       state.invalidModelBaseUrlSource = resolveModelBaseUrlSource(s);
+    else if (error instanceof CredentialError && error.reason === "missing-model-url")
+      state.missingModelBaseUrlSource = resolveApiKeySource(s);
   }
   try {
     state.console = resolveConsole(s);

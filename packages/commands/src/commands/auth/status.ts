@@ -7,7 +7,7 @@ import {
   profileSite,
 } from "bailian-cli-core";
 import { credentialGuidance, isTokenPlanProfile } from "bailian-cli-runtime";
-import { invalidModelBaseUrlHint } from "../shared/model-base-url.ts";
+import { invalidModelBaseUrlHint, unpairedEnvKeyHint } from "../shared/model-base-url.ts";
 
 export default defineCommand({
   description: {
@@ -100,10 +100,14 @@ export default defineCommand({
       consoleRegion: settings.consoleRegion ?? auth.aliyunOAuth?.console_region,
       baseUrl: ctx.client.baseUrlIsDefault ? undefined : ctx.client.baseUrl,
     };
-    const invalidUrl = auth.invalidModelBaseUrlSource;
-    const modelKeyHint = invalidUrl
-      ? localize(invalidModelBaseUrlHint(invalidUrl))
-      : apiKey
+    const connectionHint = auth.invalidModelBaseUrlSource
+      ? localize(invalidModelBaseUrlHint(auth.invalidModelBaseUrlSource))
+      : auth.missingModelBaseUrlSource === "env"
+        ? localize(unpairedEnvKeyHint)
+        : undefined;
+    const modelKeyHint =
+      connectionHint ??
+      (apiKey
         ? undefined
         : [
             localize(
@@ -120,7 +124,7 @@ export default defineCommand({
                   },
             ),
             credentialGuidance("apiKey", prefix, localize, options),
-          ].join(" ");
+          ].join(" "));
     // Missing Console sessions are actionable on Console commands. The OpenAPI
     // hint already suggests OAuth when no control-plane credential is configured.
     const openApiHint = openapi
@@ -140,7 +144,12 @@ export default defineCommand({
         ...(aliyunOAuth ? { aliyun_oauth: aliyunOAuth } : {}),
         config: configName,
         config_file: configFile,
-        message: localize({ "en-US": "Not authenticated.", "zh-CN": "未认证。" }),
+        message: connectionHint
+          ? localize({
+              "en-US": "Model credentials are unusable.",
+              "zh-CN": "当前模型凭证不可用。",
+            })
+          : localize({ "en-US": "Not authenticated.", "zh-CN": "未认证。" }),
         hint: statusHint,
       };
       if (environmentLine) {
@@ -191,8 +200,12 @@ export default defineCommand({
           "en-US": `  API key (model):  ${apiKey.source}  ${apiKey.masked}`,
           "zh-CN": `  模型 API Key：  ${apiKey.source}  ${apiKey.masked}`,
         }),
+        localize({
+          "en-US": `  Base URL (model):  ${apiKey.base_url}`,
+          "zh-CN": `  模型 Base URL：  ${apiKey.base_url}`,
+        }),
       );
-    } else if (invalidUrl) {
+    } else if (connectionHint) {
       lines.push(`  ${modelKeyHint}`);
     } else {
       lines.push(

@@ -1159,6 +1159,80 @@ describe("e2e: auth", () => {
     );
   });
 
+  test("auth login 回执跟随实际激活的 Profile，状态展示生效的 Base URL", async () => {
+    const configDir = makeE2eOutputDir("auth-login-profile-receipt");
+    const env = {
+      BAILIAN_CONFIG_DIR: configDir,
+      DASHSCOPE_API_KEY: undefined,
+      DASHSCOPE_BASE_URL: undefined,
+    };
+    for (const [key, profile] of [
+      ["sk-sp-e2e-plan", "token-plan"],
+      ["sk-e2e-ordinary", "default"],
+    ]) {
+      const login = await runCommandInProcess(
+        AUTH_ROUTES,
+        ["auth", "login", "--api-key", key, "--base-url", modelsOrigin, "--output", "json"],
+        env,
+      );
+      expect(login.exitCode, login.stderr).toBe(0);
+      expect(parseStdoutJson(login.stdout)).toMatchObject({ authenticated: true, config: profile });
+      const saved = JSON.parse(readFileSync(join(configDir, "config.json"), "utf8"));
+      expect(saved.active_config ?? "default").toBe(profile);
+      const status = await runCommandInProcess(
+        AUTH_ROUTES,
+        ["auth", "status", "--output", "text"],
+        env,
+      );
+      expect(status.stdout).toContain(modelsOrigin);
+      expect(status.stdout + login.stdout).not.toContain(key);
+    }
+  });
+
+  test("auth login 和 status 提示未配对的环境变量覆盖了已保存的 Key", async () => {
+    const configDir = makeE2eOutputDir("auth-login-unpaired-env");
+    const env = {
+      BAILIAN_CONFIG_DIR: configDir,
+      DASHSCOPE_API_KEY: "sk-env-old-key",
+      DASHSCOPE_BASE_URL: undefined,
+    };
+    const login = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--api-key",
+        "sk-new-saved",
+        "--base-url",
+        modelsOrigin,
+        "--output",
+        "json",
+      ],
+      env,
+    );
+    expect(login.exitCode, login.stderr).toBe(0);
+    expect(parseStdoutJson(login.stdout)).toMatchObject({
+      authenticated: true,
+      hint: expect.stringContaining("DASHSCOPE_BASE_URL"),
+    });
+    expect(readConfigFile(undefined, join(configDir, "config.json"))).toMatchObject({
+      api_key: "sk-new-saved",
+      base_url: modelsOrigin,
+    });
+    for (const output of ["text", "json"]) {
+      const status = await runCommandInProcess(
+        AUTH_ROUTES,
+        ["auth", "status", "--output", output],
+        env,
+      );
+      expect(status.stdout).toContain("DASHSCOPE_API_KEY");
+      expect(status.stdout).toContain("DASHSCOPE_BASE_URL");
+      expect(status.stdout + login.stdout).not.toMatch(
+        /sk-env-old-key|sk-new-saved|No model API key|尚未配置模型 API Key|Not authenticated|未认证/,
+      );
+    }
+  });
+
   test("auth login 根据 sk-sp 前缀自动写入并激活 Token Plan Profile", async () => {
     const configDir = makeE2eOutputDir("auth-token-plan-key-inference");
     writeFileSync(
