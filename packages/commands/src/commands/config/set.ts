@@ -1,11 +1,19 @@
-import { defineCommand, maskToken, type ConfigFile } from "bailian-cli-core";
-import { SECRET_KEYS, resolveKey, validateAndCoerce } from "./shared.ts";
+import { defineCommand, maskToken, MODEL_AUTH_FLAGS, type ConfigFile } from "bailian-cli-core";
+import { configKeyBaseUrl, SECRET_KEYS, resolveKey, validateAndCoerce } from "./shared.ts";
 
 export default defineCommand({
   description: { "en-US": "Set a config value", "zh-CN": "设置配置项" },
   auth: "none",
-  usageArgs: "--key <key> --value <value>",
+  usageArgs: "--key <key> --value <value> [--base-url <url>]",
   flags: {
+    baseUrl: {
+      ...MODEL_AUTH_FLAGS.baseUrl,
+      description: {
+        "en-US":
+          "Save with --key api_key. Required for ordinary API keys. Token Plan keys use their dedicated URL by default.",
+        "zh-CN": "与 --key api_key 一起保存，普通 Key 必填，Token Plan Key 默认使用专属地址。",
+      },
+    },
     key: {
       type: "string",
       valueHint: "<key>",
@@ -25,6 +33,7 @@ export default defineCommand({
     },
   },
   exampleArgs: [
+    "--key api_key --value <api-key> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--key language --value zh-CN",
     "--key output --value json",
     "--key timeout --value 600",
@@ -32,6 +41,10 @@ export default defineCommand({
     "--key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--config company-plan --key api-key-capabilities --value text.chat,image.generate",
   ],
+  validate(flags) {
+    if (flags.baseUrl !== undefined && resolveKey(flags.key) !== "api_key")
+      return "--base-url requires --key api_key. / --base-url 仅可与 --key api_key 一起使用。";
+  },
   async run(ctx) {
     const { settings, flags } = ctx;
     const key = flags.key;
@@ -40,11 +53,14 @@ export default defineCommand({
     // Resolve hyphen aliases to underscore keys and validate/coerce the value.
     const resolvedKey: string = resolveKey(key);
     const coerced = validateAndCoerce(key, value);
+    const connection =
+      resolvedKey === "api_key" ? { base_url: configKeyBaseUrl(value, flags.baseUrl) } : {};
     const shown = SECRET_KEYS.has(resolvedKey) ? maskToken(String(coerced)) : coerced;
+    const preview = { [resolvedKey]: shown, ...connection };
 
     if (settings.dryRun) {
       ctx.output.result({
-        would_set: { [resolvedKey]: shown },
+        would_set: preview,
         config: settings.configName ?? "default",
         config_file: ctx.configStore.path,
       });
@@ -53,10 +69,11 @@ export default defineCommand({
 
     await ctx.configStore.write({
       [resolvedKey]: coerced,
+      ...connection,
     } as Partial<ConfigFile>);
 
     ctx.output.result({
-      [resolvedKey]: shown,
+      ...preview,
       config: settings.configName ?? "default",
       config_file: ctx.configStore.path,
     });

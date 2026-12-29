@@ -536,7 +536,7 @@ kscli collection get --name my-collection
 Set a config value
 
 ```sh
-kscli config set --key <key> --value <value>
+kscli config set --key <key> --value <value> [--base-url <url>]
 ```
 
 - Authentication: none
@@ -546,6 +546,7 @@ kscli config set --key <key> --value <value>
 
 | Flag                  | Type   | Required | Description                                                                                                                                                                                                         |
 | --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --base-url <url>      | string | —        | Save with --key api_key. Required for ordinary API keys. Token Plan keys use their dedicated URL by default.                                                                                                        |
 | --biz-from <source>   | string | —        | Business source for usage analytics; callers/skills should pass their name so command calls are attributed to the calling skill/product                                                                             |
 | --config <name>       | string | —        | Use a config profile for this command                                                                                                                                                                               |
 | --dry-run             | switch | —        | Dry run mode                                                                                                                                                                                                        |
@@ -560,6 +561,10 @@ kscli config set --key <key> --value <value>
 | --version             | switch | —        | Print version                                                                                                                                                                                                       |
 
 ### Examples
+
+```sh
+kscli config set --key api_key --value <api-key> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
+```
 
 ```sh
 kscli config set --key language --value zh-CN

@@ -1,6 +1,8 @@
 import {
   BailianError,
   ExitCode,
+  getApiKeyLoginKind,
+  getModelProfilePreset,
   isApiKeyCapability,
   normalizeModelBaseUrl,
   parseBooleanValue,
@@ -189,6 +191,19 @@ export const KEY_ALIASES: Record<string, string> = {
 /** Resolve a hyphen alias to its underscore config key. */
 export function resolveKey(key: string): string {
   return KEY_ALIASES[key] || key;
+}
+
+/** Only use an address supplied alongside the new key, never the old Profile or env. */
+export function configKeyBaseUrl(apiKey: string, baseUrl?: string): string {
+  if (!apiKey.trim())
+    throw new BailianError("API Key cannot be empty. / API Key 不能为空。", ExitCode.USAGE);
+  if (baseUrl !== undefined) return normalizeModelBaseUrl(baseUrl);
+  const preset = getApiKeyLoginKind(apiKey) === "token-plan" && getModelProfilePreset("token-plan");
+  if (preset) return preset.baseUrl;
+  throw new BailianError(
+    "Provide a Base URL with the new API Key (--base-url). / 设置普通 API Key 时请同时提供 Base URL（--base-url）。",
+    ExitCode.USAGE,
+  );
 }
 
 /**

@@ -79,21 +79,26 @@ bl config list --output json
 
 ### `bl config set`
 
-| Field              | Value                                       |
-| ------------------ | ------------------------------------------- |
-| **Name**           | `config set`                                |
-| **Description**    | Set a config value                          |
-| **Authentication** | No Auth                                     |
-| **Usage**          | `bl config set --key <key> --value <value>` |
+| Field              | Value                                                          |
+| ------------------ | -------------------------------------------------------------- |
+| **Name**           | `config set`                                                   |
+| **Description**    | Set a config value                                             |
+| **Authentication** | No Auth                                                        |
+| **Usage**          | `bl config set --key <key> --value <value> [--base-url <url>]` |
 
 #### Flags
 
-| Flag              | Type   | Required | Description                                                                                                                                                                                                         |
-| ----------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--key <key>`     | string | yes      | Config key (language, base_url, output, output_dir, timeout, watermark, api_key, api_key_capabilities, access_token, access_key_id, access_key_secret, security_token, default_*_model, workspace_id, skill_fanout) |
-| `--value <value>` | string | yes      | Value to set                                                                                                                                                                                                        |
+| Flag               | Type   | Required | Description                                                                                                                                                                                                         |
+| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--base-url <url>` | string | no       | Save with --key api_key. Required for ordinary API keys. Token Plan keys use their dedicated URL by default.                                                                                                        |
+| `--key <key>`      | string | yes      | Config key (language, base_url, output, output_dir, timeout, watermark, api_key, api_key_capabilities, access_token, access_key_id, access_key_secret, security_token, default_*_model, workspace_id, skill_fanout) |
+| `--value <value>`  | string | yes      | Value to set                                                                                                                                                                                                        |
 
 #### Examples
+
+```bash
+bl config set --key api_key --value <api-key> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
+```
 
 ```bash
 bl config set --key language --value zh-CN

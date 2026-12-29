@@ -163,8 +163,7 @@ export DASHSCOPE_API_KEY=sk-xxxxx
 export DASHSCOPE_BASE_URL=https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # Option 2: Persist to config (~/.bailian/config.json)
-kscli config set --key api_key --value sk-xxxxx
-kscli config set --key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com
+kscli config set --key api_key --value sk-xxxxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
 
 # Option 3: Per-command flag
 kscli search --api-key sk-xxxxx --query "..." --agent-id <id> --base-url https://ws-example.cn-beijing.maas.aliyuncs.com

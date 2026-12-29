@@ -20,7 +20,56 @@ describe("e2e: config", () => {
   test("config set --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(CONFIG_ROUTES, ["config", "set", "--help"]);
     expect(exitCode, stderr).toBe(0);
-    expect(stderr).toMatch(/set|--key|--value/i);
+    expect(stderr).toContain("--base-url");
+  });
+
+  test("config set pairs a new API key with its own URL in a single Profile write", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bl-config-pair-"));
+    try {
+      const path = join(dir, "config.json");
+      const old = { api_key: "sk-previous", base_url: "https://old.example.com" };
+      writeFileSync(path, JSON.stringify({ stage: old }));
+      const secret = "sk-fixture-9876";
+      const set = (...args: string[]) =>
+        runCommandInProcess(
+          CONFIG_ROUTES,
+          ["config", "set", "--config", "stage", "--output", "json", ...args],
+          { BAILIAN_CONFIG_DIR: dir, DASHSCOPE_BASE_URL: "https://env.example.com" },
+        );
+      const pair = ["--key", "api-key", "--value", secret];
+      for (const args of [
+        pair,
+        [...pair, "--dry-run"],
+        [...pair, "--base-url", "bad"],
+        ["--key", "timeout", "--value", "60", "--base-url", old.base_url],
+      ]) {
+        const result = await set(...args);
+        expect(result.exitCode, result.stderr).toBe(2);
+        expect(result.stderr + result.stdout).not.toContain(secret);
+        expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ stage: old });
+      }
+      const url = "https://new.example.com";
+      const complete = [...pair, "--base-url", url + "/api/v1"];
+      const preview = await set(...complete, "--dry-run");
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      expect(parseStdoutJson(preview.stdout)).toMatchObject({
+        would_set: { api_key: "sk-f...9876", base_url: url },
+      });
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ stage: old });
+      const saved = await set(...complete);
+      expect(saved.exitCode, saved.stderr).toBe(0);
+      expect(saved.stdout + saved.stderr).not.toContain(secret);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+        stage: { api_key: secret, base_url: url },
+      });
+      const plan = await set("--key", "api_key", "--value", "sk-sp-fixture");
+      expect(plan.exitCode, plan.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(path, "utf8")).stage.base_url).toBe(
+        "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("config list/use --help 正常退出", async () => {

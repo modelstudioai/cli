@@ -49,13 +49,14 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 先选 [Profile](config-profile-change.md#2-保持选择语义)，再由 [resolver.ts](../../packages/core/src/auth/resolver.ts) 按 `--api-key` > `DASHSCOPE_API_KEY` > Profile `api_key` 取 Key。
 
-| 凭证来源                   | 地址规则                                                                                                                |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 登录或通过参数传入普通 Key | `--api-key` 必须配 `--base-url`，避免新 Key 发往旧代理                                                                  |
-| 环境变量传入普通 Key       | 必须同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。单传 `--base-url` 不能补齐                                    |
-| Profile 已存普通 Key       | `--base-url` > `DASHSCOPE_BASE_URL` > `base_url` > 同一 Key 的绑定端点或空间 > 地域 trial。保留旧公共地址，不查 Console |
-| 订阅 Key（`sk-sp-`）       | 地址可选。缺省时登录校验套餐候选地址，临时注入时使用套餐预设，不借用低优先级地址                                        |
-| 缺 Key                     | 只有地址时提示补 Key。两者都缺才可能[自动建 Key](#自动创建普通-key)                                                     |
+| 凭证来源                   | 地址规则                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 登录或通过参数传入普通 Key | `--api-key` 必须配 `--base-url`，避免新 Key 发往旧代理                                                                               |
+| 配置普通 Key               | `config set --key api_key --value <key> --base-url <url>` 一次写入两项，不继承旧地址。单独修改 `base_url` 仍允许。预览和保存都要脱敏 |
+| 环境变量传入普通 Key       | 必须同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。单传 `--base-url` 不能补齐                                                 |
+| Profile 已存普通 Key       | `--base-url` > `DASHSCOPE_BASE_URL` > `base_url` > 同一 Key 的绑定端点或空间 > 地域 trial。保留旧公共地址，不查 Console              |
+| 订阅 Key（`sk-sp-`）       | 地址可选。缺省时登录校验套餐候选地址，临时注入时使用套餐预设，不借用低优先级地址                                                     |
+| 缺 Key                     | 只有地址时提示补 Key。两者都缺才可能[自动建 Key](#自动创建普通-key)                                                                  |
 
 [缺省地址](../../packages/core/src/config/model-gateway.ts) 的地域依次取 Key 绑定、命令 `modelRegion`、OAuth 或 Profile 的地域与站点，最终默认北京。trial 格式为 `https://trial.{region}.maas.aliyuncs.com`。**地址无效时禁止回退 trial**，也不要阻断配置修复、离线操作或独立的控制面请求。
 
