@@ -9,9 +9,19 @@ export async function runPreparedCommand(context: RunContext): Promise<void> {
     context.command.risk &&
     !context.confirmed &&
     !context.settings.dryRun;
-  if (!deferWarnings) for (const warning of warnings) context.output.warning(warning);
+  const emitWarnings = () => {
+    for (const warning of warnings) context.output.warning(warning);
+  };
+  if (!deferWarnings) emitWarnings();
   if (!context.command.prepare) return context.command.run(context);
-  const preparation = await context.command.prepare({ ...context, prepared: undefined });
+  let preparation;
+  try {
+    preparation = await context.command.prepare({ ...context, prepared: undefined });
+  } catch (error) {
+    // A failed preview has no confirmation envelope to carry the pending notices.
+    if (deferWarnings) emitWarnings();
+    throw error;
+  }
   try {
     const notices = preparation.notices.map((notice) => ({
       ...notice,
@@ -34,7 +44,7 @@ export async function runPreparedCommand(context: RunContext): Promise<void> {
         ],
       });
     }
-    if (deferWarnings) for (const warning of warnings) context.output.warning(warning);
+    if (deferWarnings) emitWarnings();
     for (const notice of notices) {
       context.output.warning({
         code: notice.code,

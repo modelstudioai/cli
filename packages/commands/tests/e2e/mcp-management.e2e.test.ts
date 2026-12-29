@@ -1688,6 +1688,37 @@ describe("custom MCP management", () => {
     expectRequests(["GET", item]);
   });
 
+  test("failed delete preview reports ignored flags and Profile fallback before the server error", async () => {
+    writeFileSync(
+      join(directory, "config.json"),
+      JSON.stringify({
+        active_config: "plan",
+        plan: { api_key_capabilities: ["text.chat"] },
+        api_key: "offline-key",
+        base_url: origin,
+      }),
+    );
+    replies.push({ status: 404, body: { code: "NotFound", message: "Server not found" } });
+    const result = await run(["delete", ...target, "--workspace-id", "ws-ignored"], {
+      BAILIAN_CONFIG_DIR: directory,
+      DASHSCOPE_API_KEY: "",
+      DASHSCOPE_BASE_URL: "",
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(
+      result.stderr
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toMatchObject([
+      { warning: { code: "MODEL_WORKSPACE_ID_DEPRECATED" } },
+      { warning: { code: "PROFILE_API_KEY_FALLBACK" } },
+      { error: { message: "Server not found", http_status: 404 } },
+    ]);
+    expectRequests(["GET", item]);
+  });
+
   test("delete previews local registrations, requires confirmation, and sends an empty DELETE", async () => {
     const manifestPath = join(directory, "mcp-registrations.json");
     const manifest = JSON.stringify({

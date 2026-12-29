@@ -57,6 +57,23 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+test.each([{}, { dryRun: true }, { confirmed: true }])(
+  "a failed prepare emits pending warnings exactly once and rethrows the original error %j",
+  async (options) => {
+    const { context, prepare, run } = fixture(options);
+    const failure = new Error("Server not found");
+    prepare.mockRejectedValueOnce(failure);
+    context.flagWarnings = [
+      { code: "MODEL_WORKSPACE_ID_DEPRECATED", message: "Ignored option" },
+      { code: "PROFILE_API_KEY_FALLBACK", message: "Using default" },
+    ];
+    const warning = vi.spyOn(context.output, "warning").mockImplementation(() => {});
+    await expect(runCommandStage(context, async () => {})).rejects.toBe(failure);
+    expect(warning.mock.calls).toEqual(context.flagWarnings.map((notice) => [notice]));
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
 test("read-only plan is included in confirmation error before execution", async () => {
   const { context, prepare, run } = fixture();
   await expect(compose([confirmationStage, runCommandStage])(context)).rejects.toMatchObject({
