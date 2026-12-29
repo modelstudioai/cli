@@ -39,8 +39,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Model request ID (from `log audit list`)",
-        "zh-CN": "模型请求 ID（可由 log audit list 获得）",
+        "en-US": "Model request ID (from `monitor log audit list`)",
+        "zh-CN": "模型请求 ID（可由 monitor log audit list 获得）",
       },
     },
     model: {
@@ -61,9 +61,9 @@ export default defineTelemetryCommand({
   notes: [
     {
       "en-US":
-        "Audit entries carry call metadata plus the raw audit record; request/response content lives in the inference log (`log inference get`).",
+        "Audit entries carry call metadata plus the raw audit record; request/response content lives in the inference log (`monitor log inference get`).",
       "zh-CN":
-        "审计详情包含调用元数据与原始审计记录；请求/响应内容在推理日志中（`log inference get`）。",
+        "审计详情包含调用元数据与原始审计记录；请求/响应内容在推理日志中（`monitor log inference get`）。",
     },
     {
       "en-US":

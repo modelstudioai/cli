@@ -12,8 +12,9 @@ export default defineTelemetryCommand({
   notes: [
     {
       "en-US":
-        "Only the inference log (request/response content) is disabled; the audit log keeps its own switch (`log audit disable`).",
-      "zh-CN": "仅关闭推理日志（请求/响应内容）；审计日志有独立开关（`log audit disable`）。",
+        "Only the inference log (request/response content) is disabled; the audit log keeps its own switch (`monitor log audit disable`).",
+      "zh-CN":
+        "仅关闭推理日志（请求/响应内容）；审计日志有独立开关（`monitor log audit disable`）。",
     },
   ],
   exampleArgs: ["", "--dry-run", "--output json"],

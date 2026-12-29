@@ -39,8 +39,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Model request ID (from `log inference list`)",
-        "zh-CN": "模型请求 ID（可由 log inference list 获得）",
+        "en-US": "Model request ID (from `monitor log inference list`)",
+        "zh-CN": "模型请求 ID（可由 monitor log inference list 获得）",
       },
     },
     model: {

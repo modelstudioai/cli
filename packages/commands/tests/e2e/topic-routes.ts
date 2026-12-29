@@ -379,13 +379,13 @@ export const CMODEL_ROUTES: E2eRouteExports = {
 };
 
 export const QUOTA_ROUTES: E2eRouteExports = {
-  "quota list": "quotaList",
-  "quota update": "quotaUpdate",
-  "quota delete": "quotaDelete",
+  "monitor quota list": "quotaList",
+  "monitor quota update": "quotaUpdate",
+  "monitor quota delete": "quotaDelete",
   // Backward-compatible alias of "quota update".
-  "quota request": "quotaUpdate",
-  "quota history": "quotaHistory",
-  "quota check": "quotaCheck",
+  "monitor quota request": "quotaUpdate",
+  "monitor quota history": "quotaHistory",
+  "monitor quota check": "quotaCheck",
 };
 
 export const MONITOR_ROUTES: E2eRouteExports = {
@@ -400,35 +400,35 @@ export const MONITOR_ROUTES: E2eRouteExports = {
 };
 
 export const LOG_ROUTES: E2eRouteExports = {
-  "log status": "logStatus",
-  "log audit list": "logAuditList",
-  "log audit get": "logAuditGet",
-  "log audit count": "logAuditCount",
-  "log audit enable": "logAuditEnable",
-  "log audit disable": "logAuditDisable",
-  "log inference list": "logInferenceList",
-  "log inference get": "logInferenceGet",
-  "log inference count": "logInferenceCount",
-  "log inference enable": "logInferenceEnable",
-  "log inference disable": "logInferenceDisable",
-  "log trace list": "logTraceList",
-  "log trace get": "logTraceGet",
-  "log trace stats": "logTraceStats",
+  "monitor log status": "logStatus",
+  "monitor log audit list": "logAuditList",
+  "monitor log audit get": "logAuditGet",
+  "monitor log audit count": "logAuditCount",
+  "monitor log audit enable": "logAuditEnable",
+  "monitor log audit disable": "logAuditDisable",
+  "monitor log inference list": "logInferenceList",
+  "monitor log inference get": "logInferenceGet",
+  "monitor log inference count": "logInferenceCount",
+  "monitor log inference enable": "logInferenceEnable",
+  "monitor log inference disable": "logInferenceDisable",
+  "monitor log trace list": "logTraceList",
+  "monitor log trace get": "logTraceGet",
+  "monitor log trace stats": "logTraceStats",
 };
 
 export const ALERT_ROUTES: E2eRouteExports = {
-  "alert metrics": "alertMetrics",
-  "alert template list": "alertTemplateList",
-  "alert template create": "alertTemplateCreate",
-  "alert template update": "alertTemplateUpdate",
-  "alert template delete": "alertTemplateDelete",
-  "alert list": "alertList",
-  "alert create": "alertCreate",
-  "alert update": "alertUpdate",
-  "alert delete": "alertDelete",
-  "alert enable": "alertEnable",
-  "alert disable": "alertDisable",
-  "alert history": "alertHistory",
+  "monitor alert metrics": "alertMetrics",
+  "monitor alert template list": "alertTemplateList",
+  "monitor alert template create": "alertTemplateCreate",
+  "monitor alert template update": "alertTemplateUpdate",
+  "monitor alert template delete": "alertTemplateDelete",
+  "monitor alert list": "alertList",
+  "monitor alert create": "alertCreate",
+  "monitor alert update": "alertUpdate",
+  "monitor alert delete": "alertDelete",
+  "monitor alert enable": "alertEnable",
+  "monitor alert disable": "alertDisable",
+  "monitor alert history": "alertHistory",
 };
 
 export const PERMISSION_ROUTES: E2eRouteExports = {
@@ -569,7 +569,7 @@ export const CONSOLE_FLAGS_DRY_RUN_ROUTES: E2eRouteExports = {
   "auth login": "authLogin",
   "console call": "consoleCall",
   "mcp list": "mcpList",
-  "quota check": "quotaCheck",
+  "monitor quota check": "quotaCheck",
 };
 
 export const TOKEN_PLAN_ROUTES: E2eRouteExports = {

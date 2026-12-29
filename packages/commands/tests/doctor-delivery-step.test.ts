@@ -114,7 +114,7 @@ describe("log delivery ordering", () => {
       binName: "bl",
     });
     expect(suggestion).toMatchObject({
-      "en-US": expect.stringContaining("bl log audit enable"),
+      "en-US": expect.stringContaining("bl monitor log audit enable"),
       "zh-CN": expect.stringContaining("审计"),
     });
     expect(JSON.stringify(suggestion)).not.toContain("log inference enable");
@@ -122,7 +122,7 @@ describe("log delivery ordering", () => {
 
   test("suggestions advance to inference only after audit is ready", () => {
     expect(logSuggestionText(status({ inferenceSwitch: false }), { binName: "bl" })).toMatchObject({
-      "en-US": expect.stringContaining("bl log inference enable"),
+      "en-US": expect.stringContaining("bl monitor log inference enable"),
     });
   });
 
@@ -132,7 +132,7 @@ describe("log delivery ordering", () => {
       { binName: "bl" },
     );
     expect(suggestion).toMatchObject({
-      "en-US": expect.stringContaining("bl log status"),
+      "en-US": expect.stringContaining("bl monitor log status"),
     });
     expect(JSON.stringify(suggestion)).not.toContain(" enable");
   });
@@ -145,7 +145,7 @@ describe("log delivery ordering", () => {
   ] as const)("closed %s service suggests status, never enable", (target, overrides) => {
     const suggestion = logSuggestionText(status(overrides), { binName: "bl" });
     const text = JSON.stringify(suggestion);
-    expect(text).toContain("bl log status");
+    expect(text).toContain("bl monitor log status");
     expect(text).not.toContain(`log ${target} enable`);
     expect(text).not.toMatch(/historical|历史数据/);
   });
@@ -178,7 +178,7 @@ describe("log delivery ordering", () => {
     // silently breaks is worse than one that names its own gap.
     expect(suggestion).toMatchObject({
       "en-US": expect.stringContaining(
-        "bl log status --workspace-id VALUE_REQUIRES_REENTRY --config VALUE_REQUIRES_REENTRY",
+        "bl monitor log status --workspace-id VALUE_REQUIRES_REENTRY --config VALUE_REQUIRES_REENTRY",
       ),
     });
   });

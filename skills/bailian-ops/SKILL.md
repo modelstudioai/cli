@@ -23,9 +23,9 @@ description: >-
 | -------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | 错误码、失败率、诊断或导出支持包 | [doctor](references/commands/doctor.md) · [monitor](references/commands/monitor.md) | [失败排查](references/guides/error-diagnosis.md)            |
 | 首字、响应或生成变慢             | [monitor](references/commands/monitor.md#bl-monitor-metrics)                        | [延迟分析](references/guides/latency-analysis.md)           |
-| 审计日志、推理日志、请求链路     | [log](references/commands/log.md)                                                   | [追踪请求](references/guides/trace-analysis.md)             |
-| 429、QPM / TPM、限流配额         | [quota](references/commands/quota.md)                                               | [限流排查](references/guides/rate-limit-troubleshooting.md) |
-| 模型告警、模板与历史             | [alert](references/commands/alert.md)                                               | [告警管理](references/guides/alert-management.md)           |
+| 审计日志、推理日志、请求链路     | [log](references/commands/monitor.md#bl-monitor-log-status)                         | [追踪请求](references/guides/trace-analysis.md)             |
+| 429、QPM / TPM、限流配额         | [quota](references/commands/monitor.md#bl-monitor-quota-list)                       | [限流排查](references/guides/rate-limit-troubleshooting.md) |
+| 模型告警、模板与历史             | [alert](references/commands/monitor.md#bl-monitor-alert-list)                       | [告警管理](references/guides/alert-management.md)           |
 | 支持工单查询、提交与跟进         | [ticket](references/commands/ticket.md)                                             | [工单流程](references/guides/ticket-workflow.md)            |
 
 ## 边界

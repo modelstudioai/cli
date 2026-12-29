@@ -68,7 +68,7 @@ export function logSuggestionText(
   const next = logNext(status);
   if (next.step === "ready") return undefined;
   const actionable = next.step === "provision" || next.step === "enable_switch";
-  const commandPath = actionable ? `log ${next.target} enable` : "log status";
+  const commandPath = actionable ? `monitor log ${next.target} enable` : "monitor log status";
   const command = doctorCommand(
     identity,
     commandPath,

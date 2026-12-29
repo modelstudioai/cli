@@ -113,8 +113,9 @@ describe("e2e: console global flags (dry-run)", () => {
     expect(stderr).toContain("--console-region");
   });
 
-  test("quota check --dry-run --console-region 透传", async () => {
+  test("monitor quota check --dry-run --console-region 透传", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(CONSOLE_FLAGS_DRY_RUN_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--dry-run",
