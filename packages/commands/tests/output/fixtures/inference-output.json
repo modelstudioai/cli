@@ -1515,7 +1515,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/systemone",
         "method": "POST",
         "body": {
-          "model": "decision-model-preview",
+          "model": "decision-model",
           "state": "{\"content\":\"fixture state\"}",
           "questions": {
             "answer": {
@@ -1549,7 +1549,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/systemone",
         "method": "POST",
         "body": {
-          "model": "decision-model-preview",
+          "model": "decision-model",
           "state": "{\"content\":\"fixture state\"}",
           "questions": {
             "answer": {
@@ -1567,7 +1567,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/systemone",
         "method": "POST",
         "body": {
-          "model": "decision-model-preview",
+          "model": "decision-model",
           "state": "{\"content\":\"fixture state\"}",
           "questions": {
             "answer": {
@@ -1601,7 +1601,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/systemone",
         "method": "POST",
         "body": {
-          "model": "decision-model-preview",
+          "model": "decision-model",
           "state": "{\"content\":\"fixture state\"}",
           "questions": {
             "answer": {

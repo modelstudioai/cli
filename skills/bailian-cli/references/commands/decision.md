@@ -26,7 +26,7 @@ Index: [index.md](index.md)
 
 | Flag                                    | Type   | Required | Description                                                                              |
 | --------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--model <model>`                       | string | no       | Decision model ID (default: decision-model-preview)                                      |
+| `--model <model>`                       | string | no       | Decision model ID (default: decision-model)                                              |
 | `--state <text>`                        | string | no       | Business state to decide on, sent as a string                                            |
 | `--state-file <path>`                   | string | no       | Read state from a file (.json is parsed as an object/array, others as text; - for stdin) |
 | `--questions <json>`                    | string | no       | Question table JSON, keyed by question ID                                                |
@@ -55,7 +55,7 @@ bl decision --state-file ticket.json --questions-file workload.json
 ```
 
 ```bash
-bl decision --request-file sample.json --model decision-model-preview
+bl decision --request-file sample.json --model decision-model
 ```
 
 ```bash

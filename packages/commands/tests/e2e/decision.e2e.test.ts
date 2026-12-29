@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { parseStdoutJson, runCommandE2e, runCommandHelp } from "./helpers.ts";
+import { parseStdoutJson, runCommandE2e, runCommandHelp, runCommandInProcess } from "./helpers.ts";
 import { DECISION_ROUTES } from "./topic-routes.ts";
 
 let isolatedDirectory: string;
@@ -52,6 +52,8 @@ describe("e2e: decision", () => {
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/--request-file/);
     expect(stderr).toMatch(/--questions-file/);
+    expect(stderr).toMatch(/(?:default: |默认：)decision-model[)）]/);
+    expect(stderr).not.toContain("decision-model-preview");
     expect(stderr).toMatch(/--workspace-id/);
     expect(stderr).toMatch(/deprecated|废弃/i);
     expect(stderr).toMatch(/--base-url/);
@@ -118,7 +120,7 @@ describe("e2e: decision", () => {
     expect(data.endpoint).toBe(
       "https://ws_test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/systemone",
     );
-    expect(data.request?.model).toBe("decision-model-preview");
+    expect(data.request?.model).toBe("decision-model");
     expect(data.request?.state).toBe("这段评论是否在索要退款？");
   });
 
@@ -159,6 +161,28 @@ describe("e2e: decision", () => {
     expect(parseStdoutJson<DryRunOutput>(stdout).endpoint).toBe(
       "https://example.test/compatible-mode/v1/systemone",
     );
+  });
+
+  test.each([
+    { args: [], expected: "my-decision-ft" },
+    { args: ["--model", "decision-model-preview"], expected: "decision-model-preview" },
+  ])("模型优先级为 --model、请求文件、默认值，选用 $expected", async ({ args, expected }) => {
+    const samplePath = join(isolatedDirectory, "model.json");
+    writeFileSync(
+      samplePath,
+      JSON.stringify({
+        model: "my-decision-ft",
+        state: "请求退款",
+        questions: JSON.parse(REFUND_QUESTIONS),
+      }),
+    );
+    const result = await runCommandInProcess(
+      DECISION_ROUTES,
+      ["decision", "--request-file", samplePath, ...args, "--dry-run", "--output", "json"],
+      { ...EMPTY_MODEL_ENV, BAILIAN_CONFIG_DIR: isolatedDirectory },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson<DryRunOutput>(result.stdout).request?.model).toBe(expected);
   });
 
   test("--request-file 复用训练样本并去掉 label/target", async () => {

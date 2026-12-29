@@ -6,7 +6,7 @@
 import type { DecisionQuestionType } from "./questions.ts";
 import { isDecisionObject } from "./questions.ts";
 
-export const DEFAULT_DECISION_MODEL = "decision-model-preview";
+export const DEFAULT_DECISION_MODEL = "decision-model";
 
 /** 决策模型开放的 workspace 域名地域。 */
 export const DECISION_REGIONS = ["cn-beijing", "ap-southeast-1"] as const;

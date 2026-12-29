@@ -4,7 +4,12 @@
  * category / truncated question) without rejecting or leaking diagnosis words.
  */
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { httpTransport, type DoctorReport, type DoctorRequest } from "bailian-cli-core";
+import {
+  DEFAULT_DECISION_MODEL,
+  httpTransport,
+  type DoctorReport,
+  type DoctorRequest,
+} from "bailian-cli-core";
 import type { DoctorContext } from "../src/commands/doctor/shared.ts";
 import {
   attachTicketSuggestion,
@@ -71,7 +76,12 @@ afterEach(() => {
 describe("doctor ticket prefill: summarized title", () => {
   test("the online title is a summary; the description keeps the question verbatim", async () => {
     const { spy, bodies } = mockTitleResponse("WAN3.0 控制台视频水印能否去除");
-    const report = await attach(makeContext(), QUESTION);
+    const ctx = makeContext();
+    const classify = vi.spyOn(ctx.client, "requestJson");
+    const report = await attach(ctx, QUESTION);
+    expect(classify).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ model: DEFAULT_DECISION_MODEL }) }),
+    );
     const command = report.handoff.ticketCommand!;
     expect(command).toContain("--category 581509");
     expect(command).toContain('--title "WAN3.0 控制台视频水印能否去除"');

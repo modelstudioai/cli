@@ -95,7 +95,7 @@ export default defineCommand({
         '--base-url https://<workspace>.cn-beijing.maas.aliyuncs.com --state "这段评论是否在索要退款？" --questions \'{"refund":{"type":"noul","instructions":"是否在索要退款？"}}\'',
     },
     "--state-file ticket.json --questions-file workload.json",
-    "--request-file sample.json --model decision-model-preview",
+    `--request-file sample.json --model ${DEFAULT_DECISION_MODEL}`,
     "--region ap-southeast-1 --request-file sample.json",
     "--request-file sample.json --dry-run",
   ],

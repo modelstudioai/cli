@@ -12,6 +12,7 @@
 import {
   formatCommand,
   decisionPath,
+  DEFAULT_DECISION_MODEL,
   type DecisionResponse,
   type DoctorRequest,
   type DoctorReport,
@@ -39,8 +40,6 @@ const TICKET_CATEGORIES: ReadonlyArray<{ id: number; name: string }> = [
 
 export const DEFAULT_TICKET_CATEGORY_ID = 97095;
 const TITLE_LIMIT = 60;
-/** decision-model-preview 404s on regular workspaces; decision-model is the live one. */
-const TICKET_DECISION_MODEL = "decision-model";
 
 export interface TicketPrefill {
   categoryId: number;
@@ -57,7 +56,7 @@ async function decideCategory(ctx: DoctorContext, message: string): Promise<numb
       method: "POST",
       timeout: 30,
       body: {
-        model: TICKET_DECISION_MODEL,
+        model: DEFAULT_DECISION_MODEL,
         state: message,
         questions: {
           category: {
