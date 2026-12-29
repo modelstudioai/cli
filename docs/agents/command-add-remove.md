@@ -82,6 +82,7 @@ packages/commands/src/index.ts
 - [ ] 用户可见 Help 文案在命令文件中就近提供 `en-US` / `zh-CN`:命令 `description`、flag `description`、`notes` 和包含自然语言的 `exampleArgs`;纯命令语法示例可保留为字符串,服务端错误不翻译
 - [ ] 不可逆删除/销毁必须声明 `risk`，`--yes` 由 runtime 注入；命令不得自行声明 yes 或调用旧的 confirmDangerousAction。notes 说明不可撤销；计费确认和删除确认都使用 code 7 / requires_confirmation。
 - [ ] `packages/commands/src/index.ts`:新增或移除对应 export
+- [ ] 模型请求声明 `auth: "apiKey"`，使用 `ctx.client`。接入前核对[网关选择、空间参数及特殊路由](auth-change.md#服务端能力与网关)，包括 SDK、上传和轮询。
 - [ ] 如果命令调用 Console Gateway,设置 `auth: "console"`;不要重复声明 console 凭证域 flags
 - [ ] 如果命令不需要网络或自己管理配置/登录,设置 `auth: "none"`;不要绕过 runtime auth stage
 

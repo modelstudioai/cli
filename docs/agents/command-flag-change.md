@@ -23,6 +23,8 @@
 
 ### B. 鉴权 / 全局选项
 
+- [ ] 涉及 `--base-url` 或 `--workspace-id` 时，按[空间 ID 的三种用途](auth-change.md#空间-id-的三种用途)区分选址和业务参数。新命令不复制历史选址参数。
+
 - [ ] 如果是**全局 flag**(所有命令通用),改 `packages/core/src/types/command.ts` 的 `GLOBAL_FLAGS`
 - [ ] 全局参数支持完整命令路径前置或后置；命令专属参数和凭证域参数只支持后置，路径各级之间不插入参数。改路由解析时，覆盖根/分组/显式 help 的无效参数校验、前后重复参数、Profile 选择和激活状态不变；纯裸命令与合法分组帮助仍返回 0，参数错误返回 2
 - [ ] 如果是凭证域 flag,优先确认是否属于 `MODEL_AUTH_FLAGS` 或 `CONSOLE_AUTH_FLAGS`;不要在单个命令里重复声明

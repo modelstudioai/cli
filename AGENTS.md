@@ -79,6 +79,7 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 | 错误文案变更      | 改 `BailianError` 的 message 或 hint                                        | [docs/agents/error-hint-change.md](docs/agents/error-hint-change.md)         |
 | URL / 渠道变更    | 控制台域名 / 文档站 / 追踪参数                                              | [docs/agents/url-change.md](docs/agents/url-change.md)                       |
 | 埋点变更          | 改 AEM 命令事件、后端渠道 header、User-Agent                                | [docs/agents/telemetry-change.md](docs/agents/telemetry-change.md)           |
+| 模型网关          | 新增模型调用、接 SDK、改 Base URL 或工作空间参数                            | [模型网关与业务空间](docs/agents/auth-change.md#服务端能力与网关)            |
 | 鉴权扩展          | 加 OAuth / SSO / 换 token 来源                                              | [docs/agents/auth-change.md](docs/agents/auth-change.md)                     |
 | 配置项扩展        | 新 env var 或 `~/.bailian/config.json` 字段                                 | [docs/agents/config-add.md](docs/agents/config-add.md)                       |
 | Profile / 激活    | 改命名 Profile、预设或 `active_config`                                      | [docs/agents/config-profile-change.md](docs/agents/config-profile-change.md) |
@@ -108,7 +109,9 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 - `commands` 是命令实现库:不决定产品路径;不在 `usageArgs` / `exampleArgs` / hint 里硬编码产品 bin 前缀
 - `cli` / `kscli` 是产品层:负责命令路径 map、产品 identity、README、技能 reference、发版入口
 - `bailian-kb-dsh` / `bailian-memo-dsh` 在这条链之外:它们是别的宿主(dsh)里的插件,刻意不依赖本仓 `core`/`runtime`/`commands`(自包含 endpoints/client);反过来产品层**永远不许**依赖它们
-- URL 集中在 `packages/runtime/src/urls.ts`(用户面控制台)和 `packages/core/src/config/schema.ts` / client 层(API)
+- 用户面控制台 URL 集中在 `packages/runtime/src/urls.ts`。模型网关由 `core` 解析，`runtime` 注入 `ctx.client`。
+
+**模型调用统一走 `ctx.client`。** 业务命令只处理接口路径和参数，禁止用 `settings.workspaceId` 拼域名、按网关预判能力或失败后换地址重试。新增模型调用或修改 `--workspace-id` 前先读[模型网关与业务空间](docs/agents/auth-change.md#服务端能力与网关)，区分模型地址、资源归属和控制台空间。
 
 ### 3. 错误处理边界:CLI 不翻译服务端错误
 

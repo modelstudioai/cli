@@ -3,14 +3,18 @@
 ## 触发条件
 
 - 控制台域名变更(如 `bailian.console.aliyun.com` → 新域名)
-- API endpoint 迁移
+- API endpoint 迁移。模型域先读[服务端能力与网关](auth-change.md#服务端能力与网关)
 - 文档站迁移
 - 调整 / 删除 / 新增渠道追踪参数(`source_channel` 等)
 
 ## URL 的分层架构
 
 ```
-core/config/schema.ts                   ← API endpoint / 文档站(region-aware)
+core/auth/resolver.ts                   ← 模型连接与地址优先级
+core/config/model-gateway.ts            ← 缺省模型地址
+core/config/model-endpoints.ts          ← 官方域名与地域识别
+core/client/endpoints.ts                ← 接口路径及服务专用地址
+core/config/schema.ts                   ← 旧公共地址常量 / 文档站 / OpenAPI
   REGIONS{cn, us, intl}     dashscope.aliyuncs.com 等
   DOCS_HOSTS{cn, us, intl}  help.aliyun.com/zh/model-studio
   BAILIAN_HOST              bailian.cn-beijing.aliyuncs.com (OpenAPI)
@@ -38,7 +42,7 @@ Prime 与普通对话共用 Chat Completions 路径。Prime 预览用 `Client.ur
 
 ### A. TS 源码(必须 import,不准硬编码)
 
-- [ ] `packages/core/src/config/schema.ts` 是所有 API/docs 基址的源头
+- [ ] 区分模型网关、接口路径与控制台链接，按上表修改对应模块。`REGIONS` 中的旧公共地址不能直接作为新命令的默认地址。
 - [ ] `packages/runtime/src/urls.ts` 是所有用户面控制台 URL 的源头
 - [ ] 改完后 grep 验证:
 
@@ -50,10 +54,9 @@ grep -rnE "https://bailian\.console\.aliyun\.com" packages/ --include="*.ts" \
 # 当前遗留例外:packages/commands/src/commands/auth/login-console.ts(登录站点映射)、
 # packages/core/src/advisor/recommend.ts(模型文档 deep link)。触碰时优先收敛到统一 URL 模块。
 
-# API endpoint — 应只在 schema.ts 和 upload.ts 出现
-grep -rnE "https://dashscope[a-z-]*\.aliyuncs\.com" packages/ --include="*.ts" \
-  | grep -v "node_modules" | grep -v "/dist/"
-# 期望:只匹配 schema.ts(REGIONS)、upload.ts(派生)、tests
+# 逐项核对业务层的域名引用，区分示例与实际请求地址
+rg -n 'dashscope.*aliyuncs\.com|maas\.aliyuncs\.com|workspaceMaaSOrigin' packages/commands/src -g '*.ts'
+# 真实请求使用 Client 解析的地址，业务命令不拼网关域名
 ```
 
 ### B. 非 TS 文件(只能人工同步,无法 import)

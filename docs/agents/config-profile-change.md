@@ -20,10 +20,11 @@
 - 普通命令的显式 `--config` 只覆盖本次选择，不修改持久化激活状态；例外是
   `auth login --config ...`，凭证落盘成功后自动激活该 Profile。
 - 激活状态只选择配置 block，不改变字段优先级；字段仍为 flag > env > selected config > 默认值。
-- 显式指定 `--config` 时，始终使用该 Profile 的凭证和地址，不因能力清单改用其他账号。仅通过 `active_config` 选中的命名 Profile 显式配置 `api_key_capabilities` 后，不在白名单中的 `auth: "apiKey"` 叶子命令只把 file 层 `api_key` / `base_url` 切到顶层 `default`；所选 Profile 的其他 settings 和 `active_config` 均不变。如果 `--api-key` / `--base-url` 或 `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` 任一提供了更高优先级的模型连接参数，则整个 capability fallback 跳过，file 层也不切换；未显式提供的另一部分继续按 flag > env > 所选 Profile 解析。
+- 显式 `--config` 禁止跨 Profile 取模型凭证。仅通过 `active_config` 选中的命名 Profile，若已配置 `api_key_capabilities` 且未命中本次能力，则改从顶层 `default` 解析整个模型连接（Key、地址和对应绑定）。其他 Settings 及 `active_config` 不变。
+- 显式提供 `--api-key`、`--base-url`、`DASHSCOPE_API_KEY` 或 `DASHSCOPE_BASE_URL` 中任意一项都会跳过能力回退。按[模型网关规则](auth-change.md#服务端能力与网关)校验同来源配对，不能从其他层补齐临时普通 Key 缺少的地址。
 - Profile 是否启用 capability fallback 只看持久化的 `api_key_capabilities`，与名称无关：字段缺失表示关闭策略，`[]` 表示全部 API Key 命令 fallback。runtime 不注入内置 preset；升级内置 Plan Profile 的 preset 需要重新登录。
 - 对命中内置 preset 的 Profile，API Key 登录落盘成功后会把当前 preset 中缺少的 capability 追加落盘，同时保留已有项且不做删除；Console/OpenAPI 登录、自定义 Profile、dry-run 和失败登录均不修改该白名单。
-- Capability ID 直接使用产品实际叶子命令路径并以 `.` 连接（例如 `video task get` → `video.task.get`）；不新增命令元数据。新增或改名后的 API Key 路由未进入白名单时自然 fail closed。
+- Capability ID 默认取产品叶子命令路径并以 `.` 连接（例如 `video.task.get`）。有 `authCapability` 的命令按实际模式取值，例如 `search web` 的模型模式使用 `text.chat`。
 - Pipeline 等进程内调用链也要复用统一的 `buildSources()`，避免绕过激活状态。
 - Console access token 自动刷新等后台读写必须携带 `settings.configName`，不得直接读写顶层 default。
 
@@ -42,6 +43,7 @@
 - `config use` 只能激活已经存在的命名 Profile；`default` 始终有效。
 - 配置文件中的 `active_config` 指向不存在的 Profile 时返回 usage error，不静默回退。
 - 删除当前激活的命名 Profile 时，同一次落盘切回 `default`，不得留下悬空引用。
+- 更换 Key 或地址时按 [reconcileModelConnection](../../packages/core/src/config/model-base-url.ts) 清理旧绑定。更换 Key 时区分用户明确指定的地址与表单回显的旧自动生成地址，避免新 Key 沿用旧绑定。
 - 配置写入继续使用临时文件 + rename，避免中断后留下半写文件。
 
 ## 5. 命令与展示联动
@@ -49,8 +51,8 @@
 - 新增/重命名命令时同步 `packages/commands/src/index.ts` 和产品入口 `packages/cli/src/commands.ts`。
 - `config list` 标识所有 Profile 与当前激活项。
 - `config show`、`auth status` 只输出本次最终选择的 `config` 和 `config_file`，不重复携带激活状态。
-- `config show` 额外展示 `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL`（有值才输出，key 脱敏）；JSON 字段值保持干净，另用 `active: { api_key?, base_url? }` 标生效源；text 模式才在生效层值后追加 `(active)` / `（active）`。`base_url` 展示文件层或内置默认，不再被 client 生效值覆盖来源语义。
-- 模型域 `api_key` 与显式 `base_url` 来自不同优先级层级时，仅 `auth: "apiKey"` 命令在 `authStage` 向 stderr 告警一次（`--quiet` 保留；`--output json` 为单行结构化 `API_KEY_BASE_URL_SOURCE_MISMATCH` warning）；同源或仅一端显式配置不告。排查建议指向 `{binName} config show`。
+- `config show` 区分 Profile 保存的 `base_url`、环境变量和当前解析的 `effective_base_url`。无可用连接时后者为 `null`，缺配对地址或地址无效时检查 `model_connection_error`。Key 脱敏，JSON 用 `active` 标生效来源，文本模式在生效值后标记。
+- 模型连接通过校验后，若 Key 与显式地址来源不同，`authStage` 向 stderr 输出一次 `API_KEY_BASE_URL_SOURCE_MISMATCH` 告警，提示用 `config show` 排查。
 - `config ui` 从持久化元数据读取激活项，提供显式激活操作，并在删除激活项后刷新为 `default`。
 - `config ui` 展示并可编辑完整 `ConfigFile`（含 `console_*`、`telemetry`），保存时按类型（数字/布尔/枚举）归一化写回；`config set` 仍只暴露较窄的 `VALID_KEYS`。UI 未管理的顶层元数据（如 `active_config`）不进入 Profile block，仍由写盘逻辑单独保留。
 - `config ui` 使用占位文字展示内置默认值。保存时只提交用户填写或选择的值，防止把默认模型和公共 `base_url` 写成显式配置。
@@ -73,10 +75,10 @@
   `--config default` 成功后切回 `default`。
 - Console token 自动刷新不从其他 Profile 借用 AK/SK，也不把新 token 写入其他 Profile。
 - Console/OpenAPI/none 命令不参与 API Key capability fallback；fallback 后的 Client 特殊端点行为必须跟随最终解析的 `base_url`，不能根据原 `settings.configName` 推断端点类型。
-- 使用业务空间派生模型域名时，从实际 API Key 解析源读取 `workspace_id`，包括 capability fallback 选中的顶层 `default`。业务模型默认值仍取用户选择的 Profile。
+- 能力回退使用 `default` 的 Key 和对应绑定，业务模型默认值仍取选中的 Profile。修改任一 Profile 的控制台 `workspace_id` 都不能重定向已有 Key。
 - Fallback 反馈只描述 CLI 能权威确认的本地行为：当前 Profile 不支持空格分隔的用户可见叶子命令，本次将从 `default` 读取 API Key 配置；不得声称整个 Profile 已切换，也不得展示 capability ID 或 `<undeclared>` 等内部值。存在 `--api-key` / `--base-url` 或 `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` 任一显式覆盖时必须跳过 fallback 且不输出反馈。
 - Fallback 作为 warning 写 stderr，`--quiet` 下仍保留；text 模式输出本地化警告，`--output json` 每条输出一个单行 `warning` 对象（JSONL），记录之间不插入空行。dry-run 和后续鉴权失败仍保留反馈；stderr 与 stdout 的最终业务结果分开解析，任何模式都不得输出凭证值。
-- 跨源告警覆盖：env key + file base_url、flag/env 与另一层组合；同源与「仅 key + 默认 base_url」不告；quiet / json 形态与 fallback 一致。
+- 成对校验与跨源告警分别覆盖。仅注入普通环境变量 Key 时即使已有 Profile 地址也要报错。用显式地址覆盖 Profile 已存 Key 时允许请求并告警。同来源或仅有旧 Key 且无显式地址时不告警。
 - `config list/show/use/ui`、`auth status` 和依赖默认模型的消费命令覆盖对应 E2E；`config show` 覆盖 env 脱敏与 active 标记。
 - `config ui` 覆盖保存时保留顶层元数据（如 `active_config`），继续允许空值清除字段，并覆盖 `console_*`/`telemetry` 的类型归一化与枚举校验。
 - Assets:`listAssets` 覆盖分类归类、时间倒序、目录缺失返回空；`resolveAssetPath` 覆盖目录穿越拦截;`contentType` 覆盖常见扩展名映射。

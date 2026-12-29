@@ -255,7 +255,7 @@ $source = Join-Path $temp 'memory sync 输入.txt'
 Set-Content -LiteralPath $source -Value '长期偏好' -Encoding utf8BOM
 $drive = [IO.Path]::GetPathRoot($source)
 $unc = '\\localhost\' + $drive[0] + '$\' + $source.Substring($drive.Length)
-$json = pnpm exec tsx packages/cli/src/main.ts memory sync --file $unc --user-id test --workspace-id ws_test --extract false --dry-run --output json
+$json = pnpm exec tsx packages/cli/src/main.ts memory sync --file $unc --user-id test --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --extract false --dry-run --output json
 if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
 $preview = $json | ConvertFrom-Json
 if ($preview.summary.planned_adds -ne 1 -or $preview.items[0].request.custom_content.Trim() -ne '长期偏好') { throw 'Incorrect UNC preview' }
