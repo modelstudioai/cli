@@ -3,9 +3,10 @@ import type { InstallAttribution } from "../install/record.ts";
 import { formatCommand } from "../output/command.ts";
 import type { AuthRequirement } from "../types/command.ts";
 import type { CallerAttribution } from "./caller.ts";
+import type { GatewayUsage } from "./gateway.ts";
 import type { TelemetrySite, TelemetrySiteReason } from "./site.ts";
 
-export interface TrackingEvent {
+export interface TrackingEvent extends GatewayUsage {
   /** Verified account UID. The remote sink uses it as a Tracker common field. */
   uid?: string;
   command: string;

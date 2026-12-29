@@ -21,6 +21,8 @@ export interface HttpDeps {
   settings: Settings;
   /** Optional diagnostic sink; core never writes to terminal streams. */
   debug?: (diagnostic: OutputMessage) => void;
+  /** Set by the model Client only. Standalone login probes use the same HTTP helper. */
+  onModelRequest?: (url: string) => void;
 }
 
 export interface RequestOpts {
@@ -108,6 +110,7 @@ async function performRequest(
           ) as unknown as RequestInit["dispatcher"],
         }),
   };
+  deps.onModelRequest?.(opts.url);
   const res = await httpTransport.fetch(opts.url, requestInit);
 
   debugResponse(deps, res);

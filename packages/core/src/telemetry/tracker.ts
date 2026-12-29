@@ -6,6 +6,7 @@ import { readInstallAttribution, type InstallAttribution } from "../install/reco
 import type { AuthRequirement } from "../types/command.ts";
 import { normalizeBizFrom, type CallerAttribution } from "./caller.ts";
 import { createFirstInstallEvent, createTrackingEvent } from "./event.ts";
+import { commandGateways, type GatewayUsage } from "./gateway.ts";
 import {
   FIRST_INSTALL_REPORT_ATTEMPTS,
   noteFirstInstallReportQueued,
@@ -193,6 +194,7 @@ export async function trackCommandExecution(
   }
 
   const start = performance.now();
+  const gateways: GatewayUsage = {};
   let success = true;
   let errorMessage: string | undefined;
   let exitCode: number | undefined;
@@ -201,7 +203,7 @@ export async function trackCommandExecution(
   let apiCode: string | undefined;
 
   try {
-    await fn();
+    await commandGateways.run(gateways, fn);
   } catch (err) {
     success = false;
     if (err instanceof BailianError) {
@@ -258,6 +260,7 @@ export async function trackCommandExecution(
 
     // The install day is reported when install succeeds, not from this command.
     localSink(event).catch(() => {});
-    remoteSink(event).catch(() => {});
+    const { gatewayKind } = gateways;
+    remoteSink(gatewayKind ? { ...event, gatewayKind } : event).catch(() => {});
   }
 }

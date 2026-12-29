@@ -3,6 +3,7 @@ import type { ResolutionSources } from "../config/loader.ts";
 import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
 import { normalizeAccountUid } from "../config/telemetry-account.ts";
 import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
+import { recordModelGateway } from "../telemetry/gateway.ts";
 import { batchChatBaseUrl, chatPath } from "./endpoints.ts";
 import { isNonBeijingDashScopeEndpoint } from "../config/model-endpoints.ts";
 import { httpTransport } from "./transport.ts";
@@ -153,7 +154,12 @@ export class Client {
   }
 
   private get http(): HttpDeps {
-    return { identity: this.deps.identity, settings: this.deps.settings, debug: this.deps.debug };
+    return {
+      identity: this.deps.identity,
+      settings: this.deps.settings,
+      debug: this.deps.debug,
+      onModelRequest: recordModelGateway,
+    };
   }
 
   get hasApiKey(): boolean {

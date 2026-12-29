@@ -217,6 +217,7 @@ function createMcpFetch(
       }
     }
     debugRequest(deps, method, target, { rpc_method: rpcMethod });
+    deps.onModelRequest?.(target);
     const response = await httpTransport.fetch(url, init);
     debugResponse(deps, response);
 

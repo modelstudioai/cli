@@ -20,6 +20,8 @@ import {
   isFirstInstallReportLaunch,
 } from "../src/telemetry/first-install.ts";
 import { Client } from "../src/client/client.ts";
+import { requestJson } from "../src/client/http.ts";
+import { createInstrumentedFetch } from "../src/client/instrumented-fetch.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { createRequestSignals } from "../src/client/request-signals.ts";
 import { RAG_PATHS, ragEndpoint } from "../src/client/endpoints.ts";
@@ -328,6 +330,12 @@ test("a preview that read the workspace gateway reports dryRun with a product si
   }
 
   expect(transport).toHaveBeenCalledOnce();
+  expect(
+    buildRemoteAemOptions(asCommand(sinkMocks.remoteSink.mock.calls[0]![0])).ext,
+  ).toMatchObject({
+    gatewayKind: "workspace",
+    dryRun: true,
+  });
   expect(asCommand(sinkMocks.localSink.mock.calls[0]![0])).toMatchObject({
     command: "knowledge init",
     success: true,
@@ -335,6 +343,132 @@ test("a preview that read the workspace gateway reports dryRun with a product si
     site: "domestic",
     siteReason: "product-domestic",
   });
+});
+
+function gatewayCommand(run: (client: Client) => Promise<void>) {
+  const settings = { telemetry: true, timeout: 5 } as Settings;
+  const baseUrl = "https://dashscope.aliyuncs.com";
+  const client = new Client({
+    identity,
+    settings,
+    baseUrl,
+    apiCred: { token: "sk-test", baseUrl, source: "config" },
+  });
+  return trackCommandExecution(
+    { identity, settings, caller: unknownCaller, authMethod: "apiKey" },
+    ["text", "chat"],
+    {},
+    () => run(client),
+  );
+}
+
+test.each([
+  ["dashscope-intl.aliyuncs.com", "legacy"],
+  ["ws-private.cn-beijing.maas.aliyuncs.com", "workspace"],
+  ["trial.cn-beijing.maas.aliyuncs.com", "trial"],
+  ["token-plan.cn-beijing.maas.aliyuncs.com", "token-plan"],
+  ["private.example.test", "custom"],
+])("only AEM gets the gateway kind for %s, including failed requests", async (host, kind) => {
+  sinkMocks.localSink.mockClear();
+  const transport = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await expect(
+      gatewayCommand(async (client) => {
+        client.url("/preview");
+        await client.request({ path: `https://${host}/test?private=value` });
+      }),
+    ).rejects.toThrow("offline");
+    const options = buildRemoteAemOptions(asCommand(sinkMocks.remoteSink.mock.calls[0]![0]));
+    expect(options.ext).toMatchObject({ success: false, gatewayKind: kind });
+    expect(JSON.stringify(options)).not.toContain(host);
+    expect(sinkMocks.localSink.mock.calls[0]![0]).not.toHaveProperty("gatewayKind");
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test("gateway use is isolated across concurrent commands and combines actual destinations", async () => {
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => Response.json({}));
+  try {
+    await Promise.all([
+      gatewayCommand(async (client) => {
+        await client.requestJson({ path: "/chat" });
+        await client.withConsoleSwitchAgent(1).requestJson({
+          path: "https://trial.cn-beijing.maas.aliyuncs.com/chat",
+        });
+      }),
+      gatewayCommand(async () => {
+        const fetch = createInstrumentedFetch({ identity, settings: {} as Settings });
+        await fetch("https://provider.example.test/chat");
+        await fetch("https://ws-one.cn-beijing.maas.aliyuncs.com/chat");
+        await fetch("https://ws-two.cn-beijing.maas.aliyuncs.com/chat");
+      }),
+    ]);
+    const events = sinkMocks.remoteSink.mock.calls.map(
+      ([event]) => buildRemoteAemOptions(asCommand(event)).ext,
+    );
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ gatewayKind: "mixed" }),
+        expect.objectContaining({ gatewayKind: "workspace" }),
+      ]),
+    );
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test("MCP and upload policy requests count even if they fail before inference", async () => {
+  const transport = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await expect(
+      gatewayCommand(async (client) => {
+        const mcp = client.mcp("https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/mcps/demo");
+        try {
+          await mcp.initialize();
+        } finally {
+          mcp.close?.();
+        }
+      }),
+    ).rejects.toThrow();
+    const file = join(isolatedConfigDir, "sample.png");
+    writeFileSync(file, "sample");
+    await expect(
+      gatewayCommand(async (client) => {
+        await client.uploadFile(file, "test-model");
+      }),
+    ).rejects.toThrow("offline");
+    expect(sinkMocks.remoteSink.mock.calls.map(([event]) => asCommand(event).gatewayKind)).toEqual([
+      "workspace",
+      "legacy",
+    ]);
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test("URL construction, login probes and dedicated Batch do not identify a model gateway", async () => {
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => Response.json({}));
+  try {
+    await gatewayCommand(async (client) => {
+      client.url("/preview");
+      await requestJson(
+        { identity, settings: { timeout: 5 } as Settings },
+        {
+          url: "https://dashscope.aliyuncs.com/api/v1/models",
+        },
+      );
+      await client.requestJson({ path: "https://batch.dashscope.aliyuncs.com/chat" });
+    });
+    expect(asCommand(sinkMocks.remoteSink.mock.calls[0]![0])).not.toHaveProperty("gatewayKind");
+  } finally {
+    transport.mockRestore();
+  }
 });
 
 const entryIdentities = [

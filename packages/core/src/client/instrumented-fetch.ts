@@ -2,6 +2,7 @@ import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { httpTransport } from "./transport.ts";
 import type { HttpDeps } from "./http.ts";
 import { trackingHeaders } from "./headers.ts";
+import { recordModelGateway } from "../telemetry/gateway.ts";
 
 /**
  * fetch-compatible signature, structurally identical to the SDK-side `FetchLike`
@@ -58,6 +59,7 @@ export function createInstrumentedFetch(deps: HttpDeps): FetchImplementation {
 
     debugRequest(deps, init.method ?? (input instanceof Request ? input.method : "GET"), url);
 
+    recordModelGateway(url, "sdk");
     const res = await httpTransport.fetch(input, { ...init, headers });
 
     debugResponse(deps, res);

@@ -13,6 +13,7 @@ import { ExitCode } from "../errors/codes.ts";
 import { trackingHeaders, type TrackingIdentity } from "../client/headers.ts";
 import { resolveGatewayOrigin } from "../config/model-gateway.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
+import { recordModelGateway } from "../telemetry/gateway.ts";
 
 interface UploadPolicy {
   upload_host: string;
@@ -48,6 +49,7 @@ async function getUploadPolicy(
   const uploadApi = `${normalizeModelBaseUrl(baseUrl)}/api/v1/uploads`;
   const url = `${uploadApi}?action=getPolicy&model=${encodeURIComponent(model)}`;
   const policySignal = combineWithTimeout(15_000, signal);
+  recordModelGateway(url);
   const res = await httpTransport
     .fetch(url, {
       headers: {

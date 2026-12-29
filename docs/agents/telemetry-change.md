@@ -98,6 +98,9 @@ source-config 只用于百炼 / DashScope API 侧消费，不发送到通用网�
 - `cliVersion`、`nodeVersion`、`os`
 - `commandPrefix`（调用入口，来自 `Identity`）
 - `authMethod`
+- 仅远端 AEM 的 `ext.gatewayKind` 记录命令实际尝试请求的模型网关类型。复用 `modelGateway` 的 `legacy`、`workspace`、`trial`、`token-plan`、`custom`。同一命令访问多种网关记为 `mixed`，重试或切换同类地址只记一次。只上报枚举，不带地址或空间 ID。
+  - 在 REST、MCP、上传策略和内嵌 SDK 发起请求时归类，网络失败也计入。SDK 仅识别已知模型网关，忽略第三方服务。登录探测、Batch 专用域名、Console、OpenAPI、OSS 和仅构造 URL 的预览不计入。
+  - 没有可归类的请求时省略字段。缺失值不能推断为旧公共网关。统计命令次数时按需排除 `dryRun=true`，不要将命令次数当作网关请求量。
 - `callerType`（必填：`agent` | `script` | `unknown`）
 - `callerName`：`agent` 与 `script` 时发送（缺省/非法 → `"unknown"`）；`skillName` / `skillVersion` 仅 `agent` 时可选发送
 - `bizFrom`：全局 `--biz-from` 声明的业务来源（可选）；经 `normalizeBizFrom` 归一化（缺省省略，空白/非法 → `"unknown"`），与 `callerName` 独立；映射到 AEM `c6` 专用扁平列
