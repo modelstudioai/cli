@@ -1179,6 +1179,111 @@ export function repairedCompletion(state, number, source, runs) {
   );
 }
 
+// Preserve evidence from the old multi-job workflow as well as the new one.
+// Only the build itself may have failed, before uploading or reserving anything.
+function requireFailedBuildEvidence(jobs, run, source) {
+  const delivery = jobs.find((job) => job.name === "正式版交付与补发");
+  if (delivery) {
+    requireThat(
+      new Set(jobs.map((job) => job.name)).size === jobs.length,
+      "Duplicate delivery job",
+    );
+    for (const job of jobs) {
+      requireThat(
+        job.run_id === run.id &&
+          job.run_attempt === 1 &&
+          job.head_sha === source &&
+          job.status === "completed" &&
+          job.conclusion === (job === delivery ? "failure" : "skipped"),
+        "Unexpected delivery history",
+      );
+    }
+    const steps = delivery.steps ?? [];
+    const evidence = [
+      ["检查正式版发布条件并区分补发请求", "success"],
+      ["核实原始请求、合并提交与发布授权或待补发记录", "success"],
+      ["构建固定版本的发布产物", "failure"],
+      ...[
+        "保存正式版补发产物",
+        "确认本次交付范围",
+        "记录发布产物和来源",
+        "锁定本次发布及原始产物",
+        "上传 GitHub 发布文件",
+        "记录 GitHub 文件上传结果",
+        "登记 OSS 上传任务",
+        "上传 OSS 文件",
+        "记录 OSS 上传结果",
+        "公开 GitHub Release",
+        "确认待发布的 npm 包",
+        "准备 npm 发布工具",
+        "按依赖顺序发布 npm 包",
+        "记录 npm 发布结果",
+        "更新 CDN 默认下载版本",
+        "Confirm automatic delivery",
+      ].map((name) => [name, "skipped"]),
+    ];
+    let previous = -1;
+    for (const [name, conclusion] of evidence) {
+      const index = steps.findIndex((step) => step.name === name);
+      requireThat(
+        index > previous &&
+          steps[index].conclusion === conclusion &&
+          steps.filter((step) => step.name === name).length === 1,
+        "Missing or invalid delivery step: " + name,
+      );
+      previous = index;
+    }
+    requireThat(
+      steps
+        .slice(steps.findIndex((step) => step.name === "构建固定版本的发布产物") + 1)
+        .every((step) => step.conclusion === "skipped" || /^(Post |Complete job$)/.test(step.name)),
+      "Unexpected activity after build failure",
+    );
+    return;
+  }
+  const expected = new Map([
+    ["核对发布或补发请求", "success"],
+    ["构建并保存正式版产物", "failure"],
+    ["确认本次交付范围", "failure"],
+    ["锁定本次发布及原始产物", "skipped"],
+    ["上传 GitHub 发布文件", "skipped"],
+    ["记录 GitHub 文件上传结果", "skipped"],
+    ["登记 OSS 上传任务", "skipped"],
+    ["上传 OSS 文件", "skipped"],
+    ["记录 OSS 上传结果", "skipped"],
+    ["公开 GitHub Release", "skipped"],
+    ["确认待发布的 npm 包", "skipped"],
+    ["按依赖顺序发布 npm 包", "skipped"],
+    ["记录 npm 发布结果", "skipped"],
+    ["更新 CDN 默认下载版本", "skipped"],
+    ["确认正式版发布完成", "skipped"],
+    ["核实人工补齐的 OSS 文件", "skipped"],
+  ]);
+  requireThat(new Set(jobs.map((job) => job.name)).size === jobs.length, "Duplicate delivery job");
+  for (const job of jobs) {
+    requireThat(
+      job.run_id === run.id &&
+        job.run_attempt === 1 &&
+        job.head_sha === source &&
+        job.status === "completed" &&
+        job.conclusion === (expected.get(job.name) ?? "skipped"),
+      "Unexpected job or possible release write in previous delivery",
+    );
+    expected.delete(job.name);
+  }
+  const steps = jobs.find((job) => job.name === "构建并保存正式版产物")?.steps;
+  const uploads = steps?.filter((step) => step.name.startsWith("Run actions/upload-artifact@"));
+  requireThat(
+    expected.size === 0 &&
+      steps?.some(
+        (step) => step.name === "构建固定版本的发布产物" && step.conclusion === "failure",
+      ) &&
+      uploads?.length === 1 &&
+      uploads[0].conclusion === "skipped",
+    "No evidence of a failed build before artifact upload",
+  );
+}
+
 // The filename is part of the trusted identity. Retired runs are evidence only.
 export function requireDeliveryWorkflow(run, historical = false) {
   const current = run.workflow_id === 289580512 && run.path === ".github/workflows/publish.yml";
@@ -1359,47 +1464,7 @@ async function verifyUnadmittedBuild(api, config, previous, runs, ledger, base, 
   );
   const path = "/actions/runs/" + validNumber(run.id);
   const jobs = await api.list(path + "/attempts/1/jobs", "jobs");
-  const expected = new Map([
-    ["核对发布或补发请求", "success"],
-    ["构建并保存正式版产物", "failure"],
-    ["确认本次交付范围", "failure"],
-    ["锁定本次发布及原始产物", "skipped"],
-    ["上传 GitHub 发布文件", "skipped"],
-    ["记录 GitHub 文件上传结果", "skipped"],
-    ["登记 OSS 上传任务", "skipped"],
-    ["上传 OSS 文件", "skipped"],
-    ["记录 OSS 上传结果", "skipped"],
-    ["公开 GitHub Release", "skipped"],
-    ["确认待发布的 npm 包", "skipped"],
-    ["按依赖顺序发布 npm 包", "skipped"],
-    ["记录 npm 发布结果", "skipped"],
-    ["更新 CDN 默认下载版本", "skipped"],
-    ["确认正式版发布完成", "skipped"],
-    ["核实人工补齐的 OSS 文件", "skipped"],
-  ]);
-  requireThat(new Set(jobs.map((job) => job.name)).size === jobs.length, "Duplicate delivery job");
-  for (const job of jobs) {
-    requireThat(
-      job.run_id === run.id &&
-        job.run_attempt === 1 &&
-        job.head_sha === source &&
-        job.status === "completed" &&
-        job.conclusion === (expected.get(job.name) ?? "skipped"),
-      "Unexpected job or possible release write in previous delivery",
-    );
-    expected.delete(job.name);
-  }
-  const steps = jobs.find((job) => job.name === "构建并保存正式版产物")?.steps;
-  const uploads = steps?.filter((step) => step.name.startsWith("Run actions/upload-artifact@"));
-  requireThat(
-    expected.size === 0 &&
-      steps?.some(
-        (step) => step.name === "构建固定版本的发布产物" && step.conclusion === "failure",
-      ) &&
-      uploads?.length === 1 &&
-      uploads[0].conclusion === "skipped",
-    "No evidence of a failed build before artifact upload",
-  );
+  requireFailedBuildEvidence(jobs, run, source);
   const artifacts = await api.get(path + "/artifacts");
   requireThat(
     artifacts.total_count === 0 &&

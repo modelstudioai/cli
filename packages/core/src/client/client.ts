@@ -172,7 +172,7 @@ export class Client {
 
   private requireApi(): ApiKeyCredential {
     if (!this.deps.apiCred) {
-      throw new BailianError("This command needs a model-domain API key.", ExitCode.AUTH);
+      throw new CredentialError("missing-api-key", "This command needs a model-domain API key.");
     }
     return this.deps.apiCred;
   }
@@ -272,9 +272,9 @@ export class Client {
   private async requireOpenApi(): Promise<OpenApiCredential> {
     if (this.deps.openApiProvider) return this.deps.openApiProvider.getCredential();
     if (!this.deps.openApiCred) {
-      throw new BailianError(
+      throw new CredentialError(
+        "missing-openapi-pair",
         "This command needs Alibaba Cloud OpenAPI AK/SK credentials.",
-        ExitCode.AUTH,
       );
     }
     return this.deps.openApiCred;

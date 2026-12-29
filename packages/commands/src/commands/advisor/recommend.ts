@@ -1,6 +1,7 @@
 import {
   agentLoop,
   BailianError,
+  CredentialError,
   createInstrumentedFetch,
   createLLMClient,
   createReadlineInteraction,
@@ -196,10 +197,9 @@ export default defineCommand({
 
     const credential = ctx.client.exportApiCredential();
     if (!credential?.token.trim()) {
-      throw new BailianError(
+      throw new CredentialError(
+        "missing-api-key",
         "A Bailian API key is required. / 必须提供百炼 API Key。",
-        ExitCode.AUTH,
-        "Pass --api-key, set DASHSCOPE_API_KEY, or log in with auth login --api-key <key>. / 请传入 --api-key、设置 DASHSCOPE_API_KEY，或使用 auth login --api-key <key> 登录。",
       );
     }
 

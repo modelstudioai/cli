@@ -1,7 +1,7 @@
 ---
 name: bailian-web-search
 metadata:
-  version: "2.29.0"
+  version: "2.30.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -17,6 +17,8 @@ description: >-
 ---
 
 # Bailian web search routing (`bailian-web-search`)
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 **CRITICAL — Before executing, MUST read the shared protocol in [`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md): Provider selection and consent, Version & updates (pre-flight checklist), Call attribution (every Agent `bl` command), Setup & auth, and CLI errors: report an issue. If that protocol file is missing, stop and run `bl skill init`; do not guess auth/consent.**
 

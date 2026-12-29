@@ -195,3 +195,9 @@ void test("a failed registry observation stops recovery before publishing", asyn
   await assert.rejects(run("2/1", { recovery: true }), /503/);
   assert.deepEqual(calls(), []);
 });
+
+void test("numbered betas advance by workflow number across base versions", () => {
+  compareVersion("channel", "2.27.1-beta.459", "2.28.0-beta.476");
+  compareVersion("channel", "2.28.0-beta.475", "2.28.0-beta.476");
+  assert.throws(() => compareVersion("channel", "2.28.0-beta.476", "2.29.0-beta.475"));
+});

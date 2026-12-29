@@ -29,6 +29,16 @@ export function compareVersion(mode, current, desired) {
       index = a.findIndex((x, i) => x !== b[i]);
     assert.ok(index >= 0 && a[index] < b[index], "Stable pointer would regress");
   } else {
+    const numbered = /^\d+\.\d+\.\d+-beta\.([1-9]\d*)$/;
+    const from = numbered.exec(current);
+    const to = numbered.exec(desired);
+    if (from || to) {
+      assert.ok(
+        from && to && BigInt(from[1]) < BigInt(to[1]),
+        "Channel pointer is newer or ambiguous",
+      );
+      return;
+    }
     const stamp = (s) => {
       const m = /^0\.0\.0-beta-[a-f0-9]{7}-(\d{12})$/.exec(s);
       assert.ok(m);

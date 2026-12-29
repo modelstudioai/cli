@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   BailianError,
+  CredentialError,
   ExitCode,
   RL_DASHSCOPE_VERSION,
   buildTaskYaml,
@@ -88,10 +89,9 @@ export async function executeRl<F extends FlagsDef>(
   }
   const credential = ctx.client.exportApiCredential();
   if (!credential) {
-    throw new BailianError(
+    throw new CredentialError(
+      "missing-api-key",
       "No API key found for the RL command. / RL 命令未找到 API Key。",
-      ExitCode.AUTH,
-      "Configure an API key first (see the auth command).",
     );
   }
   return executeInSandbox({

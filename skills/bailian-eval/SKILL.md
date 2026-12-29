@@ -1,7 +1,7 @@
 ---
 name: bailian-eval
 metadata:
-  version: "2.29.0"
+  version: "2.30.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -10,6 +10,8 @@ description: >-
 ---
 
 # 百炼模型评测
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 执行前先读[共享协议](../bailian-protocol/SKILL.md)。读不到时停止执行，提示 `bl skill init`。遵循服务选择、版本预检、鉴权和[高风险确认](../bailian-protocol/SKILL.md#high-risk-operation-confirmation-mandatory)。拒绝授权或范围不明确时停止写操作，禁止自动补 `--yes`。保留服务端错误与请求 ID，不输出凭证。
 
