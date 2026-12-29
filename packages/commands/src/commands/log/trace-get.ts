@@ -57,8 +57,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Trace ID (from `log trace list`)",
-        "zh-CN": "调用链 ID（可由 log trace list 获得）",
+        "en-US": "Trace ID (from `monitor log trace list`)",
+        "zh-CN": "调用链 ID（可由 monitor log trace list 获得）",
       },
     },
     resourceId: {

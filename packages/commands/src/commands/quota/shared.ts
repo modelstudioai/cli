@@ -1,6 +1,6 @@
 /**
- * Rate-limit reads shared by `quota check` and the monitor summary drill-down.
- * `quota check` scans the whole catalog; the summary only needs the models it
+ * Rate-limit reads shared by `monitor quota check` and the monitor summary drill-down.
+ * `monitor quota check` scans the whole catalog; the summary only needs the models it
  * drilled into, so the catalog walk can stop as soon as those are found.
  */
 import {

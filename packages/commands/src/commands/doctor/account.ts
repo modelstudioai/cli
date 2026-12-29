@@ -1247,7 +1247,7 @@ async function checkModelLimits(
       ).length,
       workspaces,
     },
-    suggestion: formatCommand(identity, "quota list --model <model>"),
+    suggestion: formatCommand(identity, "monitor quota list --model <model>"),
     suggestionRisk: "read",
   };
 }
@@ -1362,7 +1362,7 @@ async function checkRecentUsage(
   };
 }
 
-/** `account.log_delivery` — audit/inference log delivery state (same reads as `log status`). */
+/** `account.log_delivery` — audit/inference log delivery state (same reads as `monitor log status`). */
 async function checkLogDelivery(
   ctx: ProbeSurface,
   localize: Localize,
@@ -1387,7 +1387,7 @@ async function checkLogDelivery(
       : status.slrAuthorized
         ? { "en-US": "SLS authorized", "zh-CN": "SLS 已授权" }
         : { "en-US": "SLS not authorized", "zh-CN": "SLS 未授权" };
-  // Inference delivery requires audit delivery to stay on (same rule as `log status`).
+  // Inference delivery requires audit delivery to stay on (same rule as `monitor log status`).
   const auditReady =
     status.slrAuthorized === true &&
     status.audit.openStatus === true &&

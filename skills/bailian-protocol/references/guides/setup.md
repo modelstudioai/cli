@@ -83,8 +83,8 @@ For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAu
 
 Choose credentials by subcommand, even within the same command group.
 
-- Console credentials apply to `flow-agent list`, `workspace list`, `console call`, `usage token-plan`, `usage coding-plan`, `quota check` and `quota history`.
-- `quota list`, `quota update` and `quota delete` use an API Key.
+- Console credentials apply to `flow-agent list`, `workspace list`, `console call`, `usage token-plan`, `usage coding-plan`, `monitor quota check` and `monitor quota history`.
+- `monitor quota list`, `monitor quota update` and `monitor quota delete` use an API Key.
 - `usage overview`, `usage models`, `usage trend`, `usage breakdown` and `usage dimensions` use OpenAPI credentials (OAuth STS or AK/SK).
 - `usage analyze` uses an API Key for a paid Chat request. Live usage queries also require OpenAPI credentials. Supplying `--input` skips the live queries but still sends the analysis request.
 
