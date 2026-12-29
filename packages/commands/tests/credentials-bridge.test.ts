@@ -30,6 +30,7 @@ const TRACKED_ENV = [
   "DASHSCOPE_API_KEY",
   "BAILIAN_API_KEY",
   "BAILIAN_BASE_URL",
+  "DASHSCOPE_BASE_URL",
   "BAILIAN_WORKSPACE_ID",
   "ANTHROPIC_API_KEY",
   "CLAUDE_API_KEY",
@@ -106,7 +107,7 @@ test("inject:bailian api_key 无条件覆盖(含 yaml 字面量),base_url 空则
   expect(providers.bailian.base_url).toBe("https://dashscope.aliyuncs.com/api/v1/agentstudio");
 });
 
-test("inject:base_url 已带后缀不重复拼;非空字面量 base_url 保留", () => {
+test("inject:base_url 已带后缀不重复拼;非空字面量 base_url 以 CLI 为准", () => {
   const withSuffix = { bailian: { api_key: "", base_url: "" } };
   injectProviderCredentials(
     withSuffix,
@@ -123,7 +124,7 @@ test("inject:base_url 已带后缀不重复拼;非空字面量 base_url 保留",
     },
   };
   injectProviderCredentials(literal, makeHost({ apiCred: bailianCred() }));
-  expect(literal.bailian.base_url).toBe("https://custom.example.com/api/v1/agentstudio");
+  expect(literal.bailian.base_url).toBe("https://dashscope.aliyuncs.com/api/v1/agentstudio");
 });
 
 test("inject:目录项目可强制使用 Bailian CLI 解析出的 base_url", () => {
@@ -133,9 +134,7 @@ test("inject:目录项目可强制使用 Bailian CLI 解析出的 base_url", () 
       base_url: "https://project-env.example.com/api/v1/agentstudio",
     },
   };
-  injectProviderCredentials(providers, makeHost({ apiCred: bailianCred() }), {
-    overrideBaseUrl: true,
-  });
+  injectProviderCredentials(providers, makeHost({ apiCred: bailianCred() }));
   expect(providers.bailian.api_key).toBe("sk-auth-chain");
   expect(providers.bailian.base_url).toBe("https://dashscope.aliyuncs.com/api/v1/agentstudio");
 });
@@ -160,20 +159,30 @@ test("inject:已带后缀且尾斜杠的 base_url 去斜杠后原样保留", () 
   expect(providers.bailian.base_url).toBe("https://x.maas.aliyuncs.com/api/v1/agentstudio");
 });
 
-test("inject:workspace_id 引用且为空时用 settings 填充;有字面量则保留", () => {
-  const empty = { bailian: { api_key: "", workspace_id: "" } };
-  injectProviderCredentials(
-    empty,
-    makeHost({ apiCred: bailianCred(), workspaceId: "ws-settings" }),
-  );
-  expect(empty.bailian.workspace_id).toBe("ws-settings");
+test("inject: legacy YAML with only workspace_id uses the CLI key and regional endpoint", () => {
+  const providers = { bailian: { workspace_id: "ws-old" } };
+  const host = makeHost({
+    apiCred: bailianCred("sk-regional", "https://ws-cli.ap-southeast-1.maas.aliyuncs.com"),
+    modelWorkspaceId: "ws-cli",
+  });
+  injectProviderCredentials(providers, host);
+  expect(providers.bailian).toEqual({
+    api_key: "sk-regional",
+    base_url: "https://ws-cli.ap-southeast-1.maas.aliyuncs.com/api/v1/agentstudio",
+    workspace_id: "ws-cli",
+  });
+});
 
-  const literal = { bailian: { api_key: "", workspace_id: "ws-yaml" } };
+test("inject: a proxy never inherits a stale workspace from YAML", () => {
+  const providers = { bailian: { workspace_id: "ws-old", api_key: "old" } };
   injectProviderCredentials(
-    literal,
-    makeHost({ apiCred: bailianCred(), workspaceId: "ws-settings" }),
+    providers,
+    makeHost({ apiCred: bailianCred("sk-proxy", "https://proxy.example.test") }),
   );
-  expect(literal.bailian.workspace_id).toBe("ws-yaml");
+  expect(providers.bailian).toEqual({
+    api_key: "sk-proxy",
+    base_url: "https://proxy.example.test/api/v1/agentstudio",
+  });
 });
 
 test("inject:无凭证时 api_key 保持不变,base_url 仍用 client 默认域名补齐(离线/范围外 schema 可用)", () => {
@@ -245,9 +254,8 @@ test.each(["bl", "aliyun bl"])(
     }
     const err = thrown as { exitCode?: number; hint?: string };
     expect(err.exitCode).toBe(ExitCode.AUTH);
-    expect(err.hint).toBe(
-      `Run \`${invocation} auth login --api-key <key>\`, pass --api-key, or set DASHSCOPE_API_KEY.`,
-    );
+    expect(err.hint).toContain(`${invocation} auth login --api-key <key> --base-url <url>`);
+    expect(err.hint).toContain("DASHSCOPE_BASE_URL");
   },
 );
 

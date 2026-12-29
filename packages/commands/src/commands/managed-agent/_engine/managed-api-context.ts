@@ -7,7 +7,7 @@ export interface ManagedApiHost extends HostContext {
 }
 
 /** Use the same resolved endpoint and workspace as the other model commands. */
-export function resolveManagedApiBaseUrl(host: ManagedApiHost): string {
+export function resolveManagedApiBaseUrl(host: Pick<ManagedApiHost, "client">): string {
   const baseUrl = host.client.baseUrl;
   try {
     return resolveBailianApiBaseUrl({ baseUrl });

@@ -1,3 +1,4 @@
+import { resolveManagedApiBaseUrl } from "./managed-api-context.ts";
 import { httpTransport } from "bailian-cli-core";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -324,10 +325,7 @@ function buildPlaygroundEnvironment(
     environment.AGENTS_CONFIG_PATH = sourcePath;
   }
   if (credential) environment.DASHSCOPE_API_KEY = credential.token;
-  const baseUrl = options.client.baseUrl.replace(/\/+$/, "");
-  environment.BAILIAN_BASE_URL = baseUrl.endsWith("/api/v1/agentstudio")
-    ? baseUrl
-    : `${baseUrl}/api/v1/agentstudio`;
+  environment.BAILIAN_BASE_URL = resolveManagedApiBaseUrl(options);
   const workspaceId = options.client.modelWorkspaceId;
   if (workspaceId) environment.BAILIAN_WORKSPACE_ID = workspaceId;
   else delete environment.BAILIAN_WORKSPACE_ID;

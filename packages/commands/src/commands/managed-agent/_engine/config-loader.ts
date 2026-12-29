@@ -36,7 +36,6 @@ interface AgentConfigOptions {
   projectName?: string;
   statePath?: string;
   credentials?: CredentialScope;
-  overrideBailianBaseUrl?: boolean;
 }
 
 /**
@@ -59,12 +58,14 @@ export async function resolveAgentProjectConfig(
 ): Promise<LoadedProjectConfig> {
   return withStdoutProtected(host, async () => {
     prepareProviderEnv();
-    const resolved = await resolveProjectConfig(filePath, options);
-    normalizeInterpolatedProviderBlocks(resolved.config.providers);
-    injectProviderCredentials(resolved.config.providers, host, {
-      overrideBaseUrl: options.overrideBailianBaseUrl,
-    });
-    scrubCredentialEnv();
+    let resolved: LoadedProjectConfig;
+    try {
+      resolved = await resolveProjectConfig(filePath, options);
+      normalizeInterpolatedProviderBlocks(resolved.config.providers);
+      injectProviderCredentials(resolved.config.providers, host);
+    } finally {
+      scrubCredentialEnv();
+    }
     assertBailianOnlyProviders(resolved.config.providers, (args) =>
       formatCommand(host.identity, args),
     );

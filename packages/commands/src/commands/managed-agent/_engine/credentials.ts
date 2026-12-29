@@ -8,13 +8,7 @@ import {
   type Settings,
 } from "bailian-cli-core";
 
-/**
- * AgentStudio API path the SDK's BailianClient serves resources under. bl's
- * `base_url` is the bare model-service origin (e.g. https://ws-example.cn-beijing.maas.aliyuncs.com);
- * the SDK appends resource paths onto the bailian provider's `base_url` verbatim,
- * so the agent path must carry this suffix. See OpenAgentPack BailianClient.
- */
-const AGENTSTUDIO_API_PATH = "/api/v1/agentstudio";
+import { resolveManagedApiBaseUrl } from "./managed-api-context.ts";
 
 /**
  * Every env var the SDK recognizes as provider credential material (primary keys
@@ -28,6 +22,7 @@ const CREDENTIAL_ENV_KEYS = [
     ...Object.values(AGENTS_PROVIDER_FIELDS).flatMap((fields) => fields.map((field) => field.key)),
     "BAILIAN_API_KEY",
     "BAILIAN_BASE_URL",
+    "DASHSCOPE_BASE_URL",
     "CLAUDE_API_KEY",
     "QODER_API_KEY",
   ]),
@@ -66,8 +61,9 @@ export const CREDENTIALS_NOTE = [
   },
   {
     "en-US":
-      "Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.",
-    "zh-CN": "解析后的凭证仅在内存中注入 SDK，并从环境中清除；不会持久保留在进程环境变量中。",
+      "The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.",
+    "zh-CN":
+      "CLI 将解析出的 Key 和地址一起注入 SDK 内存。自定义地址请使用 --base-url 或 DASHSCOPE_BASE_URL，项目 YAML 不会覆盖 CLI 选址。",
   },
 ];
 
@@ -98,45 +94,25 @@ export function prepareProviderEnv(): void {
   }
 }
 
-/**
- * Override the bailian provider block with bl's authStage-resolved credential, so
- * the bailian API key is authoritatively the CLI auth chain's — never a config
- * file bare-read or a stale env value. `api_key` is replaced unconditionally
- * when a credential resolved. `base_url` is normally filled only when empty so
- * a literal in agents.yaml remains supported; directory projects pass
- * `overrideBaseUrl` so their connection always follows the Bailian CLI auth
- * chain. `workspace_id` is filled only when empty.
- *
- * `base_url` carries {@link AGENTSTUDIO_API_PATH} because the SDK appends resource
- * paths onto it verbatim; a value already ending in the suffix is left as-is.
- * It is filled even without a credential — `client.baseUrl` is readable
- * credential-less (defaults to the CLI's model-domain base URL) — so offline
- * commands (which skip the credential assert) still satisfy the SDK's
- * "workspace_id or base_url" schema. With no credential the `api_key` is left
- * untouched: online commands reject it via {@link assertProviderCredentials}.
- */
+/** Never pair the CLI key with a project-provided endpoint. Offline loads
+ * have no key and only need to satisfy the provider schema. */
 export function injectProviderCredentials(
   providers: Record<string, unknown>,
   host: CredentialHost,
-  options: { overrideBaseUrl?: boolean } = {},
 ): void {
   const bailian = providers.bailian;
   if (!bailian || typeof bailian !== "object") return;
   const block = bailian as Record<string, unknown>;
-
-  const cred = host.client.exportApiCredential();
-  if (cred) block.api_key = cred.token;
-  if ("base_url" in block && (options.overrideBaseUrl || !block.base_url)) {
-    // Defensive normalization: the auth chain already normalizes base_url to
-    // an origin, but never let a trailing slash produce "//api/v1/agentstudio".
-    const origin = host.client.baseUrl.replace(/\/+$/, "");
-    block.base_url = origin.endsWith(AGENTSTUDIO_API_PATH)
-      ? origin
-      : `${origin}${AGENTSTUDIO_API_PATH}`;
+  const credential = host.client.exportApiCredential();
+  if (!credential) {
+    if (!block.base_url && !block.workspace_id) block.base_url = resolveManagedApiBaseUrl(host);
+    return;
   }
-  const workspaceId = host.client.modelWorkspaceId;
-  if ("workspace_id" in block && !block.workspace_id && workspaceId) {
-    block.workspace_id = workspaceId;
+  block.api_key = credential.token;
+  block.base_url = resolveManagedApiBaseUrl(host);
+  if ("workspace_id" in block) {
+    if (host.client.modelWorkspaceId) block.workspace_id = host.client.modelWorkspaceId;
+    else delete block.workspace_id;
   }
 }
 
@@ -193,7 +169,7 @@ export function assertProviderCredentials(
       `Provider '${name}' is configured but its API key is empty.`,
       ExitCode.AUTH,
       name === "bailian"
-        ? `Run \`${command("auth login --api-key <key>")}\`, pass --api-key, or set DASHSCOPE_API_KEY.`
+        ? `Run \`${command("auth login --api-key <key> --base-url <url>")}\`, or set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL. / 请同时配置 API Key 和 Base URL。`
         : (CREDENTIAL_HINTS[name] ?? `Provide credentials for provider '${name}'.`),
     );
   }

@@ -204,7 +204,6 @@ export const managedAgentProjectPublish = defineCommand({
     const resolveBuild: ProjectBuildResolver = async (buildPath, options) =>
       (await resolveAgentProjectConfig(ctx, buildPath, {
         environment: options?.environment,
-        overrideBailianBaseUrl: true,
       })) as unknown as Awaited<ReturnType<ProjectBuildResolver>>;
     const planned = await withAgentErrors(() =>
       withStdoutProtected(ctx, () =>

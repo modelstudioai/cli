@@ -16,7 +16,7 @@ function buildTemplate(options: { agentName: string; invocation: string }): stri
 
 providers:
   bailian:
-    # ${formatCommand(options.invocation, "auth login --api-key <key> --base-url <url>")} sets DASHSCOPE_API_KEY; --base-url <url> sets BAILIAN_BASE_URL
+    # ${formatCommand(options.invocation, "auth login --api-key <key> --base-url <url>")}
     api_key: \${DASHSCOPE_API_KEY}
     base_url: \${BAILIAN_BASE_URL}
 
@@ -126,8 +126,15 @@ export default defineCommand({
                 const lines: string[] = [];
                 {
                   lines.push(`Created ${resolve(file)}`);
+                  const login = formatCommand(
+                    ctx.identity,
+                    "auth login --api-key <key> --base-url <url>",
+                  );
                   lines.push(
-                    `Credentials: run \`${formatCommand(ctx.identity, "auth login --api-key <key> --base-url <url>")}\`, or set DASHSCOPE_API_KEY / BAILIAN_BASE_URL.`,
+                    ctx.localize({
+                      "en-US": `Run ${login} or set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL.`,
+                      "zh-CN": `请执行 ${login}，或同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。`,
+                    }),
                   );
                   lines.push(
                     `Next: edit agents.yaml, then run \`${formatCommand(ctx.identity, "managed-agent plan")}\`.`,

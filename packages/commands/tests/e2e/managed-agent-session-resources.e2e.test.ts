@@ -109,7 +109,7 @@ test("Session create and run mount YAML defaults and explicit Memory Library ove
   const baseUrl = `http://127.0.0.1:${address.port}/api/v1/agentstudio`;
   const config = stringify({
     version: "1",
-    providers: { bailian: { base_url: baseUrl } },
+    providers: { bailian: { workspace_id: "ws-legacy" } },
     environments: { sandbox: { environment_id: environmentId, config: { type: "cloud" } } },
     agents: {
       assistant: {
@@ -155,7 +155,7 @@ test("Session create and run mount YAML defaults and explicit Memory Library ove
         DO_NOT_TRACK: "1",
         BL_TEST_MEMORY_LIBRARY_ENTITY: library.entity_id,
         DASHSCOPE_API_KEY: "test-memory-library",
-        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        DASHSCOPE_BASE_URL: new URL(baseUrl).origin,
         BAILIAN_API_KEY: "",
         BAILIAN_BASE_URL: "",
         HTTP_PROXY: "",

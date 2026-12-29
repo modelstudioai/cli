@@ -141,7 +141,7 @@ Index: [index.md](index.md)
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, previews the generated YAML key and scoped plan. --dry-run stays offline. Unrelated resources are not refreshed or drift-checked.
 - --skill writes an external Skill reference directly into the Agent declaration. --type defaults to custom; use --type official for platform Skills. These Skills are not managed through the top-level skills map.
 - --skill-dir accepts a local Skill directory or ZIP, writes it as a top-level custom Skill declaration, and writes its generated YAML key into the Agent skills list. Skill and Agent are created together in dependency order. --type applies only to --skill IDs.
@@ -198,7 +198,7 @@ bl managed-agent agent create --name support --model qwen4-max --instructions ./
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -235,7 +235,7 @@ bl managed-agent agent get --agent-id agent_abc --agent-version 3 --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -276,7 +276,7 @@ bl managed-agent agent list --all --include-archived --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -313,7 +313,7 @@ bl managed-agent agent search --query code --page-limit 20 --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -353,7 +353,7 @@ bl managed-agent agent versions --agent-id agent_abc --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -397,7 +397,7 @@ bl managed-agent apply --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - --environment_variables writes string values to the Deployment YAML declaration when --yes is used. Repeat the flag for multiple variables; empty values and values containing = are allowed. Later apply runs manage these values; removing the field or using {} clears them. YAML stores these values; the key `__proto__` is reserved.
 - Initial Events must contain 1-50 user.message/system.message entries. --resource accepts only File Resources in this release.
@@ -435,7 +435,7 @@ bl managed-agent deployment create --name Daily --agent assistant --event '{"typ
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -472,7 +472,7 @@ bl managed-agent deployment get --deployment-id dep_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -512,7 +512,7 @@ bl managed-agent deployment list --status active --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -553,7 +553,7 @@ bl managed-agent deployment pause --deployment-id dep_abc --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -588,7 +588,7 @@ bl managed-agent deployment run --deployment-id dep_abc --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -621,7 +621,7 @@ bl managed-agent deployment runs get --run-id run_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -663,7 +663,7 @@ bl managed-agent deployment runs list --deployment-id dep_abc --all --output jso
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Deployment search maps --query to the provider's server-side keyword parameter.
 
 #### Examples
@@ -704,7 +704,7 @@ bl managed-agent deployment search --query nightly --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -744,7 +744,7 @@ bl managed-agent deployment unpause --deployment-id dep_abc --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -789,7 +789,7 @@ bl managed-agent destroy --yes --cascade
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - Creates a cloud Environment with unrestricted networking. Without --yes, only previews the generated YAML key and scoped plan.
 
@@ -825,7 +825,7 @@ bl managed-agent environment create --name Development --pip pandas --npm typesc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -858,7 +858,7 @@ bl managed-agent environment get --environment-id env_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -895,7 +895,7 @@ bl managed-agent environment list --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -934,7 +934,7 @@ bl managed-agent environment search --query production --page-limit 20 --output 
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -971,7 +971,7 @@ bl managed-agent file delete --file-id file_abc --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1001,7 +1001,7 @@ bl managed-agent file download --file-id file_abc --output-file ./artifact.pdf
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1034,7 +1034,7 @@ bl managed-agent file get --file-id file_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1071,7 +1071,7 @@ bl managed-agent file list --scope-id sess_abc --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1107,7 +1107,7 @@ bl managed-agent file search --query pdf --scope-id sess_abc --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1168,7 +1168,7 @@ bl managed-agent init --agent-name assistant
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - Store lifecycle is managed by agents.yaml. Entries initialize new stores; existing content is preserved unless entries_mode: sync is explicitly configured.
 
@@ -1540,7 +1540,7 @@ bl managed-agent memory-store versions redact --store-id memstore_example --vers
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --no-refresh and --dry-run plan offline from local config and state: no login, remote requests, or state writes.
 
 #### Examples
@@ -1577,7 +1577,7 @@ bl managed-agent plan --no-refresh
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Session Preview requires Node.js 22+ and keeps using an agents.yaml source. Directory Workbench is available under managed-agent project workbench.
 
 #### Examples
@@ -1689,7 +1689,7 @@ bl managed-agent project init --project .
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1907,7 +1907,7 @@ bl managed-agent project version status --project ./my-agent --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1946,7 +1946,7 @@ bl managed-agent project workbench --project ./my-agent --no-open
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -1987,7 +1987,7 @@ bl managed-agent session archive --session-id sess_abc --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2037,7 +2037,7 @@ bl managed-agent session create --agent assistant --title 'debug run'
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2076,7 +2076,7 @@ bl managed-agent session debug --session-id sess_abc --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2114,7 +2114,7 @@ bl managed-agent session delete --session-id sess_abc123 --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --types is applied client-side to each page returned by the provider.
 
 #### Examples
@@ -2150,7 +2150,7 @@ bl managed-agent session event list --session-id sess_abc --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2185,7 +2185,7 @@ bl managed-agent session event send --session-id sess_abc --event @event.json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - When the provider has no native event cursor, --after-id resumes through paginated history polling and event ID de-duplication.
 
 #### Examples
@@ -2227,7 +2227,7 @@ bl managed-agent session event stream --session-id sess_abc --after-id evt_123 -
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --types is applied client-side to each page returned by the provider.
 
 #### Examples
@@ -2264,7 +2264,7 @@ bl managed-agent session events --session-id sess_abc --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - The ZIP contains metadata only; file bodies and credential-like values are excluded/redacted.
 
 #### Examples
@@ -2295,7 +2295,7 @@ bl managed-agent session export --session-id sess_abc --output-file ./session-de
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2331,7 +2331,7 @@ bl managed-agent session get --session-id sess_abc123
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2377,7 +2377,7 @@ bl managed-agent session list --all
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --output json emits one envelope: { session_id, provider, agent, events } — read session_id to chain `session send/get/events/delete`.
 
 #### Examples
@@ -2430,7 +2430,7 @@ bl managed-agent session run --agent assistant --prompt "summarize this repo"
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2466,7 +2466,7 @@ bl managed-agent session search --query failed --statuses failed --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2498,7 +2498,7 @@ bl managed-agent session send --session-id sess_abc123 --message "continue"
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2533,7 +2533,7 @@ bl managed-agent session update --session-id sess_abc --metadata @metadata.json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - The YAML key is derived from SKILL.md frontmatter name. Remote URLs remain available through handwritten YAML plus full apply.
 
@@ -2572,7 +2572,7 @@ bl managed-agent skill create --source ./skill.zip --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2602,7 +2602,7 @@ bl managed-agent skill download --skill-id skill_abc --skill-version 3 --output-
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2635,7 +2635,7 @@ bl managed-agent skill get --skill-id skill_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --source all combines one page from each catalog, or every page with --all; it does not accept --page.
 
 #### Examples
@@ -2677,7 +2677,7 @@ bl managed-agent skill list --source all --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2714,7 +2714,7 @@ bl managed-agent skill search --query report --source all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -2751,7 +2751,7 @@ bl managed-agent skill versions --skill-id skill_abc --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - --source all combines one page from each catalog, or every page with --all; it does not accept --page.
 
 #### Examples
@@ -2792,7 +2792,7 @@ bl managed-agent skill-list --source all --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -3027,7 +3027,7 @@ bl managed-agent validate --file agents.yaml
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - Creates an empty Vault. Add secrets later with `vault credential create`.
 
@@ -3068,7 +3068,7 @@ bl managed-agent vault create --name Production --metadata owner=platform --yes
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 - Without --yes, this command only previews. --dry-run is fully offline. The scoped flow checks only the target resource and its transitive dependencies; unrelated resources are not refreshed or drift-checked.
 - --secret-env is an environment variable name, not the secret itself. The CLI auto-loads the nearest .env from the current directory upward; shell exports and CI secret injection also work.
 - YAML stores only ${ENV_NAME}. Never commit .env; subsequent full apply runs must provide the same environment variable.
@@ -3105,7 +3105,7 @@ bl managed-agent vault credential create --vault production --name api-token --s
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -3138,7 +3138,7 @@ bl managed-agent vault get --vault-id vault_abc
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
@@ -3175,7 +3175,7 @@ bl managed-agent vault list --all --output json
 
 - bl managed-agent supports the Bailian provider only; configurations containing other providers are rejected.
 - Bailian credentials come from bl's auth chain: --api-key > DASHSCOPE_API_KEY > `bl auth login` (active config profile).
-- Resolved credentials are injected into the SDK in-memory and cleared from the environment; they never persist in process env.
+- The CLI injects the key and endpoint into the SDK in memory. Set a custom endpoint with --base-url or DASHSCOPE_BASE_URL. Project YAML cannot override it.
 
 #### Examples
 
