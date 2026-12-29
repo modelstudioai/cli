@@ -263,7 +263,7 @@ with local config AK/SK retains the existing save-after-success behavior.
 
 ## Model endpoint
 
-Pair an ordinary API Key with the workspace API Host `https://{workspace_id}.{region}.maas.aliyuncs.com`. Use `--base-url` for a single command, or set `DASHSCOPE_BASE_URL` with `DASHSCOPE_API_KEY` in scripts. Keep `--workspace-id` for operations that select a resource.
+Pair an ordinary API Key with the workspace API Host `https://{workspace_id}.{region}.maas.aliyuncs.com`. Use `--base-url` for a single command, or set `DASHSCOPE_BASE_URL` with `DASHSCOPE_API_KEY` in scripts. Use `--workspace-id` only where the command documents a resource scope or filter. Commands that mark it as deprecated ignore its value.
 
 Existing saved addresses stay in effect. A saved ordinary key without an address or a workspace uses the same region’s trial host. Service errors are returned directly. Do not retry against another gateway or Profile without an explicit request.
 

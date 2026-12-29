@@ -175,7 +175,7 @@ Install, Aliyun OAuth / API key / console login, endpoint override, and config k
 
 **API Key login** — Pair an ordinary key with its workspace API Host using `bl auth login --api-key <key> --base-url <url>`. For scripts set `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL` together. Token Plan keys (`sk-sp-`) support `bl auth login --api-key <sk-sp-key>`. Subscription model calls require a subscription key. Manage seats, members and keys via OpenAPI or OAuth.
 
-**Automatic model access.** When neither a key nor a base URL is set, a built-in command that needs a key can use saved Console, OAuth or AK/SK credentials. It validates the selected or unique default workspace and saves the new ordinary API key and its endpoint together. If only an address is set, supply the matching key. Use `--base-url` to select a gateway. Keep `--workspace-id` for resource scope.
+**Automatic model access.** When neither a key nor a base URL is set, a built-in command that needs a key can use saved Console, OAuth or AK/SK credentials. It validates the selected or unique default workspace and saves the new ordinary API key and its endpoint together. If only an address is set, supply the matching key. Use `--base-url` to select a gateway. Commands that mark `--workspace-id` as deprecated ignore its value, including during automatic key creation. Use it only where the command documents a resource scope or filter.
 
 **Console login (compatible).** Use `--console` for browser callbacks when the user requests this login method or OAuth is unavailable.
 

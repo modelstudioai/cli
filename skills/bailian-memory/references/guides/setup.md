@@ -15,7 +15,7 @@
 例如用户问“你知道我叫什么吗”，而本服务尚未启用，可以回答：“目前我还没有通过百炼记忆读取到你的称呼。可以启用云端个人记忆，让我以后记住你的资料和偏好……”然后给出上面的必要告知。没有执行检索时不能说“我查过记忆库，没有找到”。用户确认前说出的信息不自动批量补传；初始化完成后，只有当前仍适用且已获授权的明确保存请求才继续处理。
 
 - 已有 Workspace：展示拟使用的 ID，在启用范围内复用，不擅自改全局配置。
-- 缺 Workspace：请用户提供 ID，保存到本 Skill 配置；每条 Memory 命令显式传入。无需用户提供 library/project。
+- 缺少 Workspace 时，请用户确认空间 ID，保存到本 Skill 配置，并核对 `bl config show --output json` 中的 `effective_base_url` 是否属于该空间。调用时沿用已核实的模型地址，或用 `--base-url` 指定该空间的专属地址。无需用户提供 library/project。
 - 缺 API Key：提示不要粘贴到聊天。普通百炼账号可通过 `bl auth login --console` 完成浏览器登录；已有 Key 的用户在本机终端按 `bl auth login --help` 配置。由用户输入密钥，Agent 不索取、代填或回显。订阅凭证不要假定能访问 Memory，以只读验证结果为准。
 - 登录完成后重新检查 auth status；凭证存在不等于能访问 Workspace 或已开通记忆服务。
 

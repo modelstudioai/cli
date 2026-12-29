@@ -318,7 +318,9 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 内置命令优先使用已有的 API Key。命令需要普通 API Key 且未配置 Key 和 Base URL 时，CLI 可用当前 Profile 的 Console 登录态、OAuth 或静态 AK/SK 自动创建普通 API Key，将 Key 和专属地址一起保存到该 Profile 并提示。只配置了地址时，需提供匹配的 Key。切换工作空间不会自动替换已有的 Key，跨空间使用时请确认 Key 有权访问目标空间。
 
-自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。CLI 先校验目标空间的专属地址，地址缺失或无效时停止创建。未指定空间时，CLI 选择唯一标记为默认的空间。如果没有唯一默认空间，需先指定空间。`--dry-run` 不会建 Key。
+请用 `--base-url` 指定模型地址。标记为废弃的 `--workspace-id` 只会触发提示，不参与选址或自动建 Key。Console 和 OpenAPI 的业务空间参数仍然有效。
+
+自动创建时，CLI 依次读取命令支持的资源空间参数 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。CLI 先校验目标空间的专属地址，地址缺失或无效时停止创建。未指定空间时，CLI 选择唯一标记为默认的空间。如果没有唯一默认空间，需先指定空间。`--dry-run` 不会建 Key。
 
 **云端 Skill 和 MCP** 建议使用工作空间专属地址。CLI 沿用已配置的地址，服务端拒绝请求时直接返回错误。
 

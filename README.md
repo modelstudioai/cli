@@ -319,7 +319,9 @@ Input must be one raw token (up to 64 KiB), not JSON or `Bearer ...`; interactiv
 
 Built-in commands use an existing API key first. If neither an API key nor a base URL is configured, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key and workspace endpoint together in that Profile. If only a base URL is configured, supply its matching key. Switching workspaces keeps the existing key, so check that it can access the target workspace.
 
-For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. The CLI verifies the selected workspace’s endpoint before creating a key. A missing or invalid endpoint stops creation. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
+Use `--base-url` to select the model endpoint. Commands that mark `--workspace-id` as deprecated warn and ignore its value, including during automatic key creation. Console and OpenAPI workspace filters remain available.
+
+For automatic creation, the CLI checks `--workspace-id` (where supported as a resource ID), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. The CLI verifies the selected workspace’s endpoint before creating a key. A missing or invalid endpoint stops creation. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
 
 **Cloud Skills and MCP.** Use your workspace endpoint for these services. The CLI sends requests to the configured host and returns service errors directly.
 
