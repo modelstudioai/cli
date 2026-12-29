@@ -62,7 +62,7 @@ export default defineCommand({
     const pageSize = flags.pageSize;
     const status = flags.status || undefined;
     const model = flags.baseModel || undefined;
-    const workspaceId = flags.workspaceId ?? settings.workspaceId;
+    const workspaceId = flags.workspaceId;
 
     if (settings.dryRun) {
       const resultData1 = {

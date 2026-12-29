@@ -211,6 +211,11 @@ beforeAll(async () => {
   schemaServer = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     response.setHeader("content-type", "application/json");
+    if (url.pathname === "/api/v1/fine-tunes") {
+      lastSchemaWorkspace = request.headers["x-dashscope-workspace"] as string | undefined;
+      response.end(JSON.stringify({ output: { jobs: [], total: 0 } }));
+      return;
+    }
     if (url.pathname !== "/api/v1/fine-tunes/fine-tunes-params") {
       response.statusCode = 404;
       response.end('{"message":"unexpected path"}');
@@ -243,11 +248,11 @@ afterAll(async () => {
   await new Promise<void>((resolve) => schemaServer.close(() => resolve()));
 });
 
-function runSchemaCommand(args: string[]) {
+function runSchemaCommand(args: string[], consoleWorkspace = "") {
   return runCommandInProcess(FINETUNE_ROUTES, args, {
     DASHSCOPE_API_KEY: "offline-test-only",
     DASHSCOPE_BASE_URL: schemaOrigin,
-    BAILIAN_WORKSPACE_ID: "",
+    BAILIAN_WORKSPACE_ID: consoleWorkspace,
     NODE_OPTIONS: "",
     HTTP_PROXY: "",
     HTTPS_PROXY: "",
@@ -270,6 +275,25 @@ function runSchemaCommand(args: string[]) {
  */
 
 describe("e2e: finetune (schema-gated)", () => {
+  test.each([undefined, "ws-resource"])(
+    "list only sends an explicitly selected resource workspace (%s)",
+    async (workspace) => {
+      lastSchemaWorkspace = "no-request";
+      const result = await runSchemaCommand(
+        [
+          "finetune",
+          "list",
+          "--output",
+          "json",
+          ...(workspace ? ["--workspace-id", workspace] : []),
+        ],
+        "ws-console",
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(lastSchemaWorkspace).toBe(workspace);
+    },
+  );
+
   test("finetune 列出子命令", async () => {
     const { stderr, exitCode } = await runCommandHelp(FINETUNE_ROUTES, ["finetune", "--help"]);
     expect(exitCode, stderr).toBe(0);
