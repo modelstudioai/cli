@@ -95,7 +95,7 @@ export default defineCommand({
       return;
     }
 
-    const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {});
+    const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {}, { readOnly: true });
     const windows = readWindows(unwrapResponse(result as Record<string, unknown>));
 
     ctx.output.result(

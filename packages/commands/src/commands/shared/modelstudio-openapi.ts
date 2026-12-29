@@ -1,4 +1,5 @@
 import {
+  modelStudioRegionOverride,
   PRE_MODEL_STUDIO_HOST,
   PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
@@ -38,10 +39,7 @@ export function resolveModelStudioRegionId(opts: {
   controlRegion?: string;
   regionOverride?: string;
 }): ModelStudioRegionId {
-  const override =
-    opts.regionOverride?.trim() ||
-    process.env.BAILIAN_MODELSTUDIO_REGION?.trim() ||
-    opts.controlRegion;
+  const override = modelStudioRegionOverride(opts.regionOverride) ?? opts.controlRegion;
   if (override) {
     if (override === "cn-hangzhou") {
       throw new BailianError(

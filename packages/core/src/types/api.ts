@@ -1278,6 +1278,18 @@ export interface DashScopeTaskResponse {
     }>;
     // Some models return results array
     results?: Array<{ url: string }>;
+    // HappyShrimp returns MP3 and WAV links, with optional lyrics.
+    audio_url?: string;
+    raw_audio_url?: string;
+    title?: string;
+    lyrics?: string;
+    timed_lyrics?: Array<{
+      text: string;
+      start_ms: number;
+      end_ms: number;
+      confidence?: number;
+      estimated?: boolean;
+    }>;
     // Video generation returns video_url
     video_url?: string;
     // video-style-transform returns output_video_url

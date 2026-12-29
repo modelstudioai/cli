@@ -20,6 +20,12 @@ export const REGIONS = {
   intl: "https://dashscope-intl.aliyuncs.com",
 } as const;
 
+/** ModelStudio routing input shared by command execution and missing-credential guidance.
+ * Leave an implicit default unset so saved Console scope remains authoritative. */
+export function modelStudioRegionOverride(regionId?: string): string | undefined {
+  return regionId?.trim() || process.env.BAILIAN_MODELSTUDIO_REGION?.trim() || undefined;
+}
+
 export const DOCS_HOSTS = {
   cn: "https://help.aliyun.com/zh/model-studio",
   us: "https://help.aliyun.com/zh/model-studio",

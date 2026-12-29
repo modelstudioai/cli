@@ -31,6 +31,7 @@ function setup() {
     `
     import { readFileSync } from "node:fs";
     export const npmViewExists = (name) => process.env.TEST_PUBLISHED === name;
+    export const readRegistryTags = async () => ({mcp:process.env.TEST_TAG || "1.2.0-beta.358"});
     export const pnpmPublish = (pkg) => {
       const version = JSON.parse(readFileSync(new URL('../../../' + pkg.dir + '/package.json', import.meta.url))).version;
       console.log('NPM_PUBLISH', pkg.name, version);
@@ -270,4 +271,15 @@ test("retired stable writer rejects direct CI use and preserves the local valida
     if (!ok) expect(result.stderr).toContain("Publish → 正式版");
     expect(result.stdout).not.toMatch(/NPM_PUBLISH|CREATE_TAG|PUSH_TAG|POINTERS/);
   }
+});
+
+test("an existing beta on the wrong dist-tag stops before binary and CDN writes", () => {
+  const { run } = setup();
+  const result = run("publish-channel.mjs", ["--channel", "mcp"], {
+    TEST_PUBLISHED: "bailian-cli-core",
+    TEST_TAG: "1.2.0-beta.359",
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("mcp");
+  expect(result.stdout).not.toMatch(/BINARY|NPM_PUBLISH|POINTERS/);
 });

@@ -142,10 +142,34 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - name: 探测能力清单资产
+        id: capability-assets
+        run: |
+          set -euo pipefail
+          list_path="skills/bailian-protocol/references/guides/capability-list.md"
+          related_path="skills/bailian-protocol/references/guides/related-domains.md"
+          list_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$list_path")
+          related_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$related_path")
+          list_present=false
+          related_present=false
+          if [ "$list_entries" = "$list_path" ]; then list_present=true; fi
+          if [ "$related_entries" = "$related_path" ]; then related_present=true; fi
+          if [ "$list_present" != "$related_present" ]; then
+            echo "::error::Capability list and related domains must be added together"
+            exit 1
+          fi
+          echo "present=$list_present" >> "$GITHUB_OUTPUT"
+      - name: 安装隔离格式化工具
+        if: steps.capability-assets.outputs.present == 'true'
+        run: |
+          npm install --global oxfmt@0.68.0
+          echo "RELEASE_FORMATTER=$(command -v oxfmt)" >> "$GITHUB_ENV"
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
-      - name: 用发版 Skill 生成版本和中英文更新日志
+      - name: 用发版 Skill 生成版本、更新日志并核对能力清单
+        id: agent
         env:
+          RELEASE_AI_TRACE: "1"
           RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
           RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}
           RELEASE_CODEX_API_KEY: ${{ secrets.RELEASE_CODEX_API_KEY }}
@@ -174,6 +198,20 @@ jobs:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
           retention-days: 7
+      - name: 保存脱敏 AI 耗时与执行轨迹
+        if: always() && steps.agent.outputs.trace_dir != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-ai-trace
+          path: |
+            ${{ steps.agent.outputs.trace_dir }}/summary.md
+            ${{ steps.agent.outputs.trace_dir }}/timeline.md
+            ${{ steps.agent.outputs.trace_dir }}/events.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
 
   open:
     name: 创建稳定版发布 PR
@@ -404,40 +442,7 @@ jobs:
           cache: pnpm
           registry-url: "https://registry.npmjs.org/"
 
-      - name: 安装 gitleaks
-        run: |
-          set -euo pipefail
-          GITLEAKS_VERSION=8.21.2
-          curl -sSfL \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks version
-
-      - name: 准备各平台二进制归档工具 zip 和 tar
-        run: sudo apt-get update && sudo apt-get install -y zip
-
-      # bun build --compile leaves an invalid darwin linker signature. rcodesign
-      # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: 安装 rcodesign 为 macOS 文件签名
-        run: |
-          set -euo pipefail
-          RCODESIGN_VERSION=0.29.0
-          asset="apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          curl -fsSL -o "/tmp/${asset}" \
-            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/${asset}"
-          tar -xzf "/tmp/${asset}" -C /tmp
-          sudo install -m 755 \
-            "/tmp/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl/rcodesign" \
-            /usr/local/bin/rcodesign
-          rcodesign --version
-
-      - run: pnpm install --frozen-lockfile
-
-      # Binary compile uses `bun build --compile` CLI (not Bun.build API).
-      # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
+      - uses: ./.github/actions/setup-release
 
       - name: 发布 beta 版
         env:
@@ -453,21 +458,25 @@ jobs:
         # succeeds; re-runs reuse published bytes (never rebuild/clobber).
         run: node tools/release/publish-channel.mjs --channel "$RELEASE_CHANNEL"
 
-  # A new stable delivery always starts in its own run at the actual Gate merge SHA.
-  admission:
-    name: 核对发布或补发请求
+  # One runner keeps the verified files local. Only explicit repairs restore an archive.
+  delivery:
+    name: 正式版交付与补发
     if: >-
       (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live') ||
-      (github.event_name == 'workflow_dispatch' && inputs.repair != '')
-    outputs:
-      pr: ${{ steps.request.outputs.pr }}
-      destination: ${{ steps.request.outputs.destination }}
-      item: ${{ steps.request.outputs.item }}
-      evidence: ${{ steps.request.outputs.evidence }}
+      (github.event_name == 'workflow_dispatch' && inputs.repair != '' && !contains(inputs.repair, ':reconcile-oss:'))
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+      issues: read
+      pull-requests: read
+      id-token: write
     steps:
-      - name: 检查正式版发布条件并区分补发请求
+      - &request
+        name: 检查正式版发布条件并区分补发请求
         id: request
         env:
           MODE: ${{ inputs.mode }}
@@ -499,136 +508,76 @@ jobs:
             case "$destination" in
               npm|github) item=${argument:-all} ;;
               reconcile-oss) [[ "$argument" =~ ^[1-9][0-9]*$ ]] || exit 1; evidence=$argument ;;
-              resume-before-oss|finish-npm|promote|confirm-cdn) test -z "$argument" ;;
+              resume-before-oss|finish-npm|promote|confirm-cdn|sync-skills) test -z "$argument" ;;
               *) exit 1 ;;
             esac
           fi
           case "$destination" in
-            all|resume-before-oss|finish-npm|promote) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
+            all|resume-before-oss|finish-npm|promote|sync-skills) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
           esac
           printf 'pr=%s\ndestination=%s\nitem=%s\nevidence=%s\n' "$pr" "$destination" "$item" "$evidence" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { persist-credentials: false }
-      - name: 核实原始请求、合并提交与发布授权或待补发记录
+      - &source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", fetch-depth: 2, persist-credentials: false }
+      - &node
+        uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - &authorize
+        name: 核实原始请求、合并提交与发布授权或待补发记录
+        id: authorize
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_PR: ${{ steps.request.outputs.pr }}
         run: node tools/release/migration/agent-authorization.mjs
-  prepare:
-    name: 构建并保存正式版产物
-    needs: admission
-    outputs:
-      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
-      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
-      manifest_digest: ${{ steps.manifest.outputs.digest }}
-    if: github.event_name == 'repository_dispatch' && needs.admission.result == 'success'
-    permissions: { contents: read }
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
+
       - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-
-      - name: 安装 gitleaks
-        run: |
-          set -euo pipefail
-          GITLEAKS_VERSION=8.21.2
-          curl -sSfL \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks version
-
-      - name: 准备各平台二进制归档工具 zip 和 tar
-        run: sudo apt-get update && sudo apt-get install -y zip
-
-      # bun build --compile leaves an invalid darwin linker signature. rcodesign
-      # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: 安装 rcodesign 为 macOS 文件签名
-        run: |
-          set -euo pipefail
-          RCODESIGN_VERSION=0.29.0
-          asset="apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          curl -fsSL -o "/tmp/${asset}" \
-            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/${asset}"
-          tar -xzf "/tmp/${asset}" -C /tmp
-          sudo install -m 755 \
-            "/tmp/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl/rcodesign" \
-            /usr/local/bin/rcodesign
-          rcodesign --version
-
-      - run: pnpm install --frozen-lockfile
-
-      # Binary compile uses `bun build --compile` CLI (not Bun.build API).
-      # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
-
+        if: github.event_name == 'repository_dispatch'
+      - uses: ./.github/actions/setup-release
+        if: github.event_name == 'repository_dispatch'
       - name: 构建固定版本的发布产物
+        id: build
+        if: github.event_name == 'repository_dispatch'
         run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: 保存正式版补发产物
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: bundle
+        if: github.event_name == 'repository_dispatch'
         with:
           name: prepared-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bundle
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - id: manifest
-        run: echo "digest=sha256:$(sha256sum "$RUNNER_TEMP/bundle/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: 记录发布产物和来源
+      - name: 确认本次交付范围
+        id: route
         env:
-          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
-        run: |
-          sha256sum "$RUNNER_TEMP/bundle/manifest.json" >> "$GITHUB_STEP_SUMMARY"
-          echo "artifact=$ARTIFACT_ID digest=$ARTIFACT_DIGEST source=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
-
-  # A skipped build is valid only for recovery. A failed build never admits a writer.
-  route:
-    name: 确认本次交付范围
-    outputs:
-      pr: ${{ needs.admission.outputs.pr }}
-      destination: ${{ needs.admission.outputs.destination }}
-      item: ${{ needs.admission.outputs.item }}
-      evidence: ${{ needs.admission.outputs.evidence }}
-    needs: [admission, prepare]
-    if: ${{ !cancelled() && needs.admission.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          BUILD: ${{ needs.prepare.result }}
+          BUILD: ${{ steps.build.outcome }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             test "$BUILD" = success
           else
             test "$BUILD" = skipped
           fi
-  claim:
-    name: 锁定本次发布及原始产物
-    needs: [prepare, route]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.route.outputs.destination != 'reconcile-oss')
-    environment: release-automation
-    env: &bundle
-      RECEIPT_PR: ${{ needs.route.outputs.pr }}
-      ITEM: ${{ needs.route.outputs.item }}
-      RELEASE_DESTINATION: ${{ needs.route.outputs.destination }}
-      AGENT_ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
-      AGENT_ARTIFACT_DIGEST: sha256:${{ needs.prepare.outputs.artifact_digest }}
-      AGENT_MANIFEST_DIGEST: ${{ needs.prepare.outputs.manifest_digest }}
-    runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", fetch-depth: 2 }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
+      - name: 记录发布产物和来源
+        env:
+          PR: ${{ steps.request.outputs.pr }}
+          DESTINATION: ${{ steps.request.outputs.destination }}
+          SELECTION: ${{ steps.request.outputs.item }}
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: |
+          echo "RECEIPT_PR=$PR" >> "$GITHUB_ENV"
+          echo "RELEASE_DESTINATION=$DESTINATION" >> "$GITHUB_ENV"
+          echo "ITEM=$SELECTION" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            test -n "$ARTIFACT_ID" && test -n "$ARTIFACT_DIGEST" || exit 1
+            digest=$(sha256sum "$RUNNER_TEMP/bundle/manifest.json" | cut -d' ' -f1)
+            echo "AGENT_MANIFEST_DIGEST=sha256:$digest" >> "$GITHUB_ENV"
+            echo "AGENT_ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
+            echo "AGENT_ARTIFACT_DIGEST=sha256:$ARTIFACT_DIGEST" >> "$GITHUB_ENV"
+            echo "artifact=$ARTIFACT_ID digest=$ARTIFACT_DIGEST manifest=$digest source=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - &ledger-token
         id: ledger
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -636,259 +585,118 @@ jobs:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-      - run: node tools/release/migration/control.mjs claim all
+      - name: 锁定本次发布及原始产物
+        id: claim
+        run: node tools/release/migration/control.mjs claim all
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  github:
-    name: 上传 GitHub 发布文件
-    needs: [prepare, route, claim]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && ((github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss') || needs.route.outputs.destination == 'github'))
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs github "$ITEM"
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+      - name: 上传 GitHub 发布文件
+        id: github
+        if: contains(fromJSON('["all","resume-before-oss","github"]'), steps.request.outputs.destination)
+        run: node tools/release/migration/control.mjs github "$ITEM"
         env:
           GH_TOKEN: ${{ github.token }}
-  github-pointer:
-    name: 记录 GitHub 文件上传结果
-    needs: [prepare, route, github]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.github.result == 'success' && (github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss'))
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
-      - run: node tools/release/migration/control.mjs github-pointer all
+      - name: 记录 GitHub 文件上传结果
+        id: github_pointer
+        if: steps.github.outcome == 'success' && steps.request.outputs.destination != 'github'
+        run: node tools/release/migration/control.mjs github-pointer all
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  oss-reserve:
-    name: 登记 OSS 上传任务
-    needs: [prepare, route, github-pointer]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.github-pointer.result == 'success')
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
-      - run: node tools/release/migration/control.mjs oss-reserve all
+      - name: 登记 OSS 上传任务
+        id: oss_reserve
+        if: steps.github_pointer.outcome == 'success'
+        run: node tools/release/migration/control.mjs oss-reserve all
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  oss-once:
-    name: 上传 OSS 文件
-    needs: [prepare, route, oss-reserve]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-reserve.result == 'success')
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions:
-      {
-        contents: read,
-        actions: read,
-        checks: read,
-        issues: read,
-        pull-requests: read,
-        id-token: write,
-      }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs oss-once all
+      - name: 上传 OSS 文件
+        id: oss
+        if: steps.oss_reserve.outcome == 'success'
+        run: node tools/release/migration/control.mjs oss-once all
         env:
           GH_TOKEN: ${{ github.token }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
-  oss-confirm:
-    name: 记录 OSS 上传结果
-    needs: [prepare, route, oss-once]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-once.result == 'success')
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
-      - run: node tools/release/migration/control.mjs oss-confirm all
+      - name: 记录 OSS 上传结果
+        id: oss_confirm
+        if: steps.oss.outcome == 'success'
+        run: node tools/release/migration/control.mjs oss-confirm all
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  github-public:
-    name: 公开 GitHub Release
-    needs: [prepare, route, claim, oss-confirm]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs github-public all
+      - name: 公开 GitHub Release
+        id: github_public
+        if: steps.oss_confirm.outcome == 'success' || steps.request.outputs.destination == 'finish-npm'
+        run: node tools/release/migration/control.mjs github-public all
         env:
           GH_TOKEN: ${{ github.token }}
-  npm-plan:
-    name: 确认待发布的 npm 包
-    needs: [prepare, route, claim, github-public]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'npm' || needs.route.outputs.destination == 'promote' || needs.github-public.result == 'success'))
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
-      - run: node tools/release/migration/control.mjs npm-plan all
+      - name: 确认待发布的 npm 包
+        id: npm_plan
+        if: steps.github_public.outcome == 'success' || steps.request.outputs.destination == 'npm' || steps.request.outputs.destination == 'promote'
+        run: node tools/release/migration/control.mjs npm-plan all
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  npm-write:
-    name: 按依赖顺序发布 npm 包
-    outputs:
-      execution: ${{ github.run_id }}/${{ github.run_attempt }}
-    needs: [prepare, route, npm-plan]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-plan.result == 'success')
-    environment: release-npm-publish
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions:
-      {
-        contents: read,
-        actions: read,
-        checks: read,
-        issues: read,
-        pull-requests: read,
-        id-token: write,
-      }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: bash tools/release/migration/setup-npm.sh
-      - run: node tools/release/migration/control.mjs npm-write all
+      - name: 准备 npm 发布工具
+        if: steps.npm_plan.outcome == 'success'
+        run: bash tools/release/migration/setup-npm.sh
+      - name: 按依赖顺序发布 npm 包
+        id: npm
+        if: steps.npm_plan.outcome == 'success'
+        run: |
+          node tools/release/migration/control.mjs npm-write all
+          echo "execution=$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
-  npm-confirm:
-    name: 记录 npm 发布结果
-    needs: [prepare, route, npm-write]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && needs.npm-write.result == 'success' && needs.route.outputs.destination != 'npm'
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
-      - run: node tools/release/migration/control.mjs npm-confirm all
+      - name: 记录 npm 发布结果
+        id: npm_confirm
+        if: steps.npm.outcome == 'success' && steps.request.outputs.destination != 'npm'
+        run: node tools/release/migration/control.mjs npm-confirm all
         env:
-          NPM_WRITE_EXECUTION: ${{ needs.npm-write.outputs.execution }}
+          NPM_WRITE_EXECUTION: ${{ steps.npm.outputs.execution }}
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  cdn:
-    name: 更新 CDN 默认下载版本
-    needs: [prepare, route, npm-confirm]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-confirm.result == 'success')
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions:
-      {
-        contents: read,
-        actions: read,
-        checks: read,
-        issues: read,
-        pull-requests: read,
-        id-token: write,
-      }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs cdn all
+      - name: 更新 CDN 默认下载版本
+        id: cdn
+        if: steps.npm_confirm.outcome == 'success'
+        run: node tools/release/migration/control.mjs cdn all
         env:
           GH_TOKEN: ${{ github.token }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
-  complete:
-    name: 确认正式版发布完成
-    needs: [prepare, route, claim, cdn]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'confirm-cdn' || needs.cdn.result == 'success'))
-    environment: release-automation
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - *ledger-token
       - name: Confirm automatic delivery
         id: confirm
-        run: |
-          node tools/release/migration/control.mjs complete all
-
+        if: steps.cdn.outcome == 'success' || steps.request.outputs.destination == 'confirm-cdn' || steps.request.outputs.destination == 'sync-skills'
+        run: node tools/release/migration/control.mjs complete all
         env:
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+
+  # A manual OSS reconciliation cannot request OIDC or publish anything.
   reconcile:
     name: 核实人工补齐的 OSS 文件
-    needs: [prepare, route]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (github.event_name == 'workflow_dispatch' && needs.route.outputs.destination == 'reconcile-oss')
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.repair, ':reconcile-oss:')
     environment: release-automation
-    env: *bundle
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
+      - *request
+      - *source
+      - *node
+      - *authorize
       - *ledger-token
-      - run: node tools/release/migration/control.mjs oss-reconcile all
+      - id: reconcile
+        run: node tools/release/migration/control.mjs oss-reconcile all
         env:
-          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
-          RECONCILIATION_PR: ${{ needs.route.outputs.evidence }}
+          RECEIPT_PR: ${{ steps.request.outputs.pr }}
+          RELEASE_DESTINATION: ${{ steps.request.outputs.destination }}
+          ITEM: ${{ steps.request.outputs.item }}
+          RECONCILIATION_PR: ${{ steps.request.outputs.evidence }}
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}

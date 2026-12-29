@@ -1,4 +1,10 @@
-import { BailianError, ExitCode, mapApiError, resolveRecoveryConfigName } from "bailian-cli-core";
+import {
+  BailianError,
+  CredentialError,
+  ExitCode,
+  mapApiError,
+  resolveRecoveryConfigName,
+} from "bailian-cli-core";
 import { expect, test, vi } from "vite-plus/test";
 import { errorHint, handleError, normalizeError } from "../src/error-handler.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
@@ -97,14 +103,31 @@ test("handleError: confirmation preserves its structured subtype and guidance", 
 });
 
 test("model-auth guidance uses the invocation binary and does not leak into console errors", async () => {
-  const auth = JSON.parse(await render(new BailianError("No key", ExitCode.AUTH))).error;
-  expect(auth.hint).toContain("kscli auth status");
+  const auth = JSON.parse(
+    await render(new CredentialError("missing-api-key", "No key"), "json", {
+      commandPrefix: "aliyun bl",
+    }),
+  ).error;
+  expect(auth.hint).toContain("aliyun bl auth status");
   const consoleError = new BailianError(
     "No console token",
     ExitCode.AUTH,
     "Run kscli auth login --oauth",
   );
   expect(JSON.parse(await render(consoleError))).toEqual(consoleError.toJSON());
+});
+
+test("OAuth recovery checks the login command path and pins the selected profile", async () => {
+  const error = new CredentialError("missing-aliyun-session", "Missing OAuth session");
+  const payload = JSON.parse(
+    await render(error, "json", {
+      commandPrefix: "bl",
+      hasCommand: (path) => path === "auth login",
+      configName: "prod",
+    }),
+  );
+  expect(payload.error.hint).toContain("bl auth login --oauth --config prod");
+  expect(await render(error, "json", { hasCommand: kscliHasCommand })).not.toContain("auth login");
 });
 
 test("free-tier hint appends for AllocationQuota.FreeTierOnly when product supports usage", async () => {
@@ -232,7 +255,7 @@ test("recovery hints append --config when a named profile is active", async () =
   expect(freeTierHint).toContain("bl usage freetier --off --model <model> --config prod");
 
   const authHint = JSON.parse(
-    await render(new BailianError("No key", ExitCode.AUTH), "json", {
+    await render(new CredentialError("missing-api-key", "No key"), "json", {
       commandPrefix: "bl",
       configName: "prod",
     }),
@@ -252,7 +275,7 @@ test("recovery hints append --config when a named profile is active", async () =
 
 test("recovery hints omit --config for the implicit default profile", async () => {
   const payload = JSON.parse(
-    await render(new BailianError("No key", ExitCode.AUTH), "json", { commandPrefix: "bl" }),
+    await render(new CredentialError("missing-api-key", "No key"), "json", { commandPrefix: "bl" }),
   ).error;
   expect(payload.hint).toContain("bl auth status");
   expect(payload.hint).not.toContain("--config");
@@ -268,7 +291,7 @@ test("recovery hints keep explicit --config default when active profile is named
   expect(resolveRecoveryConfigName({ flags: {}, configName: undefined })).toBeUndefined();
 
   const hint = JSON.parse(
-    await render(new BailianError("No key", ExitCode.AUTH), "json", {
+    await render(new CredentialError("missing-api-key", "No key"), "json", {
       commandPrefix: "bl",
       configName: "default",
     }),
@@ -294,7 +317,7 @@ test("setRecoveryConfigName retargets free-tier and missing-api-key hints to def
 
   const authHint = JSON.parse(
     await render(
-      new BailianError("No key", ExitCode.AUTH),
+      new CredentialError("missing-api-key", "No key"),
       "json",
       { commandPrefix: "bl", configName: "prod" },
       (reporter) => reporter.setRecoveryConfigName("default"),
@@ -319,4 +342,105 @@ test("Dash key rejection preserves the service error and suggests configuring a 
       "bl auth login --api-key <your-key> --base-url <url> --config selected",
     ),
   });
+});
+
+test("unrelated AUTH failures and service denials never suggest a model key", () => {
+  expect(
+    errorHint(new BailianError("Role missing", ExitCode.AUTH, "Authorize the role."), "bl"),
+  ).toBe("Authorize the role.");
+  expect(errorHint(new BailianError("Permission denied", ExitCode.AUTH), "bl")).toBeUndefined();
+  const denied = mapApiError(403, { code: "Forbidden", message: "Not authorized" });
+  expect(errorHint(denied, "bl")).toBeUndefined();
+  expect(denied.message).toBe("Not authorized");
+});
+
+test.each(["en-US", "zh-CN"] as const)(
+  "credential guidance is localized and preserves host and profile (%s)",
+  (language) => {
+    const hint = (error: BailianError) =>
+      errorHint(error, "aliyun bl", (text) => (typeof text === "string" ? text : text[language]), {
+        configName: "review",
+      });
+    for (const error of [
+      new CredentialError("missing-api-key", "Missing"),
+      mapApiError(401, { code: "InvalidApiKey", message: "Rejected" }),
+    ]) {
+      expect(hint(error)).toContain(
+        "https://bailian.console.aliyun.com/cn-beijing/?tab=app#/api-key",
+      );
+      expect(hint(error)).toContain(
+        "aliyun bl auth login --api-key <your-key> --base-url <url> --config review",
+      );
+      expect(hint(error)).toContain(language === "zh-CN" ? "创建" : "Create");
+    }
+    for (const reason of ["missing-console-token", "missing-openapi-pair"] as const) {
+      const guidance = hint(new CredentialError(reason, "Missing"));
+      expect(guidance).toContain("aliyun bl auth login --oauth --config review");
+      expect(guidance).toContain(language === "zh-CN" ? "浏览器" : "browser");
+      expect(guidance).not.toMatch(/https?:|--api-key/u);
+      if (reason === "missing-openapi-pair")
+        expect(guidance).toContain("aliyun bl auth login --open-api --config review");
+      else expect(guidance).not.toContain("--open-api");
+    }
+  },
+);
+
+test("invalid model key keeps the existing task recovery and appends guidance once", () => {
+  const recovery = "Check bl music task get --task-id example";
+  const rejected = (hint: string) =>
+    new BailianError("Rejected", ExitCode.GENERAL, hint, {
+      api: { httpStatus: 401, apiCode: "InvalidApiKey" },
+    });
+  const hint = errorHint(rejected(recovery), "bl")!;
+  expect(hint).toContain(recovery);
+  expect(hint).toContain("bl auth login --api-key");
+  expect(errorHint(rejected(hint), "bl")).toBe(hint);
+});
+
+test("unavailable auth commands are omitted from recovery", async () => {
+  const options = { commandPrefix: "kscli", hasCommand: kscliHasCommand };
+  for (const failure of [
+    new CredentialError("missing-api-key", "No key"),
+    mapApiError(401, { code: "invalid_api_key", message: "bad key" }),
+    new DOMException("Timeout", "TimeoutError"),
+  ]) {
+    const hint = JSON.parse(await render(failure, "json", options)).error.hint;
+    expect(hint).not.toContain("kscli auth");
+    if (failure instanceof BailianError) expect(hint).toContain("DASHSCOPE_API_KEY");
+  }
+});
+
+test("model endpoints select the corresponding API key page independently of Console", () => {
+  for (const [baseUrl, region] of [
+    ["https://dashscope-us.aliyuncs.com", "us-east-1"],
+    ["https://example.eu-central-1.maas.aliyuncs.com", "eu-central-1"],
+    ["https://dashscope-intl.aliyuncs.com", "ap-southeast-1"],
+  ] as const) {
+    const hint = errorHint(new CredentialError("missing-api-key", "Missing"), "bl", undefined, {
+      baseUrl,
+    });
+    expect(hint).toContain(`https://modelstudio.console.alibabacloud.com/${region}/`);
+    expect(hint).toContain("api-key");
+  }
+});
+
+test("site and region remain independent when a command overrides its saved site", () => {
+  const hint = errorHint(new CredentialError("missing-console-token", "missing"), "bl", undefined, {
+    consoleSite: "domestic",
+    consoleRegion: "ap-southeast-1",
+    configName: "overseas",
+  });
+  expect(hint).toContain(
+    "--oauth --console-site domestic --console-region ap-southeast-1 --config overseas",
+  );
+  for (const [consoleSite, consoleRegion, domain] of [
+    ["international", "cn-beijing", "modelstudio.console.alibabacloud.com"],
+    ["domestic", "ap-southeast-1", "bailian.console.aliyun.com"],
+  ] as const) {
+    const guide = errorHint(new CredentialError("missing-api-key", "missing"), "bl", undefined, {
+      consoleSite,
+      consoleRegion,
+    });
+    expect(guide).toContain(`${domain}/${consoleRegion}/`);
+  }
 });

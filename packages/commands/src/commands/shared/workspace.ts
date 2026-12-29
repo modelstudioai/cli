@@ -11,6 +11,8 @@ import {
   type Settings,
 } from "bailian-cli-core";
 
+export const WORKSPACE_CONFIG_ARGS = "config set --key workspace_id --value <id>";
+
 export const WORKSPACE_FLAG = {
   workspaceId: {
     type: "string",

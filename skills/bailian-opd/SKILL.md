@@ -1,27 +1,30 @@
 ---
 name: bailian-opd
 metadata:
-  version: "2.27.0"
+  version: "2.30.0"
   requires:
     bins: ["bl", "node"]
 description: >-
-  Guided end-to-end pure Model OPD distillation (pg_opd) on Alibaba Cloud Bailian:
+  Guided end-to-end pure Model OPD distillation (pg_opd full-parameter or pg_opd_lora LoRA) on Alibaba Cloud Bailian:
   authorize → dataset validate → parameter probes → dry-run consent gate →
   confirmed submit → verified terminal state, driven by deterministic scripts.
   Use when the user wants to distill a student model from a teacher model
   (teacher_model / OPD / 蒸馏 / 在线蒸馏) and run the whole creation chain safely.
   Not for RL / agentic rollout training, SFT/DPO/CPT fine-tuning, or deployment
   (those go to bailian-finetune); not for model selection advice
-  (bailian-model-recommend).
+  (bailian-cli, bl advisor recommend).
 ---
 
 # Bailian OPD Distillation Workflow
 
-Create a pure Model OPD training job (`training_type=pg_opd`, top-level
+Create a pure Model OPD training job (`training_type=pg_opd` full-parameter, or
+`pg_opd_lora` LoRA efficient training via `--training-type pg-opd-lora`; top-level
 `teacher_model`, no rollout/reward functions, no Function Compute) with the
 highest possible first-run success rate. Gate logic lives in deterministic
 scripts under `scripts/`; the agent orchestrates, presents findings, and obtains
 consent — it does not re-implement gates or guess flags.
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 > **CRITICAL — shared protocol first.** Before executing anything, Read
 > `../bailian-protocol/SKILL.md` and follow it: mandatory version pre-flight
@@ -56,17 +59,17 @@ consent — it does not re-implement gates or guess flags.
 Bundled scripts already carry the protocol `script` attribution
 (`BAILIAN_CALLER_TYPE=script`, `BAILIAN_CALLER_NAME` from `--caller-name`).
 For inline `bl` commands the agent runs itself, use the protocol `agent`
-template, e.g.:
+template. Substitute the current host and the version from this Skill’s metadata.
 
 ```bash
-BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-opd BAILIAN_SKILL_VERSION=2.10.2 bl finetune opd authorize --authorize --yes
+BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-opd BAILIAN_SKILL_VERSION=<metadata.version> bl finetune opd authorize --dry-run
 ```
 
 ## Prerequisites
 
-- `bl` installed and up to date (protocol version pre-flight); `node` >= 18 on PATH.
+- `bl` installed and up to date (protocol version pre-flight); `node` >= 18.17.0 on PATH for the npm CLI.
 - **Two logins**: API key (`bl auth login --api-key <key> --base-url <url>`) for data/params/create, and
-  Console (`bl auth login --console`) for the OPD feature authorize probe.
+  a Console session (prefer `bl auth login --oauth`) for the OPD feature authorize probe.
 - OPD is invite-only (邀测): the account whitelist must be enabled. Published
   student/teacher pairs and sizing: the official OPD docs "模型与训练单元"
   section (the CLI warns on unpublished pairs).
@@ -75,7 +78,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-o
 
 ### 0. Protocol pre-flight
 
-Run the protocol version pre-flight; check `node --version` (>= 18) and
+Run the protocol version pre-flight; check `node --version` (>= 18.17.0 for the npm CLI) and
 `bl auth status`. Missing Console login blocks only the authorize stage — the
 preflight report still surfaces everything else.
 
@@ -120,18 +123,32 @@ pure distillation; `rollout_extra.solution` passes through untouched. Data size:
 `batch-fit` stage computes the step count and blocks zero-step configurations
 (they fail at execution time, after billing starts).
 
+**LoRA efficient training (高效训练).** Only when the user asks for LoRA: add
+`--training-type pg-opd-lora` to BOTH `opd-preflight.mjs` and `opd-submit.mjs`
+(same value; omitting it means full-parameter `pg_opd`). The scripts forward the
+option verbatim to the two parameter queries, the run preview and the create
+call. LoRA hyper-parameters are ordinary `--hp` keys sent as-is (no defaults are
+filled by the CLI): `lora_rank` (8/16/32/64), `lora_alpha` (16/32/64/128),
+`lora_dropout` (0 ≤ value < 0.2; `--hp lora_dropout=0` is kept), and
+`lora_target_modules` (free text, e.g. `all-linear`). Verified Beijing pairs:
+`qwen3.5-27b ← qwen3.8-flash` at MTU4 x 24, `qwen3.5-27b ← qwen3.8-max` at MTU4 x
+80; other pairs — size from the actual resource configuration and say so. If the
+installed `bl` rejects `--training-type`, stop and ask the user to upgrade the
+CLI; never drop the option and retry (that would create a full-parameter job).
+
 ### 3. Preflight report and remediation
 
 Run `opd-preflight.mjs` (read-only; aggregates all stages in one pass). Present
 the report. Blocked stages → follow their `remediation`:
 
-- Console login missing → `bl auth login --console`.
+- Console login missing → prefer `bl auth login --oauth`. The compatible `bl auth login --console` flow may create an ordinary API Key.
 - Service roles `REQUIRES_USER_ACTION` → surface the manual authorization links
   verbatim; the CLI never creates roles.
 - `business-enabled: MISSING` → **only after explicit user confirmation**, run
   inline: `bl finetune opd authorize --authorize --yes`. The scripts never enable.
-- Empty parameter schema → the student is not registered for pg_opd; pick a
-  published student.
+- Empty parameter schema → the student is not registered for the selected
+  training type (`pg_opd`, or `pg_opd_lora` with `--training-type pg-opd-lora`);
+  pick a published student.
 - Workspace 400/403 → the workspace does not match the API key; fix
   `--workspace-id` / config.
 - `batch-fit` blocked (0 training steps) → add data to at least
@@ -168,7 +185,8 @@ was given after step 4. Local paths are validated and uploaded inside this run.
 On create failure/timeout the script **never retries**; it runs a
 duplicate-creation guard (the server can persist a job and still return 500) and
 reports `duplicate_check`. `possibly_created` → attach to that job, do not
-resubmit. `unknown` → stop and report the uncertainty.
+resubmit. `unknown` → stop and report the uncertainty. The guard only considers
+jobs of the same training type, student and teacher in the given workspace.
 
 ### 6. Monitor to a verified terminal state
 
@@ -187,8 +205,8 @@ Success = terminal `SUCCEEDED` **and** checkpoints listed (the wait script
 includes them). Give the protocol one-line summary. Export / deployment /
 metrics → soft hand-off to skill `bailian-finetune` (`bl finetune checkpoints /
 export / metrics`, then `bl deploy`). Listing jobs: `bl finetune list` (there is
-no `opd list`). Call monitoring / logs / alerts → skill `bailian-cli`
-(`bl monitor` / `bl log` / `bl alert --help`).
+no `opd list`). Call monitoring / logs / alerts → skill `bailian-ops`
+(`bl monitor --help`). Follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs) for missing skills.
 
 ## Related capability scope
 
@@ -208,7 +226,7 @@ Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` 
 | Signal                                                                                   | Meaning                                                                                                                             | Action                                                                                                                  |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | exit 2                                                                                   | usage / local guard (missing MTU fields, bad charge_type, TP ≠ GPUs/node, 0 training steps, mini-batch too large, schema violation) | fix inputs; nothing was uploaded or created                                                                             |
-| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key <key> --base-url <url>` / `--console`                                                          |
+| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key <key> --base-url <url>` / `--oauth`                                                            |
 | exit 5                                                                                   | poll timeout                                                                                                                        | job still alive; resume waiting                                                                                         |
 | exit 6                                                                                   | network                                                                                                                             | retry the read-only step; never blind-retry create                                                                      |
 | exit 7                                                                                   | `requires_confirmation`                                                                                                             | normal control flow — obtain consent, then `--yes`/`--confirmed`                                                        |

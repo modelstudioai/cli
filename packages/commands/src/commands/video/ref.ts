@@ -1,10 +1,8 @@
 import {
   defineCommand,
   videoGeneratePath,
-  taskPath,
   type DashScopeVideoRefRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   resolveOutputDir,
   BailianError,
   ExitCode,
@@ -14,7 +12,8 @@ import {
   CONCURRENT_FLAG,
   redactDataUri,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, videoActivationNote } from "../shared/model-activation.ts";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
@@ -97,8 +96,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<res>",
       description: {
-        "en-US": "Resolution: 720P or 1080P (default: 1080P)",
-        "zh-CN": "分辨率：720P 或 1080P（默认：1080P）",
+        "en-US":
+          "Resolution tier: 480P / 720P / 1080P (default: 1080P; valid values depend on the model)",
+        "zh-CN": "分辨率档位：480P / 720P / 1080P（默认：1080P；可选值随模型而定）",
       },
     },
     ratio: {
@@ -196,6 +196,7 @@ export default defineCommand({
     );
   },
   notes: [
+    videoActivationNote,
     {
       "en-US":
         "Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.",
@@ -207,6 +208,12 @@ export default defineCommand({
         "Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.",
       "zh-CN":
         "省略 --duration 时使用模型 API 默认值（HappyWan 为智能时长），不再固定为 5 秒。HappyWan 的 --duration 必须是整数：-1 或 2–45。--image-voice / --video-voice 按位置配对，数量不得超过对应媒体数量。",
+    },
+    {
+      "en-US":
+        "Resolution tiers by model: happywan, happywan-prime and wan3.0-video accept 480P / 720P / 1080P (4K only on happywan-prime); happyhorse r2v accepts 480P except happyhorse-1.0-r2v; wan2.7-series models accept only 720P / 1080P.",
+      "zh-CN":
+        "各模型分辨率档位：happywan、happywan-prime 与 wan3.0-video 支持 480P / 720P / 1080P（4K 仅 happywan-prime）；happyhorse r2v 支持 480P，但 happyhorse-1.0-r2v 不支持；wan2.7 系列仅支持 720P / 1080P。",
     },
     HAPPYWAN_ENDPOINT_NOTE,
     VIDEO_TASK_ENDPOINT_NOTE,
@@ -367,7 +374,7 @@ export default defineCommand({
           async: true,
         }),
       "tasks",
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const taskIds = responses.map((response) => response.output.task_id);
 
@@ -389,21 +396,11 @@ export default defineCommand({
 
     const results = await Promise.all(
       taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(client, {
-          output: ctx.output,
-          url: client.url(taskPath(taskId)),
-          intervalSec: pollInterval,
-          timeoutSec: refTimeout,
-          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-          isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-          getErrorMessage: (data) => {
-            const output = (data as DashScopeTaskResponse).output;
-            return output.message || output.code || undefined;
-          },
+        pollDashScopeTask({ ...ctx, client, settings: { timeout: refTimeout } }, taskId, {
+          pollInterval,
         }),
       ),
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const videos: Array<{ taskId: string; videoUrl: string }> = [];
     for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {

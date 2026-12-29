@@ -11,6 +11,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
+import { withIsolatedHome } from "e2e/isolation";
 import * as commands from "../../src/index.ts";
 
 const identity = { binName: "bl", clientName: "test", npmPackage: "test", version: "0.0.0" };
@@ -652,28 +653,43 @@ test.each(displays)(
 test.each(displays)(
   "real dataset validation keeps the full failure report and exit code: %j",
   async (display) => {
-    await withDatasetFixture('{"messages":[]}\n', async (file) => {
-      const result = await invoke(
-        {
-          name: "invalid",
-          command: commands.datasetValidate,
-          flags: { file, fullValidate: true },
-          response: {},
-        },
-        display,
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.strayOut).toBe("");
-      expect(result.strayErr).toBe("");
-      expect(result.results).toBe(1);
-      expect(result.requests).toEqual([]);
-      const data = JSON.parse(result.stdout);
-      expect(data.valid).toBe(false);
-      expect(data.filePath).toBe(file);
-      expect(data.errors.length).toBeGreaterThan(0);
-      if (display.format === "json")
-        expect(JSON.parse(result.stderr).error.message).toContain("Dataset validation failed:");
-      else expect(result.stderr).toContain("Error: Dataset validation failed:");
+    // An isolated empty config dir: no dataset type configuration snapshot, so
+    // auto mode degrades to the legacy checkers with an explicit warning.
+    await withIsolatedHome(async () => {
+      await withDatasetFixture('{"messages":[]}\n', async (file) => {
+        const result = await invoke(
+          {
+            name: "invalid",
+            command: commands.datasetValidate,
+            flags: { file, fullValidate: true },
+            response: {},
+          },
+          display,
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.strayOut).toBe("");
+        expect(result.strayErr).toBe("");
+        expect(result.results).toBe(1);
+        expect(result.requests).toEqual([]);
+        expect(result.stderr).toMatch(
+          display.format === "json"
+            ? /DATASET_TYPE_CONFIG_UNAVAILABLE/
+            : /Warning: Dataset type configuration unavailable/,
+        );
+        const data = JSON.parse(result.stdout);
+        expect(data.valid).toBe(false);
+        expect(data.filePath).toBe(file);
+        expect(data.errors.length).toBeGreaterThan(0);
+        if (display.format === "json") {
+          const errors = result.stderr
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+            .filter((record) => record.error);
+          expect(errors).toHaveLength(1);
+          expect(errors[0].error.message).toContain("Dataset validation failed:");
+        } else expect(result.stderr).toContain("Error: Dataset validation failed:");
+      });
     });
   },
 );
@@ -681,50 +697,54 @@ test.each(displays)(
   "real upload retains validation warnings under quiet and multipart bytes: %j",
   async (display) => {
     const contents = '{"messages":[{"role":"assistant","content":"fixture response"}]}\n';
-    await withDatasetFixture(contents, async (file) => {
-      const result = await invoke(
-        {
-          name: "upload",
-          command: commands.datasetUpload,
-          flags: { file, fullValidate: true },
-          response: {
-            id: "file-upload",
-            filename: "fixture.jsonl",
-            bytes: contents.length,
-            purpose: "fine-tune",
-            request_id: "upload-request",
+    await withIsolatedHome(async () => {
+      await withDatasetFixture(contents, async (file) => {
+        const result = await invoke(
+          {
+            name: "upload",
+            command: commands.datasetUpload,
+            flags: { file, fullValidate: true },
+            response: {
+              id: "file-upload",
+              filename: "fixture.jsonl",
+              bytes: contents.length,
+              purpose: "fine-tune",
+              request_id: "upload-request",
+            },
           },
-        },
-        display,
-      );
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(result.strayOut).toBe("");
-      expect(result.strayErr).toBe("");
-      expect(result.results).toBe(1);
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        file_id: "file-upload",
-        name: "fixture.jsonl",
-        request_id: "upload-request",
-      });
-      const [request] = result.requests as { method: string; body: FormData }[];
-      expect(result.requests).toHaveLength(1);
-      expect(request!.method).toBe("POST");
-      expect(request!.body).toBeInstanceOf(FormData);
-      expect(request!.body.get("purpose")).toBe("fine-tune");
-      expect(await (request!.body.get("file") as Blob).text()).toBe(contents);
-      if (display.format === "json") {
-        const warnings = result.stderr
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line))
-          .filter((record) => record.warning);
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0].warning.code).toBe("DATASET_VALIDATION_WARNINGS");
-        expect(warnings[0].warning.details.file).toBe(file);
-        expect(warnings[0].warning.details.warnings).toEqual(
-          expect.arrayContaining([expect.objectContaining({ code: "NO_USER_ROLE" })]),
+          display,
         );
-      } else expect(result.stderr).toContain("warning(s)");
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(result.strayOut).toBe("");
+        expect(result.strayErr).toBe("");
+        expect(result.results).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          file_id: "file-upload",
+          name: "fixture.jsonl",
+          request_id: "upload-request",
+        });
+        const [request] = result.requests as { method: string; body: FormData }[];
+        expect(result.requests).toHaveLength(1);
+        expect(request!.method).toBe("POST");
+        expect(request!.body).toBeInstanceOf(FormData);
+        expect(request!.body.get("purpose")).toBe("fine-tune");
+        expect(await (request!.body.get("file") as Blob).text()).toBe(contents);
+        if (display.format === "json") {
+          const warnings = result.stderr
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+            .filter((record) => record.warning);
+          expect(warnings.map((record) => record.warning.code)).toEqual([
+            "DATASET_TYPE_CONFIG_UNAVAILABLE",
+            "DATASET_VALIDATION_WARNINGS",
+          ]);
+          expect(warnings[1].warning.details.file).toBe(file);
+          expect(warnings[1].warning.details.warnings).toEqual(
+            expect.arrayContaining([expect.objectContaining({ code: "NO_USER_ROLE" })]),
+          );
+        } else expect(result.stderr).toContain("warning(s)");
+      });
     });
   },
 );

@@ -6,6 +6,7 @@ import {
   exportCheckpoint,
   getFineTune,
   getFineTuneLogs,
+  getFineTuneParams,
   getProfile,
   isTrainingTypeCli,
   listCheckpoints,
@@ -30,6 +31,58 @@ const OPD_BODY: CreateFineTuneRequest = {
 };
 
 describe("fine-tune OPD API shapes", () => {
+  test("createFineTune forwards a LoRA body with training_type=pg_opd_lora and verbatim LoRA hyper-parameters", async () => {
+    const { client, requestJson } = mockClient();
+    const body: CreateFineTuneRequest = {
+      model: "qwen3.5-27b",
+      training_type: "pg_opd_lora",
+      teacher_model: "qwen3.8-max",
+      training_datasets: [{ type: "training", data_source_type: "file_id", file_id: "file-train" }],
+      hyper_parameters: {
+        lora_rank: 64,
+        lora_alpha: 64,
+        lora_dropout: 0,
+        lora_target_modules: "all-linear",
+      },
+      resource_config: { charge_type: "mtu_postpaid", mtu_spec_code: "MTU4", mtu_capacity: 80 },
+    };
+    await createFineTune(client, body);
+    expect(requestJson).toHaveBeenCalledWith({
+      path: "/api/v1/fine-tunes",
+      method: "POST",
+      body,
+      headers: undefined,
+      signal: undefined,
+    });
+  });
+
+  test.each([
+    { trainingType: "pg_opd", expected: "training_type=pg_opd" },
+    { trainingType: "pg_opd_lora", expected: "training_type=pg_opd_lora" },
+  ])(
+    "getFineTuneParams sends $expected with input_model, param_type, mtu_spec_code and the workspace header",
+    async ({ trainingType, expected }) => {
+      const { client, requestJson } = mockClient();
+      await getFineTuneParams(client, {
+        inputModel: "qwen3.5-27b",
+        trainingType,
+        paramType: "resource",
+        mtuSpecCode: "MTU4",
+        workspaceId: "ws-xxx",
+      });
+      const call = requestJson.mock.calls[0]![0];
+      expect(call.method).toBe("GET");
+      expect(call.path).toMatch(/^\/api\/v1\/fine-tunes\/fine-tunes-params\?/);
+      const query = new URL(call.path, "https://example.invalid").searchParams;
+      expect(query.get("input_model")).toBe("qwen3.5-27b");
+      expect(query.get("training_type")).toBe(trainingType);
+      expect(call.path).toContain(expected);
+      expect(query.get("param_type")).toBe("resource");
+      expect(query.get("mtu_spec_code")).toBe("MTU4");
+      expect(call.headers).toEqual({ "X-DashScope-WorkSpace": "ws-xxx" });
+    },
+  );
+
   test("createFineTune forwards the OPD body verbatim (descriptors, teacher, resource_config)", async () => {
     const { client, requestJson } = mockClient();
     await createFineTune(client, OPD_BODY);

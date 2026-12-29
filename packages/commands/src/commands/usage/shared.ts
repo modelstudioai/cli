@@ -9,6 +9,7 @@ import {
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
+import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 
 import {
   renderTableHeader,
@@ -46,7 +47,7 @@ export function requireWorkspaceId(settings: Settings, commandPrefix: string): s
   if (settings.workspaceId) return settings.workspaceId;
 
   throw new BailianError(
-    `workspace-id is required. Set via --workspace-id, BAILIAN_WORKSPACE_ID, or \`${formatCommand(commandPrefix, "config set workspace_id <id>")}\`.`,
+    `workspace-id is required. Set via --workspace-id, BAILIAN_WORKSPACE_ID, or \`${formatCommand(commandPrefix, WORKSPACE_CONFIG_ARGS)}\`.`,
     ExitCode.GENERAL,
     `Run \`${formatCommand(commandPrefix, "workspace list")}\` to view available workspaces.`,
   );
@@ -97,7 +98,9 @@ export interface ModelInfo {
 }
 
 export async function fetchAllModels(client: Client): Promise<ModelInfo[]> {
-  const allModels = await fetchModelListAll((api, data) => client.console(api, data));
+  const allModels = await fetchModelListAll((api, data) =>
+    client.console(api, data, { readOnly: true }),
+  );
   return allModels
     .filter((item) => typeof item.model === "string" && item.model)
     .map((item) => ({
@@ -249,6 +252,7 @@ export async function queryFreeTierQuotaAsyn(
     }),
     FREE_TIER_ASYN_MAX_POLLS,
     options.signal,
+    { readOnly: true },
   );
 
   if (!raw) {

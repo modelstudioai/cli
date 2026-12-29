@@ -56,7 +56,7 @@
 - `config ui` 使用占位文字展示内置默认值。保存时只提交用户填写或选择的值，防止把默认模型和公共 `base_url` 写成显式配置。
 - `config ui` 只读展示本地 agent 生态：Skills 跨全部 agent skill 目录（`~/.agents/skills` 及各 agent 的 `skills/`，含软链接）按 id 聚合并标注安装来源；MCP、Agents 从各 agent 本地配置读取。
 - `config ui` 提供 Assets 资产管理：扫描 `output_dir`（默认 `~/bailian-output`）下的 `images/videos/speech/omni` 分类及根目录散落文件，按分类与生成时间（mtime）标记，支持按分类筛选、内联预览（图/视频/音频）与删除单个文件；文件读取与删除均通过限定在输出目录内的路径校验（防目录穿越）。
-- 同步 E2E topic routes、Skill setup 和自动生成 reference。
+- 同步 E2E topic routes，并按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)核对 Profile 选择和配置示例。
 
 ## 6. 最小测试矩阵
 

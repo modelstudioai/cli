@@ -44,8 +44,8 @@ Index: [index.md](index.md)
 | `bl finetune opd delete`                | API Key        | Delete an OPD job record                                                                                                        |
 | `bl finetune opd get`                   | API Key        | Get an OPD job                                                                                                                  |
 | `bl finetune opd logs`                  | API Key        | Fetch OPD job logs                                                                                                              |
-| `bl finetune opd params`                | API Key        | Query OPD (pg_opd) training / resource parameter configuration for a student model                                              |
-| `bl finetune opd run`                   | API Key        | Submit a pure Model OPD distillation job (pg_opd) via the fine-tunes OpenAPI                                                    |
+| `bl finetune opd params`                | API Key        | Query OPD (pg_opd or pg_opd_lora) training / resource parameter configuration for a student model                               |
+| `bl finetune opd run`                   | API Key        | Submit a pure Model OPD distillation job (pg_opd or pg_opd_lora) via the fine-tunes OpenAPI                                     |
 | `bl finetune opd watch`                 | API Key        | Probe an OPD job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                           |
 | `bl finetune params`                    | API Key        | Query the training hyper-parameter configuration for a base model                                                               |
 | `bl finetune preset-datasets`           | API Key        | List the preset datasets that can be mixed into a fine-tuning job                                                               |
@@ -222,7 +222,7 @@ bl finetune capability --training-type sft --quiet
 
 #### Notes
 
-- `model_name` (shown for SUCCEEDED checkpoints) is the direct input for `deploy create --model-name`.
+- Pass the `model_name` of a SUCCEEDED checkpoint to `--model-name` on `deploy text create`, `deploy audio create` or `deploy image create` according to the model type.
 - Checkpoints expire ~15 days after creation; `expire_time` shows the deadline. Export or deploy before expiry.
 - The Checkpoint API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing ws-example.cn-beijing.maas.aliyuncs.com / Singapore ws-example.ap-southeast-1.maas.aliyuncs.com). Use an API key from the same region.
 
@@ -736,23 +736,24 @@ bl finetune image create --base-model wan2.7-image-pro --datasets ./images.zip -
 
 ### `bl finetune list`
 
-| Field              | Value                                                                                   |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| **Name**           | `finetune list`                                                                         |
-| **Description**    | List fine-tune jobs                                                                     |
-| **Authentication** | API Key                                                                                 |
-| **Usage**          | `bl finetune list [--page <n>] [--page-size <n>] [--status <s>] [--base-model <model>]` |
+| Field              | Value                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune list`                                                                                               |
+| **Description**    | List fine-tune jobs                                                                                           |
+| **Authentication** | API Key                                                                                                       |
+| **Usage**          | `bl finetune list [--page <n>] [--page-size <n>] [--status <s>] [--base-model <model>] [--workspace-id <id>]` |
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                          |
-| ---------------------- | ------ | -------- | -------------------------------------------------------------------- |
-| `--page <n>`           | number | no       | Page number (default: 1)                                             |
-| `--page-size <n>`      | number | no       | Results per page (default: 10, max 100)                              |
-| `--status <s>`         | string | no       | Filter by status (PENDING / RUNNING / SUCCEEDED / FAILED / CANCELED) |
-| `--base-model <model>` | string | no       | Filter by base model ID (server-side)                                |
-| `--api-key <key>`      | string | no       | API key                                                              |
-| `--base-url <url>`     | string | no       | API base URL                                                         |
+| Flag                   | Type   | Required | Description                                                                                                                                                    |
+| ---------------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--page <n>`           | number | no       | Page number (default: 1)                                                                                                                                       |
+| `--page-size <n>`      | number | no       | Results per page (default: 10, max 100)                                                                                                                        |
+| `--status <s>`         | string | no       | Filter by status (PENDING / RUNNING / SUCCEEDED / FAILED / CANCELED)                                                                                           |
+| `--base-model <model>` | string | no       | Filter by base model ID (server-side)                                                                                                                          |
+| `--workspace-id <id>`  | string | no       | Workspace sent as X-DashScope-WorkSpace; omit when the API key is workspace-bound. Needed when the key can access several workspaces so the list stays scoped. |
+| `--api-key <key>`      | string | no       | API key                                                                                                                                                        |
+| `--base-url <url>`     | string | no       | API base URL                                                                                                                                                   |
 
 #### Examples
 
@@ -770,6 +771,10 @@ bl finetune list --base-model qwen3-8b
 
 ```bash
 bl finetune list --page-size 20
+```
+
+```bash
+bl finetune list --base-model qwen3.5-27b --page-size 20 --workspace-id ws-xxx
 ```
 
 ### `bl finetune logs`
@@ -1416,27 +1421,28 @@ bl finetune opd logs --job-id ft-xxx --page 1 --page-size 100
 
 ### `bl finetune opd params`
 
-| Field              | Value                                                                                                                         |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `finetune opd params`                                                                                                         |
-| **Description**    | Query OPD (pg_opd) training / resource parameter configuration for a student model                                            |
-| **Authentication** | API Key                                                                                                                       |
-| **Usage**          | `bl finetune opd params --base-model <model> [--param-type <hyper\|resource>] [--mtu-spec-code <code>] [--workspace-id <id>]` |
+| Field              | Value                                                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune opd params`                                                                                                                                                 |
+| **Description**    | Query OPD (pg_opd or pg_opd_lora) training / resource parameter configuration for a student model                                                                     |
+| **Authentication** | API Key                                                                                                                                                               |
+| **Usage**          | `bl finetune opd params --base-model <model> [--training-type <pg-opd\|pg-opd-lora>] [--param-type <hyper\|resource>] [--mtu-spec-code <code>] [--workspace-id <id>]` |
 
 #### Flags
 
-| Flag                             | Type   | Required | Description                                                                                    |
-| -------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------- |
-| `--base-model <model>`           | string | yes      | Student base model to query OPD parameters for (e.g. qwen3.5-9b)                               |
-| `--param-type <hyper\|resource>` | string | no       | Parameter group: hyper (training) \| resource (GPUs / teacher). Omit to return all groups.     |
-| `--mtu-spec-code <code>`         | string | no       | MTU spec code for resource-group queries (e.g. MTU4)                                           |
-| `--workspace-id <id>`            | string | no       | Workspace ID sent as X-DashScope-WorkSpace; omit when your API key is already workspace-bound. |
-| `--api-key <key>`                | string | no       | API key                                                                                        |
-| `--base-url <url>`               | string | no       | API base URL                                                                                   |
+| Flag                                    | Type   | Required | Description                                                                                                                                                                                                                                     |
+| --------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--base-model <model>`                  | string | yes      | Student base model to query OPD parameters for (e.g. qwen3.5-9b)                                                                                                                                                                                |
+| `--param-type <hyper\|resource>`        | string | no       | Parameter group: hyper (training) \| resource (GPUs / teacher). Omit to return all groups.                                                                                                                                                      |
+| `--training-type <pg-opd\|pg-opd-lora>` | string | no       | Training type: pg-opd (full-parameter, default) or pg-opd-lora (LoRA efficient training). Sets the request-level training_type; LoRA hyper-parameters (lora_rank, lora_alpha, lora_dropout, lora_target_modules) are passed through --hp as-is. |
+| `--mtu-spec-code <code>`                | string | no       | MTU spec code for resource-group queries (e.g. MTU4)                                                                                                                                                                                            |
+| `--workspace-id <id>`                   | string | no       | Workspace ID sent as X-DashScope-WorkSpace; omit when your API key is already workspace-bound.                                                                                                                                                  |
+| `--api-key <key>`                       | string | no       | API key                                                                                                                                                                                                                                         |
+| `--base-url <url>`                      | string | no       | API base URL                                                                                                                                                                                                                                    |
 
 #### Notes
 
-- Queries GET /api/v1/fine-tunes/fine-tunes-params with training_type=pg_opd. Entries keep server field names verbatim (recommend_value, defaultValue, data_range, ...).
+- Queries GET /api/v1/fine-tunes/fine-tunes-params with training_type=pg_opd (default) or pg_opd_lora (--training-type pg-opd-lora) and the same workspace / MTU spec that finetune opd run would send. Entries keep server field names verbatim (recommend_value, defaultValue, data_range, ...).
 - recommend_value is NOT the selected teacher's effective default: external teachers (e.g. Flash/Max) carry their own default resources resolved server-side at submit time. Use this output for ranges/enums, not as a recipe to fill into requests.
 - Compatible-teacher discovery is not exposed by the parameter API yet; teacher/student compatibility is validated server-side when submitting via finetune opd run.
 
@@ -1455,6 +1461,14 @@ bl finetune opd params --base-model qwen3.5-9b --param-type resource --mtu-spec-
 ```
 
 ```bash
+bl finetune opd params --base-model qwen3.5-27b --training-type pg-opd-lora --param-type hyper --mtu-spec-code MTU4
+```
+
+```bash
+bl finetune opd params --base-model qwen3.5-27b --training-type pg-opd-lora --param-type resource --mtu-spec-code MTU4
+```
+
+```bash
 bl finetune opd params --base-model qwen3.5-9b --dry-run
 ```
 
@@ -1463,7 +1477,7 @@ bl finetune opd params --base-model qwen3.5-9b --dry-run
 | Field              | Value                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------- |
 | **Name**           | `finetune opd run`                                                                           |
-| **Description**    | Submit a pure Model OPD distillation job (pg_opd) via the fine-tunes OpenAPI                 |
+| **Description**    | Submit a pure Model OPD distillation job (pg_opd or pg_opd_lora) via the fine-tunes OpenAPI  |
 | **Authentication** | API Key                                                                                      |
 | **Usage**          | `bl finetune opd run --base-model <id> --teacher-model <id> --datasets <ids\|paths> [flags]` |
 | **Risk**           | `high`                                                                                       |
@@ -1473,33 +1487,35 @@ bl finetune opd params --base-model qwen3.5-9b --dry-run
 
 #### Flags
 
-| Flag                             | Type   | Required | Description                                                                                                                  |
-| -------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `--base-model <id>`              | string | yes      | Student base model ID (e.g. qwen3.5-9b)                                                                                      |
-| `--teacher-model <id>`           | string | yes      | Platform-registered teacher model ID (required; no arbitrary URLs or keys)                                                   |
-| `--datasets <ids\|paths>`        | string | yes      | Comma-separated dataset file IDs or local .jsonl paths. Local paths are validated and uploaded first.                        |
-| `--validations <ids\|paths>`     | string | no       | Comma-separated validation file IDs or local paths (auto-uploaded like --datasets).                                          |
-| `--job-name <name>`              | string | no       | Training job display name (job_name)                                                                                         |
-| `--hyper-parameters-file <path>` | string | no       | JSON file of training + resource hyper-parameters (keys map 1:1 to hyper_parameters). --hp overrides it.                     |
-| `--resource-config-file <path>`  | string | no       | JSON file of resource_config (charge_type / mtu_spec_code / mtu_capacity). Resource flags override it.                       |
-| `--hp <key=value>`               | array  | no       | Hyper-parameter override (repeatable, parsed by type); beats the JSON file                                                   |
-| `--charge-type <value>`          | string | no       | resource_config.charge_type; pg_opd only supports mtu_postpaid (default)                                                     |
-| `--mtu-spec <code>`              | string | no       | resource_config.mtu_spec_code (e.g. MTU4); required, via this flag or the resource file                                      |
-| `--mtu-count <int>`              | number | no       | resource_config.mtu_capacity (student GPUs + teacher GPUs); required, via this flag or the resource file                     |
-| `--workspace-id <id>`            | string | no       | Workspace for upload, parameter query, creation and reads (X-DashScope-WorkSpace). Omit when the API key is workspace-bound. |
-| `--watch`                        | switch | no       | Wait for the job to reach a terminal state                                                                                   |
-| `--wait-timeout <seconds>`       | number | no       | Maximum seconds to poll with --watch (default: no limit; does not cancel the cloud job)                                      |
-| `--yes`                          | switch | no       | Confirm this high-risk operation                                                                                             |
-| `--api-key <key>`                | string | no       | API key                                                                                                                      |
-| `--base-url <url>`               | string | no       | API base URL                                                                                                                 |
+| Flag                                    | Type   | Required | Description                                                                                                                                                                                                                                     |
+| --------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--base-model <id>`                     | string | yes      | Student base model ID (e.g. qwen3.5-9b)                                                                                                                                                                                                         |
+| `--teacher-model <id>`                  | string | yes      | Platform-registered teacher model ID (required; no arbitrary URLs or keys)                                                                                                                                                                      |
+| `--training-type <pg-opd\|pg-opd-lora>` | string | no       | Training type: pg-opd (full-parameter, default) or pg-opd-lora (LoRA efficient training). Sets the request-level training_type; LoRA hyper-parameters (lora_rank, lora_alpha, lora_dropout, lora_target_modules) are passed through --hp as-is. |
+| `--datasets <ids\|paths>`               | string | yes      | Comma-separated dataset file IDs or local .jsonl paths. Local paths are validated and uploaded first.                                                                                                                                           |
+| `--validations <ids\|paths>`            | string | no       | Comma-separated validation file IDs or local paths (auto-uploaded like --datasets).                                                                                                                                                             |
+| `--job-name <name>`                     | string | no       | Training job display name (job_name)                                                                                                                                                                                                            |
+| `--hyper-parameters-file <path>`        | string | no       | JSON file of training + resource hyper-parameters (keys map 1:1 to hyper_parameters). --hp overrides it.                                                                                                                                        |
+| `--resource-config-file <path>`         | string | no       | JSON file of resource_config (charge_type / mtu_spec_code / mtu_capacity). Resource flags override it.                                                                                                                                          |
+| `--hp <key=value>`                      | array  | no       | Hyper-parameter override (repeatable, parsed by type); beats the JSON file                                                                                                                                                                      |
+| `--charge-type <value>`                 | string | no       | resource_config.charge_type; OPD only supports mtu_postpaid (default)                                                                                                                                                                           |
+| `--mtu-spec <code>`                     | string | no       | resource_config.mtu_spec_code (e.g. MTU4); required, via this flag or the resource file                                                                                                                                                         |
+| `--mtu-count <int>`                     | number | no       | resource_config.mtu_capacity (student GPUs + teacher GPUs); required, via this flag or the resource file                                                                                                                                        |
+| `--workspace-id <id>`                   | string | no       | Workspace for upload, parameter query, creation and reads (X-DashScope-WorkSpace). Omit when the API key is workspace-bound.                                                                                                                    |
+| `--watch`                               | switch | no       | Wait for the job to reach a terminal state                                                                                                                                                                                                      |
+| `--wait-timeout <seconds>`              | number | no       | Maximum seconds to poll with --watch (default: no limit; does not cancel the cloud job)                                                                                                                                                         |
+| `--yes`                                 | switch | no       | Confirm this high-risk operation                                                                                                                                                                                                                |
+| `--api-key <key>`                       | string | no       | API key                                                                                                                                                                                                                                         |
+| `--base-url <url>`                      | string | no       | API base URL                                                                                                                                                                                                                                    |
 
 #### Notes
 
-- Forces training_type=pg_opd. Pure Model OPD needs no rollout / reward functions and creates no function-compute resources.
+- Sets the request-level training_type: pg_opd (default, full-parameter) or pg_opd_lora (--training-type pg-opd-lora, LoRA efficient training). The same value drives the parameter queries, the --dry-run preview and the create request. Pure Model OPD needs no rollout / reward functions and creates no function-compute resources.
+- LoRA hyper-parameters (lora_rank, lora_alpha, lora_dropout, lora_target_modules) are ordinary --hp / hyper-parameters-file keys passed through verbatim, zero values included; the CLI never fills LoRA defaults. They are only meaningful with --training-type pg-opd-lora.
 - Submits directly from the host via the fine-tunes OpenAPI (no sandbox runtime). Query commands: finetune opd get/watch/logs/cancel/delete; list/checkpoints/export/metrics use the shared finetune commands.
 - Hyper-parameters are sent exactly as provided (JSON file, then --hp overrides). Omitted fields are resolved by the server and the selected teacher's defaults — the CLI never fills parameter-API recommend_value, which is not the teacher's effective default.
 - The teacher must be a platform-registered model ID compatible with the student; compatibility and resource capacity are validated server-side and errors are surfaced as-is.
-- mtu_capacity must equal student GPUs + teacher GPUs. The published docs recommend MTU4 x 24 for the default layout; custom layouts must be computed yourself (the server checks capacity after job creation). Supported pairs and sizing: https://docs.bailian.console.aliyun.com/zh/model-studio/opd-training-overview#%E6%A8%A1%E5%9E%8B%E4%B8%8E%E8%AE%AD%E7%BB%83%E5%8D%95%E5%85%83.
+- mtu_capacity must equal student GPUs + teacher GPUs. The published docs recommend MTU4 x 24 for full-parameter default layouts; LoRA pairs have their own sizing (e.g. qwen3.5-27b <- qwen3.8-max needs 80). Custom layouts must be computed yourself (the server checks capacity after job creation). Supported pairs and sizing: https://docs.bailian.console.aliyun.com/zh/model-studio/opd-training-overview#%E6%A8%A1%E5%9E%8B%E4%B8%8E%E8%AE%AD%E7%BB%83%E5%8D%95%E5%85%83.
 - batch_size is the samples-per-step: floor(training samples × n_epochs / batch_size) must be ≥ 1, otherwise the job fails at execution time after billing starts (lr_decay_steps > 0). With local datasets the CLI rejects zero-step configurations before upload; ppo_mini_batch_size must not exceed batch_size × n_rollouts.
 - Timing out with --watch stops waiting only; it does not cancel the cloud job.
 
@@ -1507,6 +1523,10 @@ bl finetune opd params --base-model qwen3.5-9b --dry-run
 
 ```bash
 bl finetune opd run --base-model qwen3.5-9b --teacher-model qwen3.8-flash --datasets file-xxx --validations file-yyy --hyper-parameters-file ./hp.json --resource-config-file ./resource.json --dry-run
+```
+
+```bash
+bl finetune opd run --base-model qwen3.5-27b --teacher-model qwen3.8-flash --training-type pg-opd-lora --datasets file-train --validations file-valid --mtu-spec MTU4 --mtu-count 24 --hp lora_rank=64 --hp lora_alpha=64 --hp lora_dropout=0 --hp lora_target_modules=all-linear --dry-run
 ```
 
 ```bash

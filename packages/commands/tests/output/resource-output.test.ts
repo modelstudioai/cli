@@ -611,10 +611,10 @@ const cliCases = [
       "0",
     ],
   },
-  { name: "quota list", route: "quota list", exportName: "quotaList", args: [] },
+  { name: "quota list", route: "monitor quota list", exportName: "quotaList", args: [] },
   {
     name: "quota update",
-    route: "quota update",
+    route: "monitor quota update",
     exportName: "quotaUpdate",
     args: ["--model", "qwen-test", "--rpm", "60"],
   },
@@ -626,13 +626,13 @@ const cliCases = [
   },
   {
     name: "quota delete",
-    route: "quota delete",
+    route: "monitor quota delete",
     exportName: "quotaDelete",
     args: ["--model", "qwen-test", "--yes"],
   },
   {
     name: "confirmation",
-    route: "quota delete",
+    route: "monitor quota delete",
     exportName: "quotaDelete",
     args: ["--model", "qwen-test"],
   },

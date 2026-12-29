@@ -1,7 +1,7 @@
 import { AGENTS_PROVIDER_FIELDS, bootstrapRuntimeCredentialsSync } from "@openagentpack/sdk";
 import {
   commandRef,
-  type CommandFormatter,
+  CredentialError,
   BailianError,
   type Client,
   ExitCode,
@@ -159,7 +159,6 @@ export function normalizeInterpolatedProviderBlocks(providers: Record<string, un
  */
 export function assertProviderCredentials(
   providers: Record<string, unknown>,
-  command: CommandFormatter,
   targetProviders?: readonly string[],
 ): void {
   for (const [name, raw] of Object.entries(providers)) {
@@ -169,12 +168,12 @@ export function assertProviderCredentials(
     if (!("api_key" in block)) continue;
     const apiKey = block.api_key;
     if (typeof apiKey === "string" && apiKey.trim()) continue;
+    const message = `Provider '${name}' is configured but its API key is empty.`;
+    if (name === "bailian") throw new CredentialError("missing-api-key", message);
     throw new BailianError(
-      `Provider '${name}' is configured but its API key is empty.`,
+      message,
       ExitCode.AUTH,
-      name === "bailian"
-        ? `Run \`${command("auth login --api-key <key> --base-url <url>")}\`, or set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL. / 请同时配置 API Key 和 Base URL。`
-        : (CREDENTIAL_HINTS[name] ?? `Provide credentials for provider '${name}'.`),
+      CREDENTIAL_HINTS[name] ?? `Provide credentials for provider '${name}'.`,
     );
   }
 }

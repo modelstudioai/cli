@@ -18,12 +18,13 @@ bl knowledge search --agent-id <id> (--query <text> | --image <url>) [flags]
 
 **参数**
 
-| 参数                        | 类型   | 必填 | 说明                                                                |
-| --------------------------- | ------ | ---- | ------------------------------------------------------------------- |
-| `--query <text>`            | string | 否   | 检索文本（或提供 image）                                            |
-| `--agent-id <id>`           | string | 是   | 检索服务 ID（在控制台知识检索页面获取，或通过 `service list` 查看） |
-| `--agent-version <version>` | string | 否   | 服务版本：`beta`（调试草稿）或已发布版本号；默认调用最新已发布版本  |
-| `--image <url>`             | array  | 否   | 图片 URL（可重复），用于多模态检索                                  |
+| 参数                              | 类型   | 必填 | 说明                                                                |
+| --------------------------------- | ------ | ---- | ------------------------------------------------------------------- |
+| `--query <text>`                  | string | 否   | 检索文本（或提供 image）                                            |
+| `--agent-id <id>`                 | string | 是   | 检索服务 ID（在控制台知识检索页面获取，或通过 `service list` 查看） |
+| `--agent-version <version>`       | string | 否   | 服务版本：`beta`（调试草稿）或已发布版本号；默认调用最新已发布版本  |
+| `--image <url>`                   | array  | 否   | 图片 URL（可重复），用于多模态检索                                  |
+| `--kb-search-configs-file <path>` | string | 否   | 按知识库指定检索过滤条件的 JSON 数组文件                            |
 
 **参数约束**
 
@@ -68,7 +69,7 @@ bl knowledge search --query "test" --agent-id aid-xxx --agent-version beta --wor
 
 #### `bl knowledge chat`
 
-与知识库进行 RAG 对话（流式输出）。
+与知识库进行 RAG 对话。服务端使用 SSE，终端、管道和 JSON 输出规则见[问答输出合同](#媒体结果与问答输出合同)。
 
 **用法**
 
@@ -78,18 +79,20 @@ bl knowledge chat --message <text> --agent-id <id> [flags]
 
 **参数**
 
-| 参数                        | 类型   | 必填 | 说明                                                                                                                           |
-| --------------------------- | ------ | ---- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `--message <text>`          | array  | 是¹  | 消息文本（可重复）。支持 `role:content` 前缀设置角色（如 `user:hello`），默认角色为 `user`。也支持完整 JSON 对象传递结构化消息 |
-| `--agent-id <id>`           | string | 是   | Q&A 服务 ID（在控制台知识问答页面获取，或通过 `service list --scene chat` 查看）                                               |
-| `--agent-version <version>` | string | 否   | 服务版本：`beta`（调试草稿）或已发布版本号；默认调用最新已发布版本                                                             |
-| `--image <url>`             | array  | 否   | 图片 URL（可重复）。附加到最后一条 user 消息作为多模态内容                                                                     |
-
-> ¹ `--message` 或 `--image` 至少提供其一。纯图片查询可以只传 `--image`（CLI 会自动创建空 user 消息承载图片）。
+| 参数                         | 类型    | 必填 | 说明                                                                                                                           |
+| ---------------------------- | ------- | ---- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--message <text>`           | array   | 否   | 消息文本（可重复）。支持 `role:content` 前缀设置角色（如 `user:hello`），默认角色为 `user`。也支持完整 JSON 对象传递结构化消息 |
+| `--agent-id <id>`            | string  | 是   | Q&A 服务 ID（在控制台知识问答页面获取，或通过 `service list --scene chat` 查看）                                               |
+| `--agent-version <version>`  | string  | 否   | 服务版本：`beta`（调试草稿）或已发布版本号；默认调用最新已发布版本                                                             |
+| `--image <url>`              | array   | 否   | 图片 URL（可重复）。附加到最后一条 user 消息作为多模态内容                                                                     |
+| `--messages-file <path>`     | string  | 否   | 完整消息数组文件，可包含工具调用历史                                                                                           |
+| `--session-file-id <fileId>` | array   | 否   | 预解析的会话附件 ID，最多 10 个                                                                                                |
+| `--enable-cache-control`     | boolean | 否   | 使用 `true` 或 `false` 显式控制上下文缓存                                                                                      |
+| `--request-id <id>`          | string  | 否   | 业务请求 ID                                                                                                                    |
 
 **参数约束**
 
-- `--message` 或 `--image` 至少提供一个
+- 使用 `--messages-file` 时不能同时传 `--message` 或 `--image`。否则至少提供一条消息或一张图片，支持纯图片。
 - `--image` 不能与已包含 `image_url` 内容部分的消息同时使用
 
 **输出**
@@ -124,7 +127,7 @@ bl knowledge chat --message <text> --agent-id <id> [flags]
 }
 ```
 
-quiet 模式：输出完整的回答文本。
+`--quiet` 隐藏过程提示，保留最终结果。JSON 字段保持完整，交互终端仍可展示来源摘要。
 
 **注意事项**
 
@@ -140,6 +143,9 @@ quiet 模式：输出完整的回答文本。
 ```bash
 # 单轮对话
 bl knowledge chat --message "What is RAG?" --agent-id aid-xxx --workspace-id ws-xxx
+
+# 纯图片输入
+bl knowledge chat --agent-id aid-xxx --image https://example.com/frame.png --workspace-id ws-xxx
 
 # 多轮对话（带历史）
 bl knowledge chat \

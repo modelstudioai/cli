@@ -29,6 +29,7 @@ import { SSEClientTransport, SseError } from "@modelcontextprotocol/sdk/client/s
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 
+import { CredentialError } from "../errors/credential.ts";
 import { BailianError } from "../errors/base.ts";
 import { apiErrorContext } from "../errors/api.ts";
 import { ExitCode } from "../errors/codes.ts";
@@ -291,7 +292,7 @@ export class SdkMcpAdapter implements McpConnectedClient {
   /** Open the transport and run the initialize handshake. Idempotent. */
   async initialize(): Promise<void> {
     if (!this.authToken) {
-      throw new BailianError("This command needs a model-domain API key.", ExitCode.AUTH);
+      throw new CredentialError("missing-api-key", "This command needs a model-domain API key.");
     }
     if (!this.connecting) {
       this.connecting = this.connect().catch((error) => {

@@ -6,12 +6,15 @@ export {
   DEFAULT_LANGUAGE,
   DOCS_HOSTS,
   REGIONS,
+  modelStudioRegionOverride,
   SUPPORTED_LANGUAGES,
   isApiKeyCapability,
   normalizeApiKeyCapabilities,
   parseConfigFile,
 } from "./schema.ts";
 export {
+  ConfigEnvironmentMismatchError,
+  configEnvironmentMatches,
   normalizeConfigName,
   readConfigFile,
   writeConfigFile,

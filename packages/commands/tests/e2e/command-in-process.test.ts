@@ -19,11 +19,11 @@ const captureEnvironment = {
 };
 
 const cases = [
-  { name: "group help", routes: QUOTA_ROUTES, args: ["quota", "--help"] },
+  { name: "group help", routes: QUOTA_ROUTES, args: ["monitor", "quota", "--help"] },
   {
     name: "supplied flag usage error",
     routes: QUOTA_ROUTES,
-    args: ["quota", "list", "--unsupported", "--output", "json"],
+    args: ["monitor", "quota", "list", "--unsupported", "--output", "json"],
   },
   {
     name: "required flag usage error",
@@ -94,7 +94,16 @@ test("profile-language errors match in-process and subprocess output", async () 
       join(directory, "config.json"),
       JSON.stringify({ language: "en-US", work: { language: "zh-CN" } }),
     );
-    const args = ["--config", "work", "quota", "list", "--unsupported", "--output", "json"];
+    const args = [
+      "--config",
+      "work",
+      "monitor",
+      "quota",
+      "list",
+      "--unsupported",
+      "--output",
+      "json",
+    ];
     const environment = { ...captureEnvironment, BAILIAN_CONFIG_DIR: directory };
     const result = await runCommandInProcess(QUOTA_ROUTES, args, environment);
     expect(result).toEqual(await runCommandE2e(QUOTA_ROUTES, args, environment));
@@ -165,14 +174,14 @@ test("Node preloads retain the real subprocess contract", async () => {
     'import { isMainThread } from "node:worker_threads"; if (isMainThread) process.stdout.write("preload marker\\n");';
   try {
     for (const disableCache of [undefined, "1"]) {
-      const result = await runCommandInProcess(QUOTA_ROUTES, ["quota", "--help"], {
+      const result = await runCommandInProcess(QUOTA_ROUTES, ["monitor", "quota", "--help"], {
         BAILIAN_CONFIG_DIR: directory,
         TSX_DISABLE_CACHE: disableCache,
         NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}`,
       });
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toBe("preload marker\n");
-      expect(result.stderr).toContain("Usage: bl quota");
+      expect(result.stderr).toContain("Usage: bl monitor quota");
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

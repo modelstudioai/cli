@@ -71,7 +71,6 @@ export const BENCHMARK_LIST_API = `${EVAL_PREFIX}benchmarkService.listBenchmarks
 export const PREDICT_CONFIG_API = `${EVAL_PREFIX}modelPredictRpcService.getMultiModelPredictConfig`;
 export const FOUNDATION_MODELS_API = `${PLATFORM_PREFIX}modelCenter.listFoundationModels`;
 export const DEPLOYED_MODELS_API = `${PLATFORM_PREFIX}modelInstance.listDeployedModel.m_efm`;
-export const OSS_POLICY_API = "zeldaEasy.bmp.ossRpcService.getOssPostPolicy";
 
 // ── Scenario mapping (CLI --scenario ↔ evalScenario ↔ datasetGroupType) ──────
 export const EVAL_SCENARIOS = {
@@ -883,7 +882,12 @@ export function defineEvalCommand<F extends FlagsDef>(spec: EvalCommandSpec<F>):
   });
 }
 
-export { uploadToOss, limitFileName, type OssUploadResult } from "../../shared/oss-upload.ts";
+export {
+  OSS_POLICY_API,
+  uploadToOss,
+  limitFileName,
+  type OssUploadResult,
+} from "../../shared/oss-upload.ts";
 
 export function fileExtensionOf(filePath: string): string {
   return extname(filePath).toLowerCase();

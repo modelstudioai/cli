@@ -108,6 +108,7 @@ export default defineCommand({
           formatCommand(ctx.identity),
           ctx.localize,
           ctx.settings.recoveryConfigName,
+          ctx.hasCommand,
         );
         const failedBatch = completedBatches.length + 1;
         const progress = [

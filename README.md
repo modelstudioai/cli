@@ -23,7 +23,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 
 ## Features
 
-- **Model generation** — Full-modality generation across text, image, video, and speech, with editing and reference-based generation
+- **Model generation** — Full-modality generation across text, image, video, music, and speech, with editing and reference-based generation
 - **Embeddings & rerank** — Create text / multimodal vectors (`bl embedding create`) and score candidate documents (`bl rerank`)
 - **Asset understanding** — Parse and ask questions about images, documents, audio, and long videos
 - **App orchestration** — Call Managed Agents, agents, and workflows published on Aliyun Model Studio, wired to knowledge bases, memory, web search, and MCP tools; create, update, publish, copy, and delete agents/workflows, and edit workflow canvases from the CLI
@@ -130,6 +130,20 @@ Once installed, just describe your task to your AI Agent — no need to assemble
 
 > More examples and scenarios: [Aliyun Model Studio CLI Site](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
+### Generate music
+
+Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) in [Model Service Management](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage) and use a Beijing workspace API key and dedicated endpoint. You can specify the endpoint with `--base-url`. By default the CLI waits and saves an MP3. Use `--lyrics` for custom lyrics. Reference and editing commands require audio. Repeat `--audio` for up to three authorized MP3/WAV files in order.
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "Quiet instrumental music" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "Create a new piece with the rhythm of audio 1"
+bl music edit --audio ./demo.wav --prompt "Rearrange audio 1 for piano and strings"
+```
+
+Query the same task in the same workspace until it finishes. Resubmitting creates another billable task. Download links expire after 24 hours.
+
 ### Try a knowledge base
 
 After signing in with a workspace API key and its endpoint, preview initialization.
@@ -230,7 +244,7 @@ bl parsex extract submit --base-url <workspace-endpoint> --parsed-file-biz-id <p
 bl parsex extract result --base-url <workspace-endpoint> --biz-id <extract-biz-id> --follow --output json
 ```
 
-Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. Inputs are accessible HTTP(S) URLs; extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
+Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. `--file-url` accepts HTTP(S) URLs and local paths. Local uploads use Console OSS and require Console access (`bl auth login --oauth`). Extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
 
 ## Batch Inference
 
@@ -346,6 +360,8 @@ Skill commands check unpinned installations from the selected sources and report
 Installing a Skill configures its declared MCP dependencies by default. With missing credentials, public OSS packages still install and report skipped dependencies unless you explicitly request activation. International profiles skip this step for public OSS packages unless you pass `--with-mcp true`. Activation may incur charges. Preview the plan with `--dry-run` or skip setup with `--with-mcp false`.
 
 By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
+
+QwenWork uses `~/.qwenworkcn/skills`. Run `bl skill add --name bailian-protocol,bailian-gen --agent qwenwork` to install only in QwenWork. Automatic distribution preserves independently installed QwenWork skills with the same name and prints a warning.
 
 **MCP routing.** MCP requests use the current model base URL. Override the session endpoint for `bl mcp tools` and `bl mcp call` with `--url <endpoint>`. Use only a trusted endpoint because it receives your API key.
 

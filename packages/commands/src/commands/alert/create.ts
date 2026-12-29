@@ -21,9 +21,9 @@ export default defineTelemetryCommand({
   notes: [
     {
       "en-US":
-        "Alert conditions come from the template; browse `alert template list` first. Notification contacts/contact groups are created in the CloudMonitor console — pass their IDs via --contact/--contact-group.",
+        "Alert conditions come from the template; browse `monitor alert template list` first. Notification contacts/contact groups are created in the CloudMonitor console — pass their IDs via --contact/--contact-group.",
       "zh-CN":
-        "告警条件来自模板，请先用 `alert template list` 挑选。通知联系人/联系组需在云监控控制台创建，本命令通过 --contact/--contact-group 接收其 ID。",
+        "告警条件来自模板，请先用 `monitor alert template list` 挑选。通知联系人/联系组需在云监控控制台创建，本命令通过 --contact/--contact-group 接收其 ID。",
     },
   ],
   exampleArgs: [

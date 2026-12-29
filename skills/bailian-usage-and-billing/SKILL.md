@@ -1,18 +1,20 @@
 ---
 name: bailian-usage-and-billing
 metadata:
-  version: "2.27.0"
+  version: "2.30.0"
   requires:
     bins: ["bl"]
 description: >-
   Use when a user asks about Alibaba Cloud Model Studio (Bailian / DashScope) model usage, billing, bill exports, cost changes, free-tier balances or stopping paid use when free quota runs out.
   百炼模型用量、Token 消耗、调用次数、费用账单、账单导出、费用上涨排查、免费额度、用完即停。
-  RPM/TPM 限流配额、Token Plan 与 Coding Plan 额度归 bailian-cli，托管 Agent 或 Session 用量归 bailian-managed-agent。
+  RPM/TPM 限流配额归 bailian-ops，Token Plan 与 Coding Plan 额度归 bailian-cli，托管 Agent 或 Session 用量归 bailian-managed-agent。
 ---
 
 # 百炼用量与费用 · Usage & Billing
 
 **最终回答有两项，发送前逐项核对**。先给查询结论。首次列出有消耗的各模型金额、用量排名、趋势或对比时，末尾还要问一句“要用百炼模型生成本期图表报告吗？单次调用可能收费。” 根据[查询结果怎么答](#查询结果怎么答)选费用或用量，并跳过已邀请、拒绝、只要数字等场景。邀请不执行分析。
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 运行 `bl` 前先读 [bailian-protocol](../bailian-protocol/SKILL.md)，遵循产品确认、版本预检、调用归因、鉴权与操作确认规则。协议缺失时先用 `bl skill init` 补齐。上下文已明确百炼时直接处理。若只说“查一下我的额度”且产品不明，先确认产品。已确定是百炼但仍不清楚是免费额度、套餐余额还是限流配额时，先问清额度类型。
 
@@ -84,7 +86,7 @@ bl benefit free-tier --output json
 
 ## 路由与兼容
 
-- RPM/TPM 限流、Token Plan 或 Coding Plan 套餐额度交给 `bailian-cli`。托管 Agent 或 Session 用量交给 `bailian-managed-agent`。按名称读取已安装的 Skill，未安装时查看对应命令帮助。
+- RPM/TPM 限流交给 `bailian-ops`，Token Plan 或 Coding Plan 套餐额度交给 `bailian-cli`。托管 Agent 或 Session 用量交给 `bailian-managed-agent`。按名称读取已安装的 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
 - 迁移旧脚本时，`usage stats` 按合计或列表分别选 `usage overview` 或 `usage models`。把 `usage summary` 拆成用量与免费额度两项查询，保留原用量查询的 `--workspace-id`。
 - 旧 `usage free` 迁到 `benefit free-tier`。旧 `usage freetier` 是写操作，迁到 `benefit free-tier free-quota-only` 前须确认方向和范围。用户只问余额时不修改设置。
 
@@ -92,7 +94,7 @@ bl benefit free-tier --output json
 
 **发送最终回答前检查这两项**。看本次查询结果和当前对话即可，不写入跨会话记忆。
 
-1. **查询结论**。先回答用户，保留实际范围、单位和数值。用户只要数字或限定输出格式、无消耗、查询失败、只查合计且无分布或变化、仅查免费额度、筛选项或导出进度时，到此结束。不要为了推荐而扩大查询范围。
+1. **查询结论**。查询失败时说明缺失的数据，跳过报告邀请。因本地鉴权受阻时，仍需给出对应的操作指引。查询成功时保留实际范围、单位和数值。用户只要数字或限定输出格式、无消耗、只查合计且无分布或变化、仅查免费额度、筛选项或导出进度时，到此结束。不要为了推荐而扩大查询范围。
 2. **报告邀请**。本任务首次展示有消耗的模型分布、趋势或对比时，结尾必须附一句邀请，即使用户只问各模型花费或用量排名。先按下方规则去重，用户已要求或拒绝分析、分析无法保留原口径时跳过。
 
 同一业务目标最多邀请一次。回看本任务之前的回答，问过是否生成报告或运行 `analyze` 就不再提。用户没接话、换日期或模型、翻页、复核、改查用量来核对同一笔费用都算同一任务。明确换成独立目标（例如从核账转到容量规划）才重新判断，拿不准就不推。用户说“以后别推荐”就持续遵守。

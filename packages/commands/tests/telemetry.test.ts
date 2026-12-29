@@ -172,7 +172,7 @@ describe("遥测命令的空间身份与默认 JSON", () => {
     ["显式 --output text", { flags: { output: "text" }, file: { output: "json" } }, "text"],
     ["环境变量 text", { env: { DASHSCOPE_OUTPUT: "text" }, file: { output: "json" } }, "text"],
   ] as const)("三组命令输出来源：%s", async (_label, sources, expectedFormat) => {
-    for (const path of ["alert list", "monitor overview", "log inference count"]) {
+    for (const path of ["monitor alert list", "monitor overview", "monitor log inference count"]) {
       mockTelemetryGateway((request) =>
         request.Api.includes("getTelemetryServiceStatus")
           ? { openStatus: true }
@@ -208,7 +208,10 @@ describe("遥测命令的空间身份与默认 JSON", () => {
         ? { openStatus: true }
         : { list: [{ ruleId: "target-rule" }], totalCount: 1 },
     );
-    const stdout = await runTelemetry(telemetryCommands["alert list"], makeTelemetryContext());
+    const stdout = await runTelemetry(
+      telemetryCommands["monitor alert list"],
+      makeTelemetryContext(),
+    );
     expect(JSON.parse(stdout).list[0].ruleId).toBe("target-rule");
     assertScopedRequests();
     expect(requests.map((request) => request.Api)).toEqual([
@@ -226,7 +229,7 @@ describe("遥测命令的空间身份与默认 JSON", () => {
       return { templateId: "new-template" };
     });
     await runTelemetry(
-      telemetryCommands["alert template create"],
+      telemetryCommands["monitor alert template create"],
       makeTelemetryContext({}, { name: "test", from: "source-template" }),
     );
     assertScopedRequests();
@@ -273,7 +276,7 @@ describe("遥测命令的空间身份与默认 JSON", () => {
         : { list: [{ modelRequestId: "test-request", taskUuid: "test-task" }] },
     );
     const stdout = await runTelemetry(
-      telemetryCommands["log inference get"],
+      telemetryCommands["monitor log inference get"],
       makeTelemetryContext({}, { requestId: "test-request" }),
     );
     expect(JSON.parse(stdout)).toMatchObject({
@@ -291,7 +294,7 @@ describe("遥测命令的空间身份与默认 JSON", () => {
         : { result: true },
     );
     const stdout = await runTelemetry(
-      telemetryCommands["log audit enable"],
+      telemetryCommands["monitor log audit enable"],
       makeTelemetryContext({}, { noWait: true }),
     );
     expect(JSON.parse(stdout).enabled).toBe(true);
@@ -299,51 +302,52 @@ describe("遥测命令的空间身份与默认 JSON", () => {
     expect(requests.at(-1)?.Api).toContain("enableTelemetryGroup");
   });
 
-  test.each(["monitor delivery enable", "log audit enable", "log inference enable"])(
-    "%s SLR 未授权时停止执行并引导手动开通，不自动创建角色",
-    async (path) => {
-      mockTelemetryGateway((request) => {
-        if (request.Api.includes("getTelemetrySlrStatus")) return { result: false };
-        if (request.Api.includes("getTelemetryServiceStatus"))
-          return { openStatus: true, instanceStatus: "Ready" };
-        if (request.Api.includes("getTelemetryGroupStatus")) {
-          const telemetryType = request.Data.reqDTO?.telemetryType;
-          return {
-            list: [
-              {
-                workspaceId,
-                telemetryType,
-                telemetryStatus: telemetryType === "AuditLog" ? "enable" : "disable",
-              },
-            ],
-          };
-        }
-        return { result: true };
-      });
-      await expect(
-        runTelemetry(telemetryCommands[path], makeTelemetryContext({}, { noWait: true })),
-      ).rejects.toMatchObject({
-        exitCode: 3,
-        message: expect.stringContaining("service-linked role"),
-        hint: expect.stringContaining(MODEL_TELEMETRY_DOC),
-      });
-      assertScopedRequests();
-      expect(requests.some((request) => request.Api.includes("createTelemetrySlr"))).toBe(false);
-      expect(
-        requests.some((request) =>
-          /initCmsService|initTelemetryStoreInstance|enableTelemetryGroup/.test(request.Api),
-        ),
-      ).toBe(false);
-      expect(stdoutChunks).toEqual([]);
-    },
-  );
+  test.each([
+    "monitor delivery enable",
+    "monitor log audit enable",
+    "monitor log inference enable",
+  ])("%s SLR 未授权时停止执行并引导手动开通，不自动创建角色", async (path) => {
+    mockTelemetryGateway((request) => {
+      if (request.Api.includes("getTelemetrySlrStatus")) return { result: false };
+      if (request.Api.includes("getTelemetryServiceStatus"))
+        return { openStatus: true, instanceStatus: "Ready" };
+      if (request.Api.includes("getTelemetryGroupStatus")) {
+        const telemetryType = request.Data.reqDTO?.telemetryType;
+        return {
+          list: [
+            {
+              workspaceId,
+              telemetryType,
+              telemetryStatus: telemetryType === "AuditLog" ? "enable" : "disable",
+            },
+          ],
+        };
+      }
+      return { result: true };
+    });
+    await expect(
+      runTelemetry(telemetryCommands[path], makeTelemetryContext({}, { noWait: true })),
+    ).rejects.toMatchObject({
+      exitCode: 3,
+      message: expect.stringContaining("service-linked role"),
+      hint: expect.stringContaining(MODEL_TELEMETRY_DOC),
+    });
+    assertScopedRequests();
+    expect(requests.some((request) => request.Api.includes("createTelemetrySlr"))).toBe(false);
+    expect(
+      requests.some((request) =>
+        /initCmsService|initTelemetryStoreInstance|enableTelemetryGroup/.test(request.Api),
+      ),
+    ).toBe(false);
+    expect(stdoutChunks).toEqual([]);
+  });
 
   test.each([
-    "alert list",
-    "alert delete",
+    "monitor alert list",
+    "monitor alert delete",
     "monitor overview",
     "monitor delivery enable",
-    "log inference count",
+    "monitor log inference count",
   ])("%s 映射失败不发送业务读写", async (path) => {
     mockTelemetryGateway(
       () => ({ openStatus: true, instanceStatus: "Ready", result: true, totalCount: 0 }),
@@ -356,7 +360,7 @@ describe("遥测命令的空间身份与默认 JSON", () => {
     expect(stdoutChunks).toEqual([]);
   });
 
-  test.each(["monitor delivery status", "log status"])(
+  test.each(["monitor delivery status", "monitor log status"])(
     "%s 并行状态读取使用同一空间身份",
     async (path) => {
       mockTelemetryGateway((request) =>

@@ -9,6 +9,8 @@
 
 新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
 
+Stable 候选由 `tools/release/skills/bailian-release-changelog/SKILL.md` 生成。当目标提交同时存在 `skills/bailian-protocol/references/guides/capability-list.md`、`related-domains.md` 与 `tools/release/skills/bailian-release-capability-list/SKILL.md` 时，`generate-stable-candidate.mjs` 还会注入能力清单 Skill，让同一个 Agent 按固定 Git 范围核对并更新能力清单。资产存在但 Skill 缺失时直接失败。两份能力资产已纳入 live 候选白名单；修改它们会计入实质变更，且仅允许改顶部 `Capability list … (N entries)` 计数（必须存在且 `N` 与 Capability rows 数据行数一致）、snapshot、Full-pull 展示名表、Capability rows 与 related prefer 表。校验是**数据契约**（常规 GFM 表 + 行字段），不是 Markdown 对抗解析。资产存在时 prepare / Gate **始终**校验：Agent 生成后，`generate-stable-candidate.mjs` 使用工作区外的固定版本 `oxfmt`，在临时目录、空白配置与白名单环境中仅格式化改动资产允许区域内的表格，按表格实际起始位置逆序拼回，回填前校验资产为工作区内单链接普通文件，读取与写回均使用拒绝跟随链接的文件描述符，写回前比对格式化快照，写后复核候选路径与句柄的 `dev/ino` 身份；格式化结果不再经 `git apply` 回写，避免按路径补丁回写的检查/使用竞态，以及宿主直接跟随符号链接或硬链接写入或加载 Agent 可改的 Git 配置，生成脚本在 Agent 后不再在工作区仓库中执行 Git 命令，表外内容（包括列表标记）逐字节保持不变，不执行工作区工具或配置；固定提交不存在两份能力资产时跳过安装格式化工具，探测命令失败直接报错。prepare 做完整核对（六列表、唯一 `id`、能力域 ∈ `SKILL_MANIFESTS`、单条 entry 命令路径对照生成 reference、能力域须为该命令手册的归属 skill（`bl search *` → `bailian-web-search`、`bl finetune opd *` → `bailian-opd` 例外）、prefer → 清单 `id`）；Gate 复核结构与域/prefer，不再经 API 拉取命令手册。探测资产是否存在时，仅「明确不存在」可降级跳过，读失败不得当作缺失。必填 flag 与参数组合仍由 Agent / 人工对照源码。main 上两份能力资产都不存在时，prepare / Gate 跳过能力相关 substantive 与结构校验，保持原有九文件发布行为；只存在其中一份则失败。channel 仍不允许修改它们。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
@@ -24,7 +26,7 @@
 ```mermaid
 flowchart TD
     P[Actions · Publish] --> M{发布方式}
-    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
+    M -->|正式版 · main| A[Agent 生成七包版本、双语日志并按需核对能力清单]
     M -->|大版本 · main| A
     A --> B[Bot 创建或复用同策略 Release PR]
     B --> C{当前提交通过 CI 和发布校验}
@@ -41,11 +43,21 @@ flowchart TD
     H --> I[按依赖顺序逐包直接发布到 latest]
     I -->|七包全部成功| J[记录本次发布结果]
     J --> K[更新并核实两个稳定 CDN 指针]
+    K --> S[按需同步官方 Skill 到 OSS，回读索引核对摘要]
+    S --> T[台账确认正式版交付完成]
     M -->|beta 版 · 指定分支和标签| L[临时 beta 版本与二进制]
     L --> N[GitHub 预发布草稿与 OSS 镜像]
     N --> O[公开预发布并发布七包到指定 npm 标签]
     O --> Q[更新 sync-release.json]
 ```
+
+正式版 PR 的轻量 CI 仅用于本仓库发布机器人从 `release/agent-test/` 发往 `main` 的非草稿候选。要求基线提交的最新 push CI 已通过构建、四个测试分片及汇总，且候选为该基线上的单次提交。用基线代码复查补丁、七包版本、双语日志、Skill 和能力清单，并核对完整 Git 树。大版本、缺少证据或校验不匹配时执行全量 CI。普通 PR 和 main push 保持全量 CI。分支保护检查名、Gate 的发版审批和来源校验保持不变。
+
+正式版向 GitHub 草稿上传 9 个压缩包和 SHA256SUMS 时最多并发 3 项，每项独立检查来源和摘要。任一失败后停止派发，等待在途任务完成核对后报错，不进入 OSS。按文件补发只处理指定文件。
+
+正式版合并后的正常交付在一个 Job 内按步骤执行。构建后上传一份七天有效的原始归档，后续步骤在同一台机器上校验并使用本地产物。只有补发时才下载原始归档，保留原版本、摘要与台账绑定。人工 OSS 对账单独执行。Beta 继续通过业务分支的独立 Job 发布。
+
+两种模式共享构建工具和 GitHub Release 校验。Beta 草稿可能尚未生成 git tag，按标签查不到时通过 Release ID 读取。公开之前校验来源、版本、类型和全部附件摘要，OSS 镜像成功后按同一 ID 公开并回读。Beta 重跑时，已存在的 npm 版本必须仍由指定渠道指向，否则停止并核对归属。
 
 Stable 使用通过校验的产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
 
@@ -106,6 +118,22 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
    - 临时写入七包版本 → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json。
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
+### AI 生成耗时与脱敏轨迹
+
+在 Publish 的 Summary 查看正式版候选生成用时、模型 HTTP 请求及重试次数、工具执行时间和 Token 用量。在 Artifacts 下载 `release-ai-trace`，保留 7 天。同一运行重试时更新这份记录。三份文件只供排查，不参与候选校验、审批和交付。
+
+- `summary.md` 与运行摘要一致。总耗时为 Codex 进程用时。成功请求从发起到流式结束计时，包含网络等待。工具耗时按执行区间去重，请求与工具可能重叠。
+- `timeline.md` 按相对启动时间排列。命令只显示白名单类别及提及的文件类别，不能据此断定实际读取了哪些文件。
+- `events.jsonl` 保存相同事件的结构化数据。时间单位为毫秒，缺失值用 `null`。只记录 CLI 明确报告的重试。快速失败、超大事件、遥测未送达时可能只有部分记录，不能把剩余时间算成模型推理时间。
+
+采集器只监听本机随机端口，从 Codex JSON 事件和本机 OpenTelemetry 事件提取数字及固定分类。禁止输出原始事件、参数、路径、提示词、回复、推理正文、凭证和错误详情。生成进程失败仍尝试保存轨迹，采集或上传失败不阻断候选流程。Beta 不走此步骤。
+
+### 正式版官方 Skill 同步
+
+自动合并使用仓库工作流令牌，不能依赖合并后的 push 再启动同步。正式版在 CDN 回读通过后，用发布提交中每个官方 Skill 的相对文件路径和原始内容计算摘要，核对 OSS 索引的 `object` 和 `contentHash`。有差异才调用一次现有 FC 的 `publish-skills`，等待索引更新，全部匹配后才记录完成。普通功能合并仍由 `publish-skills.yml` 处理 `skills/**`，Beta 不同步正式 Skill。
+
+同步失败后在 **Publish** 选择正式版和 `main`，留空渠道，填写 `原发布PR号:sync-skills`。仅校验原交付并恢复 Skill，不重发 npm、不推进 CDN。`confirm-cdn` 只核对现状。FC 按 main 最新提交同步，若期间有新的 Skill 变化，先检查普通同步。仅显式的 `sync-skills` 可以只读确认同版本、同一组官方 Skill 的后续 main 快照，要求整个索引与该快照匹配，并在台账记录实际校验的提交。仍有差异时停止，不能回滚新内容。
+
 ### Agent 候选的稳定版基准
 
 生成和 Gate 使用同一份已发布版本及其 tag 提交。GitHub 正式 Release、二进制资产、七个 npm 包的 latest 和两个稳定 CDN 指针必须一致；较新版本已被占用、账本未完成或无法核实时，先处理原发布。候选的父提交仍固定为当时的 main。线上基准在生成或审核期间改变时，需要重新生成候选。
@@ -114,7 +142,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 ### 正式版发布
 
-1. 有仓库写权限的用户可在 **Publish** 选 `main` 发起正式版或大版本，无需加入审批人名单。系统记录发起人的 GitHub 数字 ID，仅原发起人可以重跑原请求。Agent 生成版本和双语日志，发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
+1. 有仓库写权限的用户可在 **Publish** 选 `main` 发起正式版或大版本，无需加入审批人名单。系统记录发起人的 GitHub 数字 ID，仅原发起人可以重跑原请求。Agent 生成版本和双语日志，并在能力清单资产存在时核对其增量；发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
 2. 普通「正式版」自动继续。例如线上 `2.25.0` 只允许 `2.25.1` 或 `2.26.0`。重大调整或版本判断不明确时应停止，不能把大版本改小放行。常规不兼容调整仍按 minor 处理，写清迁移。只有「大版本（需开源审批）」才能准备 `3.0.0`。大版本开源审批确认人的 GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。开源流程通过后，确认人在该 PR 最新提交上选择 **Approve**，评审正文只填一行，例如 `开源审批已通过 v3.0.0 OSS-123`。替换成实际版本和可公开的确认编号（1–64 位英数字、下划线或短横线，首位英数字）。不要粘贴内部链接或审批材料。系统核对确认人、版本、评审和提交，不直接访问外部审批系统。普通 Approve 不解锁大版本。
 3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
@@ -167,13 +195,13 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 - 所有目标包需要新增指向 `modelstudioai/cli` / `cleanup-npm-tags.yml` 的 Trusted Publisher，开启 **Allow npm dist-tag**；保留原 `publish.yml` 配置。清理入口使用 npm 11.21.0、`id-token: write` 和 GitHub 托管 runner，不使用长效 npm token。
 - 新增手动 workflow 需先进入默认分支才能触发。新 Trusted Publisher 有 48 小时首次验证期限；2026-10-15 首次试跑仅删除 `bailian-cli` 的 `release-test`，npm 页面确认该清理连接已变为 `Valid`，没有发布新版本。其他连接仍需查看各包页面确认，不能由清理成功推断 `Valid`。不要为验证自动发布 beta。
 
-- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 作业单独使用 OIDC 向 FC 证明身份（见上文「OSS 通道」）
+- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 步骤使用 OIDC 向 FC 证明身份（见上文「OSS 通道」）
 - **GitHub Release**：`contents: write` + `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`（stable / channel 均需）
 - **Node 版本**：24（npm 11.5+ 才支持 OIDC token 交换）
 - **Bun**：`oven-sh/setup-bun`，版本钉死在 workflow 中。目标以 `tools/release/lib/binary-build.mjs` 的 `BINARY_TARGETS` 为准，含 glibc 的 `bun-linux-arm64`（x64 runner 交叉编译）
 - **darwin 签名**：编完后 `binary-codesign.mjs` 对 darwin Mach-O 做 ad-hoc 重签，并按 Apple 的方式重算每一页 SHA-256（末页不补零）。对不上就中止发布。macOS runner 额外跑 `codesign --verify --strict`。Linux runner 用 `rcodesign 0.29.0 sign`；不要用 `rcodesign verify`（会拒绝 Apple 已通过的 ad-hoc 签名）。漏签时 Apple Silicon 会在启动时 SIGKILL
 - **Actions 版本**：checkout/setup-node/pnpm-action 均为 v6（Node 24 兼容）
-- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
+- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-automation` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
 
 ## `check.mjs` 不覆盖的（手动确认）
 

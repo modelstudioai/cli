@@ -72,17 +72,20 @@ const STEP_ACTIONS: Record<string, { "en-US": string; "zh-CN": string }> = {
     "en-US": "Check telemetry delivery authorization",
     "zh-CN": "检查观测数据投递授权",
   },
-  "quota list": { "en-US": "Show rate limits (RPM/TPM)", "zh-CN": "查看限流配置（RPM/TPM）" },
-  "quota check": { "en-US": "Check recent quota usage", "zh-CN": "检查近期配额用量" },
+  "monitor quota list": {
+    "en-US": "Show rate limits (RPM/TPM)",
+    "zh-CN": "查看限流配置（RPM/TPM）",
+  },
+  "monitor quota check": { "en-US": "Check recent quota usage", "zh-CN": "检查近期配额用量" },
   "usage free": { "en-US": "Check free quota remaining", "zh-CN": "查询免费额度余量" },
   "usage token-plan": { "en-US": "Check token plan entitlement", "zh-CN": "查询 Token 套餐权益" },
   "usage coding-plan": {
     "en-US": "Check coding plan entitlement",
     "zh-CN": "查询 Coding 套餐权益",
   },
-  "log status": { "en-US": "Check inference log switches", "zh-CN": "检查推理日志开关" },
-  "log inference list": { "en-US": "Sample recent requests", "zh-CN": "抽取近期请求样本" },
-  "log inference get": {
+  "monitor log status": { "en-US": "Check inference log switches", "zh-CN": "检查推理日志开关" },
+  "monitor log inference list": { "en-US": "Sample recent requests", "zh-CN": "抽取近期请求样本" },
+  "monitor log inference get": {
     "en-US": "Fetch the specific request record",
     "zh-CN": "查询指定请求记录",
   },

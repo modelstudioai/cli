@@ -24,9 +24,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "`model_name` (shown for SUCCEEDED checkpoints) is the direct input for `deploy create --model-name`.",
+        "Pass the `model_name` of a SUCCEEDED checkpoint to `--model-name` on `deploy text create`, `deploy audio create` or `deploy image create` according to the model type.",
       "zh-CN":
-        "SUCCEEDED Checkpoint 中显示的 `model_name` 可直接作为 `deploy create --model-name` 的输入。",
+        "按模型类型选择 `deploy text create`、`deploy audio create` 或 `deploy image create`，将 SUCCEEDED 检查点的 `model_name` 传给 `--model-name`。",
     },
     {
       "en-US":

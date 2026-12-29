@@ -73,7 +73,8 @@ process.exit(err.exitCode)
 - ❌ 新增/改动时不写控制台 URL 或 region
 - ❌ 新增/改动时不写渠道追踪参数(`source_channel=xxx`)
 - ✅ 只描述抽象做法(如 `"Set DASHSCOPE_API_KEY environment variable, or pass --api-key."`)
-- 本地凭证错误用 `CredentialError.reason` 表达失败事实；resolver 的纯提示不含产品命令，runtime `errorHint` 保留原有登录指引。
+- 本地凭证错误用 `CredentialError.reason` 表达失败事实；resolver 的纯提示不含产品命令，runtime 的 `credentialGuidance` 统一生成登录指引，供 `errorHint` 和 `auth status` 复用。业务命令只抛对应类型，不拼登录文案。仅凭 `ExitCode.AUTH` 无法判断缺哪种凭证，不能默认引导配置 API Key。Agent 首次回复规则统一维护在 `skills/bailian-protocol/SKILL.md`。
+- 失败时由 stderr 的 `error.hint` 提供下一步。成功查询和配置向导通过 `output.result()` 返回引导（`auth status` 的 `hint`、AK/SK 向导的 `url` 与 `paste_command`）。`info` / `progress` 仅用于过程信息，不能作为最终步骤的唯一输出。文本与 JSON 都要验证 `--quiet` 下仍能获取步骤。
 
 ### 4. runtime / 产品层可以使用入口名 + URL
 
@@ -105,13 +106,13 @@ process.exit(err.exitCode)
 ### B. runtime 增强(`errorHint`)
 
 - [ ] `packages/runtime/src/error-handler.ts:errorHint`:**主要为 internal AUTH 增强**(resolver / authStage 等内部位置会发 AUTH)
-- [ ] **允许的有限扩展**:对已知可恢复的服务端错误,**追加**恢复 hint(保留原 message / exitCode)。当前仅 `AllocationQuota.FreeTierOnly`(及同义英文 message 短语)。message / apiCode 匹配**只用于追加**,不参与分类、归并或替换 message(勿与下方反面 case 3 的关键词归并混淆)
+- [ ] **允许的有限扩展**:对已知可恢复的服务端错误,**追加**恢复 hint(保留原 message / exitCode)。当前包括 `InvalidApiKey` / `invalid_api_key` 与 `AllocationQuota.FreeTierOnly`(及免费额度耗尽的同义英文 message 短语)。message / apiCode 匹配**只用于追加**,不参与分类、归并或替换 message(勿与下方反面 case 3 的关键词归并混淆)
 - [ ] 追加时若已有 hint(如 video task id),拼接并对**完整恢复文本**去重;不要 `hint` 非空就跳过，也不要用 `"usage freetier"` 子串匹配
 - [ ] 命令层不得自行拼 `usage free` / `usage freetier` 恢复指引；该指引只由 runtime `errorHint` 生成
 - [ ] 渲染产品命令前须经能力门控(`hasCommand(path)`),不要对 `kscli` 等缺命令的产品硬拼 `usage freetier`
 - [ ] 命令名使用 `commandPrefix`,不要硬编码 `bl`
-- [ ] 恢复命令经 `recoveryCommand` 渲染；Profile 名用 `resolveRecoveryConfigName` / `Settings.recoveryConfigName`（显式 `--config default` 保留，隐式 default 不加）。API Key capability fallback 到 `default` 时，runtime 须把恢复 hint 的 profile 改写为 `default`（当前命令自身的控制台会话 hint `consoleRecoveryHint` 不改）。理由：恢复命令要跟随实际报错的 API Key 所属 Profile——此时报错（如 `AllocationQuota.FreeTierOnly`）来自 `default` 的 API Key 所属账号，免费额度恢复虽是 Console 命令，也须钉 `default`；钉回原命名 Profile 可能用另一账号的 Console token 静默改错账号的计费设置。`default` 缺 Console token 时报 AUTH 并给出 `auth login --console --config default`，可恢复且账号正确。不要拆成 api-key / console 两套 Profile 名
-- [ ] URL 必须是 `import { API_KEY_PAGE } from "./urls.ts"`
+- [ ] 恢复命令经 `recoveryCommand` 渲染；Profile 名用 `resolveRecoveryConfigName` / `Settings.recoveryConfigName`（显式 `--config default` 保留，隐式 default 不加）。API Key capability fallback 到 `default` 时，runtime 须把恢复 hint 的 profile 改写为 `default`（当前命令自身的控制台会话 hint `consoleRecoveryHint` 不改）。理由：恢复命令要跟随实际报错的 API Key 所属 Profile——此时报错（如 `AllocationQuota.FreeTierOnly`）来自 `default` 的 API Key 所属账号，免费额度恢复虽是 Console 命令，也须钉 `default`；钉回原命名 Profile 可能用另一账号的 Console token 静默改错账号的计费设置。`default` 缺 Console token 时报 AUTH 并给出 `auth login --oauth --config default`，可恢复且账号正确。不要拆成 api-key / console 两套 Profile 名
+- [ ] 模型 Key 入口通过 `urls.ts` 的 `modelKeyPage` 按站点、地域和订阅类型选择。
 
 ### C. command / runtime 直接抛错
 

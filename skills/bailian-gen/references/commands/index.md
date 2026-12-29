@@ -14,6 +14,10 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl image edit`               | API Key        | Edit an existing image with text instructions (Qwen-Image / Wan 2.7)                                                  | [image.md](image.md)   |
 | `bl image generate`           | API Key        | Generate images (Qwen-Image / wan2.x)                                                                                 | [image.md](image.md)   |
 | `bl image translate`          | API Key        | Translate text in an image (Qwen-MT-Image)                                                                            | [image.md](image.md)   |
+| `bl music edit`               | API Key        | Edit existing music with HappyShrimp 2.0                                                                              | [music.md](music.md)   |
+| `bl music generate`           | API Key        | Generate music from text with HappyShrimp 2.0                                                                         | [music.md](music.md)   |
+| `bl music ref`                | API Key        | Create new music from reference audio with HappyShrimp 2.0                                                            | [music.md](music.md)   |
+| `bl music task get`           | API Key        | Query a HappyShrimp music task and optionally save its audio                                                          | [music.md](music.md)   |
 | `bl omni`                     | API Key        | Multimodal chat with text + audio output (Qwen-Omni)                                                                  | [omni.md](omni.md)     |
 | `bl omni translate`           | API Key        | Translate a document, image or audio file (Qwen-MT-Uni)                                                               | [omni.md](omni.md)     |
 | `bl speech generate`          | API Key        | Generate podcast/dialogue audio content from a text prompt                                                            | [speech.md](speech.md) |
@@ -45,6 +49,7 @@ Use this index for the skill-scoped quick index and global flags.
 | Group    | Commands                                                                                                                                                                                                                                             | Reference              |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `image`  | `edit`, `generate`, `translate`                                                                                                                                                                                                                      | [image.md](image.md)   |
+| `music`  | `edit`, `generate`, `ref`, `task get`                                                                                                                                                                                                                | [music.md](music.md)   |
 | `omni`   | `(root)`, `translate`                                                                                                                                                                                                                                | [omni.md](omni.md)     |
 | `speech` | `generate`, `recognize`, `synthesize`, `vocabulary create`, `vocabulary delete`, `vocabulary get`, `vocabulary list`, `vocabulary update`, `voice clone`, `voice delete`, `voice design`, `voice get`, `voice list`, `voice preview`, `voice update` | [speech.md](speech.md) |
 | `video`  | `download`, `edit`, `generate`, `ref`, `retalk`, `style`, `task get`                                                                                                                                                                                 | [video.md](video.md)   |
@@ -103,7 +108,7 @@ Available on OpenAPI-domain commands (AK/SK auth); also listed per command below
 
 - Use this index to locate commands. Before giving command-specific steps, read the linked command-group reference for its authentication requirements, flags, notes, and examples; the index is not a substitute for that reference.
 - For first interactive Console or OpenAPI use, prefer `bl auth login --oauth` (Console session + OpenAPI STS). Credentials do not imply full business permissions.
-- Console commands (`app list`, `benefit free-tier`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.
+- Console commands (`flow-agent list`, `benefit free-tier`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.
 - Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`. Token Plan subscription API Keys are for model consumption, not Token Plan management.
-- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `BAILIAN_ACCESS_KEY_*` / `ALIBABA_CLOUD_ACCESS_KEY_*` (include Security Token for STS).
-- Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.
+- For OpenAPI commands, prefer `bl auth login --oauth` (STS). Alternatives include `bl auth login --open-api` / `BAILIAN_ACCESS_KEY_*` / `ALIBABA_CLOUD_ACCESS_KEY_*` (include Security Token for STS).
+- Output defaults vary by command and may depend on whether stdout is a terminal. For scripts, set `--output json` explicitly where supported. Check `DASHSCOPE_OUTPUT` and config for overrides.

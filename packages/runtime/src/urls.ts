@@ -2,16 +2,28 @@
  * User-facing Aliyun Bailian / Model Studio console URLs.
  *
  * Single source of truth for all `bailian.console.aliyun.com/*` references
- * across cli source. Currently pinned to cn-beijing — expand to a region map
- * if/when overseas console support is added.
+ * across CLI source. Credential links follow the selected model region.
  */
-import { DOCS_HOSTS, type DocLinkKey } from "bailian-cli-core";
+import {
+  DOCS_HOSTS,
+  type DocLinkKey,
+  classifyWorkspaceRegion,
+  defaultConsoleRegion,
+  hostnameOf,
+  KNOWN_MODEL_BASE_URLS,
+  type Settings,
+} from "bailian-cli-core";
 
 /** Root entry — generic console landing, region picker. */
 export const BAILIAN_CONSOLE_ROOT = "https://bailian.console.aliyun.com";
 
-/** Region-pinned console base. Add a region map if/when overseas is supported. */
+export const INTERNATIONAL_CONSOLE_ROOT = "https://modelstudio.console.alibabacloud.com";
+
+/** Default domestic console. */
 export const BAILIAN_CONSOLE = `${BAILIAN_CONSOLE_ROOT}/cn-beijing`;
+
+/** Separate activation for model families on the China site. */
+export const MODEL_SERVICE_PAGE = `${BAILIAN_CONSOLE}/settings/model-service-manage`;
 
 /** Direct deep link to API key management page. */
 export const API_KEY_PAGE = `${BAILIAN_CONSOLE}/?tab=app#/api-key`;
@@ -30,6 +42,44 @@ export const KNOWLEDGE_BILLING_PAGE =
 
 /** Direct deep link to the Token Plan subscription overview and API key entry. */
 export const TOKEN_PLAN_PAGE = `${BAILIAN_CONSOLE_ROOT}/cn-beijing?tab=plan#/efm/subscription/overview`;
+
+export interface CredentialTarget extends Pick<Settings, "consoleSite" | "consoleRegion"> {
+  /** Explicit model origin only. The implicit Beijing default must not override a selected site. */
+  baseUrl?: string;
+  openApiRegion?: string;
+}
+
+export function isTokenPlanProfile(target: CredentialTarget & { configName?: string }): boolean {
+  return (
+    target.configName === "token-plan" ||
+    KNOWN_MODEL_BASE_URLS["token-plan"].includes(target.baseUrl ?? "")
+  );
+}
+
+/** The model endpoint can differ from the control plane. Only emit known regions. */
+export function modelKeyPage(target: CredentialTarget & { configName?: string }): string {
+  const host = hostnameOf(target.baseUrl);
+  const endpointRegion =
+    host === "dashscope-us.aliyuncs.com"
+      ? "us-east-1"
+      : host === "dashscope-intl.aliyuncs.com"
+        ? "ap-southeast-1"
+        : host === "dashscope.aliyuncs.com"
+          ? "cn-beijing"
+          : host?.match(
+              /^(?:[a-z0-9_-]+\.)?([a-z0-9-]+)\.(?:(?:pre-)?maas|dashscope)\.aliyuncs\.com$/u,
+            )?.[1];
+  const region = endpointRegion ?? target.consoleRegion;
+  const regionSite = region ? classifyWorkspaceRegion(region) : "unknown";
+  const site =
+    target.consoleSite ?? (regionSite === "international" ? "international" : "domestic");
+  const selectedRegion = region && regionSite !== "unknown" ? region : defaultConsoleRegion(site);
+  const plan = isTokenPlanProfile(target);
+  if (site === "domestic" && selectedRegion === "cn-beijing")
+    return plan ? TOKEN_PLAN_PAGE : API_KEY_PAGE;
+  const root = site === "international" ? INTERNATIONAL_CONSOLE_ROOT : BAILIAN_CONSOLE_ROOT;
+  return `${root}/${selectedRegion}/${plan ? "subscription/overview" : "model/settings/api-key"}`;
+}
 
 /** MCP marketplace detail page for a server code (e.g. WebSearch, market-cmapi00073529). */
 export function mcpMarketplaceDetailPage(serverCode: string): string {

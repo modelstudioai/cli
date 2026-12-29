@@ -22,7 +22,7 @@ export const NO_SILENCE = 2147483647;
 
 export const ALERT_LEVELS = ["INFO", "WARNING", "ERROR"] as const;
 
-/** Rule field flags shared by `alert create` and `alert update`. */
+/** Rule field flags shared by `monitor alert create` and `monitor alert update`. */
 export const ALERT_RULE_WRITE_FLAGS = {
   name: {
     type: "string",
@@ -38,8 +38,8 @@ export const ALERT_RULE_WRITE_FLAGS = {
     valueHint: "<id>",
     required: true,
     description: {
-      "en-US": "Alert template ID (from `alert template list`)",
-      "zh-CN": "告警模板 ID（可由 alert template list 获得）",
+      "en-US": "Alert template ID (from `monitor alert template list`)",
+      "zh-CN": "告警模板 ID（可由 monitor alert template list 获得）",
     },
   },
   model: {

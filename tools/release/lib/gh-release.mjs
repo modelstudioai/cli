@@ -3,10 +3,11 @@
  *
  * Immutable-release contract: once a release is public its assets are never
  * replaced. All asset uploads happen while the release is a DRAFT;
- * publishDraft is the single public flip. Re-runs reuse published bytes via
+ * verifyVersionRelease publishes by verified ID. Re-runs reuse published bytes via
  * downloadReleaseAssets instead of rebuilding (see binary-release.mjs).
  */
-import { basename } from "node:path";
+import assert from "node:assert/strict";
+import { matrixAssetNames } from "./binary-build.mjs";
 import { run, runCapture, tryRun } from "./proc.mjs";
 
 export const GITHUB_REPOSITORY = process.env.GITHUB_REPOSITORY || "modelstudioai/cli";
@@ -27,16 +28,49 @@ export function releaseExists(tag, repo = GITHUB_REPOSITORY) {
  * throw so permission/transport problems are never mistaken for "missing".
  */
 export function getRelease(tag, repo = GITHUB_REPOSITORY) {
-  const result = tryRun("gh", ["api", `repos/${repo}/releases/tags/${tag}`]);
+  const releases = `repos/${repo}/releases`;
+  let lookupId;
+  let resource = `${releases}/tags/${tag}`;
+  let result = tryRun("gh", ["api", resource]);
+  if (result.status !== 0 && /404|Not Found/i.test(result.stderr)) {
+    // The REST tag endpoint can miss drafts whose git tag is not created yet.
+    // Resolve the draft by tag with gh, then fetch its byte digests by ID.
+    const lookup = tryRun("gh", [
+      "release",
+      "view",
+      tag,
+      "--repo",
+      repo,
+      "--json",
+      "databaseId",
+      "--jq",
+      ".databaseId",
+    ]);
+    if (lookup.status !== 0) {
+      if (/^release not found\s*$/im.test(lookup.stderr)) return null;
+      throw new Error(`gh release view ${tag} failed\n${lookup.stderr}`);
+    }
+    const id = lookup.stdout.trim();
+    lookupId = Number(id);
+    if (!/^[1-9]\d*$/.test(id)) throw new Error(`release ${tag} returned an invalid database ID`);
+    resource = `${releases}/${id}`;
+    result = tryRun("gh", ["api", resource]);
+  }
   if (result.status !== 0) {
-    if (/404|Not Found/i.test(result.stderr)) return null;
-    throw new Error(`gh api repos/${repo}/releases/tags/${tag} failed\n${result.stderr}`);
+    throw new Error(`gh api ${resource} failed\n${result.stderr}`);
   }
   const release = JSON.parse(result.stdout);
+  assert.equal(release.tag_name, tag);
+  assert.ok(Number.isSafeInteger(release.id) && release.id > 0);
+  if (lookupId !== undefined) assert.equal(release.id, lookupId);
+  assert.equal(typeof release.draft, "boolean");
+  assert.equal(typeof release.prerelease, "boolean");
+  assert.ok(Array.isArray(release.assets));
   return {
     id: release.id,
-    draft: Boolean(release.draft),
-    prerelease: Boolean(release.prerelease),
+    draft: release.draft,
+    target: release.target_commitish,
+    prerelease: release.prerelease,
     publishedAt: release.published_at ?? null,
     assets: (release.assets ?? []).map((asset) => ({
       name: asset.name,
@@ -62,29 +96,10 @@ export function downloadReleaseAssets(tag, dir, repo = GITHUB_REPOSITORY) {
   ]);
 }
 
-export function verifyReleaseAssets(tag, assetPaths, repo = GITHUB_REPOSITORY) {
-  const output = runCapture("gh", [
-    "release",
-    "view",
-    tag,
-    "--repo",
-    repo,
-    "--json",
-    "assets",
-    "--jq",
-    ".assets[].name",
-  ]);
-  const uploaded = new Set(output.split("\n").filter(Boolean));
-  const missing = assetPaths.map((path) => basename(path)).filter((name) => !uploaded.has(name));
-  if (missing.length > 0) {
-    throw new Error(`release ${tag} is missing assets after upload: ${missing.join(", ")}`);
-  }
-}
-
 /**
  * Create a DRAFT release with assets. Drafts are invisible to the public, so
  * an interrupted upload can be deleted and rebuilt without ever exposing a
- * partial asset set. The public flip happens in publishDraft.
+ * partial asset set. The public flip happens in verifyVersionRelease.
  */
 export function createDraftRelease({
   tag,
@@ -111,26 +126,69 @@ export function createDraftRelease({
   run("gh", [...args, ...assets]);
 }
 
-/** Flip a draft release to public. No-op when already published. */
-export function publishDraft(tag, repo = GITHUB_REPOSITORY) {
-  const release = getRelease(tag, repo);
-  if (!release) throw new Error(`release ${tag} does not exist; cannot publish`);
-  if (!release.draft) {
-    process.stdout.write(`release ${tag} already published; skipping draft flip\n`);
-    return;
+// Anchor the draft before the OSS mirror. Never use a second tag lookup to
+// choose which release to publish. A channel draft can predate its git tag.
+export function verifyVersionRelease(
+  plan,
+  repo,
+  {
+    publish = false,
+    requireDraft = false,
+    expectedId,
+    gh = (...args) => JSON.parse(runCapture("gh", args)),
+  } = {},
+) {
+  assert.equal(plan.tag, "v" + plan.version);
+  assert.match(plan.source, /^[a-f0-9]{40}$/);
+  assert.ok(["stable", "channel"].includes(plan.mode));
+  const channel = plan.mode === "channel";
+  const api = (path, ...args) => gh("api", "repos/" + repo + "/" + path, ...args);
+  const { databaseId } = gh("release", "view", plan.tag, "--repo", repo, "--json", "databaseId");
+  assert.ok(Number.isSafeInteger(databaseId) && databaseId > 0);
+  if (expectedId !== undefined) assert.equal(databaseId, expectedId, "Release identity changed");
+  const path = "releases/" + databaseId;
+  function checkSource(ref) {
+    const commit = ref.type === "tag" ? api("git/tags/" + ref.sha).object : ref;
+    assert.equal(commit.type, "commit");
+    assert.equal(commit.sha, plan.source);
   }
-  run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
+  function read() {
+    const release = api(path);
+    assert.equal(release.id, databaseId);
+    assert.equal(release.tag_name, plan.tag);
+    assert.equal(release.prerelease, channel);
+    assert.equal(typeof release.draft, "boolean");
+    if (channel && release.draft) {
+      assert.equal(release.target_commitish, plan.source);
+      // A retry can encounter a tag created after the draft. Ignore prefix matches.
+      const refs = api("git/matching-refs/tags/" + plan.tag);
+      const existing = refs.find((entry) => entry.ref === "refs/tags/" + plan.tag);
+      if (existing) checkSource(existing.object);
+    } else checkSource(api("git/ref/tags/" + plan.tag).object);
+    const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
+    assert.equal(release.assets.length, names.length);
+    for (const name of names) {
+      const asset = release.assets.find((entry) => entry.name === name);
+      assert.equal(asset?.state, "uploaded", name);
+      assert.match(plan.files["native/" + name], /^[a-f0-9]{64}$/);
+      assert.equal(asset.digest, "sha256:" + plan.files["native/" + name], name);
+    }
+    return release;
+  }
+  let release = read();
+  if (publish && release.draft) {
+    api(path, "--method", "PATCH", "-F", "draft=false");
+    release = read();
+  }
+  assert.equal(release.draft, requireDraft, "Unexpected release visibility");
+  return databaseId;
 }
 
-/**
- * Delete an INCOMPLETE draft so a fresh build can replace it. Refuses to
- * touch published releases; the git tag is preserved (no --cleanup-tag).
- */
-export function deleteDraftRelease(tag, repo = GITHUB_REPOSITORY) {
+export function deleteDraftRelease(tag, expectedId, repo = GITHUB_REPOSITORY) {
   const release = getRelease(tag, repo);
-  if (!release) return;
-  if (!release.draft) {
-    throw new Error(`refusing to delete published release ${tag}; published assets are immutable`);
-  }
-  run("gh", ["release", "delete", tag, "--repo", repo, "--yes"]);
+  assert.ok(
+    release?.draft && release.id === expectedId,
+    "Refusing to replace a changed or public release",
+  );
+  run("gh", ["api", "--method", "DELETE", "repos/" + repo + "/releases/" + expectedId]);
 }

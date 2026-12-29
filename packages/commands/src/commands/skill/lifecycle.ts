@@ -36,6 +36,7 @@ import {
   installTargets,
   otherSourcePaths,
   present,
+  preserveQwenWorkSkill,
   selectedEntries,
   selectedNames,
   skillSource,
@@ -283,6 +284,19 @@ export async function runSkillLifecycle(
           locked_version: owned?.installedVersion ?? null,
           target_version: revision?.version ?? null,
         };
+        // Single-target installs must still report a conflict when nothing can be installed.
+        if (
+          action === "add" &&
+          targets.length > 1 &&
+          nameKnown &&
+          !owned &&
+          preserveQwenWorkSkill(
+            dest.target.agent,
+            path,
+            ctx.settings.dryRun || !staged ? ctx.output : undefined,
+          )
+        )
+          continue;
         if (nameKnown) verifyDestination(path, name, { ...dest, entry: owned });
         const unchanged =
           !!owned &&

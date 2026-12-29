@@ -8,6 +8,7 @@ import {
   type OutputMessage,
   type Settings,
 } from "bailian-cli-core";
+import type { CredentialTarget } from "../urls.ts";
 import { errorHint, normalizeError } from "../error-handler.ts";
 import { createTranslator } from "../i18n.ts";
 import { diagnosticPayload } from "./diagnostics.ts";
@@ -34,7 +35,7 @@ export interface OutputReporterOptions {
 export interface OutputReporter {
   output: CommandOutput;
   /** Override the profile pinned in recovery hints (e.g. after API Key fallback). */
-  setRecoveryConfigName(name: string | undefined): void;
+  setRecoveryConfigName(name: string | undefined, target?: CredentialTarget): void;
   /** Runtime-only terminal error rendering. The lifecycle owns process exit. */
   error(error: unknown): ExitCode;
 }
@@ -49,6 +50,7 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
   let resultWritten = false;
   let errorCode: ExitCode | undefined;
   let recoveryConfigName = options.configName;
+  let recoveryTarget: CredentialTarget = {};
 
   function diagnostic(level: "warning" | "debug", input: OutputMessage): void {
     const payload = diagnosticPayload(input, localize, format);
@@ -104,7 +106,8 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
         if (verbose) diagnostic("debug", details);
       },
     },
-    setRecoveryConfigName(name) {
+    setRecoveryConfigName(name, target) {
+      if (target) recoveryTarget = target;
       recoveryConfigName = name;
     },
     error(error) {
@@ -114,8 +117,10 @@ export function createOutputReporter(options: OutputReporterOptions): OutputRepo
         options.commandPrefix ?? "cli",
         localize,
         recoveryConfigName,
+        options.hasCommand,
       );
       const hint = errorHint(failure, options.commandPrefix ?? "cli", localize, {
+        ...recoveryTarget,
         hasCommand: options.hasCommand,
         configName: recoveryConfigName,
         preControlPlane: options.isPreControlPlane?.(),

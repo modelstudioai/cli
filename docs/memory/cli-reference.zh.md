@@ -13,7 +13,7 @@ export DASHSCOPE_API_KEY='<your-api-key>'
 export BAILIAN_WORKSPACE_ID='<your-workspace-id>'
 ```
 
-CLI 优先使用命令参数 `--workspace-id`，其次读取 `BAILIAN_WORKSPACE_ID`，最后读取配置项 `workspace_id`。如需持久配置，可运行 `bl config set workspace_id <id>`。记忆服务按账号限流，写入为 120 QPM，检索为 300 QPM，全部接口合计 3000 QPM。遇到 HTTP 429 时请退避重试。[限流说明](https://docs.bailian.console.aliyun.com/zh/model-studio/memory/limits)
+CLI 优先使用命令参数 `--workspace-id`，其次读取 `BAILIAN_WORKSPACE_ID`，最后读取配置项 `workspace_id`。如需持久配置，可运行 `bl config set --key workspace_id --value <id>`。记忆服务按账号限流，写入为 120 QPM，检索为 300 QPM，全部接口合计 3000 QPM。遇到 HTTP 429 时请退避重试。[限流说明](https://docs.bailian.console.aliyun.com/zh/model-studio/memory/limits)
 
 默认库可直接写入。要操作指定库，先用 `bl memory library list --output json` 查找 `memory_library_id`。下文示例中的 shell 变量请替换为实际值。例如将查到的库 ID 赋给 `LIBRARY_ID`，如 `LIBRARY_ID=lib_xxx`。
 

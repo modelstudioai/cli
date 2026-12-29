@@ -20,8 +20,8 @@ export default defineTelemetryCommand({
     },
     {
       "en-US":
-        "Requires the audit log to be enabled first (`log audit enable`) — the console enforces the same rule.",
-      "zh-CN": "需先开启审计日志（`log audit enable`）——与控制台规则一致。",
+        "Requires the audit log to be enabled first (`monitor log audit enable`) — the console enforces the same rule.",
+      "zh-CN": "需先开启审计日志（`monitor log audit enable`）——与控制台规则一致。",
     },
   ],
   exampleArgs: ["", "--no-wait", "--output json"],

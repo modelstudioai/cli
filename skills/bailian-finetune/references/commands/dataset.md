@@ -141,7 +141,7 @@ bl dataset delete --file-id file-id-xxx --yes
 
 - Only decision-model data (state/questions records) is supported today; --schema accepts "decision" only.
 - Generation and labelling call the teacher model and consume tokens (billing applies). Use --dry-run to preview plans and prompts, --states-only to stop before labelling spend, or --from-raw for a zero-API re-conversion.
-- workload.json field reference (meaning + format). Full annotated example: bailian-finetune skill, "workload.json format".
+- For workload.json field definitions and rules for constructing each question type, see "workload.json format" in the bailian-finetune skill.
 - questions (required): the question table, id → {type, criteria, instructions?}. choice: criteria is an object of 1–255 "option name → description"; score: criteria is an array of 2–255 level descriptions ordered low → high; noul: criteria optional, only "true"/"false" keys. instructions is optional free text.
 - description (required for generation): one sentence describing the input business data; injected into the generation prompt.
 - state_schema (required for generation): input field name → non-empty example value; field names appear verbatim in every generated state.
@@ -379,24 +379,25 @@ bl dataset split --input labeled.jsonl --dev-ratio 0.2 --dry-run
 
 ### `bl dataset upload`
 
-| Field              | Value                                                                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `dataset upload`                                                                                                                                  |
-| **Description**    | Upload a dataset file (.jsonl or .zip) to Bailian                                                                                                 |
-| **Authentication** | API Key                                                                                                                                           |
-| **Usage**          | `bl dataset upload --file <path> [--purpose <name>] [--schema <chatml\|dpo\|cpt\|decision\|tts\|image\|video>] [--no-validate] [--full-validate]` |
+| Field              | Value                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Name**           | `dataset upload`                                                                                                                                 |
+| **Description**    | Upload a dataset file (.jsonl or .zip) to Bailian                                                                                                |
+| **Authentication** | API Key                                                                                                                                          |
+| **Usage**          | `bl dataset upload --file <path> [--purpose <name>] [--schema <name\|numCode\|alias>] [--no-validate] [--full-validate] [--refresh-type-config]` |
 
 #### Flags
 
-| Flag               | Type   | Required | Description                                                                                                                                                                                                        |
-| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--file <path>`    | string | yes      | Local dataset file (.jsonl or .zip; ≤300MB text/CPT/decision/TTS, ≤1GB image/video zip)                                                                                                                            |
-| `--purpose <name>` | string | no       | Dataset purpose tag (default: "fine-tune")                                                                                                                                                                         |
-| `--schema <s>`     | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), or "video" (video generation). Default auto-detects per record. |
-| `--no-validate`    | switch | no       | Skip the local JSONL pre-flight check (not recommended)                                                                                                                                                            |
-| `--full-validate`  | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                 |
-| `--api-key <key>`  | string | no       | API key                                                                                                                                                                                                            |
-| `--base-url <url>` | string | no       | API base URL                                                                                                                                                                                                       |
+| Flag                    | Type   | Required | Description                                                                                                                                                                                                                                                                   |
+| ----------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--file <path>`         | string | yes      | Local dataset file (.jsonl or .zip; ≤300MB text/CPT/decision/TTS, ≤1GB image/video zip)                                                                                                                                                                                       |
+| `--purpose <name>`      | string | no       | Dataset purpose tag (default: "fine-tune")                                                                                                                                                                                                                                    |
+| `--schema <s>`          | string | no       | Dataset type: a type name or number from the dataset type configuration, or a legacy alias (chatml, dpo, cpt, decision, tts, tts-eval, image, video). Omit to recognize the type from the first record; without a type configuration the legacy per-record detection is used. |
+| `--refresh-type-config` | switch | no       | Refresh the dataset type configuration from the console before validating; otherwise the cached snapshot is reused                                                                                                                                                            |
+| `--no-validate`         | switch | no       | Skip the local JSONL pre-flight check (not recommended)                                                                                                                                                                                                                       |
+| `--full-validate`       | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                            |
+| `--api-key <key>`       | string | no       | API key                                                                                                                                                                                                                                                                       |
+| `--base-url <url>`      | string | no       | API base URL                                                                                                                                                                                                                                                                  |
 
 #### Notes
 
@@ -435,25 +436,32 @@ bl dataset upload --file train.jsonl --full-validate
 bl dataset upload --file train.jsonl --no-validate
 ```
 
+```bash
+bl dataset upload --file train.jsonl --schema train_sft
+```
+
 ### `bl dataset validate`
 
-| Field              | Value                                                                                                                                                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `dataset validate`                                                                                                                                                                                                                                                         |
-| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                                                                                                                                                         |
-| **Authentication** | No Auth                                                                                                                                                                                                                                                                    |
-| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <chatml\|dpo\|cpt\|decision\|tts\|tts-eval\|image\|video\|eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>]` |
+| Field              | Value                                                                                                                                                                                                                                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset validate`                                                                                                                                                                                                                                              |
+| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                                                                                                                                              |
+| **Authentication** | No Auth                                                                                                                                                                                                                                                         |
+| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <name\|numCode\|alias\|eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>] [--refresh-type-config]` |
 
 #### Flags
 
-| Flag              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--file <path>`   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `--full-validate` | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `--schema <s>`    | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "tts-eval" (qwen-audio-tts evaluation set), "image" (image generation), "video" (video generation), or an evaluation set format: eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame. Default auto-detects per record (training formats only). |
+| Flag                              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--file <path>`                   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                                                                                                                                                                                                           |
+| `--full-validate`                 | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                                                                                                                                                            |
+| `--schema <name\|numCode\|alias>` | string | no       | Dataset type: a type name from the dataset type configuration (e.g. train_sft), its number (e.g. 0), a legacy alias (chatml, dpo, cpt, decision, tts, tts-eval, image, video), or an evaluation set format: eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame. Omit to recognize the type from the first record. |
+| `--refresh-type-config`           | switch | no       | Refresh the dataset type configuration from the console before validating (needs a console login); otherwise the cached snapshot is reused                                                                                                                                                                                                                                                                    |
 
 #### Notes
 
+- Without --schema the dataset type is recognized from the first record of the main file (data.jsonl inside ZIPs) using the dataset type configuration's detection rules (higher priority first; several matches at one level are an ambiguity error, no match is unrecognized — pass --schema in both cases). The configuration is cached locally and refreshed through the console when stale; without any configuration the legacy per-record detection is used with a warning.
+- Recognition only checks field presence; values are checked afterwards by the type's public JSON Schema and its registered specialized checks. The CLI does not decide training/validation formats or produce isValid — a local pass does not guarantee the formal import succeeds.
 - Default scan: every line gets a structural check, then ~160 lines (front 50, evenly spaced 100, last 10) are JSON.parsed against the active schema.
 - Schemas: chatml = {messages:[...]}; dpo = {messages:[...], chosen, rejected}; cpt = {text:"..."}; decision = {state:{content}, questions:{...}}; tts = {wav_fn:"train/xxx.wav", text:"..."}; tts-eval = {"text": "...", "language": "..."} — the qwen-audio-tts evaluation set (at most 100 records, explicit --schema only); image = {img_path:"..."}; video = {first_frame_path:"...", video_path:"..."}.
 - With no --schema, state/questions is validated as decision data, wav_fn as TTS, img_path as image, first_frame_path/video_path as video, chosen/rejected as DPO, text (no messages) as CPT, otherwise ChatML.
@@ -505,6 +513,14 @@ bl dataset validate --file evaluation.jsonl --schema eval-chatml --full-validate
 
 ```bash
 bl dataset validate --file vision-evaluation.zip --schema eval-vision
+```
+
+```bash
+bl dataset validate --file train.jsonl --schema train_sft
+```
+
+```bash
+bl dataset validate --file audio.zip --schema 10 --refresh-type-config
 ```
 
 ### `bl dataset version`

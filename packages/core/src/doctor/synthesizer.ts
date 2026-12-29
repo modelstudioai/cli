@@ -27,6 +27,7 @@ const REASON_CODES: readonly Exclude<DoctorReasonCode, null>[] = [
   "timeout",
   "no_data",
   "unverified",
+  "inconclusive",
 ];
 
 /** Map a tool status to the finding reason code used when it cannot conclude. */
@@ -341,7 +342,7 @@ interface FindingRejection {
 const KNOWN_COMMAND_PATHS: readonly string[] = [
   ...DOCTOR_TOOL_MANIFEST.map((entry) => entry.commandPath.join(" ")),
   "auth login",
-  "quota update",
+  "monitor quota update",
   "skill init",
 ];
 
@@ -605,7 +606,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(16) The asker is a Bailian PLATFORM USER, not necessarily a local CLI operator: answer from the user's standpoint (console, API, account, billing, model capability). Do NOT default to inspecting or changing the local bl CLI config/credentials unless the question is explicitly about the CLI itself; e.g. 'I lost my API Key' is about recovering it in the console, not reading local config. " +
         'Reply as JSON: {"conclusion": {"en-US": "...", "zh-CN": "..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
-        '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
+        '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "monitor quota list", "risk": "read"}]}]}.',
     },
     {
       role: "user",

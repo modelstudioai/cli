@@ -1,5 +1,5 @@
 import { createManagedApiContext, resolveBailianApiBaseUrl, UserError } from "@openagentpack/sdk";
-import { BailianError, type Client, ExitCode } from "bailian-cli-core";
+import { BailianError, CredentialError, type Client, ExitCode } from "bailian-cli-core";
 import { type HostContext, installSdkTransport } from "./transport.ts";
 
 export interface ManagedApiHost extends HostContext {
@@ -25,10 +25,9 @@ export function resolveManagedApiBaseUrl(host: Pick<ManagedApiHost, "client">): 
 export function buildManagedApiContext(host: ManagedApiHost, baseUrl?: string) {
   const credential = host.client.exportApiCredential();
   if (!credential?.token.trim()) {
-    throw new BailianError(
+    throw new CredentialError(
+      "missing-api-key",
       "A Bailian API key is required. / 必须提供百炼 API Key。",
-      ExitCode.AUTH,
-      "Pass --api-key with --base-url, set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL, or log in with auth login --api-key <key> --base-url <url>. / 请同时传入 --api-key 和 --base-url，设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL，或使用 auth login --api-key <key> --base-url <url> 登录。",
     );
   }
   const endpoint = baseUrl ?? resolveManagedApiBaseUrl(host);

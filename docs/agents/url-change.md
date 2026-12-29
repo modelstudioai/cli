@@ -19,8 +19,10 @@ core/config/schema.ts                   ← 旧公共地址常量 / 文档站 / 
   DOCS_HOSTS{cn, us, intl}  help.aliyun.com/zh/model-studio
   BAILIAN_HOST              bailian.cn-beijing.aliyuncs.com (OpenAPI)
 
-runtime/src/urls.ts                      ← 用户面控制台 URL(cn-only)
+runtime/src/urls.ts                      ← 用户面控制台 URL
   BAILIAN_CONSOLE_ROOT      bailian.console.aliyun.com
+  INTERNATIONAL_CONSOLE_ROOT modelstudio.console.alibabacloud.com
+  modelKeyPage              按站点、模型地域和订阅类型选择 Key 管理页
   BAILIAN_CONSOLE           BAILIAN_CONSOLE_ROOT/cn-beijing
   API_KEY_PAGE              BAILIAN_CONSOLE/?tab=app#/api-key
   TOKEN_PLAN_PAGE           BAILIAN_CONSOLE_ROOT/cn-beijing?tab=plan#/efm/subscription/overview
@@ -43,25 +45,20 @@ Prime 与普通对话共用 Chat Completions 路径。Prime 预览用 `Client.ur
 ### A. TS 源码(必须 import,不准硬编码)
 
 - [ ] 区分模型网关、接口路径与控制台链接，按上表修改对应模块。`REGIONS` 中的旧公共地址不能直接作为新命令的默认地址。
-- [ ] `packages/runtime/src/urls.ts` 是所有用户面控制台 URL 的源头
-- [ ] 改完后 grep 验证:
+- [ ] 从 `packages/core/src/config/schema.ts` 核对公共 API 和文档基址，从 `packages/core/src/config/model-endpoints.ts` 核对模型站点识别。按服务检查 client 层的地域与工作空间地址推导。
+- [ ] 用户可见的控制台跳转集中在 `packages/runtime/src/urls.ts`。另查 `packages/commands/src/commands/auth/login-console.ts` 的登录站点映射和两个独立 dsh 插件各自的地址。
+- [ ] 从仓库根目录搜索受影响的域名，逐项确认用途与归属。
 
 ```sh
-# 控制台 URL — 应只在 urls.ts 出现
-grep -rnE "https://bailian\.console\.aliyun\.com" packages/ --include="*.ts" \
-  | grep -v "node_modules" | grep -v "/dist/"
-# 期望:匹配 packages/runtime/src/urls.ts;
-# 当前遗留例外:packages/commands/src/commands/auth/login-console.ts(登录站点映射)、
-# packages/core/src/advisor/recommend.ts(模型文档 deep link)。触碰时优先收敛到统一 URL 模块。
+rg -n 'https://bailian\.console\.aliyun\.com|https://dashscope[a-z-]*\.aliyuncs\.com' packages/*/src -g '*.ts'
 
-# 逐项核对业务层的域名引用，区分示例与实际请求地址
 rg -n 'dashscope.*aliyuncs\.com|maas\.aliyuncs\.com|workspaceMaaSOrigin' packages/commands/src -g '*.ts'
 # 真实请求使用 Client 解析的地址，业务命令不拼网关域名
 ```
 
 ### B. 非 TS 文件(只能人工同步,无法 import)
 
-- [ ] `skills/*/references/commands/` 各 `<group>.md` 中 API/控制台 URL(`generate:reference` 重建后核对并提交)
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)核对手册和指南中的 API、控制台及文档链接。
 - [ ] `README.md` / `README.zh.md` 中所有 URL；内容图必须用可公网绝对 URL，且根目录与 `packages/cli` 逐字节一致（`assertReadmeSync`）。`img.alicdn.com` 会被 GitHub Camo 拒绝；相对路径在 npm 上解析不到。优先 `https://raw.githubusercontent.com/modelstudioai/cli/main/assets/...`
 
 ### C. 渠道追踪参数
@@ -74,12 +71,11 @@ rg -n 'dashscope.*aliyuncs\.com|maas\.aliyuncs\.com|workspaceMaaSOrigin' package
 
 ```sh
 # 验证错误 hint 不再泄漏旧 URL
-HOME=/tmp/empty pnpm -F bailian-cli exec tsx src/main.ts text chat --message x
-# 看输出的 Get API Key URL 是否走新值
+vp test packages/runtime/tests/error-handler.test.ts
 
 # 验证 banner / help
 pnpm -F bailian-cli exec tsx src/main.ts                     # banner
-pnpm -F bailian-cli exec tsx src/main.ts help                # help 命令
+pnpm -F bailian-cli exec tsx src/main.ts --help              # 根帮助
 ```
 
 ## 常见漏点

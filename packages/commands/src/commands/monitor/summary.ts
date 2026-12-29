@@ -165,7 +165,7 @@ function drilldownCommands(
     ),
     formatCommand(
       identity,
-      `log inference list --model ${model} --status-code CLIENT_ERROR,SERVER_ERROR --hours 168`,
+      `monitor log inference list --model ${model} --status-code CLIENT_ERROR,SERVER_ERROR --hours 168`,
     ),
   ];
 }

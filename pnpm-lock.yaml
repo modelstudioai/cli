@@ -369,6 +369,9 @@ importers:
 
   packages/core:
     dependencies:
+      ajv:
+        specifier: 'catalog:'
+        version: 8.20.0
       csv-parse:
         specifier: 'catalog:'
         version: 6.2.1

@@ -34,14 +34,22 @@ export type { ParsePathResult } from "./args.ts";
 
 // Process-level setup / error handling
 export { setupProxyFromEnv } from "./proxy.ts";
-export { handleError, normalizeError } from "./error-handler.ts";
+export {
+  credentialGuidance,
+  handleError,
+  normalizeError,
+  openApiPasteCommand,
+} from "./error-handler.ts";
 export { CLI_VERSION } from "./version.ts";
 
 // Console URLs referenced by commands (e.g. auth/status, banner)
 export {
   BAILIAN_CONSOLE_ROOT,
+  INTERNATIONAL_CONSOLE_ROOT,
+  isTokenPlanProfile,
   BAILIAN_CONSOLE,
   API_KEY_PAGE,
+  MODEL_SERVICE_PAGE,
   AKSK_GUIDE_PATH,
   akskGuidePage,
   KNOWLEDGE_BILLING_PAGE,
