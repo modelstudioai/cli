@@ -109,9 +109,8 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 - `commands` 是命令实现库:不决定产品路径;不在 `usageArgs` / `exampleArgs` / hint 里硬编码产品 bin 前缀
 - `cli` / `kscli` 是产品层:负责命令路径 map、产品 identity、README、技能 reference、发版入口
 - `bailian-kb-dsh` / `bailian-memo-dsh` 在这条链之外:它们是别的宿主(dsh)里的插件,刻意不依赖本仓 `core`/`runtime`/`commands`(自包含 endpoints/client);反过来产品层**永远不许**依赖它们
-- 用户面控制台 URL 集中在 `packages/runtime/src/urls.ts`。模型网关由 `core` 解析，`runtime` 注入 `ctx.client`。
-
-**模型调用统一走 `ctx.client`。** 业务命令只处理接口路径和参数，禁止用 `settings.workspaceId` 拼域名、按网关预判能力或失败后换地址重试。新增模型调用或修改 `--workspace-id` 前先读[模型网关与业务空间](docs/agents/auth-change.md#服务端能力与网关)，区分模型地址、资源归属和控制台空间。
+- 用户面控制台 URL 集中在 `packages/runtime/src/urls.ts`。
+- **[模型网关](docs/agents/auth-change.md#服务端能力与网关)** 由 core 选址，runtime 注入 `ctx.client`。业务命令不得用控制台空间拼域名、预判网关能力或失败后换网关重试。
 
 ### 3. 错误处理边界:CLI 不翻译服务端错误
 

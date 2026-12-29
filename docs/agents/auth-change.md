@@ -41,45 +41,43 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 ### 服务端能力与网关
 
-**模型命令声明 `auth: "apiKey"`，用 `ctx.client` 发请求。** 新接入优先使用 Workspace 专属地址（`https://{workspace_id}.{region}.maas.aliyuncs.com`）。旧公共地址按原配置使用，trial 只做缺省兜底。登录能列出模型，不代表能调用所有业务接口。各网关开放的接口会变化，CLI 不按域名、地域或 Key 前缀预判业务能力。
+模型命令声明 `auth: "apiKey"`，通过 `ctx.client` 发请求。新接入优先用 Workspace 专属地址 `https://{workspace_id}.{region}.maas.aliyuncs.com`。
 
-**保留 trial 是为了兼容旧脚本。** 强制补地址会中断只保存了 Key 的脚本。接口失败后自动换网关又可能把凭证发给另一个服务，或重复提交任务。因此只在发请求前选一次地址，服务端拒绝后原样返回错误，不换网关、地域或 Profile 重发。
+**保留 trial 是为了兼容只存了普通 Key 的旧配置。** 登录能列出模型，不保证具体接口可用。网关能力由服务端判断，拒绝后[透传错误](error-hint-change.md)，不换地址、地域或账号重发，避免泄露凭证或重复提交。
 
 #### 一次模型请求如何选址
 
-| 用户输入或已保存的配置     | CLI 的行为                                                                                                     | 原因                                                       |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| 登录或临时传入普通 Key     | `--api-key` 配 `--base-url`。环境变量 `DASHSCOPE_API_KEY` 配 `DASHSCOPE_BASE_URL`。缺同来源地址就提示补齐      | 避免把新 Key 发给旧 Profile 的地址或代理                   |
-| 已保存 Key，指定或存有地址 | `--base-url` > `DASHSCOPE_BASE_URL` > Profile `base_url`。只覆盖地址时可复用已存 Key，已有旧公共地址照用       | 保留用户指定的代理、旧脚本和临时覆盖，不静默迁移           |
-| 已保存普通 Key，缺地址     | 先用该 Key 已验证的专属端点或绑定空间。两者都没有才用 `https://trial.{region}.maas.aliyuncs.com`               | 保留存量用户的首次调用能力，已有 Key 无需再查 Console      |
-| 订阅 Key（`sk-sp-`）       | 可省略地址，走 Token Plan 专用规则。注入订阅 Key 时不借用低优先级的普通地址                                    | 普通 Key 的配对要求不能做成全局必填                        |
-| Key 和地址均未配置         | 符合[自动建 Key 条件](#console-token-签发与刷新)时按指定空间或唯一默认空间创建，核对后一起保存 Key、地址和绑定 | 防止为错误空间建 Key。只有地址时提示缺 Key，不自动补另一半 |
+先选 [Profile](config-profile-change.md#2-保持选择语义)，再由 [resolver.ts](../../packages/core/src/auth/resolver.ts) 按 `--api-key` > `DASHSCOPE_API_KEY` > Profile `api_key` 取 Key。
 
-先按[Profile 选择规则](config-profile-change.md#2-保持选择语义)确定文件来源。显式 `--config` 锁定 Profile，隐式激活的 Profile 才可能按命令能力清单改用 `default` 的模型连接。随后按 `--api-key` > `DASHSCOPE_API_KEY` > 文件 `api_key` 选择 Key。
+| 凭证来源                   | 地址规则                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 登录或通过参数传入普通 Key | `--api-key` 必须配 `--base-url`，避免新 Key 发往旧代理                                                                  |
+| 环境变量传入普通 Key       | 必须同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。单传 `--base-url` 不能补齐                                    |
+| Profile 已存普通 Key       | `--base-url` > `DASHSCOPE_BASE_URL` > `base_url` > 同一 Key 的绑定端点或空间 > 地域 trial。保留旧公共地址，不查 Console |
+| 订阅 Key（`sk-sp-`）       | 地址可选。缺省时登录校验套餐候选地址，临时注入时使用套餐预设，不借用低优先级地址                                        |
+| 缺 Key                     | 只有地址时提示补 Key。两者都缺才可能[自动建 Key](#自动创建普通-key)                                                     |
 
-- **连接解析**由 [resolver.ts](../../packages/core/src/auth/resolver.ts) 的 `resolveApiKey` 和 `resolveModelBaseUrlState` 负责。[model-gateway.ts](../../packages/core/src/config/model-gateway.ts) 归一化 HTTP(S) origin、构造缺省地址。缺省地域依次参考 Key 绑定、命令的 `modelRegion`、当前 OAuth 或 Profile 的控制台地域和站点，最终默认北京。不得用地域提示改写已有地址。
-- **校验边界**由 [authStage](../../packages/runtime/src/middleware.ts) 统一处理。模型请求校验凭证、地址、资源归属及本地参数。无效地址不能当作缺省值换成 trial，也不能阻断独立的 Console、OpenAPI、配置修复或离线操作。服务端错误按[错误处理规范](error-hint-change.md)透传。
+[缺省地址](../../packages/core/src/config/model-gateway.ts) 的地域依次取 Key 绑定、命令 `modelRegion`、OAuth 或 Profile 的地域与站点，最终默认北京。trial 格式为 `https://trial.{region}.maas.aliyuncs.com`。**地址无效时禁止回退 trial**，也不要阻断配置修复、离线操作或独立的控制面请求。
 
 #### 空间 ID 的三种用途
 
-同一 Profile 的模型 Key、OAuth 和 AK/SK 可能属于不同账号。把控制台空间拼进已有 Key 的地址，会让切换管理空间的动作同时改变模型请求的去向。
+同一 Profile 的模型 Key、OAuth、AK/SK 可能属于不同账号。控制台选 B、模型地址指向 A 时，对话仍发往 A。
 
-| 用途              | 维护规则                                                                                                                                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 模型选址          | 用 `--base-url`。只在历史命令保留 [WORKSPACE_FLAG](../../packages/commands/src/commands/shared/workspace.ts)。[解析器](../../packages/runtime/src/args.ts) 提示废弃并丢弃值，即使冲突也不参与校验或建 Key。新命令不要添加这个兼容参数                  |
-| 模型资源归属      | 用 `ctx.client.modelWorkspaceId`。知识库进度等确实需要资源 ID 时保留 `RESOURCE_WORKSPACE_FLAG` 和冲突校验，普通调用不为展示 ID 强制补空间                                                                                                              |
-| Console / OpenAPI | 同一 Profile 的 Console 与 AK/SK 共用控制面地域和空间。Console 读取 `settings.workspaceId`，OpenAPI 按接口声明业务参数。保留 `BAILIAN_WORKSPACE_ID` 和 Profile `workspace_id` 的控制面用途，包括首次自动建 Key 选空间。它们不得改变已有 Key 的模型地址 |
+| 用途     | 代码及行为                                                                                                                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 模型选址 | 新命令只用 `--base-url`。历史命令的 [WORKSPACE_FLAG](../../packages/commands/src/commands/shared/workspace.ts) 由[解析器](../../packages/runtime/src/args.ts) 提示废弃并丢弃，`text chat --workspace-id B` 仍请求 A |
+| 资源归属 | 读 `ctx.client.modelWorkspaceId`。知识库进度保留 `RESOURCE_WORKSPACE_FLAG`，`knowledge init --workspace-id B` 与 A 冲突时[报错](../../packages/runtime/src/middleware.ts)                                           |
+| 控制面   | Console 读 `settings.workspaceId`，OpenAPI 按接口声明参数。`BAILIAN_WORKSPACE_ID` 和 Profile `workspace_id` 可参与首次建 Key 选空间，不重定向已有 Key                                                               |
 
-**保存 Base URL 的原因**是专属端点的域名前缀可能与实际空间 ID 不同，代理地址也无法靠空间和地域还原。core 优先使用与当前端点匹配的 `_model_key_origin` 绑定，同地域的旧公共或 trial 也可沿用该绑定。业务代码不要拆域名，尤其不能把 `trial`、`token-plan` 当成空间 ID。
-
-例如，控制台选中空间 B，已保存 Key 的专属地址指向空间 A。对话仍发往 A，Console 查询可按 B 过滤。此时 `text chat --workspace-id B` 提示废弃并忽略 B，`knowledge init --workspace-id B` 则因资源空间与 A 冲突而报错。
+保存 Base URL，因为代理地址无法从空间 ID 还原，专属域名前缀也可能与真实 ID 不同。core 在绑定端点或同地域旧公共、trial 上可复用当前 Key 的 `_model_key_origin`。业务代码不要拆域名或把 `trial`、`token-plan` 当作空间 ID。
 
 #### 接入新业务时检查
 
-- [ ] 上传策略、提交、轮询和回读沿用同一模型连接。Managed Agent SDK 在内存中同时接收 CLI 解析的 Key 和地址，项目 YAML 与项目环境变量不得再次选址。
-- [ ] 特殊路由集中在 core。同步 Batch 由 [Client.batchChatUrl()](../../packages/core/src/client/client.ts) 处理，`--base-url` 优先，国际和 Token Plan 沿用当前入口，国内默认走 Batch 专用地址。自定义模型导入由 [endpoints.ts](../../packages/core/src/client/endpoints.ts) 适配旧网关路径。Prime 沿用当前模型连接。
-- [ ] 不从域名、绑定或控制台空间自动添加 `X-DashScope-WorkSpace`。文本微调建单已忽略旧选址参数。`finetune params`、预置数据集和 OPD 等有显式空间头契约的接口，仅按用户显式传入的业务参数发送。
-- [ ] 区分公开来源与云端管理。OSS Skill 安装和可选 MCP 依赖按上方来源规则处理。MCP 管理沿用模型地址，`mcp tools`、`mcp call` 显式指定可信 `--url` 后由该地址接收 Key，无需额外配对 Base URL，也不得自动建 Key。`mcp disconnect` 可离线执行。
+- [ ] 上传策略、提交、轮询和回读沿用同一连接。Managed Agent SDK 直接接收 CLI 解析的 Key 和地址，项目 YAML 不得覆盖。
+- [ ] 同步 Batch 由 [Client.batchChatUrl()](../../packages/core/src/client/client.ts) 选址。显式传入 `--base-url`、识别为国际网关或 Token Plan 时沿用当前地址。其余走 Batch 专用地址，优先于环境变量和 Profile 地址。
+- [ ] Prime 沿用当前网关。自定义模型导入只在 [endpoints.ts](../../packages/core/src/client/endpoints.ts) 区分接口路径。
+- [ ] 不从模型地址或控制台空间自动添加 `X-DashScope-WorkSpace`。文本微调建单忽略旧选址参数。`finetune params`、预置数据集查询及 OPD 等仅在显式指定资源空间时发送该请求头。
+- [ ] MCP 管理沿用模型地址。`mcp tools`、`mcp call` 指定可信 `--url` 时可直接提供 Key，不自动建 Key。`mcp disconnect` 仅操作本地注册。
 
 ### 可选 console 副凭证
 
@@ -95,22 +93,19 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 `~/.bailian/config.json` 可同时保存 `api_key`、`access_token` 与 `access_key_*`。登录任一种方式不得删除另一种:
 
-- `bl auth login --api-key ...` 对普通 Key 条件必填 `--base-url`，只校验该地址。`sk-sp-` 可省略地址，保留 Token Plan 候选校验。`*.maas.aliyuncs.com` 使用 `/compatible-mode/v1/models`，其他地址使用 `/api/v1/models?page_no=1&page_size=1`。成功后原子保存 Key 与地址，失败不写入、不激活 Profile。
-- 未显式传 `--config` 时，`sk-sp-*` 自动写入并激活 `token-plan`；普通 `sk-*` / `sk-ws-*` 仅在当前为 `token-plan` 时改写并激活 `default`，否则保留当前 Profile；其他格式不自动切换。显式 `--config` 始终优先。`sk-sp-*` 无论写入哪个 Profile 都会携带 Token Plan 的预设默认模型，并在保留已有项的基础上补齐 `api_key_capabilities`，不自动删除任何已有能力。登录仍不得删除其他鉴权域的凭证
-- `bl auth login --console` 更新 `access_token` 以及回调携带的 console 作用域字段；浏览器只负责回传 Console 登录态。兼容旧回调中携带的普通 Key。缺 Key 的推理命令通过 core 的 `ensureModelApiKey` 按需创建，不由浏览器建 Key，也不创建或配置 Token Plan
+- [API Key 登录](../../packages/commands/src/commands/auth/login-api-key.ts)只校验模型列表。Token Plan 或 `*.maas.aliyuncs.com` 走 `/compatible-mode/v1/models`，其余走 `/api/v1/models?page_no=1&page_size=1`。指定地址时仅校验该地址，成功后一起保存 Key 和地址。
+- 登录优先写入并激活显式 `--config`。未指定时，`sk-sp-*` 选择 `token-plan`，普通 `sk-*` 仅在当前为 `token-plan` 时切回 `default`。其余沿用当前 Profile。失败和 dry-run 不写入、不切换。
+- `bl auth login --console` 保存会话及控制台作用域。回调仅在同时带回普通 Key 和地址时更新模型连接，缺一项保留原配置并提示。
+
 - 线上 `bl auth login --open-api` **不带** AK/SK：打开控制台 `/aksk-guide` 浏览器引导（不等浏览器回传、不启本地 callback；SecretKey 不会经页面回传）。URL 与粘贴命令必须在等待打开器之前打印（顺序规则与 `login-console.ts`「先注册回调再打开」一致），并且这条等待**由引导自己选择上限**：`openInBrowser(url, { timeoutMs: 5000 })`——Linux `xdg-open` 在部分桌面会挂到浏览器退出，不设上限就会占住终端、用户无法粘贴后续命令。被上限杀掉归类为「未确认」（`isOpenPathTimeout`），文案不得说成失败，也不得宣称「已打开」；结果文案不得与警告重复同一句「请手动打开上方地址」；exit 仍为 0。支持 `--no-browser` 只打印 URL，以及 `--console-site` 选择国内/国际站。粘贴命令**无条件回显**引导页实际使用的 `--console-site`（含显式 `domestic`）与按 `recoveryConfigName` 解析出的 `--config`，使粘贴回来等价于「引导页站点 + 目标 Profile」
 - `shared/local-server.ts` 的 `openPath` / `openInBrowser`：**等待上限是 opt-in，默认不设 `timeout`**。这条是硬约束，不要改成全局默认——`config/ui.ts` 的 `/api/agent/open`、`/api/asset/open` 把 reject 映射成 HTTP 400，`config ui` 启动与 `login-console.ts` 把 reject 说成「无法打开默认浏览器」；给它们加默认上限会把「已经打开但慢」误报成失败。要上限的调用方显式传 `timeoutMs`，并**必须**用 `isOpenPathTimeout(error)` 分支出「未确认」。上限生效靠的是到点 `SIGTERM` 杀掉子进程：`child.unref()` 单独不够，`execFile` 的 stdout/stderr 管道句柄仍会 ref 住事件循环（实测仍等满）
 - 线上 AK/SK 登录按所选站点签名调用 GetCallerIdentity，验证通过后保存凭据和地域，不覆盖独立的 Console Token。预发没有独立 STS 地址，保留预发控制面校验，禁止转发至线上。
 - **命令自有 flag 与 `settings` 的同名字段**：`create-cli.ts` 只把全局 flag 与凭证域 flag（`GLOBAL_FLAGS` + `credentialFlagDefs(cmd)`）放进 `sources`，命令 `flags` map 里声明的键只进 `ctx.flags`。因此 `auth: "none"` 这类命令里，`settings.<field>` **读不到用户传的 flag**，而 `validate()` 收到的是 `ctx.flags`——于是出现「校验放行、执行时静默忽略」的窗口。凡是 run 里要用到命令自有 flag，必须显式 `flags.X || settings.X`，不得只读 `settings.X`；新增这类 flag 时补一条「flag 与 Profile 默认值不一致时以 flag 为准」的用例（`tests/auth-login-openapi-site.test.ts` 是模板）。`--dry-run` 提前 return 的分支不会覆盖这类缺陷，不能作为「flag 生效」的证据
 - `auth status` 未配置 OpenAPI 时提示：先 `auth login --open-api` 按引导获取 AccessKey；若已有则用 `--access-key-id` / `--access-key-secret` 直接配置。缺凭证的 AUTH hint 同样指向 `auth login --open-api`，并保留成对 flag / env 说明
-- `bl auth logout --console` 只清 `access_token`
-- `bl auth logout --open-api` 只清 `access_key_id` / `access_key_secret` / `security_token`
-- `bl auth logout` 清 `api_key` + `base_url` + `access_token` + `access_key_*`
+- `auth logout --console` 和 `--open-api` 清除对应凭证并停用 OAuth 对应域。`--aliyun` 和完整退出撤销 OAuth 会话。线上完整退出还清除模型 Key、地址和绑定。预发退出保留线上配置。详见 [AuthStore](../../packages/core/src/auth/store.ts)。
 
 解析分工:
 
-- 模型连接解析、来源优先级和空间参数见[服务端能力与网关](#服务端能力与网关)。Profile 能力清单和告警格式见 [config-profile-change.md](config-profile-change.md)。
-- 显式 `auth login --config <name>` 成功后激活目标 Profile。未指定时遵循上文登录规则，失败和 dry-run 不切换。
 - `resolveConsole()` 读取已有 Console 凭证和控制面目标。请求前的凭证选择与按需兑换见 [Console token 签发与刷新](#console-token-签发与刷新)。
 - `resolveOpenApi()` — AK/SK 统一解析链：显式参数 > `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` > 当前 config `access_key_*` > `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`。各层使用同组 `security_token` / `BAILIAN_SECURITY_TOKEN` / `ALIBABA_CLOUD_SECURITY_TOKEN`，缺少整组时继续查找，部分配置则报错，不跨来源拼接。兼容读取旧字段 `openapi_access_key_*`，新写入只写短字段。Aliyun 宿主凭证按标准环境变量处理，不读取或切换 Aliyun config。
 - 上述 AK/SK 参数优先级仅适用于开放这些参数的入口（如 `auth: "openapi"` 命令）。Console 业务命令不开放临时 AK/SK 参数，只使用提前准备好的凭证：百炼环境变量 > 当前百炼配置 > 阿里云环境变量。
@@ -143,18 +138,21 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `workspace init` 声明 `auth: "openapi"` 和高风险计费操作，执行需 `--yes`，`--dry-run` 可离线预览。Zelda 调用和 BailianControl 签名请求共用 `ctx.client`，绑定同一组 OpenAPI 凭证。执行前先校验 BailianControl 路由，OAuth 配置缺少 `bailiancontrol_host` 时在任何写操作前退出。显式 AK/SK 可带 STS Token。绑定 OpenAPI 身份的调用保留已有的独立 Console 登录。当前没有 Console 登录时，使用已保存的 OpenAPI 凭据成功换票后保存 Token，OAuth 在安全存储写入成功后恢复 Console 登录。显式传入的临时凭据不落盘。高风险 OpenAPI 命令禁止仅传 `--security-token` 时回退到其他凭证。兑换 Console Token 时需要可写的配置目录。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
 - 完整退出或 `--aliyun` 撤销 RT 并删除安全缓存；部分 `--console`/`--open-api` 仅停用对应域。删除有 OAuth 会话的 Profile 前必须先退出 OAuth，避免遗留无法撤销的安全缓存。重新登录替换本地引用，不把本地替换描述为服务端旧授权已撤销。
 
+### 自动创建普通 Key
+
+[ensureModelApiKey](../../packages/core/src/auth/model-api-key.ts) 只在模型 Key 和地址均缺失、`bl` 内置命令必须使用 Key 时尝试。控制台地域须为北京或新加坡，Profile 须有可用的 Console Token、OAuth 或长期 AK/SK。临时 AK/SK、独立 STS、临时连接覆盖、Token Plan、预发和 dry-run 均不触发创建。
+
+1. 按 `total` 翻页查空间。指定空间须唯一匹配，未指定时选唯一的 `defaultAgent === true`。无法确定或专属端点、地域校验失败时停止。
+2. 复用有效 Console Token，按 `tenantId` 仅为本次创建设置 `switchAgent`。调用 `createApiKey4AgentV4`（`Data.reqDTO`），核对返回的 `workspace_id` 后一次保存 Key、地址及绑定，不改控制台空间。
+
+**并发保护**　在获取锁后、发请求前和写回时复核 Profile。目标或凭证变更时停止，保留用户手填的 Key。仅复用同一目标下并发创建且绑定匹配的 Key。
+
 ### Console token 签发与刷新
 
-OAuth 和 AK/SK 登录分别验证自己的凭证，获取 Console Token 可以等到首次需要它时再做。两种来源共用 Console 服务，换票可能使先前缓存的会话失效。为避免重复写入，收到会话拒绝时不自动重放业务请求。排查时先看本次换票来源和 Profile，再用只读查询验证续期。
+OAuth 与 AK/SK 分别登录，按需换票。切换来源可能使旧会话失效。排查时核对 Profile 和换票来源，再用只读查询验证续期。
 
-- `packages/core/src/client/console-session.ts` 集中管理 Console 凭证、换票、重试、并发协调及落盘；`Client.console()` 委托给该内部模块，对外调用方式不变。
-- `resolveCLIAccessTokenTarget()` 使用控制台地域，未设置时按控制台站点取默认值。Console 和 AK/SK 在同一 Profile 共用地域和空间。模型地址不参与控制面地域选择。
-- 登录 OAuth 时保留可用的独立 Console Token、目标和 UID。登录 Console 时保留 OAuth 的可用状态。业务请求和建 Key 优先使用可用的 Console Token。`auth status` 只读取当前状态。缺失、过期或已被拒绝时使用同一套兑换规则。保留显式凭据的优先级，在当前 Profile 内优先使用可用的 OAuth，OAuth 不可用时再用静态 AK/SK。无需匹配旧 Token 的签发账号，也不要求用户确认。需要指定账号时请显式选择 Profile。
-- [自动建普通 Key](../../packages/core/src/auth/model-api-key.ts) 限于支持该流程的 `bl` 内置命令。当前实现仅在北京或新加坡，所选 Profile 没有模型连接、没有临时连接覆盖且有可复用的 Console Token、OAuth 或持久化静态 AK/SK 时尝试。临时 AK/SK 或独立 STS 不用于自动建 Key。可选 Key、本地操作、扩展包、预发、dry-run、Token Plan 和 MCP 自定义接收地址均不触发创建。
-- Console 登录回调仅在同时返回 API Key 和 Base URL 时保存模型配置。缺少其中一项时保存会话并提示，原有模型配置保持不变。
-- 工作空间列表按 `total` 翻页。建 Key 按目标空间的 `tenantId` 选择身份，校验服务返回的专属地址和地域。所有入口在建 Key 前都要求专属地址有效。
-- 自动建 Key 时只为本次创建设置 `switchAgent`，不改默认身份。校验目标空间及官方端点后，向 `createApiKey4AgentV4` 发送 `Data.reqDTO`，核对响应中的 `workspace_id` 后，将 `api_key`、`base_url` 及空间绑定记录一次写入，不覆盖控制台的 `workspace_id`。未指定空间时，仅自动建 Key 会查询唯一的默认空间（`defaultAgent === true`）。无匹配或多个匹配时提示指定空间，不创建 Key。
-- 查询工作空间和创建 Key 时复用有效的 OAuth Console Token，仅切换空间不会触发重新兑换。自动续期或 UID 查询失败均不阻止保存 Key。单次命令开始后，若用户改动所选 Profile 的凭据或目标，停止本轮兑换或自动建 Key。等待锁、发出建 Key 请求和写回结果时均检查，避免使用另一个账号的 Key。自动建 Key 期间若用户手动配置了 Key，保留用户配置并停止本次调用。只有同一目标下由并发命令自动创建、来源记录与 Key 匹配时才复用。
+- [ConsoleSession](../../packages/core/src/client/console-session.ts) 管理换票、重试和保存。Console 和 AK/SK 共用控制面空间与地域，缺地域时按站点取默认值，不从模型地址推导。
+- 登录 OAuth 保留可用的独立 Console Token、目标和 UID，登录 Console 也保留 OAuth。业务请求和建 Key 优先复用有效 Console Token。需要兑换时尊重显式凭据，Profile 内优先 OAuth，其次静态 AK/SK。允许签发账号与旧 Token 不同，需要固定账号时用独立 Profile。
 - 同一 Client 共享在途换票。跨进程在同一把兑换锁内回读、按需签发和保存，只复用签名身份、目标作用域一致且未被拒绝或过期的 Token。显式 `--console-switch-agent` 不修改 Profile 默认值。同一套静态 AK/SK 并发更新默认 Token 时，代理换票独立完成，不复用或覆盖新签发的默认 Token。环境变量和 flag 提供的临时签名凭证换得的 Token 不落盘。
 - OAuth 登录保存授权码兑换所得的会话，首次业务调用再按需获取 STS 和 Console Token。新 Token 在业务请求前保存。标准错误流提示兑换来源（OAuth、AK/SK、STS 或 Console Token），不打印凭证内容。OAuth 退出或切换导致保存中止时，停止本次命令，不提示已保存。账号 UID 依照遥测开关单独查询，失败不影响业务。收到结构化 `NotLogined`（包括 HTTP 401/403）时记录本次被拒的 Token，原请求不重放，下次命令再准备凭证。
 - 兑换超时、断连或限流时最多补发一次。服务端要求等待超过命令超时时间时直接冷却。补发仍因上述原因失败时，按同一兑换范围冷却至少 5 分钟。只重试远端兑换，配置写入失败不会触发再次签发。
@@ -249,8 +247,8 @@ OAuth 和 AK/SK 登录分别验证自己的凭证，获取 Console Token 可以�
 
 ### E. 测试
 
-- [ ] 模型网关变更覆盖 [地址分类](../../packages/core/tests/model-gateway.test.ts) 与 [Profile、绑定和自动建 Key](../../packages/runtime/tests/auth-profile-fallback.test.ts)。业务测试按改动范围覆盖旧公共、trial、Workspace、Token Plan 及自定义地址，检查最终目标、空间头和请求次数。服务端拒绝时确认未切网关。
-- [ ] 改空间参数时对照旧选址参数冲突和真实资源 ID 冲突。涉及写入时，参数预检或 dry-run 仅证明请求计划。线上验证需核对实际请求头，按返回 ID 回读空间与资源归属，清理并回查本次创建的测试资源。
+- [ ] 网关变更对照[连接优先级](../../packages/core/tests/config-priority.test.ts)、[地址分类](../../packages/core/tests/model-gateway.test.ts)和 [Profile 与自动建 Key](../../packages/runtime/tests/auth-profile-fallback.test.ts)。按影响范围检查旧公共、trial、Workspace、Token Plan 及代理请求的目标、空间头和重试次数。
+- [ ] 区分旧选址参数和资源 ID 的冲突。dry-run 只验证计划。线上写入须核对实际请求头，按返回 ID 回读资源归属，清理并回查本轮测试资源。
 - [ ] `packages/commands/tests/e2e/auth.e2e.test.ts` 增加新方式的 happy / failure 路径；浏览器回调契约在 `packages/commands/tests/login-console.test.ts` 覆盖
 - [ ] e2e harness 与产品入口对齐解析 `BAILIAN_PRE`（`harness/identity.ts` 的 `E2E_HARNESS_CLI_OPTIONS`，subprocess 与 in-process 两条路径共用）；预发用例不得只在单测注入 `deps.settings.preControlPlane` 而绕过 harness 验证
 - [ ] mask token 的输出格式不变(避免泄漏)
