@@ -141,6 +141,8 @@ export { default as mcpUpdate } from "./commands/mcp/update.ts";
 export { default as connectorTools } from "./commands/connector/tools.ts";
 export { default as connectorSchema } from "./commands/connector/schema.ts";
 export { default as connectorCall } from "./commands/connector/call.ts";
+export { default as connectorConnection } from "./commands/connector/connection.ts";
+export { default as connectorFeedback } from "./commands/connector/feedback.ts";
 export { default as searchWeb } from "./commands/search/web.ts";
 export { default as speechSynthesize } from "./commands/speech/synthesize.ts";
 export { default as speechRecognize } from "./commands/speech/recognize.ts";

@@ -7,6 +7,8 @@ export const CONNECTOR_ROUTES: E2eRouteExports = {
   "connector tools": "connectorTools",
   "connector schema": "connectorSchema",
   "connector call": "connectorCall",
+  "connector connection": "connectorConnection",
+  "connector feedback": "connectorFeedback",
 };
 
 export const AUTH_ROUTES: E2eRouteExports = {

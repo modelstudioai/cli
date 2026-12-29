@@ -38,14 +38,14 @@ export const selectionFlags = {
   },
 } satisfies FlagsDef;
 
-export function schemaRequest(flags: { tool: string; instance: string; traceId?: string }) {
-  if (!flags.tool.trim() || !flags.instance.trim())
-    throw new UsageError("--tool and --instance must be non-empty.");
-  return {
-    toolRefs: [flags.tool],
-    instanceId: flags.instance,
-    ...(flags.traceId ? { traceId: flags.traceId } : {}),
-  };
+export function parseArray(value: string, message: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed) && parsed.length) return parsed;
+  } catch {
+    // Invalid JSON and invalid shape have the same usage hint.
+  }
+  throw new UsageError(message);
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {
