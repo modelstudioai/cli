@@ -1,5 +1,5 @@
-import { BailianError, ExitCode } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
+import { formatDateTime } from "../shared/format.ts";
 import {
   defineTelemetryCommand,
   telemetryGatewayPreview,
@@ -65,6 +65,12 @@ export default defineTelemetryCommand({
       "zh-CN":
         "审计详情包含调用元数据与原始审计记录；请求/响应内容在推理日志中（`log inference get`）。",
     },
+    {
+      "en-US":
+        "When no audit log exists for the request in the time range, the command exits 0 with a null result instead of failing; requests rejected before reaching the model (throttling, invalid credentials) have no audit log.",
+      "zh-CN":
+        "所选时间范围内没有该请求的审计日志时，命令正常退出并返回 null，不视为失败；在到达模型前就被拒绝的请求（限流、凭证无效等）不会产生审计日志。",
+    },
   ],
   validate: (flags) => {
     return validateRequestIdLength(flags.requestId) ?? validateHoursFlag(flags.hours);
@@ -103,11 +109,15 @@ export default defineTelemetryCommand({
     assertAuditWorkspace(list, ctx);
     const entry = list[0];
     if (!entry) {
-      throw new BailianError(
-        `No audit log found for request ${flags.requestId} in the selected range.`,
-        ExitCode.GENERAL,
-        "Widen the window with --hours/--start-time, or check the request ID.",
-      );
+      // An empty answer is a normal result: a non-zero exit made agents retry
+      // the same query, which cannot change the outcome.
+      ctx.output.result(null, {
+        text: ctx.localize({
+          "en-US": `No audit log found for request ${flags.requestId} between ${formatDateTime(startTime)} and ${formatDateTime(endTime)}.`,
+          "zh-CN": `所选时间范围（${formatDateTime(startTime)} 至 ${formatDateTime(endTime)}）内未查到请求 ${flags.requestId} 的审计日志。`,
+        }),
+      });
+      return;
     }
 
     let text: string | undefined;
