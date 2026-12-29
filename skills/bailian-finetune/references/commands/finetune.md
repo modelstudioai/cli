@@ -2222,6 +2222,7 @@ bl finetune runtime prepare --dry-run
 
 #### Notes
 
+- --workspace-id is deprecated for text training. Select the model endpoint with --base-url. The CLI omits the workspace header during parameter checks, uploads and job creation.
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.

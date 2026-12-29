@@ -17,6 +17,7 @@ let schemaServer: Server;
 let schemaOrigin = "";
 /** Query of the most recent schema request, for protocol assertions. */
 let lastSchemaQuery: URLSearchParams | null = null;
+let lastSchemaWorkspace: string | undefined;
 
 /** Vision-only dynamic-option base mirroring qwen3.6-plus-base-2026-04-02. */
 const DYNAMIC_OPTION_MODEL = "qwen3.6-plus-base-2026-04-02";
@@ -216,6 +217,7 @@ beforeAll(async () => {
       return;
     }
     lastSchemaQuery = url.searchParams;
+    lastSchemaWorkspace = request.headers["x-dashscope-workspace"] as string | undefined;
     response.end(
       JSON.stringify({
         output: {
@@ -380,6 +382,35 @@ describe("e2e: finetune (schema-gated)", () => {
     ]);
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/power of two|2 的幂/);
+  });
+
+  test("text create accepts the deprecated workspace flag without sending a workspace header", async () => {
+    const previous = lastSchemaQuery;
+    const { exitCode, stderr } = await runSchemaCommand([
+      "finetune",
+      "text",
+      "create",
+      "--base-model",
+      INTEGER_BATCH_MODEL,
+      "--datasets",
+      "file-aaa",
+      "--workspace-id",
+      "ws-legacy",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(lastSchemaQuery).not.toBe(previous);
+    expect(lastSchemaWorkspace).toBeUndefined();
+    expect(stderr).toContain("FINETUNE_WORKSPACE_ID_DEPRECATED");
+  });
+
+  test("text create help explains the replacement for --workspace-id", async () => {
+    const { stderr, exitCode } = await runSchemaCommand(["finetune", "text", "create", "--help"]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/--workspace-id.{0,50}(deprecated|废弃)/i);
+    expect(stderr).toContain("--base-url");
   });
 
   test("finetune create 接受整数批大小 Schema 中的 2 的幂", async () => {

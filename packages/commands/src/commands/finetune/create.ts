@@ -810,7 +810,15 @@ const COMMON_NOTES = [
   },
 ];
 
+const TEXT_WORKSPACE_DEPRECATION = {
+  "en-US":
+    "--workspace-id is deprecated for text training. Select the model endpoint with --base-url. The CLI omits the workspace header during parameter checks, uploads and job creation.",
+  "zh-CN":
+    "文本微调的 --workspace-id 已废弃，请用 --base-url 指定模型地址。参数预检、上传和建单均不发送工作空间请求头。",
+};
+
 const TEXT_NOTES = [
+  TEXT_WORKSPACE_DEPRECATION,
   ...COMMON_NOTES,
   {
     "en-US":
@@ -956,6 +964,12 @@ async function runCreate<F extends FlagsDef>(
   ctx: CommandContext<F>,
 ): Promise<void> {
   const { settings } = ctx;
+  if (commandModality === "text" && settings.explicitWorkspaceId) {
+    ctx.output.warning({
+      code: "FINETUNE_WORKSPACE_ID_DEPRECATED",
+      message: ctx.localize(TEXT_WORKSPACE_DEPRECATION),
+    });
+  }
   const flags = ctx.flags as Record<string, unknown>;
   const model = flags.baseModel as string;
   const datasetsRaw = flags.datasets as string;
@@ -1179,7 +1193,7 @@ async function runCreate<F extends FlagsDef>(
       trainingType: profile.serverTrainingType,
       paramType: "hyper",
       trainOptions,
-      workspaceId: settings.explicitWorkspaceId,
+      workspaceId: commandModality === "text" ? undefined : settings.explicitWorkspaceId,
     });
     parameterSchema = parameterResponse.output?.hyper_params ?? [];
     if (parameterSchema.length === 0) {
