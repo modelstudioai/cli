@@ -13,10 +13,8 @@ import {
 } from "./middleware.ts";
 import type {
   AnyCommand,
-  FlagsDef,
   Identity,
   LocalizedText,
-  ParsedFlags,
   SourceFlags,
   Settings,
   ResolutionSources,
@@ -28,7 +26,6 @@ import {
   DEFAULT_LANGUAGE,
   BailianError,
   ExitCode,
-  GLOBAL_FLAGS,
   UsageError,
   credentialFlagDefs,
   buildSources,
@@ -45,6 +42,7 @@ import {
   Client,
   createRequestSignals,
 } from "bailian-cli-core";
+import { splitCommandFlags } from "./args.ts";
 import { setupProxyFromEnv } from "./proxy.ts";
 import { handleError } from "./error-handler.ts";
 import { forceExitAfterGrace } from "./force-exit.ts";
@@ -79,13 +77,6 @@ export interface CliOptions {
 
 export interface Cli {
   run(argv?: string[]): Promise<void>;
-}
-
-/** 从解析结果里挑出给定 key 的子集(全局/命令 flag 分流用)。 */
-function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of keys) if (key in obj) out[key] = obj[key];
-  return out;
 }
 
 /** Tolerant, read-only presentation flags for failures before full parsing. */
@@ -357,13 +348,12 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
       case "run": {
         try {
-          // 全局与凭证域 flag 进 sources,命令自有 flag 进 ctx.flags。
-          const credDefs = credentialFlagDefs(res.command);
-          const parsedFlags = res.parsedFlags;
-          const globalFlags = pick(parsedFlags, [
-            ...Object.keys(GLOBAL_FLAGS),
-            ...Object.keys(credDefs),
-          ]) as Partial<SourceFlags>;
+          const { parsedFlags } = res;
+          const { globalFlags, ownFlags, warnings } = splitCommandFlags(
+            parsedFlags,
+            credentialFlagDefs(res.command),
+            res.command.flags,
+          );
           if (typeof globalFlags.workspaceId === "string" && !globalFlags.workspaceId.trim()) {
             throw new UsageError(
               localize({
@@ -372,10 +362,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               }),
             );
           }
-          const ownFlags = pick(
-            parsedFlags,
-            Object.keys(res.command.flags ?? {}),
-          ) as ParsedFlags<FlagsDef>;
           const invalid = await res.command.validate?.(ownFlags);
           if (invalid) throw new UsageError(localize(invalid));
 
@@ -429,6 +415,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            flagWarnings: warnings,
             positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,

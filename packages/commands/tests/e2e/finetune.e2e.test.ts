@@ -384,27 +384,30 @@ describe("e2e: finetune (schema-gated)", () => {
     expect(stderr).toMatch(/power of two|2 的幂/);
   });
 
-  test("text create accepts the deprecated workspace flag without sending a workspace header", async () => {
-    const previous = lastSchemaQuery;
-    const { exitCode, stderr } = await runSchemaCommand([
-      "finetune",
-      "text",
-      "create",
-      "--base-model",
-      INTEGER_BATCH_MODEL,
-      "--datasets",
-      "file-aaa",
-      "--workspace-id",
-      "ws-legacy",
-      "--dry-run",
-      "--output",
-      "json",
-    ]);
-    expect(exitCode, stderr).toBe(0);
-    expect(lastSchemaQuery).not.toBe(previous);
-    expect(lastSchemaWorkspace).toBeUndefined();
-    expect(stderr).toContain("FINETUNE_WORKSPACE_ID_DEPRECATED");
-  });
+  test.each(["ws-legacy", "  "])(
+    "text create ignores the deprecated workspace %j without sending a workspace header",
+    async (workspace) => {
+      const previous = lastSchemaQuery;
+      const { exitCode, stderr } = await runSchemaCommand([
+        "finetune",
+        "text",
+        "create",
+        "--base-model",
+        INTEGER_BATCH_MODEL,
+        "--datasets",
+        "file-aaa",
+        "--workspace-id",
+        workspace,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(lastSchemaQuery).not.toBe(previous);
+      expect(lastSchemaWorkspace).toBeUndefined();
+      expect(stderr).toContain("FINETUNE_WORKSPACE_ID_DEPRECATED");
+    },
+  );
 
   test("text create help explains the replacement for --workspace-id", async () => {
     const { stderr, exitCode } = await runSchemaCommand(["finetune", "text", "create", "--help"]);

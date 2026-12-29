@@ -203,12 +203,10 @@ function buildTrendRequest(flags: ParsedFlags<typeof TREND_FLAGS>): UsageTrendRe
   };
 }
 
-function validateUsageFlags<Flags extends { workspaceId?: string }>(
+function validateUsageFlags<Flags>(
   flags: Flags,
   buildRequest: (flags: Flags) => UsageSummaryRequest | UsageTrendRequest,
 ): undefined {
-  if (flags.workspaceId !== undefined && !flags.workspaceId.trim())
-    throw new UsageError("--workspace-id must not be blank. / --workspace-id 不能为空。");
   buildRequest(flags);
   return undefined;
 }

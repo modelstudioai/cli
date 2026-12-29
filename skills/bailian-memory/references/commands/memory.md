@@ -62,7 +62,7 @@ Index: [index.md](index.md)
 | `--wait <seconds>`              | number | no       | Polling budget in seconds before giving up (default: 120); 0 prints the event ID and returns right after submission        |
 | `--project-id <id>`             | array  | no       | Memory fragment rule ID (repeatable for messages/search; custom content accepts one)                                       |
 | `--library-id <id>`             | string | no       | Memory library ID (default: the account's default library)                                                                 |
-| `--workspace-id <id>`           | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                   |
+| `--workspace-id <id>`           | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                     |
 | `--api-key <key>`               | string | no       | API key                                                                                                                    |
 | `--base-url <url>`              | string | no       | API base URL                                                                                                               |
 
@@ -111,14 +111,14 @@ bl memory add --user-id user1 --content "Attended WAIC" --wait 0
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                                |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                              |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -148,13 +148,13 @@ bl memory delete --node-id node_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
-| `--entity-id <id>`    | string | yes      | Entity ID                                                                                |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                           |
+| `--entity-id <id>`    | string | yes      | Entity ID                                                                              |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -177,16 +177,16 @@ bl memory entity get --library-id lib_xxx --entity-id user_xxx
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                                              |
-| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`    | string | no       | Memory library ID (default: the account's default library)                               |
-| `--page <n>`           | number | no       | Page number (1–2000)                                                                     |
-| `--page-size <n>`      | number | no       | Results per page (1–100)                                                                 |
-| `--keyword <text>`     | string | no       | Match part of the entity ID                                                              |
-| `--entity-type <user>` | string | no       | Entity type (user)                                                                       |
-| `--api-key <key>`      | string | no       | API key                                                                                  |
-| `--base-url <url>`     | string | no       | API base URL                                                                             |
+| Flag                   | Type   | Required | Description                                                                            |
+| ---------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`    | string | no       | Memory library ID (default: the account's default library)                             |
+| `--page <n>`           | number | no       | Page number (1–2000)                                                                   |
+| `--page-size <n>`      | number | no       | Results per page (1–100)                                                               |
+| `--keyword <text>`     | string | no       | Match part of the entity ID                                                            |
+| `--entity-type <user>` | string | no       | Entity type (user)                                                                     |
+| `--api-key <key>`      | string | no       | API key                                                                                |
+| `--base-url <url>`     | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -209,13 +209,13 @@ bl memory entity list --library-id lib_xxx --page 2 --page-size 10
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                                              |
-| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--name <name>`        | string | yes      | Name (1–32 characters)                                                                   |
-| `--description <text>` | string | no       | Optional, recommended: describe the business purpose and data scope                      |
-| `--api-key <key>`      | string | no       | API key                                                                                  |
-| `--base-url <url>`     | string | no       | API base URL                                                                             |
+| Flag                   | Type   | Required | Description                                                                            |
+| ---------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--name <name>`        | string | yes      | Name (1–32 characters)                                                                 |
+| `--description <text>` | string | no       | Optional, recommended: describe the business purpose and data scope                    |
+| `--api-key <key>`      | string | no       | API key                                                                                |
+| `--base-url <url>`     | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -238,13 +238,13 @@ bl memory library create --name travel --description "Travel assistant passenger
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
-| `--statistics`        | switch | no       | Include node, entity and profile counts                                                  |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                           |
+| `--statistics`        | switch | no       | Include node, entity and profile counts                                                |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -267,14 +267,14 @@ bl memory library get --library-id lib_xxx --statistics
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--page <n>`          | number | no       | Page number (1–2000)                                                                     |
-| `--page-size <n>`     | number | no       | Results per page (1–100)                                                                 |
-| `--keyword <text>`    | string | no       | Match library name, ID or description                                                    |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--page <n>`          | number | no       | Page number (1–2000)                                                                   |
+| `--page-size <n>`     | number | no       | Results per page (1–100)                                                               |
+| `--keyword <text>`    | string | no       | Match library name, ID or description                                                  |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -297,14 +297,14 @@ bl memory library list --page 2 --page-size 10
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                                              |
-| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`    | string | yes      | Memory library ID (required)                                                             |
-| `--description <text>` | string | no       | Omit to keep the description, pass an empty string to clear it                           |
-| `--name <name>`        | string | no       | Name (1–32 characters)                                                                   |
-| `--api-key <key>`      | string | no       | API key                                                                                  |
-| `--base-url <url>`     | string | no       | API base URL                                                                             |
+| Flag                   | Type   | Required | Description                                                                            |
+| ---------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`    | string | yes      | Memory library ID (required)                                                           |
+| `--description <text>` | string | no       | Omit to keep the description, pass an empty string to clear it                         |
+| `--name <name>`        | string | no       | Name (1–32 characters)                                                                 |
+| `--api-key <key>`      | string | no       | API key                                                                                |
+| `--base-url <url>`     | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -327,16 +327,16 @@ bl memory library update --library-id lib_xxx --name travel_v2
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--user-id <id>`      | string | yes      | Memory entity ID that owns the memory (required)                                         |
-| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                           |
-| `--page <n>`          | number | no       | Page number (default: 1)                                                                 |
-| `--project-id <id>`   | string | no       | Memory fragment rule ID (default: the library's default rule)                            |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--user-id <id>`      | string | yes      | Memory entity ID that owns the memory (required)                                       |
+| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                         |
+| `--page <n>`          | number | no       | Page number (default: 1)                                                               |
+| `--project-id <id>`   | string | no       | Memory fragment rule ID (default: the library's default rule)                          |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -368,12 +368,12 @@ bl memory list --user-id user1 --library-id lib_xxx --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                                |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                              |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -401,17 +401,17 @@ bl memory node show --node-id node_xxx --output json
 
 #### Flags
 
-| Flag                                       | Type   | Required | Description                                                                              |
-| ------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--name <name>`                            | string | yes      | Schema name (required)                                                                   |
-| `--description <text>`                     | string | no       | Schema description                                                                       |
-| `--attributes <json>`                      | string | yes      | Attributes JSON array: [{"name":"age","description":"age","default_value":"18"}]         |
-| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
-| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
-| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`                      | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`                          | string | no       | API key                                                                                  |
-| `--base-url <url>`                         | string | no       | API base URL                                                                             |
+| Flag                                       | Type   | Required | Description                                                                            |
+| ------------------------------------------ | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--name <name>`                            | string | yes      | Schema name (required)                                                                 |
+| `--description <text>`                     | string | no       | Schema description                                                                     |
+| `--attributes <json>`                      | string | yes      | Attributes JSON array: [{"name":"age","description":"age","default_value":"18"}]       |
+| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
+| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)               |
+| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>`                      | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`                          | string | no       | API key                                                                                |
+| `--base-url <url>`                         | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -443,14 +443,14 @@ bl memory profile create --name "user_basic" --attributes '[{"name":"age"}]' --p
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                           |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -479,14 +479,14 @@ bl memory profile delete --schema-id schema_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
-| `--user-id <id>`      | string | yes      | Memory entity ID that owns the profile (required)                                        |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                           |
+| `--user-id <id>`      | string | yes      | Memory entity ID that owns the profile (required)                                      |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -510,14 +510,14 @@ bl memory profile get --schema-id schema_xxx --user-id user1 --base-url https://
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                           |
-| `--page <n>`          | number | no       | Page number (default: 1)                                                                 |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                         |
+| `--page <n>`          | number | no       | Page number (default: 1)                                                               |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -548,13 +548,13 @@ bl memory profile list --library-id lib_xxx --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                           |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -582,18 +582,18 @@ bl memory profile show --schema-id schema_xxx --output json
 
 #### Flags
 
-| Flag                                       | Type   | Required | Description                                                                              |
-| ------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--schema-id <id>`                         | string | yes      | Profile schema ID (required)                                                             |
-| `--name <name>`                            | string | no       | New schema name                                                                          |
-| `--description <text>`                     | string | no       | New schema description                                                                   |
-| `--attributes-operations <json>`           | string | no       | Attribute operations JSON array: [{"op":"add","name":"plan"}]                            |
-| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
-| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
-| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`                      | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`                          | string | no       | API key                                                                                  |
-| `--base-url <url>`                         | string | no       | API base URL                                                                             |
+| Flag                                       | Type   | Required | Description                                                                            |
+| ------------------------------------------ | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--schema-id <id>`                         | string | yes      | Profile schema ID (required)                                                           |
+| `--name <name>`                            | string | no       | New schema name                                                                        |
+| `--description <text>`                     | string | no       | New schema description                                                                 |
+| `--attributes-operations <json>`           | string | no       | Attribute operations JSON array: [{"op":"add","name":"plan"}]                          |
+| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
+| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)               |
+| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>`                      | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`                          | string | no       | API key                                                                                |
+| `--base-url <url>`                         | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -622,22 +622,22 @@ bl memory profile update --schema-id schema_xxx --attributes-operations '[{"op":
 
 #### Flags
 
-| Flag                                       | Type    | Required | Description                                                                              |
-| ------------------------------------------ | ------- | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                      | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                               |
-| `--name <name>`                            | string  | yes      | Name (1–32 characters)                                                                   |
-| `--description <text>`                     | string  | no       | Optional, recommended: describe the inputs and facts to extract                          |
-| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
-| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
-| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                              |
-| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update            |
-| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                              |
-| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                             |
-| `--instruction-type <default\|custom>`     | string  | no       | Extraction instruction mode                                                              |
-| `--memory-type <observation\|skill>`       | string  | no       | Memory type: observation or skill                                                        |
-| `--api-key <key>`                          | string  | no       | API key                                                                                  |
-| `--base-url <url>`                         | string  | no       | API base URL                                                                             |
+| Flag                                       | Type    | Required | Description                                                                            |
+| ------------------------------------------ | ------- | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                             |
+| `--name <name>`                            | string  | yes      | Name (1–32 characters)                                                                 |
+| `--description <text>`                     | string  | no       | Optional, recommended: describe the inputs and facts to extract                        |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)               |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                            |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update          |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                            |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                           |
+| `--instruction-type <default\|custom>`     | string  | no       | Extraction instruction mode                                                            |
+| `--memory-type <observation\|skill>`       | string  | no       | Memory type: observation or skill                                                      |
+| `--api-key <key>`                          | string  | no       | API key                                                                                |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -664,14 +664,14 @@ bl memory rule create --library-id lib_xxx --name preferences --description "Ext
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
-| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                            |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                           |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                          |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -696,13 +696,13 @@ bl memory rule delete --library-id lib_xxx --project-id project_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
-| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                            |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                             |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                          |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -725,15 +725,15 @@ bl memory rule get --library-id lib_xxx --project-id project_xxx
 
 #### Flags
 
-| Flag                                 | Type   | Required | Description                                                                              |
-| ------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`                  | string | no       | Memory library ID (default: the account's default library)                               |
-| `--page <n>`                         | number | no       | Page number (1–2000)                                                                     |
-| `--page-size <n>`                    | number | no       | Results per page (1–100)                                                                 |
-| `--memory-type <observation\|skill>` | string | no       | Memory type: observation or skill                                                        |
-| `--api-key <key>`                    | string | no       | API key                                                                                  |
-| `--base-url <url>`                   | string | no       | API base URL                                                                             |
+| Flag                                 | Type   | Required | Description                                                                            |
+| ------------------------------------ | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`                  | string | no       | Memory library ID (default: the account's default library)                             |
+| `--page <n>`                         | number | no       | Page number (1–2000)                                                                   |
+| `--page-size <n>`                    | number | no       | Results per page (1–100)                                                               |
+| `--memory-type <observation\|skill>` | string | no       | Memory type: observation or skill                                                      |
+| `--api-key <key>`                    | string | no       | API key                                                                                |
+| `--base-url <url>`                   | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -756,22 +756,22 @@ bl memory rule list --library-id lib_xxx --page 2 --page-size 10
 
 #### Flags
 
-| Flag                                       | Type    | Required | Description                                                                              |
-| ------------------------------------------ | ------- | -------- | ---------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                      | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                               |
-| `--project-id <id>`                        | string  | yes      | Extraction rule ID (required)                                                            |
-| `--name <name>`                            | string  | no       | Name (1–32 characters)                                                                   |
-| `--description <text>`                     | string  | no       | Omit to keep the description, pass an empty string to clear it                           |
-| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
-| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
-| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                              |
-| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update            |
-| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                              |
-| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                             |
-| `--instruction-type <default\|custom\|>`   | string  | no       | Extraction instruction mode                                                              |
-| `--api-key <key>`                          | string  | no       | API key                                                                                  |
-| `--base-url <url>`                         | string  | no       | API base URL                                                                             |
+| Flag                                       | Type    | Required | Description                                                                            |
+| ------------------------------------------ | ------- | -------- | -------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                             |
+| `--project-id <id>`                        | string  | yes      | Extraction rule ID (required)                                                          |
+| `--name <name>`                            | string  | no       | Name (1–32 characters)                                                                 |
+| `--description <text>`                     | string  | no       | Omit to keep the description, pass an empty string to clear it                         |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)               |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                            |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update          |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                            |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                           |
+| `--instruction-type <default\|custom\|>`   | string  | no       | Extraction instruction mode                                                            |
+| `--api-key <key>`                          | string  | no       | API key                                                                                |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -807,7 +807,7 @@ bl memory rule update --library-id lib_xxx --project-id project_xxx --auto-refre
 | `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids               |
 | `--plan-version <pro\|lite>`          | string | no       | Search strategy, pro (rerank on) or lite (rerank off), case-insensitive. Billing varies by strategy. |
 | `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                                           |
-| `--workspace-id <id>`                 | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.             |
+| `--workspace-id <id>`                 | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.               |
 | `--api-key <key>`                     | string | no       | API key                                                                                              |
 | `--base-url <url>`                    | string | no       | API base URL                                                                                         |
 
@@ -847,12 +847,12 @@ bl memory search --user-id user1 --query "meeting summary" --memory-types skill 
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                              |
-| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Skill memory node ID (required)                                                          |
-| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`     | string | no       | API key                                                                                  |
-| `--base-url <url>`    | string | no       | API base URL                                                                             |
+| Flag                  | Type   | Required | Description                                                                            |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Skill memory node ID (required)                                                        |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                                |
+| `--base-url <url>`    | string | no       | API base URL                                                                           |
 
 #### Notes
 
@@ -888,7 +888,7 @@ bl memory skill export --node-id node_xxx --output json
 | `--extract [true\|false]` | boolean | no       | Store source text directly by default. Pass --extract to have the service extract facts. |
 | `--project-id <id>`       | string  | no       | Memory fragment rule ID (default: the library's default rule)                            |
 | `--library-id <id>`       | string  | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`     | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--workspace-id <id>`     | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.   |
 | `--api-key <key>`         | string  | no       | API key                                                                                  |
 | `--base-url <url>`        | string  | no       | API base URL                                                                             |
 
@@ -921,18 +921,18 @@ bl memory sync --file "topics/project notes.md" --user-id demo --extract false -
 
 #### Flags
 
-| Flag                         | Type   | Required | Description                                                                              |
-| ---------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--node-id <id>`             | string | yes      | Memory node ID (required)                                                                |
-| `--content <text>`           | string | yes      | New content for the memory node, max 512 characters (required)                           |
-| `--meta-data <json>`         | string | no       | Custom metadata JSON object, merged incrementally: {"key":"value"}                       |
-| `--skill-name <name>`        | string | no       | Skill name (skill memory; requires --skill-description and --skill-tags)                 |
-| `--skill-description <text>` | string | no       | Skill description (skill memory; requires --skill-name and --skill-tags)                 |
-| `--skill-tags <tag>`         | array  | no       | Skill tag (repeatable; requires --skill-name and --skill-description)                    |
-| `--library-id <id>`          | string | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`        | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
-| `--api-key <key>`            | string | no       | API key                                                                                  |
-| `--base-url <url>`           | string | no       | API base URL                                                                             |
+| Flag                         | Type   | Required | Description                                                                            |
+| ---------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
+| `--node-id <id>`             | string | yes      | Memory node ID (required)                                                              |
+| `--content <text>`           | string | yes      | New content for the memory node, max 512 characters (required)                         |
+| `--meta-data <json>`         | string | no       | Custom metadata JSON object, merged incrementally: {"key":"value"}                     |
+| `--skill-name <name>`        | string | no       | Skill name (skill memory; requires --skill-description and --skill-tags)               |
+| `--skill-description <text>` | string | no       | Skill description (skill memory; requires --skill-name and --skill-tags)               |
+| `--skill-tags <tag>`         | array  | no       | Skill tag (repeatable; requires --skill-name and --skill-description)                  |
+| `--library-id <id>`          | string | no       | Memory library ID (default: the account's default library)                             |
+| `--workspace-id <id>`        | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
+| `--api-key <key>`            | string | no       | API key                                                                                |
+| `--base-url <url>`           | string | no       | API base URL                                                                           |
 
 #### Notes
 

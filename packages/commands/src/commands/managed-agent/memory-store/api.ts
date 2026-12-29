@@ -135,7 +135,6 @@ const WRITE_RISK: CommandRisk = {
 };
 
 interface MemoryFlags {
-  workspaceId?: string;
   storeId?: string;
   memoryId?: string;
   versionId?: string;
@@ -151,7 +150,6 @@ interface MemoryFlags {
 }
 function validateFlags(flags: MemoryFlags, maxLimit = 100): string | undefined {
   for (const [key, value] of Object.entries({
-    "workspace-id": flags.workspaceId,
     "store-id": flags.storeId,
     "memory-id": flags.memoryId,
     "version-id": flags.versionId,

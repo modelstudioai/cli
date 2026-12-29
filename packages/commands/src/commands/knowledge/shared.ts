@@ -16,7 +16,11 @@ import { poll } from "bailian-cli-runtime";
 
 // The workspace scope is shared with the memory commands, so it lives in
 // ../shared/workspace.ts; re-exported here to keep the knowledge imports local.
-export { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
+export {
+  resolveWorkspaceId,
+  WORKSPACE_FLAG,
+  RESOURCE_WORKSPACE_FLAG,
+} from "../shared/workspace.ts";
 
 /** Prepare once per workflow so every suggested command uses the actual model Profile. */
 export function knowledgeFollowUpArgs({

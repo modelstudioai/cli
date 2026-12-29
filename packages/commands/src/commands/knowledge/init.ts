@@ -13,7 +13,7 @@ import { prepareKnowledgeInit, type InitPrepared } from "./init-prepare.ts";
 import { runKnowledgeInit, type InitResource } from "./init-workflow.ts";
 import { matchesInitSample } from "./init-sample.ts";
 import { defaultInitStatePath } from "./state-paths.ts";
-import { knowledgeFollowUpArgs, resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { knowledgeFollowUpArgs, resolveWorkspaceId, RESOURCE_WORKSPACE_FLAG } from "./shared.ts";
 import deleteIndex from "./kb-delete.ts";
 import deleteService from "./service-delete.ts";
 import deleteFile from "./file-delete.ts";
@@ -45,7 +45,7 @@ const INIT_FLAGS = {
       "zh-CN": "轮询间隔（默认 5 秒）",
     },
   },
-  ...WORKSPACE_FLAG,
+  ...RESOURCE_WORKSPACE_FLAG,
 } satisfies FlagsDef;
 
 function cleanupAction(

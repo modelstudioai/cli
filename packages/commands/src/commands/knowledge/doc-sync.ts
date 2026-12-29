@@ -1,5 +1,5 @@
 import { BailianError, ExitCode, defineCommand, type FlagsDef } from "bailian-cli-core";
-import { WORKSPACE_FLAG, resolveWorkspaceId } from "./shared.ts";
+import { RESOURCE_WORKSPACE_FLAG, resolveWorkspaceId } from "./shared.ts";
 import { prepareSync, type SyncPrepared } from "./sync/prepare.ts";
 import { executeSyncPlan } from "./sync/execute.ts";
 import { runSyncRecovery } from "./sync/recovery-run.ts";
@@ -58,7 +58,7 @@ const flags = {
       "zh-CN": "轮询间隔（默认 5 秒）",
     },
   },
-  ...WORKSPACE_FLAG,
+  ...RESOURCE_WORKSPACE_FLAG,
 } satisfies FlagsDef;
 
 export default defineCommand<typeof flags, SyncPrepared>({

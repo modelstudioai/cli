@@ -1,4 +1,10 @@
-import type { FlagsDef, LocalizedText, ParsedFlags } from "bailian-cli-core";
+import type {
+  FlagsDef,
+  LocalizedText,
+  OutputDiagnostic,
+  ParsedFlags,
+  SourceFlags,
+} from "bailian-cli-core";
 import { DEFAULT_LANGUAGE, GLOBAL_FLAGS, UsageError } from "bailian-cli-core";
 import { createTranslator, type Translator } from "./i18n.ts";
 
@@ -282,4 +288,32 @@ export function assertRequiredFlags(
       "zh-CN": `缺少必填参数：${missing.join(", ")}`,
     });
   }
+}
+
+/** CLI and in-process tools must discard retired options before validation or auth. */
+export function splitCommandFlags(
+  parsed: Record<string, unknown>,
+  credentials: FlagsDef,
+  commandFlags: FlagsDef = {},
+) {
+  const globalFlags: Record<string, unknown> = {};
+  const ownFlags: Record<string, unknown> = {};
+  const warnings: OutputDiagnostic[] = [];
+  for (const [key, value] of Object.entries(parsed)) {
+    if (Object.hasOwn(GLOBAL_FLAGS, key) || Object.hasOwn(credentials, key)) {
+      globalFlags[key] = value;
+    } else if (Object.hasOwn(commandFlags, key)) {
+      const flag = commandFlags[key]!;
+      if (flag.type !== "switch" && flag.ignoredWarningCode) {
+        warnings.push({ code: flag.ignoredWarningCode, message: flag.description });
+      } else {
+        ownFlags[key] = value;
+      }
+    }
+  }
+  return {
+    globalFlags: globalFlags as Partial<SourceFlags>,
+    ownFlags: ownFlags as ParsedFlags<FlagsDef>,
+    warnings,
+  };
 }

@@ -168,7 +168,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
   - 必要时新增 `*_AUTH_FLAGS`
   - `workspace_id` 是作用域字段而非 credential,不要把它放进 `ConsoleCredential`;读取方式按命令 `auth` 域区分:
     - `auth: "console"` 命令通过 `CONSOLE_AUTH_FLAGS` 自动获得 `--workspace-id`,由 `buildSettings()` 解析到 `settings.workspaceId`,命令统一从 `settings.workspaceId` 读取
-    - `auth: "apiKey"` 命令沿用 `client.baseUrl` 和 `client.modelWorkspaceId`。`--workspace-id` 只用于显式业务参数或创建 Key，网关统一用 `--base-url`。知识库进度从专属地址、同地域公共网关下当前 Key 的绑定或显式资源参数获取空间 ID。普通调用不能仅因缺少展示用的空间 ID 而拦截请求。
+    - `auth: "apiKey"` 命令沿用 `client.baseUrl` 和 `client.modelWorkspaceId`。网关统一用 `--base-url`。仅为兼容旧脚本保留的选址参数使用 `WORKSPACE_FLAG`，运行时提示废弃，在校验和鉴权前丢弃该值，不能用于自动建 Key。资源参数（如知识库进度的 `RESOURCE_WORKSPACE_FLAG`）保留原校验。知识库进度从专属地址、同地域公共网关下当前 Key 的绑定或显式资源参数获取空间 ID。普通调用不能仅因缺少展示用的空间 ID 而拦截请求。
     - `auth: "openapi"` 和 `"none"` 命令如需 `--workspace-id`，自声明业务参数并从 `ctx.flags.workspaceId` 读取。
 - [ ] `packages/core/src/auth/types.ts`:
   - 新增 credential 类型 / source / scope 字段

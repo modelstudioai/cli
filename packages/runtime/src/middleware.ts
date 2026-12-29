@@ -3,6 +3,7 @@ import type {
   AnyCommand,
   AuthExchangeReporter,
   CommandOutput,
+  OutputDiagnostic,
   ApiKeyCredential,
   AuthStore,
   ConfigStore,
@@ -73,6 +74,8 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
+  /** Keep early failures (especially confirmation requests) as a single diagnostic. */
+  readonly flagWarnings?: readonly OutputDiagnostic[];
   /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
   positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
@@ -693,5 +696,6 @@ export const confirmationStage: Middleware = async (ctx, next) => {
 
 /** Innermost stage: hand control to the command with its full context. */
 export const runCommandStage: Middleware = async (ctx) => {
+  for (const warning of ctx.flagWarnings ?? []) ctx.output.warning(warning);
   await runPreparedCommand(ctx);
 };

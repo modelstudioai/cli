@@ -219,8 +219,9 @@ test("MCP uses the model URL independently of Console and preserves custom proxi
   await list(trial, workspaceFlag, workspaceEnv);
   writeFileSync(path, JSON.stringify({ api_key: "offline-key" }));
   const conflict = await run([...args, "--base-url", saved, ...workspaceFlag], env);
-  expect(conflict.exitCode, conflict.stderr).toBe(2);
-  expect(urls).toEqual([]);
+  expect(conflict.exitCode, conflict.stderr).toBe(0);
+  expect(conflict.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+  expect(urls.splice(0)).toEqual([saved + item + "/tools"]);
   await list(REGIONS.cn, [], { DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
   writeFileSync(path, JSON.stringify({ api_key: "offline-key", base_url: saved }));
   await list(saved);
@@ -237,8 +238,14 @@ test("MCP uses the model URL independently of Console and preserves custom proxi
   ]) {
     await list(base, ["--base-url", base, "--api-key", "offline-key"]);
   }
-  const invalid = await run([...args, "--workspace-id", "other.example/path"], env);
-  expect(invalid.exitCode, invalid.stderr).toBe(2);
+  await list(saved, [
+    "--api-key",
+    "offline-key",
+    "--base-url",
+    saved,
+    "--workspace-id",
+    "other.example/path",
+  ]);
   writeFileSync(path, JSON.stringify({ api_key: "offline-key" }));
   const preview = await run([...args, "--dry-run"], { ...env, ...workspaceEnv });
   expect(preview.exitCode, preview.stderr).toBe(0);

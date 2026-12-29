@@ -594,7 +594,7 @@ const cliCases = [
     name: "memory list",
     route: "memory list",
     exportName: "memoryList",
-    args: ["--user-id", "user-test", "--workspace-id", "ws-test"],
+    args: ["--user-id", "user-test"],
   },
   {
     name: "memory add",
@@ -714,7 +714,19 @@ test.each(cliCases)("real CLI keeps JSON/env quiet/confirmation for $name", asyn
   } else {
     expect(exitCode, stderr).toBe(0);
     expect(JSON.parse(stdout)).toEqual(scenario.want);
-    expect(records.every((record) => record.debug)).toBe(true);
+    const diagnostics = records.filter((record) => !record.debug);
+    if (item.args.includes("--workspace-id")) {
+      expect(diagnostics).toEqual([
+        {
+          warning: {
+            code: "MODEL_WORKSPACE_ID_DEPRECATED",
+            message: expect.stringContaining("--base-url"),
+          },
+        },
+      ]);
+    } else {
+      expect(diagnostics).toEqual([]);
+    }
     expect(requests).toHaveLength(1);
   }
 });

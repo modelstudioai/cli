@@ -16,9 +16,9 @@ import { validatePrimeFlags } from "../src/commands/shared/prime.ts";
 import videoGenerate from "../src/commands/video/generate.ts";
 
 describe("Prime command helpers", () => {
-  test("要求显式 model，且 workspace flag 只能与 Prime 一起使用", () => {
+  test("仅 Prime 模式要求显式 model", () => {
     expect(validatePrimeFlags({ prime: true })).toMatch(/--model/);
-    expect(validatePrimeFlags({ prime: false, workspaceId: "ws_test" })).toMatch(/--prime/);
+    expect(validatePrimeFlags({ prime: false })).toBeUndefined();
     expect(validatePrimeFlags({ prime: true, model: "prime-model" })).toBeUndefined();
   });
 });

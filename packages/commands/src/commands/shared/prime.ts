@@ -14,14 +14,10 @@ export const PRIME_FLAGS = {
 
 interface PrimeFlags {
   prime: boolean;
-  workspaceId?: string;
   model?: string;
 }
 
 export function validatePrimeFlags(flags: PrimeFlags): string | undefined {
-  if (flags.workspaceId && !flags.prime) {
-    return "--workspace-id requires --prime.";
-  }
   if (flags.prime && !flags.model) {
     return "--prime requires an explicit --model.";
   }

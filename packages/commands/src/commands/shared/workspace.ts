@@ -15,11 +15,23 @@ export const WORKSPACE_FLAG = {
   workspaceId: {
     type: "string",
     valueHint: "<id>",
+    ignoredWarningCode: "MODEL_WORKSPACE_ID_DEPRECATED",
     description: {
       "en-US":
-        "Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.",
-      "zh-CN":
-        "工作空间 ID。通过此参数选择网关的用法已废弃，请改用 --base-url。仍可用此参数指定业务资源所属的空间。",
+        "--workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.",
+      "zh-CN": "--workspace-id 已废弃，传入的值会被忽略。请用 --base-url 指定模型地址。",
+    },
+  },
+} satisfies FlagsDef;
+
+export const RESOURCE_WORKSPACE_FLAG = {
+  workspaceId: {
+    type: "string",
+    valueHint: "<id>",
+    description: {
+      "en-US":
+        "Resource workspace ID for tracking local progress when the endpoint does not identify a workspace.",
+      "zh-CN": "当模型地址无法确定空间时，用此资源空间 ID 记录本地进度。",
     },
   },
 } satisfies FlagsDef;
@@ -48,7 +60,7 @@ export function workspaceApiSite(
 
 /** Resumable workflows use the resolved workspace as part of their checkpoint identity. */
 export function resolveWorkspaceId(
-  ctx: Pick<CommandContext<typeof WORKSPACE_FLAG>, "client" | "localize" | "flags">,
+  ctx: Pick<CommandContext<typeof RESOURCE_WORKSPACE_FLAG>, "client" | "localize" | "flags">,
 ): string {
   const workspaceId = ctx.client.modelWorkspaceId ?? ctx.flags.workspaceId?.trim();
   if (!workspaceId)

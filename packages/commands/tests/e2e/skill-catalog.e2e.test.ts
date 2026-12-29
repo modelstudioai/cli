@@ -147,7 +147,8 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
     ["search", "--base-url", savedHost, "--workspace-id", "ws-override"],
     env,
   );
-  expect(mismatch.exitCode, mismatch.stderr).toBe(2);
+  expect(mismatch.exitCode, mismatch.stderr).toBe(0);
+  expect(mismatch.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
   await search(["--workspace-id", "ws-flag"]);
   const trial = "https://trial.cn-beijing.maas.aliyuncs.com";
   for (const base of [trial, REGIONS.intl]) await search(["--base-url", base, "--source", "store"]);
@@ -175,11 +176,13 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
     ...env,
     DASHSCOPE_API_KEY: "",
   });
-  expect(conflict.exitCode, conflict.stderr).toBe(2);
+  expect(conflict.exitCode, conflict.stderr).toBe(0);
+  expect(conflict.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
   expect(requests).toEqual([
     trial, // Profile workspace
     trial, // Console environment
-    trial, // Resource flag
+    trial, // Deprecated flag
+    savedHost, // Explicit URL wins over the deprecated flag
     REGIONS.cn,
     trial,
     REGIONS.intl,
@@ -187,15 +190,21 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
     "https://override.example.test",
     savedHost,
     boundHost,
+    boundHost, // The deprecated flag cannot replace the Key binding.
   ]);
 
   writeFileSync(path, "{}");
   const missing = await run(["search"], { ...env, DASHSCOPE_API_KEY: "fixture-key" });
   expect(missing.exitCode, missing.stderr).toBe(3);
   expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
-  const invalid = await run(["search", "--workspace-id", "other.example/path"], env);
-  expect(invalid.exitCode, invalid.stderr).toBe(2);
-  await search(["--api-key", "fixture-key", "--base-url", REGIONS.cn]);
+  await search([
+    "--api-key",
+    "fixture-key",
+    "--base-url",
+    REGIONS.cn,
+    "--workspace-id",
+    "other.example/path",
+  ]);
   expect(requests.at(-1)).toBe(REGIONS.cn);
 });
 

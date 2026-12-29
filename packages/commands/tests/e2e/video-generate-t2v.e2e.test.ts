@@ -71,13 +71,28 @@ describe("e2e: video generate (t2v)", () => {
     expect(stderr).toMatch(/--prime.*--model/i);
   });
 
-  test("未启用 Prime 时拒绝 --workspace-id", async () => {
-    const { stderr, exitCode } = await runIsolatedVideoGenerate(
-      ["video", "generate", "--workspace-id", "ws_test", "--prompt", "hello"],
+  test("普通调用忽略旧 --workspace-id 并使用指定的专属地址", async () => {
+    const endpoint = "https://ws-target.cn-beijing.maas.aliyuncs.com";
+    const { stdout, stderr, exitCode } = await runIsolatedVideoGenerate(
+      [
+        "video",
+        "generate",
+        "--prompt",
+        "hello",
+        "--workspace-id",
+        "ws-old",
+        "--base-url",
+        endpoint,
+        "--dry-run",
+        "--output",
+        "json",
+      ],
       EMPTY_MODEL_ENV,
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/--workspace-id.*--prime/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+    expect(parseStdoutJson<{ endpoint: string }>(stdout).endpoint).toContain(endpoint + "/");
+    expect(stdout).not.toContain("ws-old");
   });
 
   test("Prime dry-run 输出生效的 workspace Endpoint 和请求体", async () => {

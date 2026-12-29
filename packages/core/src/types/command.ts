@@ -24,6 +24,8 @@ export interface ValueFlag {
   valueHint: string;
   required?: boolean;
   implicitValue?: boolean;
+  /** Compatibility only. Emit the flag description as a warning and discard its value. */
+  ignoredWarningCode?: string;
   /**
    * Restrict to a fixed set of values. The parser rejects anything else and the
    * parsed type narrows to the union. Declare with `as const` so the literals
@@ -275,7 +277,10 @@ export function credentialFlagDefs(cmd: {
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     if (cmd.requiresOpenApi) return { ...MODEL_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS };
-    return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
+    if (!cmd.optionalConsole) return MODEL_AUTH_FLAGS;
+    const consoleFlags =
+      cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+    return { ...MODEL_AUTH_FLAGS, ...consoleFlags };
   }
   if (cmd.auth === "console")
     return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;

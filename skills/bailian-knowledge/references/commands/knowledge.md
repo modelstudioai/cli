@@ -36,7 +36,7 @@ bl knowledge category add --name <text> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -86,7 +86,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -135,7 +135,7 @@ bl knowledge category list [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -192,7 +192,7 @@ bl knowledge chat --message <text> --agent-id <id> [flags]
 | --timeout <seconds>                  | number  | —        | Request timeout                                                                                                                         |
 | --verbose                            | switch  | —        | Print HTTP request/response details                                                                                                     |
 | --version                            | switch  | —        | Print version                                                                                                                           |
-| --workspace-id <id>                  | string  | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>                  | string  | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -252,7 +252,7 @@ bl knowledge chunk add --index-id <id> (--content <text> | --field <k=v>) [flags
 | --title <text>        | string | —        | Chunk title, up to 50 chars (document-type)                                                                                                               |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                                       |
 | --version             | switch | —        | Print version                                                                                                                                             |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                                  |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                                    |
 
 ### Notes
 
@@ -315,7 +315,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -363,7 +363,7 @@ bl knowledge chunk list --index-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -416,7 +416,7 @@ bl knowledge chunk update --index-id <id> --chunk-id <id> --doc-id <id> [flags]
 | --title <text>        | string | —        | Chunk title, 0-50 chars (empty string clears it; omit to keep unchanged)                                                                |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -468,7 +468,7 @@ bl knowledge collection create --name <text> --description <text> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -517,7 +517,7 @@ bl knowledge collection get (--collection-id <id> | --name <text>) [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Examples
 
@@ -567,7 +567,7 @@ bl knowledge create --name <text> --description <text> (--doc-id <id> | --catego
 | --verbose                               | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                               | switch | —        | Print version                                                                                                                           |
 | --wait                                  | switch | —        | Poll the initial import job to a terminal state                                                                                         |
-| --workspace-id <id>                     | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>                     | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -628,7 +628,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -682,7 +682,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -742,7 +742,7 @@ bl knowledge doc import --index-id <id> (--doc-id <fileId> ... | --category-id <
 | --verbose                                              | switch  | —        | Print HTTP request/response details                                                                                                     |
 | --version                                              | switch  | —        | Print version                                                                                                                           |
 | --wait                                                 | switch  | —        | Wait for the import job to finish                                                                                                       |
-| --workspace-id <id>                                    | string  | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>                                    | string  | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -793,7 +793,7 @@ bl knowledge doc import-oss --bucket <name> --region <id> --oss-key <key> [flags
 | --timeout <seconds>         | number | —        | Request timeout                                                                                                                         |
 | --verbose                   | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                   | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>         | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>         | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -844,7 +844,7 @@ bl knowledge doc list --index-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -895,7 +895,7 @@ bl knowledge doc status --index-id <id> --job-id <id> [flags]
 | --verbose                 | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                 | switch | —        | Print version                                                                                                                           |
 | --wait                    | switch | —        | Poll until the job reaches a terminal state                                                                                             |
-| --workspace-id <id>       | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>       | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -957,7 +957,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>       | number | —        | Request timeout                                                                                                                         |
 | --verbose                 | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                 | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>       | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>       | string | —        | Resource workspace ID for tracking local progress when the endpoint does not identify a workspace.                                      |
 | --yes                     | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -1010,7 +1010,7 @@ bl knowledge doc tag --doc-id <id> --tag <text> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1064,7 +1064,7 @@ bl knowledge doc upload --file <path> [flags]
 | --verbose                                    | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                                    | switch | —        | Print version                                                                                                                           |
 | --wait                                       | switch | —        | Poll the import job to a terminal state (needs --index-id)                                                                              |
-| --workspace-id <id>                          | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>                          | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1130,7 +1130,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -1177,7 +1177,7 @@ bl knowledge file get --file-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Examples
 
@@ -1217,7 +1217,7 @@ bl knowledge file list --category-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1265,7 +1265,7 @@ bl knowledge info --index-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1316,7 +1316,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>       | number | —        | Request timeout                                                                                                                         |
 | --verbose                 | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                 | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>       | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>       | string | —        | Resource workspace ID for tracking local progress when the endpoint does not identify a workspace.                                      |
 | --yes                     | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -1371,7 +1371,7 @@ bl knowledge list [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1421,7 +1421,7 @@ bl knowledge search --agent-id <id> (--query <text> | --image <url>) [flags]
 | --timeout <seconds>             | number | —        | Request timeout                                                                                                                         |
 | --verbose                       | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                       | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>             | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>             | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1469,7 +1469,7 @@ bl knowledge service copy --agent-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1515,7 +1515,7 @@ bl knowledge service create --name <text> --scene <chat|search> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1571,7 +1571,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -1627,7 +1627,7 @@ Use `--yes` only after the user has confirmed this operation and its scope. Exit
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
 | --version-desc <text> | string | —        | Description for the newly published version                                                                                             |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 | --yes                 | switch | —        | Confirm this high-risk operation                                                                                                        |
 
 ### Notes
@@ -1677,7 +1677,7 @@ bl knowledge service get --agent-id <id> [flags]
 | --timeout <seconds>       | number | —        | Request timeout                                                                                                                         |
 | --verbose                 | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                 | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>       | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>       | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1729,7 +1729,7 @@ bl knowledge service list --scene <chat|search> [flags]
 | --timeout <seconds>                | number | —        | Request timeout                                                                                                                         |
 | --verbose                          | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                          | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>                | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>                | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1789,7 +1789,7 @@ bl knowledge service update --agent-id <id> [flags]
 | --verbose                    | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                    | switch | —        | Print version                                                                                                                           |
 | --version-desc <text>        | string | —        | Version description                                                                                                                     |
-| --workspace-id <id>          | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>          | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1849,7 +1849,7 @@ bl knowledge stats --index-id <id> [flags]
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>   | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 
@@ -1900,7 +1900,7 @@ bl knowledge update --index-id <id> [flags]
 | --timeout <seconds>        | number | —        | Request timeout                                                                                                                         |
 | --verbose                  | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version                  | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>        | string | —        | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                |
+| --workspace-id <id>        | string | —        | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                  |
 
 ### Notes
 

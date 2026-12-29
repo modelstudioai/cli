@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
   defineCommand,
   createFineTune,
@@ -426,6 +427,16 @@ const COMMON_FLAGS = {
  */
 const TEXT_FLAGS = {
   ...COMMON_FLAGS,
+  workspaceId: {
+    ...WORKSPACE_FLAG.workspaceId,
+    ignoredWarningCode: "FINETUNE_WORKSPACE_ID_DEPRECATED",
+    description: {
+      "en-US":
+        "--workspace-id is deprecated and ignored for text training. Use --base-url to select the model endpoint. Parameter checks, uploads and job creation omit the workspace header.",
+      "zh-CN":
+        "文本微调会忽略已废弃的 --workspace-id。请用 --base-url 指定模型地址。参数预检、上传和建单均不发送工作空间请求头。",
+    },
+  },
   // Text alone can mount a dataset from OSS, so its data flags say so.
   datasets: {
     ...COMMON_FLAGS.datasets,
@@ -810,15 +821,7 @@ const COMMON_NOTES = [
   },
 ];
 
-const TEXT_WORKSPACE_DEPRECATION = {
-  "en-US":
-    "--workspace-id is deprecated for text training. Select the model endpoint with --base-url. The CLI omits the workspace header during parameter checks, uploads and job creation.",
-  "zh-CN":
-    "文本微调的 --workspace-id 已废弃，请用 --base-url 指定模型地址。参数预检、上传和建单均不发送工作空间请求头。",
-};
-
 const TEXT_NOTES = [
-  TEXT_WORKSPACE_DEPRECATION,
   ...COMMON_NOTES,
   {
     "en-US":
@@ -964,12 +967,6 @@ async function runCreate<F extends FlagsDef>(
   ctx: CommandContext<F>,
 ): Promise<void> {
   const { settings } = ctx;
-  if (commandModality === "text" && settings.explicitWorkspaceId) {
-    ctx.output.warning({
-      code: "FINETUNE_WORKSPACE_ID_DEPRECATED",
-      message: ctx.localize(TEXT_WORKSPACE_DEPRECATION),
-    });
-  }
   const flags = ctx.flags as Record<string, unknown>;
   const model = flags.baseModel as string;
   const datasetsRaw = flags.datasets as string;
@@ -1447,6 +1444,7 @@ export const finetuneTextCreate = defineCommand({
   },
   auth: "apiKey",
   optionalConsole: true,
+  consoleScope: "account",
   usageArgs: TEXT_USAGE,
   flags: TEXT_FLAGS,
   exampleArgs: [

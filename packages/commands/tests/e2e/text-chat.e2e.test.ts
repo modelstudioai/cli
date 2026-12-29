@@ -411,13 +411,30 @@ describe("e2e: text chat", () => {
     expect(stderr).toMatch(/--prime.*--api chat/i);
   });
 
-  test("未启用 Prime 时拒绝 --workspace-id", async () => {
-    const { stderr, exitCode } = await runIsolatedTextChat(
-      ["text", "chat", "--workspace-id", "ws_test", "--message", "hello"],
+  test("未启用 Prime 时也忽略旧 --workspace-id", async () => {
+    const endpoint = "https://ws-target.cn-beijing.maas.aliyuncs.com";
+    const { stdout, stderr, exitCode } = await runIsolatedTextChat(
+      [
+        "text",
+        "chat",
+        "--message",
+        "hello",
+        "--workspace-id",
+        "ws-old",
+        "--base-url",
+        endpoint,
+        "--dry-run",
+        "--output",
+        "json",
+      ],
       EMPTY_MODEL_ENV,
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/--workspace-id.*--prime/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      request: { messages: [{ role: "user", content: "hello" }] },
+    });
+    expect(stdout).not.toContain("ws-old");
   });
 
   test("Prime dry-run 输出生效的 workspace Endpoint 和请求体", async () => {
@@ -426,6 +443,8 @@ describe("e2e: text chat", () => {
         "text",
         "chat",
         "--prime",
+        "--workspace-id",
+        "ws-other",
         "--base-url",
         "https://ws_test.cn-beijing.maas.aliyuncs.com",
         "--model",

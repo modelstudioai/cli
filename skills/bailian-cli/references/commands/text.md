@@ -45,7 +45,7 @@ Index: [index.md](index.md)
 | `--thinking-budget <n>`                                                                        | number  | no       | Max tokens for thinking (default: 4096)                                                               |
 | `--batch`                                                                                      | switch  | no       | Single synchronous Batch Chat request (non-streaming)                                                 |
 | `--prime`                                                                                      | switch  | no       | Use Prime mode on the selected endpoint                                                               |
-| `--workspace-id <id>`                                                                          | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.              |
+| `--workspace-id <id>`                                                                          | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                |
 | `--api-key <key>`                                                                              | string  | no       | API key                                                                                               |
 | `--base-url <url>`                                                                             | string  | no       | API base URL                                                                                          |
 

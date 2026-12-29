@@ -106,6 +106,44 @@ describe("serializeToolArgs", () => {
 });
 
 describe("invokeCommandInProcess", () => {
+  test("a retired model flag cannot reach tool validation, credentials or the request", async () => {
+    const command = defineCommand({
+      auth: "apiKey",
+      description: "Read the effective endpoint",
+      flags: {
+        workspaceId: {
+          type: "string",
+          valueHint: "<id>",
+          description: "Use --base-url.",
+          ignoredWarningCode: "MODEL_WORKSPACE_ID_DEPRECATED",
+        },
+      },
+      validate: (flags) => flags.workspaceId && "Unexpected workspace",
+      async run(ctx) {
+        ctx.output.result({
+          endpoint: ctx.client.baseUrl,
+          workspace: ctx.client.modelWorkspaceId,
+          flag: ctx.flags.workspaceId,
+          explicit: ctx.settings.explicitWorkspaceId,
+        });
+      },
+    });
+    const endpoint = "https://ws-target.cn-beijing.maas.aliyuncs.com";
+    const invoked = await invokeCommandInProcess({
+      command,
+      path: ["fixture", "list"],
+      args: { workspaceId: "ws-old", baseUrl: endpoint, apiKey: "offline-test-only" },
+      identity,
+      sources: { flags: {}, env: {}, file: {} },
+      localize,
+    });
+    expect(invoked.ok).toBe(true);
+    expect(invoked.result).toEqual({ endpoint, workspace: "ws-target" });
+    expect(invoked.warnings).toEqual([
+      { code: "MODEL_WORKSPACE_ID_DEPRECATED", message: "Use --base-url." },
+    ]);
+  });
+
   test("captures the JSON result and warnings without touching parent streams", async () => {
     guardParentStreams();
     const invoked = await invokeCommandInProcess({

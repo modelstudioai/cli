@@ -10,7 +10,6 @@
 import {
   BailianError,
   Client,
-  GLOBAL_FLAGS,
   buildSettings,
   createRequestSignals,
   credentialFlagDefs,
@@ -25,9 +24,8 @@ import {
   type OutputDiagnostic,
   type ParsedFlags,
   type ResolutionSources,
-  type SourceFlags,
 } from "bailian-cli-core";
-import { camelToKebab, parseFlags } from "../args.ts";
+import { camelToKebab, parseFlags, splitCommandFlags } from "../args.ts";
 import { createCommandPackManager } from "../command-packs/manager.ts";
 import { normalizeError } from "../error-handler.ts";
 import {
@@ -110,12 +108,6 @@ export function serializeToolArgs(args: Record<string, unknown>, defs: FlagsDef)
   return argv;
 }
 
-function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of keys) if (key in obj) out[key] = obj[key];
-  return out;
-}
-
 function collectWarnings(chunks: string[]): OutputDiagnostic[] {
   const warnings: OutputDiagnostic[] = [];
   for (const line of chunks.join("").split("\n")) {
@@ -160,11 +152,11 @@ export async function invokeCommandInProcess(
     };
   }
 
-  const globalFlags = pick(parsedFlags, [
-    ...Object.keys(GLOBAL_FLAGS),
-    ...Object.keys(credDefs),
-  ]) as Partial<SourceFlags>;
-  const ownFlags = pick(parsedFlags, Object.keys(command.flags ?? {})) as ParsedFlags<FlagsDef>;
+  const {
+    globalFlags,
+    ownFlags,
+    warnings: flagWarnings,
+  } = splitCommandFlags(parsedFlags, credDefs, command.flags);
   const invalid = await command.validate?.(ownFlags);
   if (invalid) {
     return {
@@ -210,6 +202,7 @@ export async function invokeCommandInProcess(
     path,
     command,
     flags: ownFlags,
+    flagWarnings,
     positionals: options.positionals ?? {},
     confirmed: true,
     localize,

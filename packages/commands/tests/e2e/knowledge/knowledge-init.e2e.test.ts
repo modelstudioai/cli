@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vite-plus/test";
-import { runCommandE2e, runCommandHelp } from "../helpers.ts";
+import { runCommandE2e, runCommandHelp, runCommandInProcess } from "../helpers.ts";
 import { KNOWLEDGE_INIT_ROUTES } from "../topic-routes.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "init-e2e-"));
@@ -60,4 +60,18 @@ test("invalid polling interval is rejected before authentication", async () => {
     { BAILIAN_CONFIG_DIR: directory },
   );
   expect(result.exitCode, result.stderr).toBe(2);
+});
+
+test("a checkpoint workspace is a resource ID and must still match its endpoint", async () => {
+  const result = await runCommandInProcess(
+    KNOWLEDGE_INIT_ROUTES,
+    ["knowledge", "init", "--workspace-id", "ws-other", "--dry-run", "--output", "json"],
+    {
+      BAILIAN_CONFIG_DIR: directory,
+      DASHSCOPE_API_KEY: "offline-test-only",
+      DASHSCOPE_BASE_URL: "https://ws-target.cn-beijing.maas.aliyuncs.com",
+    },
+  );
+  expect(result.exitCode, result.stderr).toBe(2);
+  expect(JSON.parse(result.stderr).error.message).toContain("workspace ID conflicts");
 });

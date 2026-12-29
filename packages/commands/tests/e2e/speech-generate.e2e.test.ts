@@ -128,7 +128,7 @@ describe("e2e: speech generate help / validation", () => {
     expect(overflow.stderr).toMatch(/@voice2|reference/i);
   });
 
-  test("rejects malicious workspace id and preserves an explicit US origin", async () => {
+  test("a hostname in the deprecated workspace flag cannot override the model endpoint", async () => {
     const badWorkspace = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
@@ -136,11 +136,17 @@ describe("e2e: speech generate help / validation", () => {
       "hello",
       "--workspace-id",
       "evil.example.com",
+      "--base-url",
+      "https://ws-selected.cn-beijing.maas.aliyuncs.com",
       "--dry-run",
+      "--output",
+      "json",
       "--quiet",
     ]);
-    expect(badWorkspace.exitCode).toBe(2);
-    expect(badWorkspace.stderr).toMatch(/Workspace ID|点号|underscores/i);
+    expect(badWorkspace.exitCode, badWorkspace.stderr).toBe(0);
+    expect(badWorkspace.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+    expect(badWorkspace.stdout).toContain("https://ws-selected.cn-beijing.maas.aliyuncs.com/");
+    expect(badWorkspace.stdout + badWorkspace.stderr).not.toContain("evil.example.com");
 
     const usBase = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",

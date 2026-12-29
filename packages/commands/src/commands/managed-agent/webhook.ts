@@ -92,7 +92,6 @@ const SECRET_NOTE: LocalizedText = {
 
 interface WebhookFlags {
   webhookId?: string;
-  workspaceId?: string;
   url?: string;
   event?: string[];
   description?: string;
@@ -103,9 +102,6 @@ interface WebhookFlags {
 function validateWebhookFlags(flags: WebhookFlags): string | undefined {
   if (flags.webhookId !== undefined && !flags.webhookId.trim()) {
     return "--webhook-id must not be empty. / --webhook-id 不能为空。";
-  }
-  if (flags.workspaceId !== undefined && !flags.workspaceId.trim()) {
-    return "--workspace-id must not be empty. / --workspace-id 不能为空。";
   }
   if (flags.url !== undefined) {
     try {
@@ -274,7 +270,6 @@ export const managedAgentWebhookList = defineCommand({
       "zh-CN": "返回所有未删除的 Webhook，不分页。",
     },
   ],
-  validate: validateWebhookFlags,
   async run(ctx) {
     await runWebhookOperation(ctx, {
       operation: "list",

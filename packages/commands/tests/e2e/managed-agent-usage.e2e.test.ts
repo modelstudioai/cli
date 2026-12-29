@@ -261,7 +261,8 @@ describe("e2e: managed-agent usage", () => {
       BAILIAN_CONFIG_DIR: directory,
     });
     expect(english.stderr).toContain("Authentication: API Key");
-    expect(english.stderr).toContain("Deprecated for endpoint selection");
+    expect(english.stderr).toContain("deprecated and ignored");
+    expect(chinese.stderr).toContain("传入的值会被忽略");
     expect(english.stderr).toContain("--base-url");
     expect(english.stderr).not.toContain("--workspace-id ws-example");
     expect(chinese.stderr).toContain("鉴权方式：");
@@ -499,11 +500,11 @@ describe("e2e: managed-agent usage", () => {
   });
 
   test.each(["summary", "trend"])(
-    "%s rejects a conflicting workspace before HTTP",
+    "%s ignores a conflicting deprecated workspace and sends the query to the selected endpoint",
     async (action) => {
       const fetchSpy = vi
         .spyOn(httpTransport, "fetch")
-        .mockRejectedValue(new Error("Unexpected HTTP"));
+        .mockResolvedValueOnce(Response.json(action === "summary" ? SUMMARY : TREND));
       const args = action === "summary" ? SESSION_ARGS : WORKSPACE_ARGS;
       const result = await runCommandInProcess(
         ROUTES,
@@ -523,10 +524,12 @@ describe("e2e: managed-agent usage", () => {
           DASHSCOPE_BASE_URL: "https://ws-other.cn-beijing.maas.aliyuncs.com",
         },
       );
-      expect(result.exitCode, result.stderr).toBe(2);
-      expect(result.stdout).toBe("");
-      expect(JSON.parse(result.stderr).error.message).toContain("workspace ID conflicts");
-      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+      expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+        `https://ws-other.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio/usage/${action}`,
+        expect.objectContaining({ method: "POST" }),
+      );
     },
   );
 

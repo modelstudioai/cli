@@ -32,7 +32,7 @@ Index: [index.md](index.md)
 
 | Flag                        | Type    | Required | Description                                                                                                                        |
 | --------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`       | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                           |
+| `--workspace-id <id>`       | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                             |
 | `--source <oss\|store>`     | string  | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry.                                      |
 | `--agent <agent\|all>`      | string  | no       | Target agent ID, or all detected agents                                                                                            |
 | `--scope <user\|project>`   | string  | no       | Installation scope (default user)                                                                                                  |
@@ -75,7 +75,7 @@ bl skill add --code skill_example --agent cursor --scope project --skill-version
 
 | Flag                  | Type    | Required | Description                                                                                                   |
 | --------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                      |
+| `--workspace-id <id>` | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                        |
 | `--with-mcp <bool>`   | boolean | no       | Read declared MCP server codes from the latest version package (default true, null if the manifest is absent) |
 | `--name <name>`       | string  | no       | Skill name in the public OSS registry                                                                         |
 | `--code <code>`       | string  | no       | OpenAPI skill_code returned by skill search                                                                   |
@@ -129,7 +129,7 @@ bl skill init
 
 | Flag                      | Type   | Required | Description                                                                                   |
 | ------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.      |
+| `--workspace-id <id>`     | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.        |
 | `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
 | `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                          |
 | `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                      |
@@ -221,7 +221,7 @@ bl skill remove --code skill_example --agent cursor --scope project --dry-run
 
 | Flag                         | Type   | Required | Description                                                                                   |
 | ---------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`        | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.      |
+| `--workspace-id <id>`        | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.        |
 | `--source <oss\|store>`      | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
 | `--keyword <text>`           | string | no       | Search skill names and descriptions                                                           |
 | `--type <official\|private>` | string | no       | Filter by skill type (case-insensitive). Private skills are available only from store.        |
@@ -263,7 +263,7 @@ bl skill search --page 2 --page-size 10 --limit 25
 
 | Flag                      | Type   | Required | Description                                                                                   |
 | ------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.      |
+| `--workspace-id <id>`     | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.        |
 | `--source <oss\|store>`   | string | no       | Select store for the Skill OpenAPI at the configured base URL or oss for the public registry. |
 | `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                       |
 | `--scope <user\|project>` | string | no       | Installation scope (default user)                                                             |
