@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, test } from "vite-plus/test";
 import { parseStdoutJson, runCommandHelp, runCommandE2e, runCommandInProcess } from "./helpers.ts";
-import { CONFIG_ROUTES } from "./topic-routes.ts";
+import { AUTH_ROUTES, CONFIG_ROUTES, TEXT_CHAT_ROUTES, USAGE_ROUTES } from "./topic-routes.ts";
 
 /**
  * Config 相关 E2E
@@ -986,3 +986,66 @@ test("config UI JSON fails once before opening a browser or server", async () =>
     error: { code: 2, message: expect.stringContaining("requires --output text") },
   });
 });
+
+test.each(["env", "profile"])(
+  "invalid %s URL leaves diagnostics and repair available",
+  async (source) => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-bad-base-url-"));
+    try {
+      const invalid = "ftp://username:hidden-marker@example.test/path";
+      const file = join(configDir, "config.json");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          api_key: "sk-test-only",
+          ...(source === "profile" ? { base_url: invalid } : {}),
+        }),
+      );
+      const env = {
+        BAILIAN_CONFIG_DIR: configDir,
+        DASHSCOPE_API_KEY: "",
+        DASHSCOPE_BASE_URL: source === "env" ? invalid : "",
+      };
+      const routes = { ...CONFIG_ROUTES, ...AUTH_ROUTES, ...USAGE_ROUTES, ...TEXT_CHAT_ROUTES };
+      const run = (...args: string[]) =>
+        runCommandInProcess(routes, [...args, "--output", "json"], env);
+      for (const args of [
+        ["auth", "status"],
+        ["usage", "overview", "--dry-run"],
+        ["config", "set", "--key", "language", "--value", "zh-CN"],
+      ]) {
+        const result = await run(...args);
+        expect(result.exitCode, result.stderr).toBe(0);
+      }
+      const shown = await run("config", "show");
+      expect(shown.exitCode, shown.stderr).toBe(0);
+      expect(JSON.parse(shown.stdout)).toMatchObject({
+        effective_base_url: null,
+        model_connection_error: expect.any(String),
+      });
+      expect(shown.stdout + shown.stderr).not.toContain("hidden-marker");
+      if (source === "profile")
+        expect(JSON.parse(readFileSync(file, "utf8")).base_url).toBe(invalid);
+      const chat = ["text", "chat", "--message", "hello", "--dry-run"];
+      const rejected = await run(...chat);
+      expect(rejected.exitCode, rejected.stderr).toBe(2);
+      expect(rejected.stderr).toMatch(/Invalid model base URL/);
+      expect(rejected.stderr).not.toContain("hidden-marker");
+      expect((await run(...chat, "--base-url", "https://proxy.example.test")).exitCode).toBe(0);
+      if (source === "profile") {
+        const repair = await run(
+          "config",
+          "set",
+          "--key",
+          "base_url",
+          "--value",
+          "https://proxy.example.test",
+        );
+        expect(repair.exitCode, repair.stderr).toBe(0);
+        expect((await run(...chat)).exitCode).toBe(0);
+      }
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,7 +1,7 @@
 import type { AuthExchangeCooldown } from "../auth/exchange.ts";
 import {
   modelKeyOriginBinding,
-  normalizeModelBaseUrl,
+  parseModelBaseUrl,
   workspaceEndpointOrigin,
 } from "./model-base-url.ts";
 import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
@@ -146,20 +146,6 @@ export function normalizeApiKeyCapabilities(value: unknown): string[] | undefine
   return normalized;
 }
 
-/**
- * A syntactically valid absolute http(s) URL. Used to validate `base_url`
- * from the config file: the credential-bearing client
- * sends the Bearer token to these origins, so a bare `startsWith("http")` check
- * (which also accepts e.g. "httpfoo://…") is too loose.
- */
-function parseModelBaseUrl(value: string): string | undefined {
-  try {
-    return normalizeModelBaseUrl(value);
-  } catch {
-    return undefined;
-  }
-}
-
 export function parseConfigFile(
   raw: unknown,
   options: { tolerateInvalidOAuth?: boolean } = {},
@@ -206,10 +192,9 @@ export function parseConfigFile(
     out.access_key_secret = obj.openapi_access_key_secret;
   if (typeof obj.security_token === "string" && obj.security_token.length > 0)
     out.security_token = obj.security_token;
-  if (typeof obj.base_url === "string") {
-    const baseUrl = parseModelBaseUrl(obj.base_url);
-    if (baseUrl) out.base_url = baseUrl;
-  }
+  // An own undefined field marks an invalid saved value, distinct from a
+  // missing field on a legacy Profile. Never expose its raw contents.
+  if (Object.hasOwn(obj, "base_url")) out.base_url = parseModelBaseUrl(obj.base_url);
   if (typeof obj.output === "string" && VALID_OUTPUTS.has(obj.output))
     out.output = obj.output as ConfigFile["output"];
   if (typeof obj.output_dir === "string" && obj.output_dir.length > 0)

@@ -105,7 +105,11 @@ export function injectProviderCredentials(
   const block = bailian as Record<string, unknown>;
   const credential = host.client.exportApiCredential();
   if (!credential) {
-    if (!block.base_url && !block.workspace_id) block.base_url = resolveManagedApiBaseUrl(host);
+    if (!block.base_url && !block.workspace_id) {
+      // Offline SDK validation needs a non-empty string even when model
+      // configuration is invalid. Never synthesize a routable fallback.
+      block.base_url = host.client.baseUrl ? resolveManagedApiBaseUrl(host) : "offline";
+    }
     return;
   }
   block.api_key = credential.token;

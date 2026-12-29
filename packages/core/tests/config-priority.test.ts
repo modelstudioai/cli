@@ -821,3 +821,25 @@ test("an explicit resource ID alone does not choose a model domain", () => {
   expect(resolveApiKey(sources).baseUrl).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
   expect(buildSettings(sources).explicitWorkspaceId).toBe("ws-resource");
 });
+
+test.each(["broken-url", "ftp://invalid.example", null, 123, ""])(
+  "a malformed saved URL %j cannot send a Profile key to trial",
+  (baseUrl) => {
+    const file = parseConfigFile({ api_key: "sk-legacy", base_url: baseUrl });
+    const sources = src({ file });
+    expect(() => resolveApiKey(sources)).toThrow(/Invalid model base URL/);
+    expect(optionalModelBaseUrlState(sources).baseUrl).toBe("");
+    expect(resolveModelBaseUrl(src({ file, flags: { baseUrl: "https://proxy.example" } }))).toBe(
+      "https://proxy.example",
+    );
+  },
+);
+
+test("optional clients tolerate malformed model env without weakening model URL validation", () => {
+  const sources = src({ env: { DASHSCOPE_BASE_URL: "broken-url" } });
+  expect(optionalModelBaseUrlState(sources).baseUrl).toBe("");
+  expect(() => resolveModelBaseUrl(sources)).toThrow(/Invalid model base URL/);
+  expect(resolveApiKey(src({ file: parseConfigFile({ api_key: "sk-legacy" }) })).baseUrl).toBe(
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+  );
+});

@@ -162,8 +162,9 @@ export async function mutateConfigFile(
     `${path}.lock`,
     async () => {
       const raw = readRawConfigObject(path);
+      const original = readRawConfigBlock(raw, configName);
       const updated = update(
-        parseConfigFile(readRawConfigBlock(raw, configName), {
+        parseConfigFile(original, {
           tolerateInvalidOAuth: options.tolerateInvalidOAuth,
         }),
       );
@@ -176,6 +177,15 @@ export async function mutateConfigFile(
           "control_environment is reserved config metadata. / control_environment 是保留的配置元数据。",
           ExitCode.USAGE,
         );
+      }
+      // An unrelated write must not turn a malformed address into a missing
+      // address and activate trial. An explicit unset deletes the property.
+      if (
+        Object.hasOwn(next, "base_url") &&
+        next.base_url === undefined &&
+        isConfigBlock(original)
+      ) {
+        Object.assign(next, { base_url: original.base_url });
       }
       if (configName) raw[configName] = next;
       else {

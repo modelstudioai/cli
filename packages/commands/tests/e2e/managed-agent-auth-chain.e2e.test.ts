@@ -269,3 +269,9 @@ describe("e2e: plan --dry-run 离线契约（不联网 / 不写 state / 免凭�
     expect(readFileSync(statePath, "utf8")).toBe(stateBefore);
   });
 });
+
+test("offline plans stay local when the model URL is malformed", async () => {
+  const env = { ...makeConfigEnv({}), DASHSCOPE_BASE_URL: "broken-url" };
+  const result = await runCommandE2e(ROUTES, [...planArgs(AGENTS_YAML), "--no-refresh"], env);
+  expect(result.exitCode, result.stderr).toBe(0);
+});

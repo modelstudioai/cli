@@ -24,34 +24,33 @@ export function reconcileModelConnection(
     delete next.base_url;
 }
 
-/**
- * Normalize a model-service base URL to its origin.
- * CLI endpoints append their own API paths, so user-provided paths, query
- * parameters, and fragments must not remain in the stored or resolved base URL.
- */
-export function normalizeModelBaseUrl(input: unknown): string {
-  if (typeof input !== "string") throw invalidModelBaseUrl(input);
-  const trimmed = input.trim();
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw invalidModelBaseUrl(input);
+/** Model URL errors must not expose a pasted password, query or fragment. */
+export class InvalidModelBaseUrlError extends BailianError {
+  constructor() {
+    super(
+      "Invalid model base URL. / 模型 Base URL 无效。",
+      ExitCode.USAGE,
+      "Use an absolute HTTP(S) URL. / 请提供完整的 HTTP(S) 地址。",
+    );
   }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw invalidModelBaseUrl(input);
-  }
-
-  return parsed.origin;
 }
 
-function invalidModelBaseUrl(input: unknown): BailianError {
-  return new BailianError(
-    `Invalid model base URL "${String(input)}".`,
-    ExitCode.USAGE,
-    "Use an absolute http(s) URL.",
-  );
+/** Return only the origin. Display and config parsing must never echo malformed input. */
+export function parseModelBaseUrl(input: unknown): string | undefined {
+  if (typeof input !== "string") return;
+  try {
+    const parsed = new URL(input.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+  } catch {
+    // A malformed URL is not an origin.
+  }
+  return undefined;
+}
+
+export function normalizeModelBaseUrl(input: unknown): string {
+  const origin = parseModelBaseUrl(input);
+  if (!origin) throw new InvalidModelBaseUrlError();
+  return origin;
 }
 
 /** A regional inference default applies only to the key created alongside it. */

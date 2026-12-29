@@ -11,6 +11,7 @@ import type {
   OpenApiCredential,
   AuthState,
 } from "./types.ts";
+import { InvalidModelBaseUrlError } from "../config/model-base-url.ts";
 import { UsageError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
 
@@ -34,7 +35,7 @@ function configuredModelEndpoint({ flags, env, file }: ResolutionSources) {
   const envUrl = env.DASHSCOPE_BASE_URL?.trim();
   if (envUrl) return { url: envUrl, source: "env" } as const;
   if (env.DASHSCOPE_API_KEY && getApiKeyLoginKind(env.DASHSCOPE_API_KEY) === "token-plan") return;
-  if (file.base_url) return { url: file.base_url, source: "config" } as const;
+  if (Object.hasOwn(file, "base_url")) return { url: file.base_url, source: "config" } as const;
 }
 
 /** Winning explicit base_url source. Presets and derived URLs have no explicit source. */
@@ -73,7 +74,9 @@ export function resolveModelBaseUrlState(
   fallback?: string,
 ): { baseUrl: string; baseUrlIsDefault: boolean; modelWorkspaceId?: string } {
   const { flags, env, file } = sources;
-  const configuredBaseUrl = configuredModelEndpoint(sources)?.url;
+  const endpoint = configuredModelEndpoint(sources);
+  if (endpoint && !endpoint.url) throw new InvalidModelBaseUrlError();
+  const configuredBaseUrl = endpoint?.url;
   const bound = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() ? undefined : file._model_key_origin;
   const key = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() || file.api_key;
   const plan =
@@ -115,7 +118,7 @@ export function optionalModelBaseUrlState(sources: ResolutionSources) {
   try {
     return resolveModelBaseUrlState(sources);
   } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
+    if (!(error instanceof UsageError || error instanceof InvalidModelBaseUrlError)) throw error;
     return { baseUrl: "", baseUrlIsDefault: true };
   }
 }

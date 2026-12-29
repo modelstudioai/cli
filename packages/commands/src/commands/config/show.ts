@@ -5,7 +5,7 @@ import {
   detectOutputFormat,
   formatOutput,
   maskToken,
-  normalizeModelBaseUrl,
+  parseModelBaseUrl,
   resolveModelConnectionProvenance,
   type CredentialSource,
   type ResolutionSources,
@@ -74,9 +74,13 @@ export default defineCommand({
       });
     }
 
-    if (envBaseUrl) {
-      // Match the request path: origin only, so userinfo/query/fragment are not printed.
-      result.DASHSCOPE_BASE_URL = normalizeModelBaseUrl(envBaseUrl);
+    const envOrigin = parseModelBaseUrl(envBaseUrl);
+    if (envOrigin) result.DASHSCOPE_BASE_URL = envOrigin;
+    if ((envBaseUrl && !envOrigin) || (provenance.baseUrlSource === "config" && !file.base_url)) {
+      result.model_connection_error = localize({
+        "en-US": "Invalid model base URL. Use an absolute HTTP(S) URL.",
+        "zh-CN": "模型 Base URL 无效，请提供完整的 HTTP(S) 地址。",
+      });
     }
 
     for (const key of SECRET_KEYS) {

@@ -41,7 +41,11 @@ export {
   getModelProfilePreset,
   type ApiKeyLoginKind,
 } from "./profile-presets.ts";
-export { normalizeModelBaseUrl, reconcileModelConnection } from "./model-base-url.ts";
+export {
+  normalizeModelBaseUrl,
+  parseModelBaseUrl,
+  reconcileModelConnection,
+} from "./model-base-url.ts";
 export {
   ORDINARY_WORKSPACE_REGIONS,
   DOMESTIC_WORKSPACE_REGIONS,
