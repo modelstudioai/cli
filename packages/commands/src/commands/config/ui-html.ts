@@ -1210,6 +1210,11 @@ const PAGE_HTML = `<!doctype html>
     return sel;
   }
 
+  function fieldValue(val) {
+    if (Array.isArray(val)) return val.length ? val.join(', ') : '[]';
+    return val == null ? '' : String(val);
+  }
+
   function renderForm() {
     var form = document.getElementById('form');
     form.innerHTML = '';
@@ -1224,9 +1229,7 @@ const PAGE_HTML = `<!doctype html>
       var row = el('div', 'row');
       var label = el('label', '', key); label.htmlFor = 'f_' + key;
       var val = data[key];
-      var strVal = Array.isArray(val)
-        ? (val.length ? val.join(', ') : '[]')
-        : ((val === undefined || val === null) ? '' : String(val));
+      var strVal = fieldValue(val);
       if (SECRETS.indexOf(key) >= 0) {
         var input = el('input'); input.id = 'f_' + key; input.name = key; input.value = strVal;
         input.type = 'password';
@@ -1252,6 +1255,17 @@ const PAGE_HTML = `<!doctype html>
         textInput.value = strVal;
         textInput.placeholder = FIELD_DEFAULTS[key] || '';
         row.appendChild(label); row.appendChild(textInput);
+        if (key === 'base_url' && val === null) {
+          textInput.placeholder = translateUiText('Invalid saved URL. Enter a new URL or clear it.');
+          var clear = uiEl('button', 'btn-mini', 'Clear URL');
+          clear.type = 'button';
+          clear.onclick = function () {
+            textInput.value = '';
+            textInput.dataset.clear = 'true';
+            textInput.placeholder = FIELD_DEFAULTS.base_url;
+          };
+          row.appendChild(clear);
+        }
         if (MODEL_CATALOG[key]) row.appendChild(modelCatalogBlock(key, textInput));
       }
       form.appendChild(row);
@@ -1305,17 +1319,42 @@ const PAGE_HTML = `<!doctype html>
     return box;
   }
 
-  function collect() {
+  function submitProfile(submit) {
     var data = {};
-    KEYS.forEach(function (key) { var e = document.getElementById('f_' + key); data[key] = e ? e.value : ''; });
-    return data;
+    var current = profileData(CURRENT);
+    KEYS.forEach(function (key) {
+      var field = document.getElementById('f_' + key);
+      if (field && (field.dataset.clear || field.value !== fieldValue(current[key]))) data[key] = field.value;
+    });
+    var ordinary = data.api_key && !data.api_key.trim().startsWith('sk-sp-');
+    var reuseAddress = data.base_url === undefined && current.base_url;
+    if (ordinary && !data.base_url && !reuseAddress) {
+      setStatus('Enter a Base URL for the new API Key.', true);
+      document.getElementById('f_base_url').focus();
+      return;
+    }
+    if (ordinary && reuseAddress) {
+      openConfirm({
+        title: 'Use the saved Base URL for the new API Key?',
+        message: current.base_url, okLabel: 'Save', danger: false,
+        onConfirm: function () { data.base_url = current.base_url; submit(data); }
+      });
+      return;
+    }
+    if (data.base_url === '') {
+      openConfirm({
+        title: 'Clear the saved Base URL?', message: 'An existing ordinary API Key may use the regional trial gateway.',
+        okLabel: 'Clear URL', onConfirm: function () { submit(data); }
+      });
+      return;
+    }
+    submit(data);
   }
 
   function saveProfile(name, data) {
-    var payload = data === undefined ? collect() : data;
     return api('/api/profile', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, data: payload })
+      body: JSON.stringify({ name: name, data: data })
     }).then(function (resp) {
       return resp.json().then(function (json) { return { ok: resp.ok, json: json }; });
     }).then(function (result) {
@@ -1329,8 +1368,8 @@ const PAGE_HTML = `<!doctype html>
     });
   }
 
-  function save() {
-    saveProfile(CURRENT).then(function () { renderForm(); setStatus('Saved.'); })
+  function save(data) {
+    saveProfile(CURRENT, data).then(function () { renderForm(); setStatus('Saved.'); })
       .catch(function (err) { setStatus('Save failed: ' + err.message, true); });
   }
 
@@ -1399,10 +1438,10 @@ const PAGE_HTML = `<!doctype html>
     });
   }
 
-  function saveAndActivateProfile() {
+  function saveAndActivateProfile(data) {
     var name = CURRENT === '' ? 'default' : CURRENT;
     setStatus('Saving…');
-    saveProfile(CURRENT).then(function () {
+    saveProfile(CURRENT, data).then(function () {
       return api('/api/active', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name })
@@ -2519,8 +2558,8 @@ const PAGE_HTML = `<!doctype html>
       try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (e) { /* ignore */ }
     };
   })();
-  document.getElementById('saveBtn').onclick = save;
-  document.getElementById('useBtn').onclick = saveAndActivateProfile;
+  document.getElementById('saveBtn').onclick = function () { submitProfile(save); };
+  document.getElementById('useBtn').onclick = function () { submitProfile(saveAndActivateProfile); };
   document.getElementById('deleteBtn').onclick = deleteProfile;
   document.getElementById('closeBtn').onclick = closeDrawer;
   document.getElementById('drawer').onclick = function (e) { if (e.target === this) closeDrawer(); };

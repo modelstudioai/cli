@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Script } from "node:vm";
@@ -14,6 +14,7 @@ import {
   readConfigProfiles,
 } from "bailian-cli-core";
 import { createConfigUiServer } from "../src/commands/config/ui.ts";
+import { renderConfigUiHtml } from "../src/commands/config/ui-html.ts";
 
 const TOKEN = "test-token";
 
@@ -311,6 +312,80 @@ test("鉴权：错误 token 401、非 loopback Host 403", async () => {
   });
 });
 
+test("the form sends only edits and asks before reusing an address with a new key", () => {
+  const html = renderConfigUiHtml("en-US");
+  const fieldValue = html.slice(
+    html.indexOf("function fieldValue("),
+    html.indexOf("function renderForm("),
+  );
+  const submit = html.slice(
+    html.indexOf("function submitProfile("),
+    html.indexOf("function saveProfile("),
+  );
+  const current = { api_key: "sk-old", base_url: "https://proxy.example.com", timeout: 30 };
+  const fields = { f_api_key: "sk-old", f_base_url: current.base_url, f_timeout: "72" };
+  const writes: unknown[] = [];
+  const dialogs: { message: string; onConfirm: () => void }[] = [];
+  const script = new Script(`${fieldValue}\n${submit}\nsubmitProfile(save);`);
+  const run = () =>
+    script.runInNewContext({
+      KEYS: Object.keys(current),
+      CURRENT: "",
+      profileData: () => current,
+      document: {
+        getElementById: (name: keyof typeof fields) => ({ value: fields[name], dataset: {} }),
+      },
+      save: (data: unknown) => writes.push(data),
+      openConfirm: (dialog: (typeof dialogs)[number]) => dialogs.push(dialog),
+    });
+  run();
+  expect(writes).toEqual([{ timeout: "72" }]);
+  fields.f_api_key = "sk-new";
+  run();
+  expect(writes).toHaveLength(1);
+  expect(dialogs[0]?.message).toBe(current.base_url);
+  dialogs[0]!.onConfirm();
+  expect(writes[1]).toEqual({ api_key: "sk-new", base_url: current.base_url, timeout: "72" });
+});
+
+test("editing timeout preserves a malformed URL without revealing it, until explicitly cleared", async () => {
+  await withServer(async (port) => {
+    const broken = "not-an-origin?private=fixture";
+    const original = { api_key: "sk-legacy", base_url: broken, output: "json" };
+    writeFileSync(getConfigPath(), JSON.stringify(original));
+    const config = await httpJson(port, "GET", `/api/config?token=${TOKEN}`);
+    expect(config.text).not.toContain(broken);
+    expect(config.json.default.base_url).toBeNull();
+    const save = (data: Record<string, unknown>) =>
+      httpJson(port, "POST", `/api/profile?token=${TOKEN}`, { body: { name: "", data } });
+    const changed = await save({ timeout: "72" });
+    expect(changed.status).toBe(200);
+    expect(changed.text).not.toContain(broken);
+    expect(changed.json.saved.base_url).toBeNull();
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8"))).toEqual({ ...original, timeout: 72 });
+    expect((await save({ base_url: "" })).status).toBe(200);
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8"))).not.toHaveProperty("base_url");
+    expect(readConfigFile().api_key).toBe(original.api_key);
+  });
+});
+
+test("UI requires an address alongside a replacement key and preserves unrelated settings", async () => {
+  await withServer(async (port) => {
+    const original = { api_key: "sk-old", base_url: "https://old.example.com", timeout: 75 };
+    await writeConfigFile(original, "stage");
+    const save = (data: Record<string, unknown>) =>
+      httpJson(port, "POST", `/api/profile?token=${TOKEN}`, { body: { name: "stage", data } });
+    expect((await save({ api_key: "sk-other" })).status).toBe(400);
+    expect(readConfigFile("stage")).toEqual(original);
+    expect((await save({ api_key: "sk-other", base_url: original.base_url })).status).toBe(200);
+    expect(readConfigFile("stage")).toEqual({ ...original, api_key: "sk-other" });
+    expect((await save({ api_key: "sk-sp-new" })).status).toBe(200);
+    expect(readConfigFile("stage").base_url).toBe(
+      "https://token-plan.cn-beijing.maas.aliyuncs.com",
+    );
+  });
+});
+
 test("POST /api/profile 写命名 profile（timeout 强制为 number），空串清除键", async () => {
   await withServer(async (port) => {
     const save = await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
@@ -332,7 +407,7 @@ test("POST /api/profile 写命名 profile（timeout 强制为 number），空串
     const rawConfig = JSON.parse(readFileSync(getConfigPath(), "utf8"));
     expect(rawConfig.stage.base_url).toBe("https://proxy.example.com");
 
-    // 空串清除 api_key（整块替换）
+    // 空串清除 api_key
     const clear = await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
       body: { name: "stage", data: { api_key: "", timeout: "120" } },
     });
@@ -350,6 +425,7 @@ test("POST /api/profile 可编辑 console/telemetry 字段并按类型持久化"
         name: "stage",
         data: {
           api_key: "sk-stage",
+          base_url: "https://stage.example.com",
           console_site: "international",
           console_region: "ap-southeast-1",
           console_switch_agent: "42",
@@ -450,7 +526,7 @@ test("DELETE /api/profile 删命名 profile；缺 name 返回 400", async () => 
 test("Save & Activate 创建并激活 Profile；删除激活项后切回 default", async () => {
   await withServer(async (port) => {
     const save = await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
-      body: { name: "stage", data: { api_key: "sk-stage" } },
+      body: { name: "stage", data: { api_key: "sk-stage", base_url: "https://stage.example.com" } },
     });
     expect(save.status).toBe(200);
 
@@ -474,7 +550,7 @@ test("Save & Activate 创建并激活 Profile；删除激活项后切回 default
   });
 });
 
-test("表单保存不把旧 Key 自动生成的地址传给新 Key，清空地址时不恢复绑定", async () => {
+test("表单更换 Key 后只保留明确提交的地址，清空地址时不恢复绑定", async () => {
   await withServer(async (port) => {
     const apiKey = "sk-ui-fixture";
     const baseUrl = "https://ws-example.cn-beijing.maas.aliyuncs.com";
@@ -497,7 +573,8 @@ test("表单保存不把旧 Key 自动生成的地址传给新 Key，清空地�
       return readConfigFile("stage");
     };
     expect((await save(apiKey, baseUrl))._model_key_origin).toEqual(initial._model_key_origin);
-    expect((await save("sk-other", baseUrl)).base_url).toBeUndefined();
+    expect((await save("sk-other", baseUrl)).base_url).toBe(baseUrl);
+    expect((await save("sk-other", baseUrl))._model_key_origin).toBeUndefined();
     expect((await save("", baseUrl)).base_url).toBeUndefined();
     expect((await save(apiKey, ""))._model_key_origin).toBeUndefined();
     expect((await save("sk-other", "https://example.org")).base_url).toBe("https://example.org");

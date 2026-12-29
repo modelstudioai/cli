@@ -7,6 +7,15 @@ import { commandRef, type Language } from "bailian-cli-core";
  * changing a longer sentence before it is matched.
  */
 const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
+  ["Invalid saved URL. Enter a new URL or clear it.", "已保存的地址无效，请修改或清空。"],
+  ["Clear URL", "清空地址"],
+  ["Enter a Base URL for the new API Key.", "请同时填写新 API Key 对应的 Base URL。"],
+  ["Use the saved Base URL for the new API Key?", "新 API Key 继续使用以下地址吗？"],
+  ["Clear the saved Base URL?", "清空已保存的 Base URL 吗？"],
+  [
+    "An existing ordinary API Key may use the regional trial gateway.",
+    "已保存的普通 API Key 可能改用所在地域的 trial 网关。",
+  ],
   ["Config - Alibaba Cloud Model Studio CLI", "配置 - 阿里云百炼 CLI"],
   [
     'The login was not completed in time. Click "Log in" to try again.',

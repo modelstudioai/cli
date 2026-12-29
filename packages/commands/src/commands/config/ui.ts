@@ -15,6 +15,7 @@ import {
   deleteConfigProfile,
   DEFAULT_LANGUAGE,
   resolveGatewayOrigin,
+  type ConfigFile,
   type ConfigStore,
   type FlagsDef,
   type Language,
@@ -22,6 +23,7 @@ import {
 import { listenLocalServer, openInBrowser, openPath } from "../shared/local-server.ts";
 import { renderConfigUiHtml } from "./ui-html.ts";
 import {
+  configKeyBaseUrl,
   UI_VALID_KEYS,
   UI_ENUM_KEYS,
   UI_BOOLEAN_KEYS,
@@ -137,35 +139,41 @@ function tokenMatches(provided: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Build the request cleaned/validated config block from a posted `data` map. */
-function buildProfilePatch(
-  data: Record<string, unknown>,
-): Record<string, string | number | boolean | string[]> {
-  const cleaned: Record<string, string | number | boolean | string[]> = {};
-  for (const [key, rawValue] of Object.entries(data)) {
-    let value = "";
-    if (typeof rawValue === "string") value = rawValue;
-    else if (typeof rawValue === "number" || typeof rawValue === "boolean") {
-      value = String(rawValue);
-    } else if (Array.isArray(rawValue)) value = JSON.stringify(rawValue);
-    // null/undefined/non-array objects fall through as "" and clear the key
-    if (value === "") continue;
-    cleaned[resolveKey(key)] = validateAndCoerceUi(key, value);
-  }
-  return cleaned;
+/** JSON drops undefined. Distinguish an invalid stored URL without exposing its contents. */
+function uiProfile(file: ConfigFile) {
+  const visible = visibleConfig(file);
+  return Object.hasOwn(file, "base_url") && !file.base_url
+    ? { ...visible, base_url: null }
+    : visible;
 }
 
-/** Preserve valid Config fields that the UI does not expose or manage. */
-function mergeUnmanagedProfileFields(
-  existing: Record<string, unknown>,
-  managedPatch: Record<string, string | number | boolean | string[]>,
-): Record<string, unknown> {
-  const managedKeys = new Set<string>(UI_VALID_KEYS);
-  const merged: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(existing)) {
-    if (!managedKeys.has(key)) merged[key] = value;
+function applyProfilePatch(current: ConfigFile, data: Record<string, unknown>): ConfigFile {
+  const next = { ...current };
+  for (const [key, raw] of Object.entries(data)) {
+    const field = resolveKey(key);
+    if (!UI_VALID_KEYS.some((allowed) => allowed === field))
+      throw new BailianError("Invalid config key / 无效的配置项", ExitCode.USAGE);
+    if (raw === "") {
+      Reflect.deleteProperty(next, field);
+      continue;
+    }
+    if (raw === null && field === "base_url") continue;
+    if (
+      typeof raw !== "string" &&
+      typeof raw !== "boolean" &&
+      typeof raw !== "number" &&
+      !Array.isArray(raw)
+    )
+      throw new BailianError("Invalid config value / 无效的配置值", ExitCode.USAGE);
+    const value = Array.isArray(raw) ? JSON.stringify(raw) : String(raw);
+    Object.assign(next, { [field]: validateAndCoerceUi(key, value) });
   }
-  return { ...merged, ...managedPatch };
+  const suppliedUrl = typeof data.base_url === "string" || typeof data["base-url"] === "string";
+  const replacingKey = Boolean(next.api_key && next.api_key !== current.api_key);
+  if (next.api_key && replacingKey)
+    next.base_url = configKeyBaseUrl(next.api_key, suppliedUrl ? next.base_url : undefined);
+  reconcileModelConnection(current, next, replacingKey);
+  return next;
 }
 
 /**
@@ -257,9 +265,9 @@ export function createConfigUiServer(
           },
           modelCatalog: UI_MODEL_CATALOG,
           activeProfile: profiles.active,
-          default: visibleConfig(profiles.default),
+          default: uiProfile(profiles.default),
           named: Object.fromEntries(
-            Object.entries(profiles.named).map(([name, file]) => [name, visibleConfig(file)]),
+            Object.entries(profiles.named).map(([name, file]) => [name, uiProfile(file)]),
           ),
         });
         return;
@@ -649,26 +657,23 @@ export function createConfigUiServer(
           sendJson(res, 400, { error: "missing or invalid 'data'" });
           return;
         }
-        let normalized: string | undefined;
-        let cleaned: Record<string, string | number | boolean | string[]>;
+        const data = body.data as Record<string, unknown>;
+        let saved: ConfigFile = {};
         try {
-          normalized = normalizeConfigName(body.name);
-          cleaned = buildProfilePatch(body.data as Record<string, unknown>);
+          await mutateConfigFile(
+            (current) => {
+              saved = applyProfilePatch(current, data);
+              return saved;
+            },
+            normalizeConfigName(body.name),
+            { path: configStore.path },
+          );
         } catch (err) {
+          if (!(err instanceof BailianError) || err.exitCode !== ExitCode.USAGE) throw err;
           sendJson(res, 400, { error: errMessage(err) });
           return;
         }
-        let saved: Record<string, unknown> = {};
-        await mutateConfigFile(
-          (current) => {
-            saved = mergeUnmanagedProfileFields(current as Record<string, unknown>, cleaned);
-            reconcileModelConnection(current, saved);
-            return saved;
-          },
-          normalized,
-          { path: configStore.path },
-        );
-        sendJson(res, 200, { saved, uiLanguage: uiLanguage() });
+        sendJson(res, 200, { saved: uiProfile(saved), uiLanguage: uiLanguage() });
         return;
       }
 
