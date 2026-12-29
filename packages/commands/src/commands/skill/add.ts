@@ -66,17 +66,7 @@ function outputReport(
   report: AddReport,
   deps: Awaited<ReturnType<typeof dependencyReport>>,
 ) {
-  if (deps.fields.mcp_dependency_status === "skipped") {
-    ctx.output.warning({
-      code: "MCP_CREDENTIALS_MISSING",
-      message: {
-        "en-US":
-          "Skipping MCP activation. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together to activate dependencies.",
-        "zh-CN":
-          "已跳过 MCP 开通。如需开通依赖，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
-      },
-    });
-  }
+  if ("warning" in deps && deps.warning) ctx.output.warning(deps.warning);
   const text =
     "text" in report && !deps.fields.mcp_dep_results.length ? { text: report.text } : undefined;
   ctx.output.result(

@@ -37,7 +37,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `skill list` 和 `skill update` 指定 `--name` 或 `--source oss` 时只访问 OSS，无需 API Key，包括 `skill update --name all`。指定 `--code` 或 `--source store` 时只访问 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
 - 国际站的 `skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，直接访问当前配置的网关。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
 - `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装。
-- 安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。缺少 Key 或配对地址时默认安装 OSS 包并报告跳过 MCP，仅在包声明依赖且显式开启时返回鉴权错误。指定 `--with-mcp false` 可跳过依赖检查。
+- 安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`。缺少 Key、配对地址或地址格式无效时，runtime 不注入模型凭证，也不改用其他网关。无依赖时照常安装。有依赖时默认安装并提示跳过 MCP，显式指定 `--with-mcp true` 才返回鉴权错误。`--with-mcp false` 跳过依赖检查。
 
 ### 服务端能力与网关
 

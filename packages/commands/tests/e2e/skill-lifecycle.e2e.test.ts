@@ -1139,6 +1139,52 @@ test.each([["--name", "reader"], ["--all"]])(
   },
 );
 
+test.each([["--name", "reader"], ["--all"]])(
+  "OSS %s installs with an invalid saved Base URL and no MCP dependencies",
+  async (...selector) => {
+    const { home, run, requests } = fixture();
+    mkdirSync(join(home, "config"), { recursive: true });
+    writeFileSync(
+      join(home, "config", "config.json"),
+      JSON.stringify({
+        base_url: "bad?secret=private-value",
+        api_key: "sk-oss-saved",
+      }),
+    );
+    const result = await run(["add", ...selector], {
+      DASHSCOPE_API_KEY: "",
+      DASHSCOPE_BASE_URL: "",
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(existsSync(join(home, "config", "skills", "reader", "SKILL.md"))).toBe(true);
+    expect(requests).toEqual(["/index.json", "/reader/skill.tar.br"]);
+    expect(result.stderr).not.toMatch(/MCP_|private-value|sk-oss-saved/);
+  },
+);
+
+test("OSS skips optional MCP with an invalid Base URL but explicit activation and cloud fail", async () => {
+  const { run, requests, state, home } = fixture();
+  state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+  const env = { DASHSCOPE_BASE_URL: "invalid?secret=private-value" };
+  const args = ["add", "--name", "reader"];
+  const result = await run(args, env);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(existsSync(join(home, "config", "skills", "reader", "SKILL.md"))).toBe(true);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    mcp_dependency_status: "skipped",
+    mcp_dep_results: [{ code: "market-finance", status: "skipped", reason: "invalid_base_url" }],
+  });
+  expect(result.stderr).toContain("MCP_INVALID_BASE_URL");
+  const enabled = await run([...args, "--with-mcp", "true"], env);
+  expect(enabled.exitCode).toBe(3);
+  expect(enabled.stderr).toContain("Base URL");
+  const cloud = await run(["add", "--code", id], env);
+  expect(cloud.exitCode).not.toBe(0);
+  expect(cloud.stderr).toContain("Base URL");
+  expect(requests.every((path) => !path.startsWith("/api/"))).toBe(true);
+  expect(result.stderr + enabled.stderr + cloud.stderr).not.toContain("private-value");
+});
+
 test("OSS skips optional MCP with an unpaired key but explicit activation and cloud still fail", async () => {
   const { run, requests, state } = fixture();
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });

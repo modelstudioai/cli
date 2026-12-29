@@ -130,23 +130,51 @@ export class SkillAddPackages {
     const owners = this.owners(skills);
     if (owners.size && !ctx.client.hasApiKey) {
       const status = required ? "failed" : "skipped";
+      const invalidUrl = ctx.client.baseUrl === "";
+      const warning = invalidUrl
+        ? {
+            code: "MCP_INVALID_BASE_URL",
+            message: {
+              "en-US":
+                "Skipping MCP activation. Correct the invalid model Base URL to activate dependencies.",
+              "zh-CN": "模型 Base URL 无效，已跳过 MCP 开通。如需开通依赖，请先修正地址。",
+            },
+          }
+        : {
+            code: "MCP_CREDENTIALS_MISSING",
+            message: {
+              "en-US":
+                "Skipping MCP activation. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together to activate dependencies.",
+              "zh-CN":
+                "已跳过 MCP 开通。如需开通依赖，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+            },
+          };
       return {
+        warning: required ? undefined : warning,
         fields: {
           mcp_dependency_status: status,
           mcp_dep_results: [...owners].map(([code, names]) => ({
             code,
             skills: names,
             status,
-            reason: "missing_credentials",
+            reason: invalidUrl ? "invalid_base_url" : "missing_credentials",
           })),
         },
         firstError: required
           ? new BailianError(
-              this.localize({
-                "en-US":
-                  "MCP activation requires credentials. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
-                "zh-CN": "开通 MCP 需要鉴权，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
-              }),
+              this.localize(
+                invalidUrl
+                  ? {
+                      "en-US": "MCP activation requires a valid model Base URL.",
+                      "zh-CN": "开通 MCP 需要有效的模型 Base URL。",
+                    }
+                  : {
+                      "en-US":
+                        "MCP activation requires credentials. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
+                      "zh-CN":
+                        "开通 MCP 需要鉴权，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+                    },
+              ),
               ExitCode.AUTH,
             )
           : undefined,

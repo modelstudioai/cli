@@ -277,7 +277,10 @@ function selectApiKeyTarget(ctx: RunContext) {
   if (!local || !command.resolveApiTarget) return local;
   const effective = local.selection.sources;
   const oauth = activeConsoleOAuth(effective.file);
-  const endpoint = resolveModelBaseUrlState(effective);
+  const endpoint =
+    local.apiKeyRequirement === "optional"
+      ? optionalModelBaseUrlState(effective)
+      : resolveModelBaseUrlState(effective);
   const target = command.resolveApiTarget({
     flags: ctx.flags,
     settings,
@@ -466,7 +469,7 @@ export const authStage: Middleware = async (ctx, next) => {
     };
     let cred: ApiKeyCredential | undefined;
     let missingKey: CredentialError | undefined;
-    const diagnostic = command.readOnlyCredentials && apiKeyRequirement === "optional";
+    const optional = apiKeyRequirement === "optional";
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
       cred = resolveApiKey(apiSources, externalMcp);
@@ -481,11 +484,11 @@ export const authStage: Middleware = async (ctx, next) => {
       ) {
         missingKey = err;
       } else if (requireCredential) {
-        const optionalMissing =
-          apiKeyRequirement === "optional" &&
-          err instanceof CredentialError &&
-          (missing || err.reason === "missing-model-url");
-        if (!optionalMissing && !(diagnostic && err instanceof InvalidModelBaseUrlError)) throw err;
+        const unavailable =
+          missing ||
+          err instanceof InvalidModelBaseUrlError ||
+          (err instanceof CredentialError && err.reason === "missing-model-url");
+        if (!optional || !unavailable) throw err;
       }
     }
     if (
@@ -506,8 +509,8 @@ export const authStage: Middleware = async (ctx, next) => {
     // From here on this is the credential surface the injected client uses, so a
     // diagnostic that describes the run must read the same value.
     ctx.modelSources = apiSources;
-    // An invalid model address must not block independent read-only control-plane probes.
-    const modelEndpoint = diagnostic
+    // Public sources and independent diagnostics can run without a model connection.
+    const modelEndpoint = optional
       ? optionalModelBaseUrlState(apiSources)
       : resolveModelBaseUrlState(apiSources);
     const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
