@@ -50,6 +50,7 @@ import {
   buildSettings,
   buildSources,
   deleteConfigProfile,
+  mutateConfigFile,
   readConfigFile,
   readConfigProfiles,
   writeConfigFile,
@@ -383,6 +384,45 @@ test.each(["replace", "recreate"])(
     expect(instance.values.size).toBe(0);
   },
 );
+
+test.each(["default", "team"])(
+  "UI saves keep fresh OAuth and STS expiry after a background exchange (%s)",
+  async (name) => {
+    const configName = name === "default" ? undefined : name;
+    const instance = await setup({ configName });
+    const { revision } = instance.auth.bindProfile(name);
+    // A rewrite through the config parser also changes the order of OAuth fields.
+    await mutateConfigFile((file) => file, configName);
+    expect.soft(readConfigProfiles().revisions[name]).toBe(revision);
+    transport.mockResolvedValue(stsResponse());
+    await instance.provider.getCredential();
+    expect(readConfigProfiles().revisions[name]).toBe(revision);
+    await mutateConfigFile((file) => ({ ...file, timeout: 71 }), configName, {
+      expectedRevision: revision,
+    });
+    expect(readConfigFile(configName)).toMatchObject({
+      timeout: 71,
+      aliyun_oauth: {
+        access_token_expires_at: NOW + 3600_000,
+        sts_expires_at: sts().expiresAt,
+      },
+    });
+    expect(readConfigProfiles().revisions[name]).not.toBe(revision);
+  },
+);
+
+test.each([
+  { session_ref: OTHER_REFERENCE },
+  { console_enabled: false },
+  { openapi_enabled: false },
+  { console_region: "ap-southeast-1" },
+  { client_id: "other-client" },
+])("UI still rejects OAuth identity and authorization changes %j", async (change) => {
+  const instance = await setup();
+  const { revision } = instance.auth.bindProfile("default");
+  await writeConfigFile({ ...readConfigFile(), aliyun_oauth: profile(change) });
+  expect(() => instance.auth.bindProfile("default", revision)).toThrow(/Profile changed/);
+});
 
 test("stale UI logout leaves both the OAuth session and its replacement Key intact", async () => {
   const instance = await setup();

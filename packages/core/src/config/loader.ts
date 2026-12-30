@@ -154,6 +154,16 @@ function profileRevision(raw: Record<string, unknown>, name?: string): string {
   const block = name ? raw[name] : raw;
   if (!isConfigBlock(block)) return "new";
   const fields = Object.fromEntries(versionedFields.map((field) => [field, block[field]]));
+  // STS renewal rewrites OAuth metadata. Keep session and authorization changes visible.
+  const oauth = fields.aliyun_oauth;
+  if (isConfigBlock(oauth)) {
+    fields.aliyun_oauth = Object.fromEntries(
+      Object.keys(oauth)
+        .filter((key) => key !== "access_token_expires_at" && key !== "sts_expires_at")
+        .sort()
+        .map((key) => [key, oauth[key]]),
+    );
+  }
   return createHmac("sha256", revisionKey)
     .update(JSON.stringify([name, fields]))
     .digest("base64url");
