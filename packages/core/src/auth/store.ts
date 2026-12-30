@@ -84,7 +84,7 @@ export type AuthPersistPatch = Pick<
 };
 
 type AuthLoginResult = { configName: string } & (
-  | { kind: "console"; site: ConsoleSite; uid?: string }
+  | { kind: "console"; site: ConsoleSite; uid?: string; workspaceId?: string }
   | { kind: "apiKey"; baseUrl?: string }
 );
 
@@ -251,6 +251,7 @@ export function makeAuthStore(
               configName: profileName,
               site: telemetryConsoleScope(next).site,
               uid: next._telemetry_account?.uid,
+              workspaceId: typeof next.workspace_id === "string" ? next.workspace_id : undefined,
             };
           } else if (patch.api_key !== undefined) {
             result = {

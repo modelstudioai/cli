@@ -22,6 +22,8 @@ export type LoginIdentity = {
   accountUid?: string;
   /** UID actually signed in — differs from accountUid for a RAM identity. */
   userId?: string;
+  /** Whether the gateway returned a valid parentUid, making the account relation verifiable. */
+  parentUidVerified?: boolean;
   region?: string;
   workspaceId?: string;
   profileName: string;
@@ -30,7 +32,7 @@ export type LoginIdentity = {
 
 export type LoginPageRequest = {
   kind: "oauth" | "console";
-  status: "success" | "unavailable";
+  status: "success" | "processing" | "unavailable";
   identity: LoginIdentity;
   /** Already-scrubbed terminal message, shown only for the unavailable state. */
   detail?: string;
@@ -121,6 +123,7 @@ const TIP_PROMPT: LocalizedText = {
 };
 const TIP_COPY: LocalizedText = { "en-US": "Copy", "zh-CN": "复制" };
 const TIP_COPIED: LocalizedText = { "en-US": "Copied", "zh-CN": "已复制" };
+const TIP_COPY_FAILED: LocalizedText = { "en-US": "Copy failed", "zh-CN": "复制失败" };
 
 /* 结果页唯一的交互脚本：语言下拉 + 复制按钮；每页独立 CSP nonce 白名单。 */
 const INTERACTION_SCRIPT = `
@@ -233,6 +236,20 @@ const INTERACTION_SCRIPT = `
       setLabel("done");
       window.setTimeout(function () { setLabel("label"); }, 2000);
     }
+    function fail() {
+      var code = document.querySelector(".tip-text");
+      if (code && window.getSelection) {
+        var selection = window.getSelection();
+        if (selection) {
+          var range = document.createRange();
+          range.selectNodeContents(code);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      }
+      setLabel("fail");
+      window.setTimeout(function () { setLabel("label"); }, 4000);
+    }
     function fallback() {
       var area = document.createElement("textarea");
       area.value = attribute("tip");
@@ -240,9 +257,11 @@ const INTERACTION_SCRIPT = `
       area.style.opacity = "0";
       document.body.appendChild(area);
       area.select();
-      try { document.execCommand("copy"); } catch (error) {}
+      var copied = false;
+      try { copied = document.execCommand("copy"); } catch (error) { copied = false; }
       document.body.removeChild(area);
-      flash();
+      if (copied) flash();
+      else fail();
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(attribute("tip")).then(flash, fallback);
@@ -283,8 +302,8 @@ const INTERACTION_SCRIPT = `
 `;
 
 function identityType(identity: LoginIdentity): LocalizedText {
-  const { userId, accountUid } = identity;
-  if (!userId || !accountUid) return UNKNOWN;
+  const { userId, accountUid, parentUidVerified } = identity;
+  if (!userId || !accountUid || !parentUidVerified) return UNKNOWN;
   return userId === accountUid
     ? { "en-US": "Alibaba Cloud account", "zh-CN": "主账号" }
     : { "en-US": "RAM user", "zh-CN": "RAM 用户" };
@@ -487,41 +506,57 @@ function renderLinkCard(
 }
 
 export function renderLoginPage(request: LoginPageRequest, localize: Localize): LoginHttpResponse {
+  const processing = request.status === "processing";
   const failed = request.status === "unavailable";
   const language = defaultPageLanguage(request, localize);
   const docsSite = request.identity.site === "international" ? "international" : "domestic";
   const scriptNonce = randomBytes(12).toString("base64url");
-  const title: LocalizedText = failed
-    ? { "en-US": "Model Studio CLI sign-in incomplete", "zh-CN": "百炼 CLI 登录未完成" }
-    : { "en-US": "Model Studio CLI sign-in success", "zh-CN": "百炼 CLI 登录成功" };
-  const headline: LocalizedText = failed
-    ? { "en-US": "Sign-in incomplete", "zh-CN": "登录未完成" }
-    : { "en-US": "Signed in", "zh-CN": "登录成功" };
-  const subline: LocalizedText = failed
-    ? {
-        "en-US": "This browser authorization did not complete. No credentials were saved.",
-        "zh-CN": "本次浏览器授权未完成，凭证未保存。",
-      }
-    : request.kind === "oauth"
-      ? {
-          "en-US": "You connected Alibaba Cloud Model Studio to the CLI through Aliyun OAuth.",
-          "zh-CN": "您已通过 CLI 使用阿里云 OAuth 接入阿里云百炼。",
-        }
-      : {
-          "en-US": "You connected Alibaba Cloud Model Studio to the CLI from the Console.",
-          "zh-CN": "您已通过 CLI 从控制台接入阿里云百炼。",
-        };
-  const notice: LocalizedText = failed
+  const title: LocalizedText = processing
+    ? { "en-US": "Model Studio CLI sign-in in progress", "zh-CN": "百炼 CLI 正在登录" }
+    : failed
+      ? { "en-US": "Model Studio CLI sign-in incomplete", "zh-CN": "百炼 CLI 登录未完成" }
+      : { "en-US": "Model Studio CLI sign-in success", "zh-CN": "百炼 CLI 登录成功" };
+  const headline: LocalizedText = processing
+    ? { "en-US": "Finishing sign-in", "zh-CN": "正在完成登录" }
+    : failed
+      ? { "en-US": "Sign-in incomplete", "zh-CN": "登录未完成" }
+      : { "en-US": "Signed in", "zh-CN": "登录成功" };
+  const subline: LocalizedText = processing
     ? {
         "en-US":
-          "Return to the terminal for the error details, then run the login command again. This page can be closed.",
-        "zh-CN": "返回终端查看错误详情后重新执行登录命令；此页面可以关闭。",
+          "Authorization was received. The CLI is finishing sign-in; keep this page open and return to the terminal for the result.",
+        "zh-CN": "已收到授权，CLI 正在完成登录，请保持页面打开并返回终端查看结果。",
       }
-    : {
-        "en-US": "Return to the terminal to continue. This page can be closed.",
-        "zh-CN": "返回终端继续操作；此页面可以关闭。",
-      };
-  const rows = failed ? [] : pageRows(request);
+    : failed
+      ? {
+          "en-US": "This browser authorization did not complete. No credentials were saved.",
+          "zh-CN": "本次浏览器授权未完成，凭证未保存。",
+        }
+      : request.kind === "oauth"
+        ? {
+            "en-US": "You connected Alibaba Cloud Model Studio to the CLI through Aliyun OAuth.",
+            "zh-CN": "您已通过 CLI 使用阿里云 OAuth 接入阿里云百炼。",
+          }
+        : {
+            "en-US": "You connected Alibaba Cloud Model Studio to the CLI from the Console.",
+            "zh-CN": "您已通过 CLI 从控制台接入阿里云百炼。",
+          };
+  const notice: LocalizedText = processing
+    ? {
+        "en-US": "Please wait. Do not refresh or submit the authorization again.",
+        "zh-CN": "请稍候，不要刷新页面或重复提交授权。",
+      }
+    : failed
+      ? {
+          "en-US":
+            "Return to the terminal for the error details, then run the login command again. This page can be closed.",
+          "zh-CN": "返回终端查看错误详情后重新执行登录命令；此页面可以关闭。",
+        }
+      : {
+          "en-US": "Return to the terminal to continue. This page can be closed.",
+          "zh-CN": "返回终端继续操作；此页面可以关闭。",
+        };
+  const rows = request.status === "success" ? pageRows(request) : [];
   const otherSite = request.identity.site === "international" ? "domestic" : "international";
   const siteSwitchLabel = (targetLanguage: Language) =>
     `${resolveText({ "en-US": "Currently on the", "zh-CN": "当前在" }, targetLanguage)} ` +
@@ -590,7 +625,7 @@ export function renderLoginPage(request: LoginPageRequest, localize: Localize): 
   const copyAttributes = `${localizedAttr("tip", TIP_PROMPT)} ${localizedAttr("label", TIP_COPY)} ${localizedAttr(
     "done",
     TIP_COPIED,
-  )}`;
+  )} ${localizedAttr("fail", TIP_COPY_FAILED)}`;
   const tipTitle = (targetLanguage: Language) =>
     escapeHtml(resolveText(TIP_PROMPT, targetLanguage));
   const includeScript = rows.length > 0 || showLanguageSwitch;
@@ -666,7 +701,7 @@ export function renderLoginPage(request: LoginPageRequest, localize: Localize): 
     `</div></body></html>`;
 
   return {
-    statusCode: failed ? 500 : 200,
+    statusCode: processing ? 202 : failed ? 500 : 200,
     headers: pageHeaders(scriptNonce),
     body,
   };

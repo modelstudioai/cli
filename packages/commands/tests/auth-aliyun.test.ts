@@ -943,6 +943,9 @@ test("国内站 OAuth 成功页展示脱敏账号、身份类型与 Profile，�
   expect(result.body).toContain('class="tip"');
   expect(result.body).toContain("帮我拉出百炼cli的能力清单");
   expect(result.body).toContain('class="copy-btn"');
+  expect(result.body).toContain('data-fail-en="Copy failed"');
+  expect(result.body).toContain('data-fail-zh="复制失败"');
+  expect(result.body).toContain("if (copied) flash();");
   // The page is opened on anything from a phone to a 5K display, so it ships a fluid layout.
   expect(result.body).toContain('name="viewport" content="width=device-width');
   expect(result.body).toMatch(/@media \(max-width:\d+px\),\(max-height:\d+px\)/);
@@ -1083,6 +1086,34 @@ test("打开浏览器时即刻回调不会漏掉完成事件", async () => {
   });
   expect(await probe.outcome).toBeUndefined();
   expect(await browserCallback.promise).toBe(200);
+  expect(probe.save).toHaveBeenCalledTimes(1);
+});
+
+test("换票期间重复回调展示处理中状态，不误报凭证未保存", async () => {
+  returnAccount = true;
+  const started = deferred<void>();
+  const released = deferred<void>();
+  pauseStage = {
+    stage: "generate",
+    async hold() {
+      started.resolve(undefined);
+      await released.promise;
+      return jsonResponse({ cliAccessToken: SECRETS.cliAccessToken });
+    },
+  };
+  const probe = launch();
+  const callback = callbackUrl(await probe.authUrl);
+  const original = localRequest(callback);
+  void original.catch(() => {});
+  await started.promise;
+  const duplicate = await localRequest(callback);
+  expect(duplicate.status).toBe(202);
+  expect(duplicate.body).toContain("正在完成登录");
+  expect(duplicate.body).not.toContain("凭证未保存");
+  released.resolve(undefined);
+  const completed = await original;
+  expect(completed.status).toBe(200);
+  expect(await probe.outcome).toBeUndefined();
   expect(probe.save).toHaveBeenCalledTimes(1);
 });
 
@@ -1283,13 +1314,16 @@ test("保存失败时撤销新 RT，撤销失败不掩盖主错误或打印凭�
       { cause: new Error(SECRETS.securityToken) },
     ),
   );
-  await localRequest(callbackUrl(await probe.authUrl));
+  const page = await localRequest(callbackUrl(await probe.authUrl));
   const error = await probe.outcome;
   expect(error).toMatchObject({
     message: "Store failed [REDACTED]",
     hint: "Do not expose [REDACTED]",
   });
   expect(String(error)).not.toContain("revocation");
+  expect(page.body).toContain("Sign-in failed. Check the terminal for details.");
+  expect(page.body).not.toContain("Store failed");
+  expect(page.body).not.toContain("Do not expose");
   probe.reporter.error(error);
   expect(probe.stdout).toEqual([]);
   expect(requests.at(-1)!.url.pathname).toBe("/v1/revoke");

@@ -83,8 +83,12 @@ type LoginValidationOptions = Partial<Pick<HttpDeps, "identity" | "debug">> & {
   signal?: AbortSignal;
 };
 
-/** Both UIDs: a RAM identity signs in with a UID that differs from its owning main account. */
-export type ConsoleLoginCaller = { userId: string; accountId: string };
+/** Both UIDs plus whether the gateway verified the owning-account relation. */
+export type ConsoleLoginCaller = {
+  userId: string;
+  accountId: string;
+  parentUidVerified: boolean;
+};
 
 /** Check only the supplied token. Session resolution could substitute an existing account. */
 export async function validateConsoleAccessToken(
@@ -145,16 +149,20 @@ type ConsoleLoginResponse = {
 } | null;
 
 /** Reuse the existing loginInfo response without another UID request or Profile write. */
-export function consoleCallerFromLoginInfo(raw: unknown) {
+export function consoleCallerFromLoginInfo(raw: unknown): ConsoleLoginCaller | undefined {
   const response = raw as ConsoleLoginResponse;
   if (response?.data?.success === false) return undefined;
   const result = response?.data?.DataV2?.data;
   const account = result?.data;
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
-  return uid
-    ? { userId: uid, accountId: normalizeAccountUid(account.aliyun?.parentUid) ?? uid }
-    : undefined;
+  if (!uid) return undefined;
+  const parentUid = normalizeAccountUid(account.aliyun?.parentUid);
+  return {
+    userId: uid,
+    accountId: parentUid ?? uid,
+    parentUidVerified: parentUid !== undefined,
+  };
 }
 
 /** Best-effort account lookup must not turn a working business credential into an auth failure. */

@@ -141,6 +141,15 @@ async function startLoginProbe(
     return true;
   });
   const save = vi.fn<(patch: unknown) => Promise<void>>().mockResolvedValue(undefined);
+  let lastLogin:
+    | {
+        kind: "console";
+        configName: string;
+        site: "domestic" | "international";
+        uid?: string;
+        workspaceId?: string;
+      }
+    | undefined;
   let openedUrl = "";
   let settled = false;
   openInBrowser.mockReset();
@@ -165,7 +174,13 @@ async function startLoginProbe(
         settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
         localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
       }).output,
-      authStore: { path: "/unused/config.json", login: save } as unknown as AuthStore,
+      authStore: {
+        path: "/unused/config.json",
+        login: save,
+        get lastLogin() {
+          return lastLogin;
+        },
+      } as unknown as AuthStore,
       localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
     },
     options,
@@ -189,6 +204,9 @@ async function startLoginProbe(
     save,
     pending,
     callbackUrl,
+    setLastLogin(result: typeof lastLogin) {
+      lastLogin = result;
+    },
     async cleanup() {
       if (!settled) {
         await postCallback(target.port, target.state, { access_token: "cleanup-token" }).catch(
@@ -213,7 +231,13 @@ test.each(["disabled", "lookup-failed", "verified"] as const)(
         data: {
           success: true,
           DataV2: {
-            data: { success: true, data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid } } },
+            data: {
+              success: true,
+              data: {
+                loginStatus: "ALIYUN_LOGINED",
+                aliyun: { uid, ...(mode === "verified" ? { parentUid: uid } : {}) },
+              },
+            },
           },
         },
       });
@@ -239,8 +263,15 @@ test.each(["disabled", "lookup-failed", "verified"] as const)(
       );
       const patch = probe.save.mock.calls[0]?.[0] as { accountUid?: string } | undefined;
       expect(patch?.accountUid).toBe(mode === "verified" ? uid : undefined);
-      // Telemetry decides persistence only: the result page always asks for the signed-in UID.
-      expect(transport).toHaveBeenCalledTimes(1);
+      // Identity lookup and persistence both follow the telemetry switch.
+      expect(transport).toHaveBeenCalledTimes(mode === "disabled" ? 0 : 1);
+      const body = await result.text();
+      if (mode === "verified") {
+        expect(body).toContain("1234****5678");
+      } else {
+        expect(body).not.toContain("1234****5678");
+        expect(body).toContain("未知");
+      }
     } finally {
       await probe.cleanup();
       transport.mockRestore();
@@ -255,12 +286,15 @@ test("控制台成功页展示脱敏账号、业务空间与 profile，脚本仅
       data: {
         success: true,
         DataV2: {
-          data: { success: true, data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid } } },
+          data: {
+            success: true,
+            data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid, parentUid: uid } },
+          },
         },
       },
     }),
   );
-  const probe = await startLoginProbe();
+  const probe = await startLoginProbe({}, "normal", { telemetry: true });
   try {
     const response = await fetch(`${probe.callbackUrl}&workspace_id=ws_demo_1234`, {
       method: "POST",
@@ -285,6 +319,37 @@ test("控制台成功页展示脱敏账号、业务空间与 profile，脚本仅
   } finally {
     await probe.cleanup();
     transport.mockRestore();
+  }
+});
+
+test("成功页展示实际落盘的 Profile 与业务空间，而不是回调缺省值", async () => {
+  const probe = await startLoginProbe({}, "normal", {
+    telemetry: false,
+    configName: "token-plan",
+  });
+  probe.save.mockImplementation(async () => {
+    probe.setLastLogin({
+      kind: "console",
+      configName: "default",
+      site: "domestic",
+      workspaceId: "ws_existing_1234",
+    });
+  });
+  try {
+    const response = await fetch(probe.callbackUrl, {
+      method: "POST",
+      body: JSON.stringify({ access_token: "persisted-token" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await probe.pending).toBeUndefined();
+    const body = await response.text();
+    expect(body).toContain("profile default");
+    expect(body).not.toContain("profile token-plan");
+    expect(body).toContain("ws_e****1234");
+    expect(body).not.toContain("默认业务空间");
+    expect(body).not.toContain("ws_existing_1234");
+  } finally {
+    await probe.cleanup();
   }
 });
 
@@ -321,11 +386,16 @@ test("无效 state 失败页按国际站展示且不带凭证，不结束正在�
   }
 });
 
-test("保存失败页回显脱敏后的终端错误并截断长文案，不泄漏凭据", async () => {
+test("保存失败页只返回安全摘要，详细错误留在终端且不泄漏本机路径和凭据", async () => {
   const probe = await startLoginProbe();
   const secretToken = "token-for-page";
   const secretKey = "key-for-page";
-  const failure = new Error(`disk unavailable: ${secretToken} ${secretKey} ${"x".repeat(600)}`);
+  const failure = Object.assign(
+    new Error(
+      `EACCES: permission denied, open '/Users/alice/.bailian/config.json' ${secretToken} ${secretKey}`,
+    ),
+    { code: "EACCES" },
+  );
   probe.save.mockRejectedValue(failure);
   try {
     const response = await fetch(probe.callbackUrl, {
@@ -336,10 +406,12 @@ test("保存失败页回显脱敏后的终端错误并截断长文案，不泄�
     expect(await probe.pending).toBe(failure);
     const body = await response.text();
     expect(body).toContain("百炼 CLI 登录未完成");
-    expect(body).toContain("disk unavailable: [REDACTED] [REDACTED]");
+    expect(body).toContain("保存凭证失败，请返回终端查看详情。");
+    expect(body).not.toContain("EACCES");
+    expect(body).not.toContain("/Users/alice");
+    expect(body).not.toContain(".bailian/config.json");
     expect(body).not.toContain(secretToken);
     expect(body).not.toContain(secretKey);
-    expect(body).not.toContain("x".repeat(401));
   } finally {
     await probe.cleanup();
   }
@@ -499,6 +571,14 @@ test("回调在保存期间断开，保存结束后登录仍能完成并关闭�
   });
   try {
     await vi.waitFor(() => expect(probe.save).toHaveBeenCalledTimes(1));
+    const duplicate = await fetch(probe.callbackUrl, {
+      method: "POST",
+      body: JSON.stringify({ access_token: "duplicate-token" }),
+    });
+    expect(duplicate.status).toBe(202);
+    const duplicateBody = await duplicate.text();
+    expect(duplicateBody).toContain("正在完成登录");
+    expect(duplicateBody).not.toContain("凭证未保存");
     request.destroy();
     await disconnected;
     finishSave();
@@ -567,6 +647,30 @@ test.each(["tty", "json", "bearer", "multiple"])(
     }
   },
 );
+
+test("结果页只在父账号关系已核验时区分主账号与 RAM 用户", () => {
+  const localize = (text: string | { readonly "en-US": string; readonly "zh-CN": string }) =>
+    typeof text === "string" ? text : text["zh-CN"];
+  const render = (identity: { accountUid: string; userId: string; parentUidVerified?: boolean }) =>
+    renderLoginPage(
+      {
+        kind: "oauth",
+        status: "success",
+        identity: { profileName: "p", site: "domestic", ...identity },
+      },
+      localize,
+    ).body;
+  const unverified = render({ accountUid: "12345678", userId: "12345678" });
+  expect(unverified).toContain("未知");
+  expect(unverified).not.toContain("主账号");
+  expect(unverified).not.toContain("RAM 用户");
+  expect(render({ accountUid: "12345678", userId: "12345678", parentUidVerified: true })).toContain(
+    "主账号",
+  );
+  expect(render({ accountUid: "12345678", userId: "87654321", parentUidVerified: true })).toContain(
+    "RAM 用户",
+  );
+});
 
 test("OAuth 结果页按站点选择文档语言，国内固定中文、国际默认英文并内嵌另一语言 href", () => {
   const localize =

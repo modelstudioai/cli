@@ -12,6 +12,7 @@ import {
   validateConsoleAccessToken,
   validateConsoleLoginCaller,
   type ConsoleGatewayTarget,
+  type ConsoleLoginCaller,
   type CommandOutput,
   type AuthPersistPatch,
   type AuthStore,
@@ -22,7 +23,12 @@ import {
 import { listenLocalServer, openInBrowser } from "../shared/local-server.ts";
 import { BAILIAN_CONSOLE_ROOT, INTERNATIONAL_CONSOLE_ROOT } from "bailian-cli-runtime";
 import { persistApiKey } from "./login-api-key.ts";
-import { renderLoginPage, type LoginIdentity, type LoginSite } from "./login-page.ts";
+import {
+  renderLoginPage,
+  type LoginHttpResponse,
+  type LoginIdentity,
+  type LoginSite,
+} from "./login-page.ts";
 
 /** 登录流程的能力面:身份(UA)、有效配置(timeout 等)、auth 域落盘。 */
 export interface LoginDeps {
@@ -39,17 +45,10 @@ function localizeLogin(deps: LoginDeps, text: LocalizedText): string {
   return deps.localize ? deps.localize(text) : text["en-US"];
 }
 
-/** The page repeats the terminal error, so callback secrets are scrubbed and the text stays short. */
-function describeCallbackError(
-  error: unknown,
-  secrets: readonly (string | null | undefined)[],
-): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  return secrets
-    .filter((secret): secret is string => !!secret)
-    .reduce((text, secret) => text.replaceAll(secret, "[REDACTED]"), raw)
-    .slice(0, 400);
-}
+const CALLBACK_SAVE_FAILED: LocalizedText = {
+  "en-US": "Could not save credentials. Check the terminal for details.",
+  "zh-CN": "保存凭证失败，请返回终端查看详情。",
+};
 
 const CONSOLE_LOGIN_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_AUTH_CALLBACK_BODY = 65536;
@@ -69,6 +68,19 @@ export function resolveConsoleOrigin(site?: string): string {
 /** The alternate public Console site, offered as a switch target on the result page. */
 function otherSite(site?: LoginSite): LoginSite {
   return site === "international" ? "domestic" : "international";
+}
+
+function withPersistedLoginIdentity(
+  identity: LoginIdentity,
+  lastLogin: AuthStore["lastLogin"],
+): LoginIdentity {
+  if (lastLogin?.kind !== "console") return identity;
+  return {
+    ...identity,
+    profileName: lastLogin.configName,
+    site: lastLogin.site,
+    workspaceId: lastLogin.workspaceId,
+  };
 }
 
 type ConsoleLoginTarget = Omit<ConsoleGatewayTarget, "token">;
@@ -525,7 +537,7 @@ async function waitForConsoleLogin(
   let savingCredentials = false;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const loginPage = (status: "success" | "unavailable", detail?: string) =>
+  const loginPage = (status: "success" | "processing" | "unavailable", detail?: string) =>
     renderLoginPage(
       {
         kind: "console",
@@ -541,11 +553,12 @@ async function waitForConsoleLogin(
     try {
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Vary", "Origin, Access-Control-Request-Private-Network");
-      const sendFailure = (statusCode: number, detail: LocalizedText) => {
-        const page = loginPage("unavailable", localizeLogin(deps, detail));
+      const sendPage = (statusCode: number, page: LoginHttpResponse) => {
         res.writeHead(statusCode, page.headers);
         res.end(page.body);
       };
+      const sendFailure = (statusCode: number, detail: LocalizedText) =>
+        sendPage(statusCode, loginPage("unavailable", localizeLogin(deps, detail)));
       const origin = req.headers.origin;
       if (origin !== undefined && origin !== consoleOrigin) {
         res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
@@ -589,7 +602,11 @@ async function waitForConsoleLogin(
         workspaceId,
       } = await extractCredentialsFromRequest(req);
 
-      if (finished || savingCredentials) {
+      if (savingCredentials) {
+        sendPage(202, loginPage("processing"));
+        return;
+      }
+      if (finished) {
         sendFailure(409, {
           "en-US": "Login is no longer waiting for credentials.",
           "zh-CN": "登录已不再等待凭证。",
@@ -632,6 +649,7 @@ async function waitForConsoleLogin(
             ...pageIdentity,
             accountUid: caller?.accountId,
             userId: caller?.userId,
+            parentUidVerified: caller?.parentUidVerified,
             region: preTarget.region,
             site: preTarget.site,
             workspaceId: workspaceId || undefined,
@@ -646,6 +664,7 @@ async function waitForConsoleLogin(
             accountUid: deps.settings.telemetry ? caller?.accountId : undefined,
             accountScope: preTarget,
           });
+          pageIdentity = withPersistedLoginIdentity(pageIdentity, deps.authStore.lastLogin);
         } else {
           const target = resolveConsoleLoginTarget(deps.settings);
           const accountScope: ConsoleLoginTarget = {
@@ -664,21 +683,25 @@ async function waitForConsoleLogin(
             workspace_id: workspaceId || undefined,
             accountScope,
           };
-          // Best-effort and bounded: the result page shows who signed in, telemetry stores it.
-          const caller = await identifyConsoleLoginCaller(
-            { ...accountScope, token: accessToken },
-            deps.settings,
-            { identity: deps.identity },
-          );
+          // Identity lookup is an extra request, so it follows the telemetry switch.
+          let caller: ConsoleLoginCaller | undefined;
+          if (deps.settings.telemetry) {
+            caller = await identifyConsoleLoginCaller(
+              { ...accountScope, token: accessToken },
+              deps.settings,
+              { identity: deps.identity },
+            );
+            callbackPatch.accountUid = caller?.accountId;
+          }
           pageIdentity = {
             ...pageIdentity,
             accountUid: caller?.accountId,
             userId: caller?.userId,
+            parentUidVerified: caller?.parentUidVerified,
             region: accountScope.region,
             site: accountScope.site,
             workspaceId: workspaceId || undefined,
           };
-          if (deps.settings.telemetry) callbackPatch.accountUid = caller?.accountId;
           if (apiKey) {
             await persistApiKey(deps, apiKey, {
               persistBaseUrl: baseUrl || undefined,
@@ -691,6 +714,7 @@ async function waitForConsoleLogin(
             });
             savedSessionWithoutApiKey = true;
           }
+          pageIdentity = withPersistedLoginIdentity(pageIdentity, deps.authStore.lastLogin);
         }
         savedCredentials = true;
       } catch (error: unknown) {
@@ -706,7 +730,7 @@ async function waitForConsoleLogin(
       res.once("close", () => server.closeAllConnections());
       const page = loginPage(
         callbackError ? "unavailable" : "success",
-        callbackError ? describeCallbackError(callbackError, [accessToken, apiKey]) : undefined,
+        callbackError ? localizeLogin(deps, CALLBACK_SAVE_FAILED) : undefined,
       );
       res.writeHead(page.statusCode, page.headers);
       res.end(page.body);

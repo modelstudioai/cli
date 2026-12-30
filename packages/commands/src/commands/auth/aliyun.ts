@@ -490,6 +490,7 @@ async function receiveCode(
   assertActive(signal, deps);
   if (options.noBrowser) return receiveManualCode(deps, profile, proof, options, signal);
   let finished = false;
+  let processing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resolveCode!: (code: string) => void;
   let rejectCode!: (error: unknown) => void;
@@ -508,11 +509,14 @@ async function receiveCode(
     if (error !== undefined) rejectCode(error);
     else resolveCode(code!);
   };
-  const loginPage = (detail?: string): LoginHttpResponse =>
+  const loginPage = (
+    status: "processing" | "unavailable" = "unavailable",
+    detail?: string,
+  ): LoginHttpResponse =>
     renderLoginPage(
       {
         kind: "oauth",
-        status: "unavailable",
+        status,
         identity: localLoginIdentity(deps, profile),
         ...(detail ? { detail } : {}),
       },
@@ -530,7 +534,7 @@ async function receiveCode(
     statusCode: number,
     detail: LocalizedText,
     target: http.ServerResponse,
-  ) => sendPage({ ...loginPage(localize(deps, detail)), statusCode }, target);
+  ) => sendPage({ ...loginPage("unavailable", localize(deps, detail)), statusCode }, target);
   /** Every response must flush before the server force-closes connections after a large HTML page. */
   const pendingResponses = new Set<Promise<void>>();
   const trackResponse = (response: http.ServerResponse) => {
@@ -590,14 +594,18 @@ async function receiveCode(
       return;
     }
     if (finished) {
-      sendFailurePage(
-        409,
-        {
-          "en-US": "This login is no longer waiting for a callback. Return to the terminal.",
-          "zh-CN": "本次登录已结束等待回调，请返回终端查看结果。",
-        },
-        response,
-      );
+      if (processing) {
+        sendPage(loginPage("processing"), response);
+      } else {
+        sendFailurePage(
+          409,
+          {
+            "en-US": "This login is no longer waiting for a callback. Return to the terminal.",
+            "zh-CN": "本次登录已结束等待回调，请返回终端查看结果。",
+          },
+          response,
+        );
+      }
       return;
     }
     let code: string;
@@ -636,6 +644,7 @@ async function receiveCode(
     response.once("close", () => {
       if (held === response) held = undefined;
     });
+    processing = true;
     settle(code);
   });
   const onError = (error: Error) => settle(undefined, error);
@@ -895,7 +904,12 @@ export async function runAliyunOAuthLogin(
       settings,
       { identity: deps.identity, signal },
     );
-    pageIdentity = { ...pageIdentity, accountUid: caller?.accountId, userId: caller?.userId };
+    pageIdentity = {
+      ...pageIdentity,
+      accountUid: caller?.accountId,
+      userId: caller?.userId,
+      parentUidVerified: caller?.parentUidVerified,
+    };
     const accountUid = caller?.accountId;
     assertActive(signal, deps);
     // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
@@ -916,10 +930,20 @@ export async function runAliyunOAuthLogin(
     );
   } catch (error) {
     const cancelled = !saved && signal.aborted;
-    // Reuse the terminal's own safe error so the page never shows an unscrubbed message.
+    // Keep detailed diagnostics in the terminal; the browser only shows a safe summary.
     const safeError = cancelled ? interrupted(deps) : safeLoginError(error, secrets);
-    const rawDetail = safeError instanceof Error ? safeError.message : String(safeError);
-    pageDetail = rawDetail.slice(0, 400);
+    pageDetail = localize(
+      deps,
+      cancelled
+        ? {
+            "en-US": "Sign-in was cancelled. Check the terminal for details.",
+            "zh-CN": "登录已取消，请返回终端查看详情。",
+          }
+        : {
+            "en-US": "Sign-in failed. Check the terminal for details.",
+            "zh-CN": "登录失败，请返回终端查看详情。",
+          },
+    );
     if (!saved && session?.refreshToken) {
       // Revoke only a known RT, with its own deadline. Never replay an uncertain code exchange.
       await revokeAliyunTokens(profile, session.refreshToken, {
