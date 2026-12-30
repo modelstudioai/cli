@@ -9,6 +9,7 @@ import {
   fetchModelList,
   formatCommand,
   modelsLimitsPath,
+  modelStudioRegionOverride,
   resolveDiagnosticWindow,
   unwrapConsoleResponse,
   unwrapResponse,
@@ -36,18 +37,17 @@ import {
   TELEMETRY_SUPPORTED_REGIONS,
   getTelemetryGroupSwitch,
   getTelemetryServiceStatus,
-  pollTelemetryApi,
   unwrapConsolePrimitive,
 } from "../shared/telemetry.ts";
 import {
   FREE_TIER_API,
   FREE_TIER_ONLY_STATUS_API,
-  OVERVIEW_API,
-  extractOverviewData,
+  formatDate,
   extractQuotas,
   extractFreeTierOnlyStatuses,
   type FreeTierQuota,
 } from "../usage/shared.ts";
+import { readUsageOverview, resolveUsageQuery } from "../usage/model-usage-query.ts";
 import {
   TOKEN_PLAN_SUBSCRIPTION_API,
   TOKEN_PLAN_USAGE_API,
@@ -150,8 +150,8 @@ const ACCOUNT_FIELDS: AccountField[] = [
   {
     id: "account.recent_usage",
     scope: {
-      "en-US": "Usage over the recent window across models",
-      "zh-CN": "近期跨模型用量汇总",
+      "en-US": "Online usage across models for the OpenAPI signing identity",
+      "zh-CN": "OpenAPI 签名身份下的跨模型在线用量",
     },
   },
   {
@@ -379,7 +379,7 @@ function skippedConsole(
   };
 }
 
-/** The seat query authenticates as OpenAPI, which a model-key-only run lacks. */
+/** Seat and aggregate usage queries authenticate as OpenAPI, which a model-key-only run lacks. */
 function skippedOpenApi(
   field: AccountField,
   localize: Localize,
@@ -408,8 +408,8 @@ function unverifiedOpenApi(field: AccountField, localize: Localize): DoctorCheck
     status: DoctorStatus.Unknown,
     reason: DoctorReason.Inconclusive,
     ...localizedHeadline(localize, {
-      "en-US": "signing configuration could not be verified; team plan was not queried",
-      "zh-CN": "无法核实签名配置，未查询团队套餐",
+      "en-US": "OpenAPI signing configuration could not be verified",
+      "zh-CN": "无法核实 OpenAPI 签名配置",
     }),
   };
 }
@@ -1252,113 +1252,99 @@ async function checkModelLimits(
   };
 }
 
-/** `account.recent_usage` — telemetry overview over the last 7 days. */
+/** The overview uses inclusive calendar dates, unlike the rolling five-minute monitor sample. */
+function accountWindow(model: string | undefined, now: number): ResolvedWindow {
+  const window = resolveDiagnosticWindow({}, now);
+  if (model) return { ...window, start: now - 5 * 60_000, source: "relative-resolved" };
+  const start = new Date(now);
+  start.setDate(start.getDate() - 6);
+  start.setHours(0, 0, 0, 0);
+  return { ...window, start: start.getTime() };
+}
+
 async function checkRecentUsage(
-  ctx: ProbeSurface,
-  localize: Localize,
-  identity: Identity,
+  { client, settings, identity, localize }: ProbeSurface,
   window: ResolvedWindow,
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
-  const endTime = window.end;
-  const startTime = window.start;
-  const result = await pollTelemetryApi(ctx.client, OVERVIEW_API, {
-    startTime,
-    endTime,
-    modelCallSource: "Online",
-    ...(ctx.settings.workspaceId ? { filterWorkspaceId: ctx.settings.workspaceId } : {}),
-  });
-  const overview = result ? extractOverviewData(result) : undefined;
-  if (!result) {
+  // Doctor targets one workspace. Never interpret a malformed target as a CSV list or no filter.
+  if (
+    settings.workspaceId !== undefined &&
+    (!settings.workspaceId.trim() || settings.workspaceId.includes(","))
+  ) {
     return {
       status: DoctorStatus.Unknown,
-      reason: DoctorReason.Timeout,
+      reason: DoctorReason.NotRun,
       ...localizedHeadline(localize, {
-        "en-US": "the usage report is still being generated",
-        "zh-CN": "用量报表仍在生成中",
+        "en-US": "Expected one workspace ID. No usage query was sent.",
+        "zh-CN": "需要单个有效的工作空间 ID，未查询用量。",
       }),
-      suggestion: formatCommand(identity, "usage summary"),
-      suggestionRisk: "read",
     };
   }
-  // `Number.isFinite` admitted -1, 2.5 and "more successes than calls", and the row
-  // then printed a figure that cannot be a call count. `countValue` is the guard the
-  // seat and limit rows already use: a non-negative safe integer, or no answer.
-  const success = overview ? countValue(overview.callSuccessCount) : undefined;
-  const models = overview ? countValue(overview.modelCount) : undefined;
-  // `!overview` is stated here too so the later field reads stay narrowed; an
-  // absent overview already leaves `success` undefined, so the verdict is unchanged.
-  if (!overview || success === undefined || models === undefined) {
-    return {
-      status: DoctorStatus.Unknown,
-      reason: DoctorReason.NoData,
-      ...localizedHeadline(localize, {
-        "en-US": "the telemetry endpoint returned no overview",
-        "zh-CN": "遥测接口未返回汇总数据",
-      }),
-      suggestion: formatCommand(identity, "usage summary"),
-      suggestionRisk: "read",
-    };
-  }
-  const evidence = (overview.usages ?? [])
-    .slice(0, 3)
-    .map((usage) => `${usage.key} ${usage.value}${usage.unit ? ` ${usage.unit}` : ""}`);
-  const statedTotal =
-    overview.callCount === undefined || overview.callCount === null
-      ? undefined
-      : countValue(overview.callCount);
-  /** A stated total that is not a usable count is a contradiction, not silence. */
-  const unusableStatedTotal =
-    statedTotal === undefined && overview.callCount !== undefined && overview.callCount !== null;
-  /** More successes than calls is arithmetic the platform cannot mean. */
-  const contradictory = unusableStatedTotal || (statedTotal !== undefined && success > statedTotal);
-  if (contradictory) {
+  // An unknown gateway must not silently select the default Beijing endpoint.
+  const host = tryModelStudioHost(client.baseUrl);
+  const override = modelStudioRegionOverride(client.baseUrl);
+  if (!host && !override) {
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
       ...localizedHeadline(localize, {
-        "en-US": "The telemetry usage counters contradict each other",
-        "zh-CN": "遥测用量计数相互矛盾",
+        "en-US": "Could not determine the ModelStudio region. No usage query was sent.",
+        "zh-CN": "无法判定 ModelStudio 地域，未查询用量。",
       }),
-      evidence: [
-        localize({
-          "en-US": `successful ${success}; stated total ${statedTotal ?? String(overview.callCount)} — not judged from these figures`,
-          "zh-CN": `成功 ${success}；服务端总数 ${statedTotal ?? String(overview.callCount)} — 未据此判定`,
-        }),
-        ...evidence,
-      ],
-      structured: {
-        window_days: 7,
-        models,
-        success,
-        total_calls: statedTotal ?? null,
-        contradictory: true,
-      },
-      suggestion: formatCommand(identity, "usage summary"),
-      suggestionRisk: "read",
+      structured: { site_unresolved: true },
+    };
+  }
+  const regionOverride =
+    !override && host === "modelstudio.ap-southeast-1.aliyuncs.com" ? "ap-southeast-1" : undefined;
+  const query = resolveUsageQuery({
+    flags: {
+      start: formatDate(window.start),
+      end: formatDate(window.end),
+      workspaceId: settings.workspaceId,
+      regionId: regionOverride,
+    },
+    language: localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+  });
+  const { data, regionId } = await readUsageOverview(client, query);
+  // Groups are Top N, not a full model list. The aggregate is not a success count.
+  const counts = Array.isArray(data?.metrics)
+    ? data.metrics.filter((metric) => metric?.metricCode === "MODEL_USAGE_CALL_COUNT")
+    : [];
+  const calls = counts.length === 1 ? countValue(counts[0]?.value) : undefined;
+  const details = {
+    structured: {
+      source: "GetModelUsageOverview",
+      window_days: 7,
+      total_calls: calls ?? null,
+    },
+    suggestion: doctorCommand(identity, "usage overview", [
+      "--days",
+      "7",
+      "--region-id",
+      regionId,
+      ...doctorTargetArgs(settings),
+    ]),
+    suggestionRisk: "read" as const,
+  };
+  if (calls === undefined) {
+    return {
+      ...details,
+      status: DoctorStatus.Unknown,
+      reason: counts.length ? DoctorReason.Inconclusive : DoctorReason.NoData,
+      ...localizedHeadline(localize, {
+        "en-US": "Could not verify the call count from the usage overview",
+        "zh-CN": "用量概览未返回可核验的调用次数",
+      }),
     };
   }
   return {
+    ...details,
     status: DoctorStatus.Pass,
     reason: null,
     ...localizedHeadline(localize, {
-      "en-US": `${success} successful call(s) across ${models} model(s) in 7 days`,
-      "zh-CN": `近 7 天成功调用 ${success} 次，覆盖 ${models} 个模型`,
+      "en-US": `${calls} online call(s) in the last 7 calendar days including today`,
+      "zh-CN": `近 7 个自然日（含今天）在线调用 ${calls} 次`,
     }),
-    evidence: [
-      ...(statedTotal !== undefined
-        ? [`${localize({ "en-US": "total calls", "zh-CN": "调用总数" })} ${statedTotal}`]
-        : []),
-      ...evidence,
-    ],
-    structured: {
-      window_days: 7,
-      models,
-      success,
-      total_calls: statedTotal ?? null,
-      contradictory: false,
-    },
-    suggestion: formatCommand(identity, "usage summary"),
-    suggestionRisk: "read",
   };
 }
 
@@ -1579,9 +1565,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Telemetry-backed fields (recent usage, log/metrics delivery) only exist in the supported console regions; elsewhere they are not applicable.",
+        "Without --model, online usage covers seven calendar days including today for the OpenAPI signing identity. Model samples and log/metrics delivery require a supported Console region.",
       "zh-CN":
-        "依赖遥测服务的字段（近期用量、日志/指标投递）只在支持的控制台地域有效，其余地域报「不适用」。",
+        "未指定 --model 时，按 OpenAPI 签名身份查询含今天在内的近 7 个自然日在线用量。指定模型采样和日志、指标投递依赖支持遥测的控制台地域。",
     },
   ],
   async run(ctx) {
@@ -1633,14 +1619,7 @@ export default defineCommand({
         ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
         : undefined;
     const model = ctx.flags.model?.trim();
-    const windowEnd = Date.now();
-    const queryWindow = model
-      ? {
-          ...resolveDiagnosticWindow({}, windowEnd),
-          start: windowEnd - 5 * 60_000,
-          source: "relative-resolved" as const,
-        }
-      : resolveDiagnosticWindow({}, windowEnd);
+    const queryWindow = accountWindow(model, Date.now());
     let workspaceRead: ReturnType<typeof readAccountWorkspace> | undefined;
     const workspace = () => (workspaceRead ??= readAccountWorkspace(consoleSurface!));
     let scopedClient: ProbeSurface["client"] | undefined;
@@ -1818,13 +1797,23 @@ export default defineCommand({
             )
           : skippedOpenApi(fieldOf("account.team_plan"), localize, identity);
       },
-      "account.recent_usage": async () =>
-        telemetry(
-          "account.recent_usage",
-          model
-            ? (surface, localize, identity, window) => readModelSamples(surface, model, window)
-            : checkRecentUsage,
-        ),
+      "account.recent_usage": async () => {
+        if (model) {
+          return telemetry("account.recent_usage", (surface, _localize, _identity, window) =>
+            readModelSamples(surface, model, window),
+          );
+        }
+        const field = fieldOf("account.recent_usage");
+        if (signingProbe.state === "indeterminate") return unverifiedOpenApi(field, localize);
+        if (!canOpenApi) return skippedOpenApi(field, localize, identity);
+        return fieldResult(
+          field,
+          localize,
+          identity,
+          () => checkRecentUsage(ctx, queryWindow),
+          withSecrets,
+        );
+      },
       "account.log_delivery": async () => telemetry("account.log_delivery", checkLogDelivery),
       "account.monitor_delivery": async () =>
         telemetry("account.monitor_delivery", checkMonitorDelivery),

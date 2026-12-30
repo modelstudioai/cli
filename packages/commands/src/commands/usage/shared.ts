@@ -1,15 +1,12 @@
 import { stripVTControlCharacters } from "node:util";
 import {
-  formatCommand,
   fetchModelListAll,
   BailianError,
   ExitCode,
   unwrapResponse,
   type Client,
   type LocalizedText,
-  type Settings,
 } from "bailian-cli-core";
-import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 
 import {
   renderTableHeader,
@@ -17,7 +14,6 @@ import {
   ansi,
   renderBoxTable,
   displayWidth,
-  padEnd,
 } from "bailian-cli-runtime";
 import { cell, wrapLines } from "../shared/usage-display.ts";
 import { formatNumber } from "../shared/format.ts";
@@ -41,24 +37,6 @@ export function formatDateTime(ts: number): string {
   const minute = String(date.getMinutes()).padStart(2, "0");
   const second = String(date.getSeconds()).padStart(2, "0");
   return `${formatDate(ts)} ${hour}:${minute}:${second}`;
-}
-
-export function requireWorkspaceId(settings: Settings, commandPrefix: string): string {
-  if (settings.workspaceId) return settings.workspaceId;
-
-  throw new BailianError(
-    `workspace-id is required. Set via --workspace-id, BAILIAN_WORKSPACE_ID, or \`${formatCommand(commandPrefix, WORKSPACE_CONFIG_ARGS)}\`.`,
-    ExitCode.GENERAL,
-    `Run \`${formatCommand(commandPrefix, "workspace list")}\` to view available workspaces.`,
-  );
-}
-
-/**
- * @deprecated Use `unwrapResponse` from bailian-cli-core instead.
- * Kept here only for internal backward-compat with callers that already import this.
- */
-export function extractResponseData(result: Record<string, unknown>): Record<string, unknown> {
-  return unwrapResponse(result);
 }
 
 // ---------------------------------------------------------------------------
@@ -455,43 +433,6 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
   return textChunks.join("").replace(/\n$/, "");
 }
 
-// ---------------------------------------------------------------------------
-// Usage statistics (telemetry)
-// ---------------------------------------------------------------------------
-
-export const OVERVIEW_API = "zeldaEasy.bailian-telemetry.model.getModelUsageStatistic";
-export const LIST_API = "zeldaEasy.bailian-telemetry.model.listModelUsageStatisticData";
-
-export interface UsageItem {
-  key: string;
-  value: number;
-  unit: string;
-}
-
-export interface OverviewStatistic {
-  callCount: number;
-  modelCount: number;
-  callSuccessCount: number;
-  usages: UsageItem[];
-}
-
-export interface ModelStatisticItem {
-  model: string;
-  callSuccessCount: number;
-  usages?: UsageItem[];
-  usage?: Record<string, number | undefined>;
-}
-
-export interface ListStatisticResponse {
-  list: ModelStatisticItem[];
-  totalCount: number;
-  maxResults: number;
-}
-
-// Polling primitives live in the shared telemetry module; re-exported here so
-// existing usage/* imports keep working.
-export { pollConsoleUntilDone, pollTelemetryApi } from "../shared/telemetry.ts";
-
 /** Free-tier batch activate/deactivate wrap the payload in `requestKey` and echo `taskId`. */
 export async function pollFreeTierBatch(
   client: Client,
@@ -505,99 +446,4 @@ export async function pollFreeTierBatch(
     (taskId) => ({ [requestKey]: taskId ? { taskId } : { models } }),
     20,
   );
-}
-
-export function extractOverviewData(result: unknown): OverviewStatistic | undefined {
-  const resp = extractResponseData(result as Record<string, unknown>);
-  if (resp.callSuccessCount !== undefined || resp.usages !== undefined) {
-    return resp as unknown as OverviewStatistic;
-  }
-  return undefined;
-}
-
-export function extractListData(result: unknown): ListStatisticResponse {
-  const resp = extractResponseData(result as Record<string, unknown>);
-  const list = (resp.list as ModelStatisticItem[]) ?? [];
-  const totalCount = (resp.totalCount as number) ?? 0;
-  const maxResults = (resp.maxResults as number) ?? 0;
-  return { list, totalCount, maxResults };
-}
-
-export function resolveUsageMap(item: ModelStatisticItem): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (item.usages && Array.isArray(item.usages)) {
-    for (const entry of item.usages) {
-      if (entry.key && entry.value != null) out[entry.key] = entry.value;
-    }
-  }
-  if (item.usage && typeof item.usage === "object") {
-    for (const [key, val] of Object.entries(item.usage)) {
-      if (val != null) out[key] = val;
-    }
-  }
-  return out;
-}
-
-interface UsageLabel {
-  en: string;
-  unit?: string;
-}
-
-export const USAGE_KEY_LABELS: Record<string, UsageLabel> = {
-  total_token: { en: "Total Tokens", unit: "tokens" },
-  input_token: { en: "Input Tokens", unit: "tokens" },
-  output_token: { en: "Output Tokens", unit: "tokens" },
-  input_token_cache: { en: "Cached Tokens", unit: "tokens" },
-  input_token_cache_read: { en: "Cache Read", unit: "tokens" },
-  input_token_cache_creation: { en: "Cache Creation", unit: "tokens" },
-  thinking_input_token: { en: "Thinking Input", unit: "tokens" },
-  thinking_output_token: { en: "Thinking Output", unit: "tokens" },
-  text_input_token: { en: "Text Input", unit: "tokens" },
-  purein_text_output_token: { en: "Text Output", unit: "tokens" },
-  embedding_token: { en: "Embedding", unit: "tokens" },
-  image_number: { en: "Images", unit: "images" },
-  video_duration: { en: "Video Duration", unit: "sec" },
-  content_duration: { en: "Audio Duration", unit: "sec" },
-  tts_text_number: { en: "TTS Chars", unit: "chars" },
-  total_token_avg: { en: "Avg Tokens/Req" },
-};
-
-export function formatUsageLabel(key: string): string {
-  const label = USAGE_KEY_LABELS[key];
-  if (!label) return key;
-  const unitSuffix = label.unit ? ` [${label.unit}]` : "";
-  return `${label.en}${unitSuffix}`;
-}
-
-/** Render the account usage overview as an aligned key-value block. */
-export function renderUsageOverview(
-  stat: OverviewStatistic,
-  startTime: number,
-  endTime: number,
-  days: number,
-  title = "Usage Overview",
-): string {
-  const textChunks: string[] = [];
-
-  const color = ansi(process.stdout);
-
-  textChunks.push(
-    `${color.purple(title)} ${color.dim("·")} ${formatDate(startTime)} ~ ${formatDate(endTime)} ${color.dim(`(${days} days)`)}\n`,
-  );
-
-  const rows: [string, string][] = [
-    ["Models Called", formatNumber(stat.modelCount ?? 0)],
-    ["Successful Calls", formatNumber(stat.callSuccessCount ?? 0)],
-  ];
-
-  for (const usage of stat.usages ?? []) {
-    rows.push([formatUsageLabel(usage.key), formatNumber(usage.value)]);
-  }
-
-  const maxLabel = Math.max(...rows.map(([label]) => displayWidth(label)));
-  for (const [label, value] of rows) {
-    textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
-  }
-
-  return textChunks.join("").replace(/\n$/, "");
 }

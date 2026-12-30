@@ -1,11 +1,16 @@
 import {
   BailianError,
   ExitCode,
+  type Client,
   type FlagsDef,
   type Language,
   type ParsedFlags,
 } from "bailian-cli-core";
-import { resolveModelStudioLocale } from "../shared/modelstudio-openapi.ts";
+import {
+  callModelStudioOpenApi,
+  resolveModelStudioLocale,
+  resolveModelStudioTarget,
+} from "../shared/modelstudio-openapi.ts";
 
 export type UsageGranularity = "MINUTE" | "HOUR" | "DAY" | "MONTH";
 
@@ -561,6 +566,19 @@ export function usageOverviewBody(query: ResolvedUsageQuery): Record<string, unk
     zeroFilter: true,
     ...(query.filter ? { filter: query.filter } : {}),
   };
+}
+
+export async function readUsageOverview(client: Client, query: ResolvedUsageQuery) {
+  const target = resolveModelStudioTarget(client, query.regionOverride);
+  const data = await callModelStudioOpenApi<ModelUsageOverviewData>({
+    client,
+    target,
+    action: "GetModelUsageOverview",
+    path: usageActionPath("GetModelUsageOverview"),
+    method: "GET",
+    body: usageOverviewBody(query),
+  });
+  return { data, regionId: target.regionId };
 }
 
 export function usageActionPath(

@@ -20,7 +20,6 @@ const quota = {
   quotaValidityPeriod: 0,
   quotaStatus: "VALID",
 };
-const stat = { modelCount: 1, callSuccessCount: 3, usages: [] };
 const seat = {
   SeatId: "seat-test",
   SpecType: "pro",
@@ -101,38 +100,6 @@ const cases: Scenario[] = [
       ],
     },
     text: "Successful Calls",
-  },
-  {
-    name: "usage stats",
-    command: commands.usageStats,
-    flags: { days: "7" },
-    want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      modelsCalled: 1,
-      successfulCalls: 3,
-      usages: [],
-    },
-    text: "Successful Calls",
-  },
-  {
-    name: "usage summary",
-    command: commands.usageSummary,
-    flags: { days: "7" },
-    want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      freeTier: [
-        {
-          model: "qwen-test",
-          type: "Text",
-          remaining: 750,
-          total: 1000,
-          remainingPercent: 75,
-          expires: null,
-        },
-      ],
-      usage: { modelsCalled: 1, successfulCalls: 3, usages: [] },
-    },
-    text: "Usage Summary",
   },
   {
     name: "usage token-plan",
@@ -382,9 +349,6 @@ async function invoke(
         if (batchHandler) return batchHandler(api, data);
         return structuredClone(batchResult);
       }
-      if (api.includes("getModelUsageStatistic")) return structuredClone(stat);
-      if (api.includes("listModelUsageStatisticData"))
-        return { list: structuredClone(modelRows), totalCount: modelRows.length };
       if (api.endsWith("/usage"))
         return scenario.response === undefined
           ? { per1MonthPercentage: 0.25, per1MonthResetTime: now + 3600000 }
@@ -1167,7 +1131,7 @@ function quotaResponse(models: string[]) {
   };
 }
 
-test.each([commands.benefitFreeTier, commands.usageFree, commands.usageSummary])(
+test.each([commands.benefitFreeTier, commands.usageFree])(
   "quota reads cap model arrays at 100, keep order and never run more than two batches (case %#)",
   async (command) => {
     const names = mockCatalog(405);
@@ -1285,22 +1249,6 @@ test.each([
   expect(result.stderr).toContain(error.message);
   expect(result.stdout).toBe("");
   expect(requests).toEqual([names]);
-});
-
-test("usage summary fetches switch status for only its ten displayed rows", async () => {
-  const names = mockCatalog(106);
-  const queried: string[][] = [];
-  quotaRead = (api, models) => {
-    if (!api.endsWith("OnlyStatus")) return quotaResponse(models);
-    queried.push(models);
-    return { data: { data: { freeTierOnlyStatuses: [] } } };
-  };
-  const result = await invoke(
-    { ...cases[0]!, command: commands.usageSummary, flags: {} },
-    { format: "text" },
-  );
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(queried).toEqual([names.slice(0, 10)]);
 });
 
 test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
