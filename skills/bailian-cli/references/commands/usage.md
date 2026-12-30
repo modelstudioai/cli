@@ -7,10 +7,10 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                | Authentication | Description                  |
-| ---------------------- | -------------- | ---------------------------- |
-| `bl usage coding-plan` | Console        | Show Coding Plan quota usage |
-| `bl usage token-plan`  | Console        | Show Token Plan quota usage  |
+| Command                | Authentication | Description                                                  |
+| ---------------------- | -------------- | ------------------------------------------------------------ |
+| `bl usage coding-plan` | Console        | Show Coding Plan quota usage                                 |
+| `bl usage token-plan`  | Console        | Show personal Token Plan quota usage and promotional Credits |
 
 ## Command details
 
@@ -44,12 +44,12 @@ bl usage coding-plan --output json
 
 ### `bl usage token-plan`
 
-| Field              | Value                         |
-| ------------------ | ----------------------------- |
-| **Name**           | `usage token-plan`            |
-| **Description**    | Show Token Plan quota usage   |
-| **Authentication** | Console                       |
-| **Usage**          | `bl usage token-plan [flags]` |
+| Field              | Value                                                        |
+| ------------------ | ------------------------------------------------------------ |
+| **Name**           | `usage token-plan`                                           |
+| **Description**    | Show personal Token Plan quota usage and promotional Credits |
+| **Authentication** | Console                                                      |
+| **Usage**          | `bl usage token-plan [flags]`                                |
 
 #### Flags
 
@@ -59,6 +59,10 @@ bl usage coding-plan --output json
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
 | `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
 | `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
+
+#### Notes
+
+- Quota windows use ratios. Promotional balances use Credits. When promoStatus is reported, promoRemainingCredits is the balance. Missing data does not mean zero.
 
 #### Examples
 

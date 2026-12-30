@@ -50,6 +50,10 @@ const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, ...HOST_TABLE_
 /** Virtual-id wrapper keeping module CSS away from tsdown's own css pipeline. */
 const CSS_VIRTUAL_PREFIX = "\0dsh-css:";
 const CSS_VIRTUAL_SUFFIX = ".mjs";
+// Public virtual IDs must never carry the build machine's absolute directories.
+// Keep filesystem paths private to the build so CSS watching still works.
+const cssFiles = new Map<string, string>();
+const cssIds = new Map<string, string>();
 
 export default defineConfig({
   name: `${PLUGIN_ID}/client`,
@@ -100,11 +104,18 @@ export default defineConfig({
       resolveId(source: string, importer: string | undefined) {
         if (!source.endsWith(".module.css")) return null;
         const abs = importer !== undefined ? resolvePath(dirname(importer), source) : source;
-        return CSS_VIRTUAL_PREFIX + abs + CSS_VIRTUAL_SUFFIX;
+        const existing = cssIds.get(abs);
+        if (existing) return existing;
+        const filename = basename(abs.replaceAll("\\", "/"));
+        const virtualId = `${CSS_VIRTUAL_PREFIX}${cssFiles.size}-${filename}${CSS_VIRTUAL_SUFFIX}`;
+        cssIds.set(abs, virtualId);
+        cssFiles.set(virtualId, abs);
+        return virtualId;
       },
       async load(virtualId: string) {
         if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null;
-        const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length);
+        const fileId = cssFiles.get(virtualId);
+        if (!fileId) throw new Error("Unknown CSS virtual module");
         // The virtual id otherwise hides the physical stylesheet from the watch graph.
         this.addWatchFile(fileId);
         const source = await readFile(fileId);

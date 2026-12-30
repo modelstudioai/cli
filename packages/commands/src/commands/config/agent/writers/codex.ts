@@ -1,22 +1,25 @@
 import { homedir } from "os";
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import {
   accessSync,
-  closeSync,
   constants,
   existsSync,
-  mkdirSync,
-  openSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { backup, writeTextAtomic, type AgentDef } from "./utils.ts";
+import {
+  backup,
+  currentAgentFilePlan,
+  writeTextAtomic,
+  writeTextExclusive,
+  type AgentDef,
+} from "./utils.ts";
 
 const PROVIDER_KEY = "bailian-cli";
 type CodexVersion = { major: number; minor: number; patch: number; prerelease: boolean };
@@ -124,6 +127,33 @@ function supportsProviderAuth(version: CodexVersion): boolean {
   return version.patch > 0 || !version.prerelease;
 }
 
+// Token Plan may reuse its active immutable credential when the key has not changed.
+function reusableCredential(
+  auth: unknown,
+  helperPath: string,
+  expected: string,
+): string | undefined {
+  if (!auth || typeof auth !== "object" || !("command" in auth) || auth.command !== "node") return;
+  if (!("args" in auth) || !Array.isArray(auth.args) || auth.args.length !== 2) return;
+  const [helper, path] = auth.args;
+  if (
+    helper !== helperPath ||
+    typeof path !== "string" ||
+    dirname(path) !== dirname(helperPath) ||
+    !/^bailian-cli-auth-[\da-f-]{36}\.json$/i.test(basename(path))
+  )
+    return;
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    info?.isFile() &&
+    info.nlink === 1 &&
+    (info.mode & 0o077) === 0 &&
+    info.size === Buffer.byteLength(expected) &&
+    readFileSync(path, "utf8") === expected
+  )
+    return path;
+}
+
 const AUTH_COMMAND_SOURCE = `import { readFileSync } from "node:fs";
 
 const credentialPath = process.argv[2];
@@ -153,18 +183,24 @@ export default {
   label: "Codex",
   write({ baseUrl, apiKey, model, wireApi: wireApiParam, localize }) {
     const wireApi = wireApiParam === "chat" ? "chat" : "responses";
+    const plan = currentAgentFilePlan();
     if (wireApi === "responses") {
-      const version = installedCodexVersion();
-      if (version && !supportsProviderAuth(version)) {
-        throw new Error(
-          localize?.({
-            "en-US":
+      const checkVersion = () => {
+        const version = installedCodexVersion();
+        if (version && !supportsProviderAuth(version)) {
+          throw new Error(
+            localize?.({
+              "en-US":
+                "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
+              "zh-CN": "provider 鉴权需要 Codex >= 0.118.0。请先升级 Codex 再配置此 provider。",
+            }) ??
               "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
-            "zh-CN": "provider 鉴权需要 Codex >= 0.118.0。请先升级 Codex 再配置此 provider。",
-          }) ??
-            "Provider authentication requires Codex >= 0.118.0. Upgrade Codex before configuring this provider.",
-        );
-      }
+          );
+        }
+      };
+      // Even `codex --version` can initialize ~/.codex on disk.
+      if (plan) plan.beforeApply = checkVersion;
+      else checkVersion();
     }
     const providerDir = join(homedir(), ".codex");
     const configPath = join(providerDir, "config.toml");
@@ -247,12 +283,17 @@ export default {
     delete provider.experimental_bearer_token;
     delete provider.auth;
 
-    const credentialPath = join(providerDir, `bailian-cli-auth-${randomUUID()}.json`);
+    const credentialText = JSON.stringify({ api_key: apiKey }, null, 2) + "\n";
+    const credentialPath =
+      (plan?.hasKey
+        ? reusableCredential(existing.auth, authCommandPath, credentialText)
+        : undefined) ??
+      join(providerDir, `bailian-cli-auth-${plan && !plan.hasKey ? "pending" : randomUUID()}.json`);
     if (wireApi === "chat") {
       provider.experimental_bearer_token = apiKey;
     } else {
       provider.auth = { command: "node", args: [authCommandPath, credentialPath] };
-      warnings.push(
+      (plan?.advisories ?? warnings).push(
         localize?.({
           "en-US":
             "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
@@ -270,10 +311,13 @@ export default {
     backup(configPath);
     if (wireApi === "chat") {
       writeTextAtomic(configPath, configText);
+    } else if (plan) {
+      plan.immutableFiles.set(authCommandPath, AUTH_COMMAND_SOURCE);
+      plan.immutableFiles.set(credentialPath, credentialText);
+      writeTextAtomic(configPath, configText);
     } else {
-      mkdirSync(providerDir, { recursive: true });
       try {
-        writeFileSync(authCommandPath, AUTH_COMMAND_SOURCE, { flag: "wx", mode: 0o600 });
+        writeTextExclusive(authCommandPath, AUTH_COMMAND_SOURCE);
       } catch (error) {
         if (
           (error as NodeJS.ErrnoException).code !== "EEXIST" ||
@@ -283,13 +327,8 @@ export default {
         }
       }
 
-      const credentialHandle = openSync(credentialPath, "wx", 0o600);
+      writeTextExclusive(credentialPath, credentialText);
       try {
-        try {
-          writeFileSync(credentialHandle, JSON.stringify({ api_key: apiKey }, null, 2) + "\n");
-        } finally {
-          closeSync(credentialHandle);
-        }
         writeTextAtomic(configPath, configText);
       } catch (error) {
         rmSync(credentialPath, { force: true });

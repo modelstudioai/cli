@@ -107,6 +107,8 @@ export interface ClientOpenApiQueryOpts {
   method: "GET" | "POST";
   queryParams: AcsQueryParams;
   signal?: AbortSignal;
+  /** Private response field paths to omit from errors without changing successful payloads. */
+  sensitiveResponseFields?: readonly (readonly string[])[];
 }
 
 export interface ClientOpenApiJsonOpts {
@@ -125,6 +127,8 @@ export interface ClientOpenApiJsonOpts {
   formBody?: AcsQueryParams;
   queryParams?: AcsQueryParams;
   signal?: AbortSignal;
+  /** Private response field paths to omit from errors without changing successful payloads. */
+  sensitiveResponseFields?: readonly (readonly string[])[];
 }
 
 export interface OpenApiResponse {
@@ -566,9 +570,12 @@ export class Client {
   readonly consoleAnonymous = (
     api: string,
     data: Record<string, unknown>,
-    options?: { followModelRegion?: boolean },
+    options?: {
+      followModelRegion?: boolean;
+      target?: Pick<Settings, "consoleRegion" | "consoleSite">;
+    },
   ): Promise<unknown> => {
-    const { settings } = this.deps;
+    const settings = { ...this.deps.settings, ...options?.target };
     const target = options?.followModelRegion
       ? catalogConsoleSettings(settings, this.baseUrl)
       : settings;
@@ -654,91 +661,85 @@ export class Client {
     const rawText = await res.text();
     debugResponse(this.http, res);
 
-    // Preserve the existing OpenAPI error contract for ordinary commands.
-    if (!this.deps.consoleReadOnly) {
-      const redactOrdinary = (value: string) =>
-        [cred.accessKeySecret, cred.securityToken].reduce<string>(
-          (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
-          value,
-        );
-      let ordinaryData: T;
-      try {
-        ordinaryData = JSON.parse(rawText) as T;
-      } catch {
-        throw new BailianError(
-          redactOrdinary(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
-          ExitCode.GENERAL,
-          undefined,
-          { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
-        );
+    const readOnly = this.deps.consoleReadOnly;
+    const errorRedactor = (payload?: unknown) => {
+      const secrets = [cred.accessKeySecret, cred.securityToken];
+      if (readOnly) secrets.push(cred.accessKeyId);
+      for (const path of opts.sensitiveResponseFields ?? []) {
+        let value: unknown = payload;
+        for (const field of path) {
+          if (!value || typeof value !== "object" || !Object.hasOwn(value, field)) {
+            value = undefined;
+            break;
+          }
+          value = (value as Record<string, unknown>)[field];
+        }
+        if (typeof value === "string") secrets.push(value);
       }
-      if (!res.ok || ordinaryData.Success === false) {
-        throw new BailianError(
-          redactOrdinary(
-            `${ordinaryData.Code || res.status} - ${ordinaryData.Message || res.statusText}`,
-          ),
-          ExitCode.GENERAL,
-          undefined,
-          {
-            api: {
-              httpStatus: res.status,
-              apiCode: ordinaryData.Code,
-              requestId: ordinaryData.RequestId,
-              retryAfterMs: authRetryAfter(res.headers),
-            },
-          },
-        );
-      }
-      if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
-      return ordinaryData;
-    }
-
-    const values = [cred.accessKeyId, cred.accessKeySecret, cred.securityToken]
-      .filter((value): value is string => typeof value === "string" && value.length > 0)
-      .sort((left, right) => right.length - left.length);
-    const redact = (text: string) =>
-      values.reduce((message, value) => message.replaceAll(value, "[REDACTED]"), text);
-    const cleanField = (value: unknown): string | undefined => {
-      if (typeof value === "string") return redact(value);
-      return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+      const values = secrets
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .sort((left, right) => right.length - left.length);
+      return (text: string) =>
+        values.reduce((message, value) => message.replaceAll(value, "[REDACTED]"), text);
     };
+
     let data: T;
     try {
       data = JSON.parse(rawText) as T;
     } catch {
+      const redact = errorRedactor();
+      const detail = opts.sensitiveResponseFields?.length
+        ? "Invalid JSON response / 响应不是有效 JSON"
+        : redact(rawText).slice(0, 500);
       throw new BailianError(
-        redact(`${res.status} ${res.statusText} - ${redact(rawText).slice(0, 500)}`),
+        redact(`${res.status} ${res.statusText} - ${detail}`),
         ExitCode.GENERAL,
         undefined,
         { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
-    const payload =
-      data !== null && typeof data === "object"
-        ? (data as {
-            Success?: unknown;
-            success?: unknown;
-            Code?: unknown;
-            code?: unknown;
-            RequestId?: unknown;
-            requestId?: unknown;
-            Message?: unknown;
-            errorMessage?: unknown;
-          })
-        : {};
-    if (!res.ok || payload.Success === false || payload.success === false) {
-      const code = cleanField(payload.Code ?? payload.code);
-      const requestId = cleanField(payload.RequestId ?? payload.requestId);
-      const message = cleanField(payload.Message ?? payload.errorMessage) ?? redact(res.statusText);
-      throw new BailianError(`${code || res.status} - ${message}`, ExitCode.GENERAL, undefined, {
-        api: {
-          source: "openapi",
-          httpStatus: res.status,
-          apiCode: code,
-          requestId,
-          retryAfterMs: authRetryAfter(res.headers),
-        },
-      });
+
+    if (!readOnly) {
+      // Ordinary OpenAPI commands use the original service envelope.
+      if (!res.ok || data.Success === false) {
+        const redact = errorRedactor(data);
+        throw new BailianError(
+          redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+          ExitCode.GENERAL,
+          undefined,
+          {
+            api: {
+              httpStatus: res.status,
+              apiCode: typeof data.Code === "string" ? redact(data.Code) : data.Code,
+              requestId:
+                typeof data.RequestId === "string" ? redact(data.RequestId) : data.RequestId,
+              retryAfterMs: authRetryAfter(res.headers),
+            },
+          },
+        );
+      }
+    } else {
+      const payload: OpenApiResponse = data !== null && typeof data === "object" ? data : {};
+      if (!res.ok || payload.Success === false || payload.success === false) {
+        const redact = errorRedactor(payload);
+        const cleanField = (value: unknown): string | undefined => {
+          if (typeof value === "string") return redact(value);
+          return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+        };
+        const code = cleanField(payload.Code ?? payload.code);
+        const requestId = cleanField(payload.RequestId ?? payload.requestId);
+        const message =
+          cleanField(payload.Message ?? payload.errorMessage) ?? redact(res.statusText);
+        throw new BailianError(`${code || res.status} - ${message}`, ExitCode.GENERAL, undefined, {
+          api: {
+            source: "openapi",
+            httpStatus: res.status,
+            apiCode: code,
+            requestId,
+            retryAfterMs: authRetryAfter(res.headers),
+          },
+        });
+      }
     }
 
     if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
