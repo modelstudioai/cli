@@ -140,13 +140,14 @@ export function isUnpairedModelKey(key?: string, baseUrl?: string): boolean {
 
 /**
  * Model-domain credential from sources. Priority: `--api-key` flag >
- * `DASHSCOPE_API_KEY` env > config.json `api_key`. baseUrl: configured origin, registered workspace, or regional default.
+ * `DASHSCOPE_API_KEY` env > config.json `api_key`. A command with its own validated
+ * destination only needs the key. Never pair that key with an unrelated model gateway.
  */
-export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKeyCredential {
+export function resolveApiKey(s: ResolutionSources, fixedOrigin?: string): ApiKeyCredential {
   const envKey = s.env.DASHSCOPE_API_KEY?.trim();
   const injectedKey = s.flags.apiKey || envKey;
   const pairedUrl = s.flags.apiKey ? s.flags.baseUrl : s.env.DASHSCOPE_BASE_URL;
-  if (!fixedTarget && isUnpairedModelKey(injectedKey, pairedUrl)) {
+  if (!fixedOrigin && isUnpairedModelKey(injectedKey, pairedUrl)) {
     throw new CredentialError(
       "missing-model-url",
       s.flags.apiKey
@@ -154,7 +155,7 @@ export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKey
         : "Missing DASHSCOPE_BASE_URL for DASHSCOPE_API_KEY. / 请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
     );
   }
-  const { baseUrl } = resolveModelBaseUrlState(s);
+  const baseUrl = fixedOrigin || resolveModelBaseUrlState(s).baseUrl;
   if (s.flags.apiKey) return { token: s.flags.apiKey, baseUrl, source: "flag" };
   if (envKey) return { token: envKey, baseUrl, source: "env" };
   if (s.file.api_key) return { token: s.file.api_key, baseUrl, source: "config" };

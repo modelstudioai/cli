@@ -297,6 +297,65 @@ test("native MCP uses the selected origin unless a trusted URL is given", async 
   expect(requests[0]).toMatchObject({ path: "/protocol", auth: "Bearer offline-key" });
 });
 
+test.each([
+  {
+    name: "invalid model URL",
+    file: { api_key: "saved-key", base_url: "broken" },
+    key: "saved-key",
+  },
+  {
+    name: "unsupported default region",
+    file: { api_key: "saved-key", console_region: "cn-shanghai" },
+    key: "saved-key",
+  },
+  { name: "unrelated saved gateway", file: { base_url: REGIONS.intl }, key: "env-key" },
+])("explicit MCP endpoints ignore $name for discovery and calls", async ({ file, key }) => {
+  writeFileSync(join(directory, "config.json"), JSON.stringify(file));
+  const env = {
+    BAILIAN_CONFIG_DIR: directory,
+    DASHSCOPE_API_KEY: key === "env-key" ? key : "",
+    DASHSCOPE_BASE_URL: "",
+  };
+  const url = `${origin}/protocol`;
+  for (const [args, method, body] of [
+    [["tools", ...target], "tools/list", { tools: [] }],
+    [["call", "--target", `${code}.forecast`], "tools/call", { content: [] }],
+  ] as const) {
+    replies.push(initialize, { status: 200, body });
+    const result = await run([...args, "--url", url], env);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain("API_KEY_BASE_URL_SOURCE_MISMATCH");
+    const messages = requests.splice(0).filter((request) => request.method === "POST");
+    for (const request of messages) {
+      expect(request).toMatchObject({ path: "/protocol", auth: `Bearer ${key}` });
+    }
+    expect(messages.map((request) => JSON.parse(request.body).method)).toEqual([
+      "initialize",
+      "notifications/initialized",
+      method,
+    ]);
+  }
+});
+
+test("an explicit MCP endpoint still requires a trusted URL and a key, default MCP still validates the gateway", async () => {
+  const env = {
+    BAILIAN_CONFIG_DIR: directory,
+    DASHSCOPE_BASE_URL: "broken",
+    DASHSCOPE_API_KEY: "",
+  };
+  const args = ["tools", ...target];
+  const invalid = await run([...args, "--url", "file:///invalid"], env);
+  expect(invalid.stderr).toContain("--url");
+  const missing = await run([...args, "--url", `${origin}/protocol`], env, {
+    modelKeyProvisioning: true,
+  });
+  expect(missing.stderr).toContain("No API key found");
+  const implicit = await run(args, { ...env, DASHSCOPE_API_KEY: "env-key" });
+  expect(implicit.exitCode).not.toBe(0);
+  expect(implicit.stderr).toMatch(/base.url/i);
+  expect(requests).toEqual([]);
+});
+
 describe("MCP tool discovery", () => {
   const properties = { orderId: { type: "object", additionalProperties: false } };
   const schema = { type: "object", properties, required: ["orderId"], additionalProperties: false };

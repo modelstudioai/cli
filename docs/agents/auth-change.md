@@ -88,7 +88,7 @@ runtime 负责输出废弃参数和 Profile 回退提示。需要确认时合并
 - [ ] 同步 Batch 由 [Client.batchChatUrl()](../../packages/core/src/client/client.ts) 选址。显式传入 `--base-url`、识别为国际网关或 Token Plan 时沿用当前地址。其余走 Batch 专用地址，优先于环境变量和 Profile 地址。
 - [ ] Prime 沿用当前网关。自定义模型导入只在 [endpoints.ts](../../packages/core/src/client/endpoints.ts) 区分接口路径。
 - [ ] 不从模型地址或控制台空间自动添加 `X-DashScope-WorkSpace`。文本微调建单忽略旧选址参数。`finetune list`、`finetune params`、预置数据集查询及 OPD 等仅在显式指定资源空间时发送该请求头。
-- [ ] MCP 管理沿用模型地址。`mcp tools`、`mcp call` 指定可信 `--url` 时可直接提供 Key，不自动建 Key。`mcp disconnect` 仅操作本地注册。
+- [ ] MCP 管理和未指定 `--url` 的原生调用沿用模型地址。`mcp tools`、`mcp call` 指定可信 `--url` 时只解析已有 Key，忽略模型地址、地域及配对提示，保留 Profile 选择和 URL 校验，不自动建 Key。`mcp disconnect` 仅操作本地注册。
 
 ### Console 作用域与可选副凭证
 

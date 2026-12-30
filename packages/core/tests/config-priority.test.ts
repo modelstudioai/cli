@@ -444,7 +444,12 @@ test("ordinary injected keys cannot borrow an address or workspace from another 
   expect(() => resolveApiKey(src({ flags: { ...flags, workspaceId: "ws-test" } }))).toThrow(
     /--base-url/,
   );
-  expect(resolveApiKey(src({ flags }), true).token).toBe("sk-new");
+  const fixedOrigin = "https://mcp.example.test";
+  expect(resolveApiKey(src({ flags, env, file }), fixedOrigin)).toEqual({
+    token: "sk-new",
+    source: "flag",
+    baseUrl: fixedOrigin,
+  });
   expect(resolveApiKey(src({ flags: { apiKey: "sk-sp-test" } })).baseUrl).toContain("token-plan");
 });
 

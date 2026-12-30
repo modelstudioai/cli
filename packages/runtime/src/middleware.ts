@@ -464,8 +464,16 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         openApiAccountSources: control,
       });
     }
-    // Only MCP uses --url as the recipient of a Key. Never provision one for that destination.
-    const externalMcp = capability.split(".")[0] === "mcp" && Boolean(ctx.flags.url);
+    // MCP validates --url before auth and passes the full URL to its transport.
+    // Keep paths and query strings out of the client origin. Never mint a key for it.
+    const externalMcp =
+      (capability === "mcp.tools" || capability === "mcp.call") && typeof ctx.flags.url === "string"
+        ? {
+            baseUrl: new URL(ctx.flags.url).origin,
+            baseUrlIsDefault: false,
+            modelWorkspaceId: undefined,
+          }
+        : undefined;
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       connectionWarning(ctx, apiKeyFallbackNotice(ctx, selection.fallbackFrom));
@@ -473,7 +481,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
       // the profile that was selected and then bypassed.
       ctx.setRecoveryConfigName?.("default", apiSources);
     }
-    const provenance = resolveModelConnectionProvenance(apiSources);
+    const provenance = externalMcp ? undefined : resolveModelConnectionProvenance(apiSources);
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
@@ -489,7 +497,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     const optional = apiKeyRequirement === "optional";
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
-      cred = resolveApiKey(apiSources, externalMcp);
+      cred = resolveApiKey(apiSources, externalMcp?.baseUrl);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
       if (
@@ -507,6 +515,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     }
     if (
       cred &&
+      provenance &&
       isModelConnectionSourceMismatch(provenance) &&
       provenance.apiKeySource &&
       provenance.baseUrlSource
@@ -524,9 +533,9 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     // diagnostic that describes the run must read the same value.
     ctx.modelSources = apiSources;
     // Public sources and independent diagnostics can run without a model connection.
-    const modelEndpoint = optional
-      ? optionalModelBaseUrlState(apiSources)
-      : resolveModelBaseUrlState(apiSources);
+    const modelEndpoint =
+      externalMcp ??
+      (optional ? optionalModelBaseUrlState(apiSources) : resolveModelBaseUrlState(apiSources));
     const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
     const boundWorkspace = modelEndpoint.modelWorkspaceId;
     if (
@@ -559,7 +568,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
       apiCred: cred,
       modelConnectionIssue,
       modelConfigName: apiSources.configName ?? "default",
-      baseUrlFromFlag: provenance.baseUrlSource === "flag",
+      baseUrlFromFlag: provenance?.baseUrlSource === "flag",
       ...(signingProvider
         ? {
             openApiProvider: signingProvider,
