@@ -209,7 +209,7 @@ Billing exports use the same filters and sort order as `billing details` and inc
 
 Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
 
-The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
+`usage stats` and `usage summary` now print migration guidance and exit with code 2. Use `usage overview` for totals and `usage models` for model rows. Both require OpenAPI credentials. Pass `--workspace-id` explicitly to retain the original scope. Query free quota separately with `benefit free-tier`. The deprecated `usage free` and `usage freetier` still work.
 
 ## Stability review
 

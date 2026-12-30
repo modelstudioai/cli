@@ -643,7 +643,7 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     const boundProvider = bindOpenApiConsoleCredentials(provider);
     let consoleCred: ConsoleCredential | undefined;
-    // Optional console for hybrid commands (e.g. usage summary free-tier):
+    // Optional console for hybrid commands:
     // inject when available, but never block the OpenAPI flow.
     if (command.optionalConsole) {
       try {

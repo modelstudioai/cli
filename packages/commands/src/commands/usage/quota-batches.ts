@@ -6,15 +6,8 @@ import {
   type CommandOutput,
   type LocalizedText,
 } from "bailian-cli-core";
-import {
-  FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
-  extractFreeTierOnlyStatuses,
-  extractQuotas,
-  queryFreeTierQuotaAsyn,
-} from "./shared.ts";
+import { queryFreeTierQuotaAsynV2 } from "./shared.ts";
 
-// Client starting size. The quota and switch-status APIs may have different limits.
 const BATCH_SIZE = 100;
 const CONCURRENCY = 2;
 
@@ -52,15 +45,7 @@ async function readModelBatches<Row extends { model: string }>(
   async function read(batch: string[]): Promise<Row[]> {
     if (controller.signal.aborted) return [];
     try {
-      const rows = await request(batch, controller.signal);
-      const requested = new Set(batch);
-      if (rows.some((row) => !requested.has(row.model))) {
-        throw new BailianError(
-          "Unexpected model in the free quota response. / 免费额度查询返回了当前批次之外的模型。",
-          ExitCode.GENERAL,
-        );
-      }
-      return rows;
+      return await request(batch, controller.signal);
     } catch (error) {
       if (
         !(error instanceof BailianError) ||
@@ -96,50 +81,10 @@ async function readModelBatches<Row extends { model: string }>(
   return (await runWithConcurrency(tasks, CONCURRENCY)).flat();
 }
 
-export function queryModelQuotas(
-  client: Client,
-  models: string[],
-  mode: "legacy" | "async",
-  failures?: QuotaReadFailure[],
-) {
+export function queryModelQuotas(client: Client, models: string[], failures?: QuotaReadFailure[]) {
   return readModelBatches(
     models,
-    async (batch, signal) => {
-      if (mode === "async") {
-        return queryFreeTierQuotaAsyn(client, {
-          models: batch,
-          signal,
-          needFreeTierOnlyStatus: true,
-          returnUnissuedModels: false,
-        });
-      }
-      return extractQuotas(
-        await client.console(
-          FREE_TIER_API,
-          { queryFreeTierQuotaRequest: { models: batch } },
-          { readOnly: true },
-        ),
-      );
-    },
-    failures,
-  );
-}
-
-export function queryQuotaStatuses(
-  client: Client,
-  models: string[],
-  failures?: QuotaReadFailure[],
-) {
-  return readModelBatches(
-    models,
-    async (batch) =>
-      extractFreeTierOnlyStatuses(
-        await client.console(
-          FREE_TIER_ONLY_STATUS_API,
-          { queryFreeTierOnlyStatusRequest: { models: batch } },
-          { readOnly: true },
-        ),
-      ),
+    (batch, signal) => queryFreeTierQuotaAsynV2(client, { models: batch, signal }),
     failures,
   );
 }
@@ -153,18 +98,9 @@ export async function requireQuotaStatuses(
 ): Promise<Map<string, boolean>> {
   const missing = models.filter((model) => !known.has(model));
   if (!missing.length) return known;
-  const statuses = await queryQuotaStatuses(client, missing);
+  const statuses = await queryModelQuotas(client, missing);
   for (const { model, freeTierOnly } of statuses) {
-    if (known.has(model) && known.get(model) !== freeTierOnly) {
-      throw new BailianError(
-        localize({
-          "en-US": `Conflicting free quota only settings for ${model}. No changes were made.`,
-          "zh-CN": `模型 ${model} 的用完即停状态不一致，未执行任何修改。`,
-        }),
-        ExitCode.GENERAL,
-      );
-    }
-    known.set(model, freeTierOnly);
+    if (typeof freeTierOnly === "boolean") known.set(model, freeTierOnly);
   }
   const unresolved = missing.filter((model) => !known.has(model));
   if (unresolved.length) {

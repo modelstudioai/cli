@@ -54,7 +54,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 - `authStage` 对必需和可选 Console 共用 `consoleDependencies`，按选定的控制面 Profile 确定站点、地域、凭证来源及续期方式。预发配置不可用时不回退到线上 Console。入口只做本地解析，真正发请求时才获取所需凭证。
 - `commandCredential` 仅用于同一次命令、同一目标的凭证准备。并发调用共享一次尝试，最终失败后串行探测和批量处理复用原错误，不重新开始重试。下一条命令可按冷却规则重试。成功后仍由凭证提供方检查有效期。不得缓存业务响应、单条业务错误或 UID 查询结果来决定是否重试。
-- 需要按空间切换 Console 身份的命令统一使用 `defineWorkspaceConsoleCommand`。非预览执行先检查适用地域，再解析空间，轮询和后续请求复用派生 Client。单纯用工作空间 ID 过滤数据的接口（例如 `usage stats`）不走身份切换。`workspace list` 也不依赖此步骤，避免重复查询。
+- 需要按空间切换 Console 身份的命令统一使用 `defineWorkspaceConsoleCommand`。非预览执行先检查适用地域，再解析空间，轮询和后续请求复用派生 Client。单纯用工作空间 ID 过滤数据的接口不走身份切换。`workspace list` 也不依赖此步骤，避免重复查询。
 
 ### 多凭证并存
 
@@ -248,10 +248,8 @@ Console 登录/网关相关改动:
 
 ```sh
 pnpm -F bailian-cli exec tsx src/main.ts auth login --console
-pnpm -F bailian-cli exec tsx src/main.ts usage stats --dry-run --output json --workspace-id ws-xxx
+pnpm -F bailian-cli exec tsx src/main.ts workspace list --dry-run --output json
 ```
-
-注意:`usage stats --dry-run` 仍会先校验 workspace,必须传入 `--workspace-id`(或 `BAILIAN_WORKSPACE_ID` / config `workspace_id`)。
 
 ## 常见漏点
 

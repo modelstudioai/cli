@@ -55,6 +55,7 @@ async function reportEnvelope(args: string[], file: ConfigFile = {}, env: NodeJS
         ALIBABA_CLOUD_SECURITY_TOKEN: undefined,
         BAILIAN_WORKSPACE_ID: undefined,
         BAILIAN_PRE: undefined,
+        BAILIAN_MODELSTUDIO_REGION: undefined,
         BAILIAN_ACCESS_KEY_ID: undefined,
         BAILIAN_ACCESS_KEY_SECRET: undefined,
         ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
@@ -191,36 +192,140 @@ test("the report window is also the window used by minute sampling", async () =>
   });
 });
 
-test("without a model the recent-usage row keeps its cross-model seven-day window", async () => {
-  const now = Date.parse("2026-12-24T10:00:00.000Z");
+const signingConfig = { access_key_id: "fixture-id", access_key_secret: "fixture-secret" };
+
+test("account overview uses the signing identity, selected workspace and seven calendar days", async () => {
+  const now = new Date(2026, 11, 24, 10, 30).getTime();
   vi.spyOn(Date, "now").mockReturnValue(now);
-  const overviewWindows: Array<{ start: number; end: number }> = [];
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url, init) => {
-    const api = requestUrl(url).searchParams.get("api") ?? "";
-    if (api.includes("listMyWorkSpaces"))
-      return Response.json({ list: [{ workspaceId: "target", tenantId: 22 }], total: 1 });
-    if (api.endsWith("getModelUsageStatistic")) {
-      const data = requestData(url, init);
-      overviewWindows.push({
-        start: data.startTime as number,
-        end: data.endTime as number,
-      });
-      return Response.json({
-        data: { callCount: 4, callSuccessCount: 3, modelCount: 2, usages: [] },
-      });
-    }
-    return rejectUnexpectedRequest(url);
+  const requests: URL[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    if (url.pathname !== "/modelstudio/model-usage/overview") return rejectUnexpectedRequest(input);
+    requests.push(url);
+    return Response.json({
+      data: {
+        metrics: [
+          { metricCode: "TOKEN", value: "30" },
+          {
+            metricCode: "MODEL_USAGE_CALL_COUNT",
+            value: "4",
+            groups: [{ key: "partial", value: "2" }],
+          },
+        ],
+      },
+    });
   });
   const envelope = await reportEnvelope(["--workspace-id", "target"], {
-    access_token: "fixture-console",
+    ...signingConfig,
     language: "zh-CN",
   });
-  expect(envelope.findings.find((check) => check.id === "account.recent_usage")).toMatchObject({
-    scope: "近期跨模型用量汇总",
-    headline: "近 7 天成功调用 3 次，覆盖 2 个模型",
-    structured: { window_days: 7, models: 2, success: 3 },
+  const row = envelope.findings.find((check) => check.id === "account.recent_usage")!;
+  expect(row).toMatchObject({
+    status: "pass",
+    reasonCode: null,
+    structured: { window_days: 7, total_calls: 4, source: "GetModelUsageOverview" },
   });
-  expect(overviewWindows).toEqual([{ start: now - 7 * 24 * 60 * 60_000, end: now }]);
+  expect(row.structured).not.toHaveProperty("success");
+  expect(row.structured).not.toHaveProperty("models");
+  expect(row.headline).not.toContain("成功");
+  expect(row.suggestion).toContain("usage overview");
+  expect(row.suggestion).toContain("--workspace-id target");
+  expect(envelope.window).toMatchObject({ start: new Date(2026, 11, 18).getTime(), end: now });
+  expect(requests).toHaveLength(1);
+  const params = requests[0]!.searchParams;
+  expect(params.get("locale")).toBe("zh-CN");
+  expect(params.get("granularity")).toBe("DAY");
+  expect(JSON.parse(params.get("timePeriod")!)).toEqual({ start: "2026-12-18", end: "2026-12-24" });
+  expect(JSON.parse(params.get("filter")!).dimensions).toEqual([
+    { code: "WORKSPACE_ID", values: ["target"], selectType: "IN" },
+    { code: "INFERENCE_TYPE", values: ["online"], selectType: "IN" },
+  ]);
+});
+
+test.each([
+  ["zero", ["0"], "pass"],
+  ["missing", [], "unknown"],
+  ["negative", ["-1"], "unknown"],
+  ["fractional", ["1.5"], "unknown"],
+  ["ambiguous", ["1", "5"], "unknown"],
+] as const)(
+  "recent usage reports %s call counts without inferring success",
+  async (_label, values, status) => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      if (requestUrl(input).pathname !== "/modelstudio/model-usage/overview")
+        return rejectUnexpectedRequest(input);
+      return Response.json({
+        data: { metrics: values.map((value) => ({ metricCode: "MODEL_USAGE_CALL_COUNT", value })) },
+      });
+    });
+    const { recent_usage: row } = await report([], signingConfig);
+    expect(row.status).toBe(status);
+    expect(row.structured?.total_calls).toBe(status === "pass" ? 0 : null);
+    expect(row.suggestion).toContain("usage overview");
+  },
+);
+
+test.each([
+  ["https://ws-test.ap-southeast-1.maas.aliyuncs.com", "ap-southeast-1"],
+  ["https://dashscope-us.aliyuncs.com", "us-east-1"],
+])(
+  "usage overview respects the region for %s and never falls back after denial",
+  async (baseUrl, region) => {
+    const requests: URL[] = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const url = requestUrl(input);
+      requests.push(url);
+      if (url.pathname !== "/modelstudio/model-usage/overview")
+        return rejectUnexpectedRequest(input);
+      return Response.json({ Code: "Forbidden", Message: "Access denied" }, { status: 403 });
+    });
+    const rows = await report([], { ...signingConfig, base_url: baseUrl });
+    expect(
+      requests
+        .filter((url) => url.pathname.endsWith("/model-usage/overview"))
+        .map((url) => url.hostname),
+    ).toEqual([`modelstudio.${region}.aliyuncs.com`]);
+    expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "no_permission" });
+    expect(rows.team_plan).toBeDefined();
+  },
+);
+
+test("usage follow-up preserves a temporary US endpoint even with a domestic profile", async () => {
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    if (
+      url.hostname !== "modelstudio.us-east-1.aliyuncs.com" ||
+      url.pathname !== "/modelstudio/model-usage/overview"
+    )
+      return rejectUnexpectedRequest(input);
+    return Response.json({
+      data: { metrics: [{ metricCode: "MODEL_USAGE_CALL_COUNT", value: "7" }] },
+    });
+  });
+  const rows = await report(["--base-url", "https://dashscope-us.aliyuncs.com"], signingConfig);
+  expect(rows.recent_usage.status).toBe("pass");
+  expect(rows.recent_usage.suggestion).toContain("--region-id us-east-1");
+});
+
+test.each([",", "ws-first,ws-second", "  "])(
+  "usage never broadens an invalid workspace %j",
+  async (workspace) => {
+    const requests: URL[] = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      requests.push(requestUrl(input));
+      return rejectUnexpectedRequest(input);
+    });
+    const rows = await report([], signingConfig, { BAILIAN_WORKSPACE_ID: workspace });
+    expect(requests.some((url) => url.pathname.endsWith("/model-usage/overview"))).toBe(false);
+    expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "not_run" });
+  },
+);
+
+test("incomplete signing configuration cannot fall back to legacy usage", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected request"));
+  const rows = await report([], { access_key_id: "incomplete" });
+  expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "inconclusive" });
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("dry run with configured credentials keeps 10 rows without network calls", async () => {
@@ -744,7 +849,7 @@ test("shared package remains readable when the seat query fails, without pooling
   expect(rows.team_plan.reason).toBe("no_permission");
 });
 
-test("an unattributable base URL stops the team plan row instead of borrowing cn seats", async () => {
+test("an unattributable base URL stops the team plan and usage rows instead of borrowing cn data", async () => {
   const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
     // Rejecting rather than serving a seat payload matters: a fake answer would let a
     // regressed gate produce a plausible count instead of failing here.
@@ -763,6 +868,11 @@ test("an unattributable base URL stops the team plan row instead of borrowing cn
     status: "unknown",
     reason: "inconclusive",
     structured: { total: null, seats: null, shared_packages: null, site_unresolved: true },
+  });
+  expect(rows.recent_usage).toMatchObject({
+    status: "unknown",
+    reason: "inconclusive",
+    structured: { site_unresolved: true },
   });
   expect(rows.team_plan.headline).toContain("could not be determined");
   expect(rows.team_plan.subchecks?.map((sub) => [sub.name, sub.status])).toEqual([
@@ -840,13 +950,14 @@ test.each(["visible", "visible-no-total", "partial", "absent", "ambiguous"] as c
           return Response.json({ openStatus: true, instanceStatus: "Ready" });
         throw new Error(`unexpected telemetry request: ${api}`);
       }
-      if (api.endsWith("queryFreeTierQuota"))
+      if (api.endsWith("queryFreeTierQuotaAsynV2"))
         return Response.json({
           data: {
             data: {
               freeTierQuotas: [
                 {
                   model: "fixture",
+                  freeTierOnly: mode === "partial" ? undefined : true,
                   quotaStatus: "VALID",
                   quotaInitTotal: 12,
                   quotaTotal: 0,
@@ -856,12 +967,6 @@ test.each(["visible", "visible-no-total", "partial", "absent", "ambiguous"] as c
             },
           },
         });
-      if (api.endsWith("queryFreeTierOnlyStatus"))
-        return mode === "partial"
-          ? Response.json({}, { status: 403 })
-          : Response.json({
-              data: { data: { freeTierOnlyStatuses: [{ model: "fixture", freeTierOnly: true }] } },
-            });
       if (api.endsWith("/usage"))
         return Response.json({ per1MonthPercentage: 0.5, per1MonthResetTime: now });
       throw new Error(`unexpected request: ${api}`);
@@ -961,15 +1066,16 @@ test("without --model, free_tier queries only the first catalog page", async () 
         data: { DataV2: { data: { data: { total: 80, list: models } } } },
       });
     }
-    if (api.endsWith("queryFreeTierQuota")) {
+    if (api.endsWith("queryFreeTierQuotaAsynV2")) {
       if (typeof init?.body !== "string") throw new Error("Expected Console gateway form data");
       const { Data: data } = JSON.parse(new URLSearchParams(init.body).get("params")!);
-      const models = data.queryFreeTierQuotaRequest.models as string[];
+      const models = data.queryFreeTierQuotaRequestV2.models as string[];
       queried.push(models);
       return Response.json({
         data: {
           data: {
             freeTierQuotas: models.slice(0, 1).map((model) => ({
+              freeTierOnly: true,
               model,
               quotaStatus: "VALID",
               quotaInitTotal: 10,
@@ -977,13 +1083,6 @@ test("without --model, free_tier queries only the first catalog page", async () 
               quotaValidityPeriod: Date.now() + 60_000,
             })),
           },
-        },
-      });
-    }
-    if (api.endsWith("queryFreeTierOnlyStatus")) {
-      return Response.json({
-        data: {
-          data: { freeTierOnlyStatuses: [{ model: "fixture-model-1", freeTierOnly: true }] },
         },
       });
     }
@@ -1029,7 +1128,7 @@ test("an unstated catalog total is reported as unknown, not as the page length",
         },
       });
     }
-    if (api.endsWith("queryFreeTierQuota")) {
+    if (api.endsWith("queryFreeTierQuotaAsynV2")) {
       return Response.json({
         data: {
           data: {
@@ -1045,9 +1144,6 @@ test("an unstated catalog total is reported as unknown, not as the page length",
           },
         },
       });
-    }
-    if (api.endsWith("queryFreeTierOnlyStatus")) {
-      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
     }
     return rejectUnexpectedRequest(url);
   });
@@ -1083,7 +1179,7 @@ test.each([
           },
         });
       }
-      if (api.endsWith("queryFreeTierQuota")) {
+      if (api.endsWith("queryFreeTierQuotaAsynV2")) {
         return Response.json({
           data: {
             data: {
@@ -1100,8 +1196,6 @@ test.each([
           },
         });
       }
-      if (api.endsWith("queryFreeTierOnlyStatus"))
-        return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
       return rejectUnexpectedRequest(url);
     });
     const rows = await report([], { access_token: "fixture-console", language: "en-US" });
@@ -1206,7 +1300,7 @@ test("no measurable quota rows produce unknown counts, not exact zeroes", async 
     const url = requestUrl(input);
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
@@ -1238,7 +1332,7 @@ test("a zero balance with no stated end date is counted, not left between the tw
         },
       });
     }
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({
         data: {
           data: {
@@ -1278,8 +1372,6 @@ test("a zero balance with no stated end date is counted, not left between the tw
           },
         },
       });
-    if (api.endsWith("queryFreeTierOnlyStatus"))
-      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
     return rejectUnexpectedRequest(url);
   });
   const rows = await report([], { access_token: "fixture-console", language: "en-US" });
@@ -1326,7 +1418,7 @@ test("a temporary credential is marked as unreplayable and never enters the repo
     sent.push(Object.fromEntries(new Headers(init?.headers ?? {})));
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
@@ -1374,7 +1466,7 @@ test("a temporary credential adds a re-entry note to the text report only when i
     const url = requestUrl(input);
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
@@ -1460,7 +1552,9 @@ test("unsupported telemetry regions are not applicable before missing Console se
     console_region: "eu-central-1",
     console_site: "international",
   });
-  for (const row of [rows.recent_usage, rows.log_delivery, rows.monitor_delivery]) {
+  expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "not_run" });
+  expect(rows.recent_usage.headline).toContain("OpenAPI");
+  for (const row of [rows.log_delivery, rows.monitor_delivery]) {
     expect(row, JSON.stringify(row)).toMatchObject({ status: "unknown", reason: "not_applicable" });
     expect(row.headline).toContain("eu-central-1");
   }
@@ -1473,7 +1567,9 @@ test("a custom model endpoint without a Console session keeps telemetry not_run"
     language: "en-US",
     base_url: "https://gateway.example.invalid",
   });
-  for (const row of [rows.recent_usage, rows.log_delivery, rows.monitor_delivery]) {
+  expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "not_run" });
+  expect(rows.recent_usage.headline).toContain("OpenAPI");
+  for (const row of [rows.log_delivery, rows.monitor_delivery]) {
     expect(row, JSON.stringify(row)).toMatchObject({ status: "unknown", reason: "not_run" });
     expect(row.headline).toContain("needs a console session");
   }
@@ -1492,7 +1588,9 @@ test("workspace prerequisite failures prevent telemetry queries and keep their o
     access_token: "fixture-console",
     language: "en-US",
   });
-  for (const row of [rows.recent_usage, rows.log_delivery, rows.monitor_delivery]) {
+  expect(rows.recent_usage).toMatchObject({ status: "unknown", reason: "not_run" });
+  expect(rows.recent_usage.headline).toContain("OpenAPI");
+  for (const row of [rows.log_delivery, rows.monitor_delivery]) {
     expect(row).toMatchObject({ status: "unknown", reason: "not_run" });
     expect(row.headline).toContain("no telemetry query sent");
     expect(row.evidence?.join(" ")).toContain("fixture prerequisite failure");

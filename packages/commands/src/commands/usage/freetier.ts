@@ -2,8 +2,8 @@ import { heading, cell, wrapLines, usageTable } from "../shared/usage-display.ts
 import { ansi } from "bailian-cli-runtime";
 import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
 import { quotaSwitchState } from "./quota-filters.ts";
-import { queryModelQuotas, requireQuotaStatuses } from "./quota-batches.ts";
-import { fetchAllModels, fetchFreeTierQuotasByModelTypes, pollFreeTierBatch } from "./shared.ts";
+import { requireQuotaStatuses } from "./quota-batches.ts";
+import { fetchAllModels, queryFreeTierQuotaAsynV2, pollFreeTierBatch } from "./shared.ts";
 
 const ACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchActivateFreeTierOnly";
 const DEACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchDeactivateFreeTierOnly";
@@ -214,46 +214,32 @@ function createFreeQuotaOnly(legacy: boolean) {
       const textLines: string[] = [];
       let stopMap = new Map<string, boolean>();
 
-      if (!modelFlag && legacy) {
-        models = (await fetchAllModels(ctx.client)).map((item) => item.name);
-        if (!off) {
-          const quotas = await queryModelQuotas(ctx.client, models, "legacy");
-          const valid = new Set(
-            quotas
-              .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
-              .map((quota) => quota.model),
-          );
-          models = models.filter((name) => valid.has(name));
+      if (!modelFlag) {
+        const catalog = legacy ? await fetchAllModels(ctx.client) : undefined;
+        const quotas = await queryFreeTierQuotaAsynV2(ctx.client, {
+          verifyCatalog: off ? catalog : undefined,
+        });
+        const candidates = quotas.filter((quota) =>
+          off
+            ? (legacy && quota.freeTierOnly === false) || quotaSwitchState(quota) !== "unsupported"
+            : quota.quotaStatus === "VALID" &&
+              quota.quotaInitTotal > 0 &&
+              (legacy || quota.quotaTotal > 0),
+        );
+        const eligible = new Set(candidates.map((quota) => quota.model));
+        // The legacy path is restricted to the catalog and preserves repeated rows.
+        models = catalog
+          ? catalog.map((item) => item.name).filter((name) => eligible.has(name))
+          : [...eligible];
+        if (!legacy || off) {
+          for (const quota of candidates) {
+            if (quota.freeTierOnly !== undefined) stopMap.set(quota.model, quota.freeTierOnly);
+          }
         }
       }
-      if (!modelFlag && !legacy) {
-        // Align with Web: only issued free-tier models (by modelType tabs), not the full catalog.
-        // Enabling further restricts to VALID quotas with remaining grant (server rejects the rest).
-        const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
-          localize: ctx.localize,
-          needFreeTierOnlyStatus: true,
-          returnUnissuedModels: false,
-        });
-        const candidates = bundle.quotas.filter((quota) =>
-          off
-            ? quotaSwitchState(quota) !== "unsupported"
-            : quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0 && quota.quotaTotal > 0,
-        );
-        stopMap = await requireQuotaStatuses(
-          ctx.client,
-          candidates.map((quota) => quota.model),
-          ctx.localize,
-          bundle.stopMap,
-        );
-        models = candidates
-          .filter(
-            (quota) => !off || quotaSwitchState(quota, stopMap.get(quota.model)) !== "unsupported",
-          )
-          .map((quota) => quota.model);
-      } else if (off || !legacy) {
-        stopMap = await requireQuotaStatuses(ctx.client, models, ctx.localize);
+      if (off || !legacy) {
+        stopMap = await requireQuotaStatuses(ctx.client, models, ctx.localize, stopMap);
       }
-      if (!legacy) models = [...new Set(models)];
 
       let resultWritten = false;
       /** Empty JSON is a valid success; only skip empty output when catching with no progress. */

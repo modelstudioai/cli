@@ -1,15 +1,11 @@
 import { stripVTControlCharacters } from "node:util";
 import {
-  formatCommand,
   fetchModelListAll,
   BailianError,
   ExitCode,
-  unwrapResponse,
+  unwrapConsoleResponse,
   type Client,
-  type LocalizedText,
-  type Settings,
 } from "bailian-cli-core";
-import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 
 import {
   renderTableHeader,
@@ -17,7 +13,6 @@ import {
   ansi,
   renderBoxTable,
   displayWidth,
-  padEnd,
 } from "bailian-cli-runtime";
 import { cell, wrapLines } from "../shared/usage-display.ts";
 import { formatNumber } from "../shared/format.ts";
@@ -41,24 +36,6 @@ export function formatDateTime(ts: number): string {
   const minute = String(date.getMinutes()).padStart(2, "0");
   const second = String(date.getSeconds()).padStart(2, "0");
   return `${formatDate(ts)} ${hour}:${minute}:${second}`;
-}
-
-export function requireWorkspaceId(settings: Settings, commandPrefix: string): string {
-  if (settings.workspaceId) return settings.workspaceId;
-
-  throw new BailianError(
-    `workspace-id is required. Set via --workspace-id, BAILIAN_WORKSPACE_ID, or \`${formatCommand(commandPrefix, WORKSPACE_CONFIG_ARGS)}\`.`,
-    ExitCode.GENERAL,
-    `Run \`${formatCommand(commandPrefix, "workspace list")}\` to view available workspaces.`,
-  );
-}
-
-/**
- * @deprecated Use `unwrapResponse` from bailian-cli-core instead.
- * Kept here only for internal backward-compat with callers that already import this.
- */
-export function extractResponseData(result: Record<string, unknown>): Record<string, unknown> {
-  return unwrapResponse(result);
 }
 
 // ---------------------------------------------------------------------------
@@ -113,16 +90,9 @@ export async function fetchAllModels(client: Client): Promise<ModelInfo[]> {
 // Free-tier quota
 // ---------------------------------------------------------------------------
 
-/** @deprecated Sync quota API; prefer FREE_TIER_QUOTA_ASYN_API (Web-aligned). */
-export const FREE_TIER_API = "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota";
-/** Async quota API used by the console Web (poll with taskId until freeTierQuotas). */
-export const FREE_TIER_QUOTA_ASYN_API =
-  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsyn";
-/** @deprecated Prefer needFreeTierOnlyStatus on the Asyn query. */
-export const FREE_TIER_ONLY_STATUS_API =
-  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierOnlyStatus";
+export const FREE_TIER_QUOTA_V2_API =
+  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2";
 
-/** Web free-tier tabs; one Asyn request per type avoids the 400+ model status batch. */
 export const FREE_TIER_MODEL_TYPES = [
   "Text",
   "Vision",
@@ -140,31 +110,22 @@ export interface FreeTierQuota {
   quotaInitTotal: number;
   quotaTotal: number;
   quotaTotalPercentage?: number;
-  quotaValidityPeriod: number;
+  quotaValidityPeriod?: number;
+  modelTypes?: string[];
   quotaStatus: string;
-  /** Present when needFreeTierOnlyStatus was requested on Asyn. */
+  /** An absent switch must never be interpreted as disabled. */
   freeTierOnly?: boolean;
 }
 
-export interface FreeTierOnlyStatus {
-  model: string;
-  freeTierOnly: boolean;
-}
-
-export type QueryFreeTierQuotaAsynOptions = {
-  signal?: AbortSignal;
-  needOverviewInfo?: boolean;
-  needFreeTierOnlyStatus?: boolean;
-  returnUnissuedModels?: boolean;
-} & (
-  | { models: string[]; modelType?: never }
-  | { modelType: FreeTierModelType; models?: never; localize: (text: LocalizedText) => string }
-);
-
-export interface FreeTierQuotaBundle {
-  quotas: FreeTierQuota[];
-  typeMap: Map<string, string>;
-  stopMap: Map<string, boolean>;
+export function quotaRequest(models?: string[], taskId?: string, needOverviewInfo = false) {
+  return {
+    queryFreeTierQuotaRequestV2: {
+      ...(taskId ? { taskId } : models ? { models } : {}),
+      needOverviewInfo,
+      needFreeTierOnlyStatus: true,
+      returnUnissuedModels: false,
+    },
+  };
 }
 
 function isFreeTierQuota(row: unknown): row is FreeTierQuota {
@@ -176,155 +137,176 @@ function isFreeTierQuota(row: unknown): row is FreeTierQuota {
     quota.quotaStatus.trim().length > 0 &&
     Number.isFinite(quota.quotaInitTotal) &&
     Number.isFinite(quota.quotaTotal) &&
-    Number.isFinite(quota.quotaValidityPeriod) &&
+    (quota.quotaValidityPeriod == null || Number.isFinite(quota.quotaValidityPeriod)) &&
+    (quota.modelTypes === undefined ||
+      (Array.isArray(quota.modelTypes) &&
+        quota.modelTypes.every((type) => typeof type === "string"))) &&
     (quota.quotaTotalPercentage == null || Number.isFinite(quota.quotaTotalPercentage)) &&
     (quota.freeTierOnly === undefined || typeof quota.freeTierOnly === "boolean")
   );
 }
 
-export function extractQuotas(
-  result: unknown,
-  options?: QueryFreeTierQuotaAsynOptions,
-): FreeTierQuota[] {
-  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierQuotas;
-  // The legacy synchronous API can return unissued models without balances.
-  if (
-    !Array.isArray(rows) ||
-    !rows.every((row) =>
-      options ? isFreeTierQuota(row) : typeof row?.model === "string" && row.model.trim(),
-    )
-  ) {
-    throw new BailianError(
-      options?.modelType
-        ? options.localize({
-            "en-US": `Invalid free quota list for model type "${options.modelType}".`,
-            "zh-CN": `模型分类“${options.modelType}”返回的免费额度列表缺失或格式异常。`,
-          })
-        : "Missing or invalid free quota list for the requested models. / 指定模型的免费额度列表缺失或格式异常。",
-      ExitCode.GENERAL,
-    );
-  }
-  return rows;
+interface QuotaResponse {
+  taskId?: unknown;
+  freeTierQuotas?: unknown;
+  freeTierQuotaOverview?: {
+    availableQuotaModelCount?: unknown;
+    exhaustedOrExpiredModelCount?: unknown;
+  };
 }
 
-export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
-  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierOnlyStatuses;
-  if (
-    !Array.isArray(rows) ||
-    !rows.every(
-      (row) =>
-        typeof row?.model === "string" && row.model.trim() && typeof row.freeTierOnly === "boolean",
-    )
-  ) {
-    throw new BailianError(
-      "Missing or invalid free quota only status list. / 用完即停状态列表缺失或格式异常。",
-      ExitCode.GENERAL,
-    );
-  }
-  return rows;
-}
-
-/**
- * Query free-tier quotas the same way as the console Web:
- * `queryFreeTierQuotaAsyn` + taskId poll, optionally with auto-stop status inline.
- */
-export async function queryFreeTierQuotaAsyn(
+// Unlike switch writes, V2 can echo taskId alongside a completed list. Check
+// every protocol layer before trusting even a well-formed list or task ID.
+async function readQuotaRows(
   client: Client,
-  options: QueryFreeTierQuotaAsynOptions,
-): Promise<FreeTierQuota[]> {
-  const returnUnissuedModels = options.returnUnissuedModels ?? false;
-  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? false;
-  const needOverviewInfo = options.needOverviewInfo ?? false;
-
-  const raw = await pollConsoleUntilDone(
-    client,
-    FREE_TIER_QUOTA_ASYN_API,
-    (taskId) => ({
-      queryFreeTierQuotaRequest: taskId
-        ? { taskId, returnUnissuedModels }
-        : {
-            ...(options.models ? { models: options.models } : {}),
-            ...(options.modelType ? { modelType: options.modelType } : {}),
-            needOverviewInfo,
-            needFreeTierOnlyStatus,
-            returnUnissuedModels,
-          },
-    }),
-    FREE_TIER_ASYN_MAX_POLLS,
-    options.signal,
-    { readOnly: true },
+  models: string[] | undefined,
+  needOverviewInfo: boolean,
+  signal?: AbortSignal,
+) {
+  let taskId: string | undefined;
+  for (let attempt = 0; attempt < FREE_TIER_ASYN_MAX_POLLS; attempt++) {
+    signal?.throwIfAborted();
+    const raw = await client.console(
+      FREE_TIER_QUOTA_V2_API,
+      quotaRequest(models, taskId, needOverviewInfo),
+      {
+        readOnly: true,
+      },
+    );
+    const result = unwrapConsoleResponse(raw) as QuotaResponse | null;
+    const rows = result?.freeTierQuotas;
+    if (Array.isArray(rows))
+      return { rows: rows as unknown[], overview: result?.freeTierQuotaOverview };
+    if (rows !== undefined || typeof result?.taskId !== "string" || !result.taskId.trim()) {
+      throw new BailianError(
+        "Missing or invalid free quota list. / 免费额度列表缺失或格式异常。",
+        ExitCode.GENERAL,
+      );
+    }
+    taskId = result.taskId;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new BailianError(
+    "Timed out waiting for free-tier quota query. / 查询免费额度超时。",
+    ExitCode.TIMEOUT,
   );
-
-  if (!raw) {
-    throw new BailianError("Timed out waiting for free-tier quota query.", ExitCode.TIMEOUT);
-  }
-
-  return extractQuotas(raw, options);
 }
 
-/**
- * Fetch issued free-tier quotas across the five Web model-type tabs in parallel.
- * Dedupes by model and builds typeMap / stopMap from the Asyn payload.
- */
-export async function fetchFreeTierQuotasByModelTypes(
-  client: Client,
-  options: {
-    localize: (text: LocalizedText) => string;
-    modelTypes?: readonly FreeTierModelType[];
-    needFreeTierOnlyStatus?: boolean;
-    returnUnissuedModels?: boolean;
-  },
-): Promise<FreeTierQuotaBundle> {
-  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? true;
-  const returnUnissuedModels = options.returnUnissuedModels ?? false;
-
-  const controller = new AbortController();
-  const groups = await Promise.all(
-    (options.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
-      modelType,
-      quotas: await queryFreeTierQuotaAsyn(client, {
-        modelType,
-        signal: controller.signal,
-        localize: options.localize,
-        needFreeTierOnlyStatus,
-        returnUnissuedModels,
-      }),
-    })),
-  ).catch((error: unknown) => {
-    controller.abort(error);
-    throw error;
-  });
-
-  const quotas: FreeTierQuota[] = [];
-  const typeMap = new Map<string, string>();
-  const stopMap = new Map<string, boolean>();
-  const byModel = new Map<string, FreeTierQuota>();
-  for (const group of groups) {
-    for (const quota of group.quotas) {
-      const previous = byModel.get(quota.model);
-      if (typeof quota.freeTierOnly === "boolean") {
-        if (previous?.freeTierOnly !== undefined && previous.freeTierOnly !== quota.freeTierOnly) {
-          throw new BailianError(
-            options.localize({
-              "en-US": `Conflicting free quota only states for ${quota.model} in ${typeMap.get(quota.model)} and ${group.modelType}.`,
-              "zh-CN": `模型 ${quota.model} 在 ${typeMap.get(quota.model)} 和 ${group.modelType} 分类中的用完即停状态不一致。`,
-            }),
-            ExitCode.GENERAL,
-          );
-        }
-        if (previous) previous.freeTierOnly = quota.freeTierOnly;
-        stopMap.set(quota.model, quota.freeTierOnly);
-      }
-      if (previous) continue;
-      // Merge subsequent categories into an owned copy, never into a response object.
-      const entry = { ...quota };
-      byModel.set(quota.model, entry);
-      quotas.push(entry);
-      typeMap.set(quota.model, group.modelType);
+// The catalog includes models without a grant. V2 can omit those even with
+// returnUnissuedModels enabled. Reconcile the account before intersecting it
+// with the catalog so a truncated response cannot authorize a partial disable.
+function verifyQuotaCoverage(
+  catalog: ModelInfo[],
+  byModel: Map<string, FreeTierQuota>,
+  overview: QuotaResponse["freeTierQuotaOverview"],
+) {
+  const missing = catalog.filter(({ name }) => !byModel.has(name));
+  if (!missing.length && overview === undefined) return;
+  let available = 0;
+  let exhaustedOrExpired = 0;
+  let unissued = 0;
+  for (const quota of byModel.values()) {
+    if (quota.quotaStatus === "VALID" && quota.quotaTotal > 0) available++;
+    else if (
+      quota.quotaStatus === "EXHAUST" ||
+      quota.quotaStatus === "EXPIRED" ||
+      (quota.quotaStatus === "VALID" && quota.quotaTotal === 0)
+    ) {
+      exhaustedOrExpired++;
+    } else if (
+      quota.quotaStatus === "UNKNOWN" &&
+      quota.quotaInitTotal === 0 &&
+      quota.quotaTotal === 0 &&
+      !quota.freeTierOnly
+    ) {
+      unissued++;
     }
   }
+  if (
+    available + exhaustedOrExpired + unissued === byModel.size &&
+    overview?.availableQuotaModelCount === available &&
+    overview.exhaustedOrExpiredModelCount === exhaustedOrExpired
+  )
+    return;
+  const examples = missing
+    .slice(0, 5)
+    .map(({ name }) => name)
+    .join(", ");
+  throw new BailianError(
+    "Cannot verify the complete free quota list. No changes were made. / 无法核实免费额度列表是否完整，未执行任何修改。" +
+      (examples ? ` Missing models / 未返回模型（示例）: ${examples}` : ""),
+    ExitCode.GENERAL,
+  );
+}
 
-  return { quotas, typeMap, stopMap };
+/** V2 may return the entire account even when given a list of model names.
+ * Apply the requested scope locally before any consumer can select write targets.
+ */
+export async function queryFreeTierQuotaAsynV2(
+  client: Client,
+  options: {
+    models?: string[];
+    /** Restrict a full account response locally without sending names to V2. */
+    filterModels?: string[];
+    /** Legacy disable-all needs the complete account set before catalog selection. */
+    verifyCatalog?: ModelInfo[];
+    signal?: AbortSignal;
+  } = {},
+): Promise<FreeTierQuota[]> {
+  const { rows, overview } = await readQuotaRows(
+    client,
+    options.models,
+    !!options.verifyCatalog,
+    options.signal,
+  );
+  const scope = options.models ?? options.filterModels;
+  const requested = scope && new Set(scope);
+  const byModel = new Map<string, FreeTierQuota>();
+  for (const row of rows) {
+    const name = (row as { model?: unknown } | null)?.model;
+    if (requested && typeof name === "string" && name.trim() && !requested.has(name)) continue;
+    if (!isFreeTierQuota(row)) {
+      throw new BailianError(
+        "Missing or invalid free quota list. / 免费额度列表缺失或格式异常。",
+        ExitCode.GENERAL,
+      );
+    }
+    const previous = byModel.get(row.model);
+    if (previous) {
+      if (
+        (previous.freeTierOnly !== undefined &&
+          row.freeTierOnly !== undefined &&
+          previous.freeTierOnly !== row.freeTierOnly) ||
+        previous.quotaStatus !== row.quotaStatus ||
+        previous.quotaTotal !== row.quotaTotal ||
+        previous.quotaInitTotal !== row.quotaInitTotal ||
+        previous.quotaValidityPeriod !== row.quotaValidityPeriod
+      ) {
+        throw new BailianError(
+          `Conflicting free quota records for ${row.model}. / 模型 ${row.model} 的免费额度记录不一致。`,
+          ExitCode.GENERAL,
+        );
+      }
+      previous.freeTierOnly ??= row.freeTierOnly;
+      previous.modelTypes = [
+        ...new Set([...(previous.modelTypes ?? []), ...(row.modelTypes ?? [])]),
+      ];
+    } else byModel.set(row.model, { ...row });
+  }
+  if (options.verifyCatalog) verifyQuotaCoverage(options.verifyCatalog, byModel, overview);
+  if (!requested) return [...byModel.values()];
+  return [...requested].flatMap((model) => byModel.get(model) ?? []);
+}
+
+/** Keep the established CLI categories while V2 uses the model center taxonomy. */
+export function quotaModelTypes(quota: FreeTierQuota): string[] {
+  return (quota.modelTypes ?? []).map((type) => {
+    if (type === "Voice") return "Audio";
+    if (type === "Vector") return "Embedding";
+    if (type === "Realtime")
+      return /(?:^|-)omni(?:-|$)/i.test(quota.model) ? "Multimodal" : "Audio";
+    return type;
+  });
 }
 
 /** Remaining percentage for a quota row, or null when it is unavailable/expired. */
@@ -335,7 +317,12 @@ export function quotaRemainingPercent(quota: FreeTierQuota): number | null {
 }
 
 function isExpired(quota: FreeTierQuota): boolean {
-  return quota.quotaValidityPeriod > 0 && quota.quotaValidityPeriod < Date.now();
+  return (
+    quota.quotaStatus === "EXPIRED" ||
+    (quota.quotaValidityPeriod != null &&
+      quota.quotaValidityPeriod > 0 &&
+      quota.quotaValidityPeriod < Date.now())
+  );
 }
 
 export interface FreeTierTableOptions {
@@ -455,43 +442,6 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
   return textChunks.join("").replace(/\n$/, "");
 }
 
-// ---------------------------------------------------------------------------
-// Usage statistics (telemetry)
-// ---------------------------------------------------------------------------
-
-export const OVERVIEW_API = "zeldaEasy.bailian-telemetry.model.getModelUsageStatistic";
-export const LIST_API = "zeldaEasy.bailian-telemetry.model.listModelUsageStatisticData";
-
-export interface UsageItem {
-  key: string;
-  value: number;
-  unit: string;
-}
-
-export interface OverviewStatistic {
-  callCount: number;
-  modelCount: number;
-  callSuccessCount: number;
-  usages: UsageItem[];
-}
-
-export interface ModelStatisticItem {
-  model: string;
-  callSuccessCount: number;
-  usages?: UsageItem[];
-  usage?: Record<string, number | undefined>;
-}
-
-export interface ListStatisticResponse {
-  list: ModelStatisticItem[];
-  totalCount: number;
-  maxResults: number;
-}
-
-// Polling primitives live in the shared telemetry module; re-exported here so
-// existing usage/* imports keep working.
-export { pollConsoleUntilDone, pollTelemetryApi } from "../shared/telemetry.ts";
-
 /** Free-tier batch activate/deactivate wrap the payload in `requestKey` and echo `taskId`. */
 export async function pollFreeTierBatch(
   client: Client,
@@ -505,99 +455,4 @@ export async function pollFreeTierBatch(
     (taskId) => ({ [requestKey]: taskId ? { taskId } : { models } }),
     20,
   );
-}
-
-export function extractOverviewData(result: unknown): OverviewStatistic | undefined {
-  const resp = extractResponseData(result as Record<string, unknown>);
-  if (resp.callSuccessCount !== undefined || resp.usages !== undefined) {
-    return resp as unknown as OverviewStatistic;
-  }
-  return undefined;
-}
-
-export function extractListData(result: unknown): ListStatisticResponse {
-  const resp = extractResponseData(result as Record<string, unknown>);
-  const list = (resp.list as ModelStatisticItem[]) ?? [];
-  const totalCount = (resp.totalCount as number) ?? 0;
-  const maxResults = (resp.maxResults as number) ?? 0;
-  return { list, totalCount, maxResults };
-}
-
-export function resolveUsageMap(item: ModelStatisticItem): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (item.usages && Array.isArray(item.usages)) {
-    for (const entry of item.usages) {
-      if (entry.key && entry.value != null) out[entry.key] = entry.value;
-    }
-  }
-  if (item.usage && typeof item.usage === "object") {
-    for (const [key, val] of Object.entries(item.usage)) {
-      if (val != null) out[key] = val;
-    }
-  }
-  return out;
-}
-
-interface UsageLabel {
-  en: string;
-  unit?: string;
-}
-
-export const USAGE_KEY_LABELS: Record<string, UsageLabel> = {
-  total_token: { en: "Total Tokens", unit: "tokens" },
-  input_token: { en: "Input Tokens", unit: "tokens" },
-  output_token: { en: "Output Tokens", unit: "tokens" },
-  input_token_cache: { en: "Cached Tokens", unit: "tokens" },
-  input_token_cache_read: { en: "Cache Read", unit: "tokens" },
-  input_token_cache_creation: { en: "Cache Creation", unit: "tokens" },
-  thinking_input_token: { en: "Thinking Input", unit: "tokens" },
-  thinking_output_token: { en: "Thinking Output", unit: "tokens" },
-  text_input_token: { en: "Text Input", unit: "tokens" },
-  purein_text_output_token: { en: "Text Output", unit: "tokens" },
-  embedding_token: { en: "Embedding", unit: "tokens" },
-  image_number: { en: "Images", unit: "images" },
-  video_duration: { en: "Video Duration", unit: "sec" },
-  content_duration: { en: "Audio Duration", unit: "sec" },
-  tts_text_number: { en: "TTS Chars", unit: "chars" },
-  total_token_avg: { en: "Avg Tokens/Req" },
-};
-
-export function formatUsageLabel(key: string): string {
-  const label = USAGE_KEY_LABELS[key];
-  if (!label) return key;
-  const unitSuffix = label.unit ? ` [${label.unit}]` : "";
-  return `${label.en}${unitSuffix}`;
-}
-
-/** Render the account usage overview as an aligned key-value block. */
-export function renderUsageOverview(
-  stat: OverviewStatistic,
-  startTime: number,
-  endTime: number,
-  days: number,
-  title = "Usage Overview",
-): string {
-  const textChunks: string[] = [];
-
-  const color = ansi(process.stdout);
-
-  textChunks.push(
-    `${color.purple(title)} ${color.dim("·")} ${formatDate(startTime)} ~ ${formatDate(endTime)} ${color.dim(`(${days} days)`)}\n`,
-  );
-
-  const rows: [string, string][] = [
-    ["Models Called", formatNumber(stat.modelCount ?? 0)],
-    ["Successful Calls", formatNumber(stat.callSuccessCount ?? 0)],
-  ];
-
-  for (const usage of stat.usages ?? []) {
-    rows.push([formatUsageLabel(usage.key), formatNumber(usage.value)]);
-  }
-
-  const maxLabel = Math.max(...rows.map(([label]) => displayWidth(label)));
-  for (const [label, value] of rows) {
-    textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
-  }
-
-  return textChunks.join("").replace(/\n$/, "");
 }

@@ -1027,7 +1027,6 @@ describe("e2e: doctor", () => {
         "account.free_tier",
         "account.personal_usage",
         "account.personal_subscription",
-        "account.recent_usage",
         "account.log_delivery",
         "account.monitor_delivery",
       ];
@@ -1036,6 +1035,19 @@ describe("e2e: doctor", () => {
         expect(row, `${id} missing`).toBeDefined();
         expect(row.reasonCode, `${id} never attempted the query`).not.toBe("not_run");
       }
+      expect(byId.get("account.recent_usage")).toMatchObject({
+        status: "unknown",
+        reasonCode: "not_run",
+      });
+      expect(
+        fetch.mock.calls.some(([input]) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          return (
+            url.searchParams.get("api")?.endsWith("getModelUsageStatistic") ||
+            url.pathname.endsWith("/model-usage/overview")
+          );
+        }),
+      ).toBe(false);
       // The seat list signs as OpenAPI; a console token alone cannot open it, and
       // the row must say which credential is missing.
       const seats = byId.get("account.team_plan")!;
