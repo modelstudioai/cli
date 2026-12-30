@@ -39,7 +39,7 @@ function bridgeWith(
     ...(options?.preControlPlane ? { preControlPlane: options.preControlPlane } : {}),
   });
   const authStore = {
-    bindProfile: () => ({ authStore, settings }),
+    bindProfile: () => ({ authStore, settings, revision: "fixture" }),
     describe: () => state,
     stored: () => ({ apiKey: false, console: false, openapi: false }),
     resolveBaseUrl: () => "https://dashscope.aliyuncs.com",

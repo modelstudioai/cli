@@ -9,7 +9,7 @@ import {
   fsyncSync,
   unlinkSync,
 } from "fs";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { withFileLock } from "../utils/file-lock.ts";
 import { CONFIG_FILE_KEYS, parseConfigFile, type ConfigFile, type Settings } from "./schema.ts";
@@ -135,6 +135,45 @@ function readRawConfigBlock(raw: Record<string, unknown>, configName?: string): 
   return isConfigBlock(block) ? block : {};
 }
 
+export class ProfileConflictError extends UsageError {
+  constructor() {
+    super("Profile changed. Refresh the page and try again. / Profile 已变更，请刷新页面后重试。");
+  }
+}
+
+// A page only needs an opaque version for the lifetime of its local server.
+// Ignore other Profiles, active_config and background bookkeeping.
+const revisionKey = randomUUID();
+const versionedFields = [
+  "_profile_id",
+  "accessToken",
+  "_model_key_origin",
+  ...CONFIG_FILE_KEYS.filter((key) => !key.startsWith("_")),
+];
+function profileRevision(raw: Record<string, unknown>, name?: string): string {
+  const block = name ? raw[name] : raw;
+  if (!isConfigBlock(block)) return "new";
+  const fields = Object.fromEntries(versionedFields.map((field) => [field, block[field]]));
+  return createHmac("sha256", revisionKey)
+    .update(JSON.stringify([name, fields]))
+    .digest("base64url");
+}
+
+function checkRevision(raw: Record<string, unknown>, name: string | undefined, expected?: string) {
+  if (expected !== undefined && expected !== profileRevision(raw, name))
+    throw new ProfileConflictError();
+}
+
+/** Capture the credentials and their version from the same read. */
+export function readProfileSnapshot(name: string | undefined, path: string, expected?: string) {
+  const raw = readRawConfigObject(path);
+  checkRevision(raw, name, expected);
+  return {
+    revision: profileRevision(raw, name),
+    file: parseConfigFile(readRawConfigBlock(raw, name), { tolerateInvalidOAuth: true }),
+  };
+}
+
 export function readConfigFile(
   configName?: string,
   path = getConfigPath(),
@@ -163,6 +202,8 @@ export async function mutateConfigFile(
     lockTimeoutMs?: number;
     /** A delayed login callback must not recreate a deleted Profile. */
     requireExisting?: boolean;
+    expectedRevision?: string;
+    onCommitted?: (revision: string) => void;
   } = {},
 ): Promise<boolean> {
   const path = options.path ?? getConfigPath();
@@ -173,6 +214,7 @@ export async function mutateConfigFile(
     async () => {
       const raw = readRawConfigObject(path);
       if (options.requireExisting) resolveConfigProfileActivation(raw, configName);
+      checkRevision(raw, configName, options.expectedRevision);
       const original = readRawConfigBlock(raw, configName);
       const updated = update(
         parseConfigFile(original, {
@@ -198,8 +240,13 @@ export async function mutateConfigFile(
       ) {
         Object.assign(next, { base_url: original.base_url });
       }
-      if (configName) raw[configName] = next;
-      else {
+      if (configName) {
+        // Assign an ID only on creation. Legacy Profiles need no migration:
+        // deleting and recreating one gives it a new ID even with identical fields.
+        const prior = raw[configName];
+        const id = isConfigBlock(prior) ? prior._profile_id : randomUUID();
+        raw[configName] = typeof id === "string" ? { ...next, _profile_id: id } : next;
+      } else {
         for (const key of CONFIG_FILE_KEYS) delete raw[key];
         // Retire the legacy local key-creation marker on the next write.
         if (typeof raw._model_key_request === "string") delete raw._model_key_request;
@@ -210,6 +257,7 @@ export async function mutateConfigFile(
       }
       if (options.activate) raw[ACTIVE_CONFIG_KEY] = configName ?? "default";
       writeRawConfigObject(raw, path);
+      options.onCommitted?.(profileRevision(raw, configName));
       return true;
     },
     options.lockTimeoutMs,
@@ -235,6 +283,7 @@ function writeRawConfigObject(raw: Record<string, unknown>, path: string): void 
 
 /** 全量配置快照：顶层默认配置 + 各命名 profile。 */
 export interface ConfigProfiles {
+  revisions: Record<string, string>;
   /** 顶层默认配置（parseConfigFile 过滤后）。 */
   default: ConfigFile;
   /** 命名配置 name -> 配置。 */
@@ -249,14 +298,17 @@ export interface ConfigProfiles {
  */
 export function readConfigProfiles(path = getConfigPath()): ConfigProfiles {
   const raw = readRawConfigObject(path);
+  const revisions: Record<string, string> = { default: profileRevision(raw) };
   const named: Record<string, ConfigFile> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (isReservedConfigKey(key)) continue;
     if (isConfigBlock(value)) {
       named[key] = parseConfigFile(value);
+      revisions[key] = profileRevision(raw, key);
     }
   }
   return {
+    revisions,
     default: parseConfigFile(raw),
     named,
     active: readStoredActiveConfigName(raw, true) ?? "default",
@@ -284,11 +336,13 @@ export function validateConfigProfileActivation(name?: unknown, path = getConfig
 export async function activateConfigProfile(
   name?: unknown,
   path = getConfigPath(),
+  expectedRevision?: string,
 ): Promise<string> {
   await ensureConfigDir(dirname(path));
   return withFileLock(`${path}.lock`, async () => {
     const raw = readRawConfigObject(path);
     const active = resolveConfigProfileActivation(raw, name);
+    checkRevision(raw, normalizeConfigName(active), expectedRevision);
     raw[ACTIVE_CONFIG_KEY] = active;
     writeRawConfigObject(raw, path);
     return active;
@@ -299,6 +353,7 @@ export async function activateConfigProfile(
 export async function deleteConfigProfile(
   name?: unknown,
   path = getConfigPath(),
+  expectedRevision?: string,
 ): Promise<boolean> {
   const configName = normalizeConfigName(name);
   if (!configName) {
@@ -307,6 +362,7 @@ export async function deleteConfigProfile(
   await ensureConfigDir(dirname(path));
   return withFileLock(`${path}.lock`, async () => {
     const raw = readRawConfigObject(path);
+    checkRevision(raw, configName, expectedRevision);
     if (!isConfigBlock(raw[configName])) return false;
     if (parseConfigFile(raw[configName]).aliyun_oauth)
       throw new BailianError(

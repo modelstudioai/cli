@@ -366,6 +366,35 @@ test("delayed UI login cannot recreate a deleted Profile or leave orphaned OAuth
   expect(readConfigProfiles().named).not.toHaveProperty("team");
 });
 
+test.each(["replace", "recreate"])(
+  "UI callbacks reject a changed Profile (%s) without touching the replacement",
+  async (change) => {
+    const instance = await setup({ file: {}, configName: "team" });
+    const pending = instance.auth.bindProfile("team").authStore;
+    const replacement =
+      change === "replace"
+        ? { api_key: "sk-other", base_url: "https://other.example.com" }
+        : readConfigFile("team");
+    if (change === "recreate") await deleteConfigProfile("team");
+    await writeConfigFile({ ...replacement }, "team");
+    await expect(pending.login({ access_token: "old-console" })).rejects.toThrow(/Profile changed/);
+    await expect(pending.loginAliyun(profile(), session())).rejects.toThrow(/Profile changed/);
+    expect(readConfigFile("team")).toEqual(replacement);
+    expect(instance.values.size).toBe(0);
+  },
+);
+
+test("stale UI logout leaves both the OAuth session and its replacement Key intact", async () => {
+  const instance = await setup();
+  const pending = instance.auth.bindProfile("default").authStore;
+  const next = { ...readConfigFile(), api_key: "sk-new" };
+  await writeConfigFile(next);
+  await expect(pending.logout("all")).rejects.toThrow(/Profile changed/);
+  expect(readConfigFile()).toEqual(next);
+  expect(instance.store.remove).not.toHaveBeenCalled();
+  expect(transport).not.toHaveBeenCalled();
+});
+
 describe("pre-release site-aware OpenAPI routing", () => {
   const intlProfile = () =>
     profile({

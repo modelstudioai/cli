@@ -14,6 +14,7 @@ export {
 } from "./schema.ts";
 export {
   ConfigEnvironmentMismatchError,
+  ProfileConflictError,
   configEnvironmentMatches,
   normalizeConfigName,
   readConfigFile,

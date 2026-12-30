@@ -951,7 +951,7 @@ const PAGE_HTML = `<!doctype html>
       ENUMS = j.enums || {}; BOOLEANS = j.booleanKeys || [];
       FIELD_DEFAULTS = j.fieldDefaults || {};
       MODEL_CATALOG = j.modelCatalog || {};
-      DATA = { default: j.default || {}, named: j.named || {} };
+      DATA = { default: j.default || {}, named: j.named || {}, revisions: j.revisions };
       ACTIVE = j.activeProfile || 'default';
       CURRENT = ACTIVE === 'default' ? '' : ACTIVE;
       setCount('profiles', 1 + Object.keys(DATA.named).length);
@@ -1363,14 +1363,16 @@ const PAGE_HTML = `<!doctype html>
   }
 
   function saveProfile(name, data) {
+    var profile = name || 'default';
     return api('/api/profile', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Profile-Revision': DATA.revisions[profile] || 'new' },
       body: JSON.stringify({ name: name, data: data })
     }).then(function (resp) {
       return resp.json().then(function (json) { return { ok: resp.ok, json: json }; });
     }).then(function (result) {
       if (!result.ok) throw new Error((result.json && result.json.error) || 'error');
       var saved = result.json.saved || {};
+      DATA.revisions[profile] = result.json.revision;
       if (name === '') DATA.default = saved; else DATA.named[name] = saved;
       if (AUTH && AUTH.profile === (name || 'default')) refreshAccount();
       if (result.json.uiLanguage && result.json.uiLanguage !== UI_LANGUAGE) {
@@ -1455,7 +1457,7 @@ const PAGE_HTML = `<!doctype html>
     setStatus('Saving…');
     saveProfile(CURRENT, data).then(function () {
       return api('/api/active', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Profile-Revision': DATA.revisions[name] },
         body: JSON.stringify({ name: name })
       });
     }).then(function (resp) {
@@ -1473,17 +1475,21 @@ const PAGE_HTML = `<!doctype html>
 
   function deleteProfile() {
     if (CURRENT === '') return;
+    var name = CURRENT;
+    var revision = DATA.revisions[name];
     openConfirm({
       title: 'Delete profile',
       message: 'Delete profile "' + CURRENT + '"? This permanently removes its credentials and default models.',
       okLabel: 'Delete profile',
       onConfirm: function () {
-        var name = CURRENT;
-        api('/api/profile?name=' + encodeURIComponent(name), { method: 'DELETE' }).then(function (r) {
+        api('/api/profile?name=' + encodeURIComponent(name), {
+          method: 'DELETE', headers: { 'X-Profile-Revision': revision }
+        }).then(function (r) {
           if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'error'); });
           return r.json();
         }).then(function (result) {
           delete DATA.named[name];
+          delete DATA.revisions[name];
           ACTIVE = result.activeProfile || 'default'; CURRENT = '';
           if (result.uiLanguage && result.uiLanguage !== UI_LANGUAGE) applyUiLanguage(result.uiLanguage);
           refreshAccount();
@@ -2775,11 +2781,12 @@ const PAGE_HTML = `<!doctype html>
   function startLogin(method) {
     if (!AUTH) return;
     var profile = AUTH.profile;
+    var revision = AUTH.revision;
     var loginMethod = method === 'console' ? 'console' : 'oauth';
     setLoginUi(true, 'Opening browser…');
     api('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Profile-Revision': revision },
       body: JSON.stringify({ method: loginMethod, profile: profile })
     }).then(function (response) {
       return response.json().then(function (body) { return { ok: response.ok, status: response.status, body: body }; });
@@ -2792,7 +2799,7 @@ const PAGE_HTML = `<!doctype html>
       }
       if (result.ok && result.body && result.body.started) {
         setLoginUi(true, 'Waiting for login…');
-        pollAuth(loginMethod, profile);
+        pollAuth(loginMethod, profile, revision, result.body.loginId);
         return;
       }
       setLoginUi(false, 'Log in');
@@ -2812,14 +2819,20 @@ const PAGE_HTML = `<!doctype html>
       }
     });
   }
-  function pollAuth(loginMethod, profile) {
+  function pollAuth(loginMethod, profile, revision, loginId) {
     if (authPoll) clearInterval(authPoll);
     var tries = 0;
     authPoll = setInterval(function () {
       tries++;
       loadAuthStatus().then(function (st) {
         if (profile !== AUTH.profile) return;
-        if (st && st.authenticated) {
+        if (st && st.revision !== revision && st.loginId !== loginId) {
+          clearInterval(authPoll); authPoll = null;
+          setLoginUi(false, 'Log in');
+          notify('Profile changed', 'Refresh the page and check the selected profile before signing in.');
+          return;
+        }
+        if (st && st.authenticated && st.loginId === loginId) {
           clearInterval(authPoll); authPoll = null;
           // Reload so every view reflects the freshly stored credentials
           // (Profiles, base_url, console fields). Same effect as a restart, but
@@ -2842,7 +2855,7 @@ const PAGE_HTML = `<!doctype html>
     // Reload after logout so every view reflects the cleared credentials
     // (Profiles, base_url, console fields), keeping the session token in the URL.
     api('/api/auth/logout', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Profile-Revision': AUTH.revision },
       body: JSON.stringify({ profile: AUTH.profile })
     }).then(function (response) {
       if (response.ok) { location.reload(); return; }

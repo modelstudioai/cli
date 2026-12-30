@@ -52,6 +52,7 @@
 - `config show` 分开展示已存 `base_url`、环境变量及 `effective_base_url`。生效地址为 `null` 时检查 `model_connection_error`。Key 须脱敏，JSON 用 `active` 标明来源。
 - Key 与显式地址来自不同来源且通过校验时，`authStage` 向 stderr 输出一次 `API_KEY_BASE_URL_SOURCE_MISMATCH`。
 - `config ui` 账户和语言跟随文件中的激活项，包含其他终端的 `config use`。显式 `--config` 固定选择，直到在页面激活 Profile 或删除所选项。只编辑不切换。旧标签页不能对新选择执行登录或退出。已发起的登录回调只写原 Profile，不切回、不重建已删除项。
+- 配置页保存、激活、删除、登录和退出都带上读取时的 Profile 版本。写入前在配置文件锁内校验，冲突时提示刷新。登录回调沿用启动版本，退出先校验再撤销凭证。新建命名 Profile 时由持久化层写入内部 `_profile_id`，用于识别同名重建，旧配置无需迁移。
 - 配置页账户与快速开始根据 `modelConnectionIssue` 展示模型地址修复提示，文案复用 `modelConnectionHint`。单独判断 Console 和 OpenAPI 的登录状态。
 - `config ui` 展示并可编辑完整 `ConfigFile`（含 `console_*`、`telemetry`），保存时按类型（数字/布尔/枚举）归一化写回；`config set` 仍只暴露较窄的 `VALID_KEYS`。UI 未管理的顶层元数据（如 `active_config`）不进入 Profile block，仍由写盘逻辑单独保留。
 - `config ui` 使用占位文字展示内置默认值。保存时只提交用户填写或选择的值，防止把默认模型和公共 `base_url` 写成显式配置。

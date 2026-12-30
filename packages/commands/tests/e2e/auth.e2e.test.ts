@@ -1453,6 +1453,7 @@ describe("e2e: auth", () => {
     >;
     expect(config.active_config).toBe("standard");
     expect(config["standard"]).toEqual({
+      _profile_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
       api_key: "sk-standard-placeholder",
       base_url: modelsOrigin,
     });

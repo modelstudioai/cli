@@ -8,6 +8,7 @@ import {
   defineCommand,
   BailianError,
   ExitCode,
+  ProfileConflictError,
   normalizeConfigName,
   readActiveConfigName,
   readConfigFile,
@@ -87,6 +88,16 @@ function errMessage(err: unknown): string {
 function sendJson(res: http.ServerResponse, status: number, obj: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(obj));
+}
+
+function expectedRevision(req: http.IncomingMessage): string {
+  const revision = req.headers["x-profile-revision"];
+  if (typeof revision !== "string" || !revision) throw new ProfileConflictError();
+  return revision;
+}
+
+function sendMutationError(res: http.ServerResponse, error: unknown) {
+  sendJson(res, error instanceof ProfileConflictError ? 409 : 400, { error: errMessage(error) });
 }
 
 function configUiLanguage(configStore: ConfigStore): Language {
@@ -273,6 +284,7 @@ export function createConfigUiServer(
           },
           modelCatalog: UI_MODEL_CATALOG,
           activeProfile: profiles.active,
+          revisions: profiles.revisions,
           default: uiProfile(profiles.default),
           named: Object.fromEntries(
             Object.entries(profiles.named).map(([name, file]) => [name, uiProfile(file)]),
@@ -464,17 +476,20 @@ export function createConfigUiServer(
             });
             return;
           }
+          const revision = expectedRevision(req);
           if (logout) {
-            const loggedOut = await authBridge.logout(profile);
+            const loggedOut = await authBridge.logout(profile, revision);
             sendJson(res, 200, { loggedOut });
             return;
           }
           const loginMethod = body.method === "console" ? "console" : "oauth";
-          if (loginMethod === "console") await authBridge.startConsoleLogin(profile);
-          else await authBridge.startOAuthLogin(profile);
-          sendJson(res, 200, { started: true, method: loginMethod, profile });
+          const loginId =
+            loginMethod === "console"
+              ? await authBridge.startConsoleLogin(profile, revision)
+              : await authBridge.startOAuthLogin(profile, revision);
+          sendJson(res, 200, { started: true, method: loginMethod, profile, loginId });
         } catch (err) {
-          sendJson(res, 400, { error: errMessage(err) });
+          sendMutationError(res, err);
         }
         return;
       }
@@ -646,11 +661,11 @@ export function createConfigUiServer(
         }
         const body = parsed as { name?: unknown };
         try {
-          const activeProfile = await configStore.activate(body.name);
+          const activeProfile = await configStore.activate(body.name, expectedRevision(req));
           pinnedProfile = authBridge ? undefined : activeProfile;
           sendJson(res, 200, { activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
-          sendJson(res, 400, { error: errMessage(err) });
+          sendMutationError(res, err);
         }
         return;
       }
@@ -671,6 +686,7 @@ export function createConfigUiServer(
         }
         const data = body.data as Record<string, unknown>;
         let saved: ConfigFile = {};
+        let revision: string | undefined;
         try {
           await mutateConfigFile(
             (current) => {
@@ -678,26 +694,32 @@ export function createConfigUiServer(
               return saved;
             },
             normalizeConfigName(body.name),
-            { path: configStore.path },
+            {
+              path: configStore.path,
+              expectedRevision: expectedRevision(req),
+              onCommitted: (next) => {
+                revision = next;
+              },
+            },
           );
         } catch (err) {
           if (!(err instanceof BailianError) || err.exitCode !== ExitCode.USAGE) throw err;
-          sendJson(res, 400, { error: errMessage(err) });
+          sendMutationError(res, err);
           return;
         }
-        sendJson(res, 200, { saved: uiProfile(saved), uiLanguage: uiLanguage() });
+        sendJson(res, 200, { saved: uiProfile(saved), revision, uiLanguage: uiLanguage() });
         return;
       }
 
       if (path === "/api/profile" && method === "DELETE") {
         try {
           const name = normalizeConfigName(u.searchParams.get("name") ?? undefined);
-          const deleted = await deleteConfigProfile(name, configStore.path);
+          const deleted = await deleteConfigProfile(name, configStore.path, expectedRevision(req));
           const activeProfile = readActiveConfigName(configStore.path);
           if (deleted && name === pinnedProfile) pinnedProfile = undefined;
           sendJson(res, 200, { deleted, activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
-          sendJson(res, 400, { error: errMessage(err) });
+          sendMutationError(res, err);
         }
         return;
       }

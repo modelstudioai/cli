@@ -23,7 +23,7 @@ export interface ConfigStore {
   /** 读取所有 Profile 与持久化激活项。 */
   profiles(): ConfigProfiles;
   /** 激活已存在的命名 Profile；undefined/default 激活顶层配置。 */
-  activate(name?: unknown): Promise<string>;
+  activate(name?: unknown, expectedRevision?: string): Promise<string>;
   /** 校验激活目标并返回规范化展示名，不落盘。 */
   validateActivation(name?: unknown): string;
   path: string;
@@ -63,7 +63,7 @@ export function makeConfigStore(
       );
     },
     profiles: () => readConfigProfiles(configurationPath),
-    activate: (name) => activateConfigProfile(name, configurationPath),
+    activate: (name, revision) => activateConfigProfile(name, configurationPath, revision),
     validateActivation: (name) => validateConfigProfileActivation(name, configurationPath),
     get path() {
       return configurationPath;

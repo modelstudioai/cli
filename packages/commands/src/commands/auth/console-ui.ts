@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   maskToken,
   profileSite,
@@ -15,6 +16,8 @@ import { modelConnectionHint } from "../shared/model-base-url.ts";
  * user profile (name/avatar), so this exposes only which credential domains
  * resolve, the console region/site, and a masked token. */
 export interface AuthUiStatus {
+  revision: string;
+  loginId?: string;
   authenticated: boolean;
   methods: { apiKey: boolean; console: boolean; openapi: boolean };
   /** Model API key state, shown separately from console / OAuth login. */
@@ -41,14 +44,14 @@ export interface AuthUiBridge {
    * failure so the UI must not show "waiting for login". Later callback
    * failures are warned only.
    */
-  startOAuthLogin(profile?: string): Promise<void>;
+  startOAuthLogin(profile?: string, revision?: string): Promise<string>;
   /**
    * Start console browser login (compatible fallback). Same startup contract as
    * {@link startOAuthLogin}.
    */
-  startConsoleLogin(profile?: string): Promise<void>;
+  startConsoleLogin(profile?: string, revision?: string): Promise<string>;
   /** Log out of the bound Profile in the selected environment. */
-  logout(profile?: string): Promise<boolean>;
+  logout(profile?: string, revision?: string): Promise<boolean>;
 }
 
 /** Build the bridge from a command context (identity/settings/authStore). */
@@ -62,6 +65,16 @@ export function makeAuthUiBridge(ctx: {
   const { identity, localize, output } = ctx;
   const initialProfile = ctx.settings.configName ?? "default";
   const pre = ctx.settings.preControlPlane !== undefined;
+  // Polling may also see credentials written by another terminal. Only acknowledge
+  // the callback whose commit produced the current revision.
+  const completed = new Map<string, { loginId: string; revision: string }>();
+  function bindLogin(profile: string, revision?: string) {
+    const loginId = randomUUID();
+    const bound = ctx.authStore.bindProfile(profile, revision, (next) => {
+      completed.set(profile, { loginId, revision: next });
+    });
+    return { ...bound, loginId };
+  }
   const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     if (kind === "oauth") {
@@ -124,7 +137,9 @@ export function makeAuthUiBridge(ctx: {
   return {
     explicitProfile: ctx.authStore.explicitProfile,
     status(profile = initialProfile) {
-      const a = ctx.authStore.bindProfile(profile).authStore.describe();
+      const { authStore, revision } = ctx.authStore.bindProfile(profile);
+      const login = completed.get(profile);
+      const a = authStore.describe();
       const methods = {
         apiKey: !!a.apiKey,
         console: !!(a.console || a.aliyunOAuth?.console_enabled),
@@ -142,6 +157,8 @@ export function makeAuthUiBridge(ctx: {
             ? "openapi"
             : null;
       return {
+        revision,
+        loginId: login && login.revision === revision ? login.loginId : undefined,
         authenticated: methods.apiKey || methods.console || methods.openapi,
         methods,
         modelApiKey: {
@@ -160,9 +177,9 @@ export function makeAuthUiBridge(ctx: {
         masked,
       };
     },
-    startOAuthLogin(profile = initialProfile) {
-      const { settings, authStore } = ctx.authStore.bindProfile(profile);
-      return launchLogin("oauth", (notifyListening) =>
+    async startOAuthLogin(profile = initialProfile, revision) {
+      const { loginId, settings, authStore } = bindLogin(profile, revision);
+      await launchLogin("oauth", (notifyListening) =>
         runAliyunOAuthLogin({
           identity,
           settings,
@@ -172,13 +189,14 @@ export function makeAuthUiBridge(ctx: {
           onListening: notifyListening,
         }),
       );
+      return loginId;
     },
-    startConsoleLogin(profile = initialProfile) {
-      const { settings, authStore } = ctx.authStore.bindProfile(profile);
+    async startConsoleLogin(profile = initialProfile, revision) {
+      const { loginId, settings, authStore } = bindLogin(profile, revision);
       const origin = pre
         ? undefined
         : resolveConsoleOrigin(authStore.describe().console?.site ?? settings.consoleSite);
-      return launchLogin("console", (notifyListening) =>
+      await launchLogin("console", (notifyListening) =>
         runConsoleLogin(
           origin,
           { identity, settings, authStore, localize, output },
@@ -188,9 +206,10 @@ export function makeAuthUiBridge(ctx: {
           },
         ),
       );
+      return loginId;
     },
-    logout(profile = initialProfile) {
-      return ctx.authStore.bindProfile(profile).authStore.logout("all");
+    logout(profile = initialProfile, revision) {
+      return ctx.authStore.bindProfile(profile, revision).authStore.logout("all");
     },
   };
 }

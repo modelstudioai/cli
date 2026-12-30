@@ -31,7 +31,32 @@ interface HttpResult {
   text: string;
 }
 
-function httpJson(
+/** Simulate a fresh page unless the test explicitly supplies an older revision. */
+async function httpJson(
+  port: number,
+  method: string,
+  path: string,
+  opts?: { body?: unknown; headers?: Record<string, string> },
+): Promise<HttpResult> {
+  const url = new URL(path, "http://localhost");
+  if (
+    method !== "GET" &&
+    ["/api/profile", "/api/active", "/api/auth/login", "/api/auth/logout"].includes(url.pathname) &&
+    !opts?.headers?.["X-Profile-Revision"]
+  ) {
+    const config = await requestJson(port, "GET", `/api/config?token=${TOKEN}`);
+    const body = opts?.body as { name?: string; profile?: string } | undefined;
+    const name = body?.profile ?? body?.name ?? url.searchParams.get("name");
+    const revision = config.json.revisions?.[name || "default"] ?? "new";
+    return requestJson(port, method, path, {
+      ...opts,
+      headers: { ...opts?.headers, "X-Profile-Revision": revision },
+    });
+  }
+  return requestJson(port, method, path, opts);
+}
+
+function requestJson(
   port: number,
   method: string,
   path: string,
@@ -219,6 +244,76 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "UI (pre=%s) refuses stale edits, activation, deletion and account operations after a same-name Key change",
+  async (pre) => {
+    await withServer(
+      async (port) => {
+        const path = getConfigPath(pre ? {} : undefined);
+        await writeConfigFile({ api_key: teamKey, base_url: modelUrl }, "team", {
+          path,
+          activate: true,
+        });
+        const status = await httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        const config = await httpJson(port, "GET", `/api/config?token=${TOKEN}`);
+        const revision = status.json.revision;
+        expect(revision).toEqual(expect.any(String));
+        expect(config.json.revisions.team).toBe(revision);
+        const fresh = { api_key: "sk-local-new", base_url: "https://other.example.com" };
+        await writeConfigFile(fresh, "team", { path });
+        const headers = { "X-Profile-Revision": revision };
+        for (const command of ["login", "logout"]) {
+          const response = await httpJson(port, "POST", `/api/auth/${command}?token=${TOKEN}`, {
+            headers,
+            body: { profile: "team" },
+          });
+          expect(response.status).toBe(409);
+        }
+        for (const endpoint of ["profile", "active"]) {
+          const response = await httpJson(port, "POST", `/api/${endpoint}?token=${TOKEN}`, {
+            headers,
+            body: { name: "team", data: { base_url: modelUrl } },
+          });
+          expect(response.status).toBe(409);
+        }
+        const removed = await httpJson(port, "DELETE", `/api/profile?name=team&token=${TOKEN}`, {
+          headers,
+        });
+        expect(removed.status).toBe(409);
+        expect(readConfigFile("team", path)).toEqual(fresh);
+      },
+      undefined,
+      { pre },
+    );
+  },
+);
+
+test("UI applies a revision once, preserves unrelated changes and rejects missing revisions", async () => {
+  await withServer(
+    async (port) => {
+      const snapshot = await httpJson(port, "GET", `/api/config?token=${TOKEN}`);
+      const revision = snapshot.json.revisions.default;
+      await writeConfigFile({ timeout: 42 }, "unrelated");
+      const save = (timeout: number, version?: string) =>
+        requestJson(port, "POST", `/api/profile?token=${TOKEN}`, {
+          body: { name: "", data: { timeout } },
+          headers: version ? { "X-Profile-Revision": version } : {},
+        });
+      expect((await save(60)).status).toBe(409);
+      const writes = await Promise.all([save(65, revision), save(70, revision)]);
+      expect(writes.map((result) => result.status).sort((left, right) => left - right)).toEqual([
+        200, 409,
+      ]);
+      const saved = writes.find((result) => result.status === 200)!.json;
+      expect(saved.revision).not.toBe(revision);
+      expect((await save(75, saved.revision)).status).toBe(200);
+      expect(readConfigFile("unrelated").timeout).toBe(42);
+    },
+    undefined,
+    {},
+  );
+});
+
 test("UI login uses the selected Profile and site, including after an explicit --config", async () => {
   const oauth = vi.spyOn(aliyunLogin, "runAliyunOAuthLogin").mockResolvedValue(undefined);
   const consoleFlow = vi.spyOn(consoleLogin, "runConsoleLogin").mockResolvedValue(undefined);
@@ -234,11 +329,19 @@ test("UI login uses the selected Profile and site, including after an explicit -
         await httpJson(port, "POST", `/api/active?token=${TOKEN}`, { body: { name: "other" } });
         expect((await login("team", "oauth")).status).toBe(409);
         expect(oauth).toHaveBeenCalledTimes(1);
-        expect((await login("other", "console")).status).toBe(200);
+        const started = await login("other", "console");
+        expect(started.status).toBe(200);
         const [origin, deps] = consoleFlow.mock.calls[0]!;
         expect(origin).toBe(consoleLogin.resolveConsoleOrigin("international"));
         expect(deps.settings.configName).toBe("other");
         expect(deps.authStore.stored().apiKey).toBe(false);
+        const status = () => httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        expect((await status()).json.loginId).toBeUndefined();
+        await deps.authStore.login({ access_token: "fixture-console" });
+        expect(started.json.loginId).toEqual(expect.any(String));
+        expect((await status()).json.loginId).toBe(started.json.loginId);
+        await writeConfigFile({ access_token: "fixture-different-account" }, "other");
+        expect((await status()).json.loginId).toBeUndefined();
         expect(oauth.mock.calls[0]?.[0].authStore.describe().apiKey?.token).toBe(teamKey);
         await activateConfigProfile("default");
         const current = await httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
@@ -538,6 +641,7 @@ test("POST /api/auth/login: 启动预检失败时返回 400 而非 started:true"
   const authBridge = {
     explicitProfile: "default",
     status: () => ({
+      revision: "fixture",
       authenticated: false,
       methods: { apiKey: false, console: false, openapi: false },
       modelApiKey: { configured: false },

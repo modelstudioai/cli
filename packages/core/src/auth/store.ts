@@ -4,6 +4,7 @@ import {
   buildSettings,
   normalizeConfigName,
   readConfigFile,
+  readProfileSnapshot,
   mutateConfigFile,
 } from "../config/loader.ts";
 import { dirname } from "node:path";
@@ -89,7 +90,11 @@ export interface AuthStore {
   /** Only an explicit --config pins a long-running session independently of active_config. */
   readonly explicitProfile?: string;
   /** Pin a UI operation to an existing Profile without activating it on callback. */
-  bindProfile(profile: string): { authStore: AuthStore; settings: Settings };
+  bindProfile(
+    profile: string,
+    expectedRevision?: string,
+    onCommitted?: (revision: string) => void,
+  ): { authStore: AuthStore; settings: Settings; revision: string };
   /** Result of the last login committed by this store instance. */
   readonly lastLogin?: AuthLoginResult;
   /** 各域"将会解析出"的凭证快照(auth status 用)。 */
@@ -121,11 +126,16 @@ export interface AuthStore {
 export function makeAuthStore(
   sources: ResolutionSources,
   oauthDeps?: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter },
-  options: { store?: OAuthSecretStore; directory?: string; pinProfile?: boolean } = {},
+  options: {
+    store?: OAuthSecretStore;
+    directory?: string;
+    pinnedRevision?: string;
+    onCommitted?: (revision: string) => void;
+  } = {},
 ): AuthStore {
   const configName = sources.configName;
   const explicitProfile = sources.flags.config !== undefined;
-  const activateAfterLogin = explicitProfile && !options.pinProfile;
+  const activateAfterLogin = explicitProfile && options.pinnedRevision === undefined;
   const keyProfile = (key: string) =>
     resolveApiKeyLoginConfigName(key, configName, explicitProfile);
   const pre = sources.preControlPlane;
@@ -149,34 +159,39 @@ export function makeAuthStore(
   let lastLogin: AuthLoginResult | undefined;
   return {
     explicitProfile: explicitProfile ? (configName ?? "default") : undefined,
-    bindProfile(profile) {
+    bindProfile(profile, expectedRevision, onCommitted) {
       const name = normalizeConfigName(profile);
+      const { file, revision } = readProfileSnapshot(name, configurationPath, expectedRevision);
       const scoped = {
         ...sources,
         flags: { ...sources.flags, config: profile },
         configName: name,
         configPath: configurationPath,
-        file: readConfigFile(name, configurationPath, { tolerateInvalidOAuth: true }),
+        file,
       };
       return {
-        authStore: makeAuthStore(scoped, oauthDeps, { ...options, pinProfile: true }),
+        revision,
+        authStore: makeAuthStore(scoped, oauthDeps, {
+          ...options,
+          pinnedRevision: revision,
+          onCommitted,
+        }),
         settings: buildSettings(scoped),
       };
     },
     get lastLogin() {
       return lastLogin;
     },
-    // Read the config block live (not the startup `sources.file` snapshot) so
-    // long-lived processes like `config ui` reflect a fresh login without a
-    // restart. For one-shot commands this reads the same content the snapshot
-    // held, so behavior is unchanged.
+    // UI requests bind a fresh snapshot, so status and revision describe the same read.
     describe() {
-      const current = { ...sources, file: readBoundConfig() };
+      const current = options.pinnedRevision ? sources : { ...sources, file: readBoundConfig() };
+      if (options.pinnedRevision && current.file.aliyun_oauth)
+        parseAliyunOAuthProfile(current.file.aliyun_oauth);
       const state = describeAuthState(current);
       return canProvisionModelApiKey(current) ? { ...state, canProvisionModelApiKey: true } : state;
     },
     stored() {
-      const file = readRecoverableConfig();
+      const file = options.pinnedRevision ? sources.file : readRecoverableConfig();
       return {
         apiKey: !!file.api_key,
         console: !!(file.access_token || file.aliyun_oauth?.console_enabled),
@@ -250,7 +265,9 @@ export function makeAuthStore(
           activate: shouldActivate,
           path: configurationPath,
           tolerateInvalidOAuth: true,
-          requireExisting: options.pinProfile,
+          requireExisting: options.pinnedRevision !== undefined,
+          expectedRevision: options.pinnedRevision,
+          onCommitted: options.onCommitted,
         },
       );
       lastLogin = result;
@@ -308,7 +325,9 @@ export function makeAuthStore(
               activate: activateAfterLogin,
               path: configurationPath,
               tolerateInvalidOAuth: true,
-              requireExisting: options.pinProfile,
+              requireExisting: options.pinnedRevision !== undefined,
+              expectedRevision: options.pinnedRevision,
+              onCommitted: options.onCommitted,
             },
           );
         } catch (error) {
@@ -370,7 +389,8 @@ export function makeAuthStore(
       }
     },
     async logout(scope) {
-      const profile = readRecoverableConfig().aliyun_oauth;
+      const profile = (options.pinnedRevision ? sources.file : readRecoverableConfig())
+        .aliyun_oauth;
       const validProfile = strictOAuthProfile(profile);
       const reference = validProfile?.session_ref;
       const removeOAuth = scope === "all" || scope === "aliyun";
@@ -408,10 +428,15 @@ export function makeAuthStore(
             return existing;
           },
           configName,
-          { path: configurationPath, tolerateInvalidOAuth: true },
+          {
+            path: configurationPath,
+            tolerateInvalidOAuth: true,
+            expectedRevision: options.pinnedRevision,
+          },
         );
       if (!profile || scope === "openapi") return clearConfig();
       if (!validProfile) {
+        const cleared = options.pinnedRevision ? await clearConfig() : undefined;
         // A corrupted profile cannot be revoked; drop its secret by raw reference.
         const rawReference =
           typeof profile.session_ref === "string" ? profile.session_ref : undefined;
@@ -419,7 +444,7 @@ export function makeAuthStore(
           await getSecretStore()
             .remove(rawReference)
             .catch(() => {});
-        return clearConfig();
+        return cleared ?? clearConfig();
       }
       const sessionReference = validProfile.session_ref;
       return withFileLock(
@@ -430,40 +455,41 @@ export function makeAuthStore(
           const currentValid = strictOAuthProfile(current);
           if (pre && currentValid) validatePreAliyunProfile(currentValid);
           const raw = await getSecretStore().read(sessionReference);
+          const session = raw ? parseOAuthSession(raw) : undefined;
+          if (removeOAuth && session && currentValid) {
+            assertOAuthConfiguration(currentValid, session);
+            if (session.refreshToken && !oauthDeps)
+              throw new CredentialError(
+                "missing-aliyun-session",
+                "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
+              );
+          }
+          // For UI logout, claim the exact displayed version before removing or revoking any session.
+          const cleared = options.pinnedRevision ? await clearConfig() : undefined;
           if (removeOAuth) {
-            if (raw && currentValid) {
-              const session = parseOAuthSession(raw);
-              assertOAuthConfiguration(currentValid, session);
-              if (session.refreshToken) {
-                if (!oauthDeps)
-                  throw new CredentialError(
-                    "missing-aliyun-session",
-                    "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
-                  );
-                // Local sign-out must work offline; a failed revoke only leaves the
-                // server-side token alive until it expires, so warn instead of blocking.
-                try {
-                  await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
-                } catch {
-                  oauthDeps.warning?.({
-                    message: {
-                      "en-US":
-                        "Signed out locally, but the refresh token could not be revoked; it remains valid on the server until it expires.",
-                      "zh-CN": "已在本地退出，但未能撤销刷新令牌；它在服务端到期前仍然有效。",
-                    },
-                  });
-                }
+            if (session?.refreshToken && currentValid && oauthDeps) {
+              // Local sign-out must work offline; a failed revoke only leaves the
+              // server-side token alive until it expires, so warn instead of blocking.
+              try {
+                await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
+              } catch {
+                oauthDeps.warning?.({
+                  message: {
+                    "en-US":
+                      "Signed out locally, but the refresh token could not be revoked; it remains valid on the server until it expires.",
+                    "zh-CN": "已在本地退出，但未能撤销刷新令牌；它在服务端到期前仍然有效。",
+                  },
+                });
               }
             }
             await getSecretStore().remove(sessionReference);
-          } else if (raw) {
-            const session = parseOAuthSession(raw);
+          } else if (session) {
             await getSecretStore().write(
               sessionReference,
               JSON.stringify({ ...session, consoleTokens: {} }),
             );
           }
-          return clearConfig();
+          return cleared ?? clearConfig();
         },
         oauthLockTimeout(oauthDeps?.timeout),
       );
