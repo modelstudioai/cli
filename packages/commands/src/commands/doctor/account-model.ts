@@ -122,7 +122,7 @@ export async function readModelLimits(
   const workspace = settings.workspaceId;
   let result: unknown;
   if (route === "openapi") {
-    const host = tryModelStudioHost(client.baseUrl);
+    const host = tryModelStudioHost(client.routingBaseUrl);
     if (!host) {
       return {
         status: DoctorStatus.Unknown,

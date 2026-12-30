@@ -311,6 +311,11 @@ export class Client {
     return this.applyPreHost(origin);
   }
 
+  /** For regional service selection only. Send model requests to baseUrl. */
+  get routingBaseUrl(): string {
+    return this.deps.routingBaseUrl ?? this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+  }
+
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
@@ -423,9 +428,7 @@ export class Client {
   batchChatUrl(): string {
     if (
       this.usesTokenPlanConnection() ||
-      isNonBeijingDashScopeEndpoint(
-        this.deps.routingBaseUrl ?? this.deps.apiCred?.baseUrl ?? this.deps.baseUrl,
-      ) ||
+      isNonBeijingDashScopeEndpoint(this.routingBaseUrl) ||
       /^pre-dashscope-(?:intl|us)\.aliyuncs\.com$/.test(new URL(this.baseUrl).hostname)
     )
       return this.url(chatPath());
@@ -597,7 +600,7 @@ export class Client {
   ): Promise<unknown> => {
     const { settings } = this.deps;
     const target = options?.followModelRegion
-      ? catalogConsoleSettings(settings, this.baseUrl)
+      ? catalogConsoleSettings(settings, this.routingBaseUrl)
       : settings;
     return anonymousConsoleCall(target, this.consoleOptions)(api, data);
   };

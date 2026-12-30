@@ -904,10 +904,9 @@ async function checkTeamPlan(
   identity: Identity,
   secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
-  // `callTokenPlanApi` maps an unattributable base URL to cn-beijing, so without this
-  // gate a Singapore-only account got Beijing's seat list reported as its own. The
-  // model-limit row already refuses that guess; this row must not be the exception.
-  if (!tryModelStudioHost(ctx.client.baseUrl)) {
+  // Match the limits check for unknown model sites. Token Plan itself follows
+  // the independently configured control region.
+  if (!tryModelStudioHost(ctx.client.routingBaseUrl)) {
     const detail = localize({
       "en-US": "ModelStudio site could not be determined; no request was sent",
       "zh-CN": "无法判定 ModelStudio 站点；未发送请求",
