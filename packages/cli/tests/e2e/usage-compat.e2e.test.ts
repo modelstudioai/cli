@@ -58,7 +58,7 @@ describe("usage compatibility at product entry", () => {
   test("benefit parent and action are both runnable", async () => {
     const plan = await runCli(["benefit", "free-tier", "--dry-run", "--output", "json"]);
     expect(plan.exitCode, plan.stderr).toBe(0);
-    expect(JSON.parse(plan.stdout).api).toContain("queryFreeTierQuotaAsyn");
+    expect(JSON.parse(plan.stdout).api).toContain("queryFreeTierQuotaAsynV2");
     const gate = await runCli([
       "benefit",
       "free-tier",

@@ -10,7 +10,6 @@ import {
 import {
   finishQuotaReads,
   queryModelQuotas,
-  queryQuotaStatuses,
   requireQuotaStatuses,
   type QuotaReadFailure,
 } from "./quota-batches.ts";
@@ -21,11 +20,11 @@ import {
   quotaSwitchState,
 } from "./quota-filters.ts";
 import {
-  FREE_TIER_QUOTA_ASYN_API,
-  FREE_TIER_API,
+  FREE_TIER_QUOTA_V2_API,
+  quotaRequest,
   fetchAllModels,
-  FREE_TIER_MODEL_TYPES,
-  fetchFreeTierQuotasByModelTypes,
+  queryFreeTierQuotaAsynV2,
+  quotaModelTypes,
   resolveModelType,
   formatDate,
   renderFreeTierTable,
@@ -173,41 +172,18 @@ function createQuotaQuery(legacy: boolean) {
       }
 
       if (settings.dryRun) {
+        const data = quotaRequest(byName ? models : undefined);
         ctx.output.result({
-          api: legacy ? FREE_TIER_API : FREE_TIER_QUOTA_ASYN_API,
-          data: legacy
-            ? { queryFreeTierQuotaRequest: { models } }
-            : {
-                queryFreeTierQuotaRequest: byName
-                  ? {
-                      models,
-                      needFreeTierOnlyStatus: true,
-                      returnUnissuedModels: false,
-                    }
-                  : {
-                      modelTypes: modelTypes ?? FREE_TIER_MODEL_TYPES,
-                      needFreeTierOnlyStatus: true,
-                      returnUnissuedModels: false,
-                    },
-              },
+          api: FREE_TIER_QUOTA_V2_API,
+          data,
           ...(!legacy
             ? {
                 consoleScope: "account",
-                ...(!byName
-                  ? {
-                      requests: (modelTypes ?? FREE_TIER_MODEL_TYPES).map((modelType) => ({
-                        queryFreeTierQuotaRequest: {
-                          modelType,
-                          needOverviewInfo: false,
-                          needFreeTierOnlyStatus: true,
-                          returnUnissuedModels: false,
-                        },
-                      })),
-                    }
-                  : {}),
+                ...(!byName ? { requests: [data] } : {}),
                 pagination: showAll ? { all: true } : pageRequest(flags),
                 filters: {
                   quotaStatus,
+                  modelTypes,
                   sort: effectiveSort,
                   ...(expiringDays ? { expiring: expiringDays } : {}),
                   freeQuotaOnly: flags.freeQuotaOnly,
@@ -259,19 +235,26 @@ function createQuotaQuery(legacy: boolean) {
           }
         }
       }
-      if (legacy || byName) {
-        quotas = await queryModelQuotas(ctx.client, models, legacy ? "legacy" : "async", failures);
+      if (byName) {
+        quotas = await queryModelQuotas(ctx.client, models, failures);
         if (!quotas.length && failures.length) throw failures[0]!.error;
       } else {
-        const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
-          localize: ctx.localize,
-          modelTypes,
-          needFreeTierOnlyStatus: true,
-          returnUnissuedModels: false,
-        });
-        quotas = bundle.quotas;
-        for (const [name, modelType] of bundle.typeMap) typeMap.set(name, modelType);
+        quotas = await queryFreeTierQuotaAsynV2(ctx.client);
+        if (legacy) {
+          // Keep catalog scope and order without loading the full account once per batch.
+          const byModel = new Map(quotas.map((quota) => [quota.model, quota]));
+          quotas = [...new Set(models)].flatMap((model) => byModel.get(model) ?? []);
+        }
       }
+      quotas = quotas.filter((quota) => {
+        const types = quotaModelTypes(quota);
+        const type = modelTypes
+          ? modelTypes.find((selected) => types.includes(selected))
+          : types[0];
+        if (modelTypes && !type) return false;
+        if (type && !typeMap.has(quota.model)) typeMap.set(quota.model, type);
+        return true;
+      });
 
       if (legacy) {
         if (!modelFlag)
@@ -288,6 +271,7 @@ function createQuotaQuery(legacy: boolean) {
         const cutoff = Date.now() + expiringDays * 24 * 60 * 60 * 1000;
         quotas = quotas.filter(
           (quota) =>
+            quota.quotaValidityPeriod != null &&
             (legacy ? quota.quotaValidityPeriod > 0 : quota.quotaValidityPeriod >= Date.now()) &&
             quota.quotaValidityPeriod <= cutoff,
         );
@@ -321,11 +305,9 @@ function createQuotaQuery(legacy: boolean) {
         );
       }
 
-      if (legacy && quotas.length > 0) {
-        const filteredModels = quotas.map((quota) => quota.model);
-        const statuses = await queryQuotaStatuses(ctx.client, filteredModels, failures);
-        for (const status of statuses) {
-          stopMap.set(status.model, status.freeTierOnly);
+      if (legacy) {
+        for (const quota of quotas) {
+          if (quota.freeTierOnly !== undefined) stopMap.set(quota.model, quota.freeTierOnly);
         }
       }
 
@@ -340,7 +322,7 @@ function createQuotaQuery(legacy: boolean) {
             : null;
         const remainingPercent = quotaRemainingPercent(quota);
         const usageBand =
-          (!legacy && quota.quotaStatus !== "VALID") ||
+          (!legacy && quota.quotaStatus !== "VALID" && quota.quotaStatus !== "EXHAUST") ||
           remainingPercent == null ||
           usagePercent == null
             ? null

@@ -39,14 +39,7 @@ import {
   getTelemetryServiceStatus,
   unwrapConsolePrimitive,
 } from "../shared/telemetry.ts";
-import {
-  FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
-  formatDate,
-  extractQuotas,
-  extractFreeTierOnlyStatuses,
-  type FreeTierQuota,
-} from "../usage/shared.ts";
+import { queryFreeTierQuotaAsynV2, formatDate, type FreeTierQuota } from "../usage/shared.ts";
 import { readUsageOverview, resolveUsageQuery } from "../usage/model-usage-query.ts";
 import {
   TOKEN_PLAN_SUBSCRIPTION_API,
@@ -550,7 +543,6 @@ async function checkFreeTier(
   localize: Localize,
   identity: Identity,
   target?: string,
-  secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
   let models: string[];
   /**
@@ -618,13 +610,7 @@ async function checkFreeTier(
       },
     };
   }
-  const requested = new Set(models);
-  const result = await ctx.client.console<Record<string, unknown>>(FREE_TIER_API, {
-    queryFreeTierQuotaRequest: { models: [...requested] },
-  });
-  const quotas = extractQuotas(result).filter(
-    (quota) => typeof quota?.model === "string" && requested.has(quota.model),
-  );
+  const quotas = await queryFreeTierQuotaAsynV2(ctx.client, { models });
   const now = Date.now();
   const expiryKnown = (value: unknown): value is number =>
     typeof value === "number" && value > 0 && Number.isFinite(new Date(value).getTime());
@@ -643,11 +629,11 @@ async function checkFreeTier(
     const expiry = expiryKnown(quota.quotaValidityPeriod) ? quota.quotaValidityPeriod : undefined;
     const state: QuotaState = !measurable
       ? "unknown"
-      : expiry !== undefined && expiry <= now
+      : quota.quotaStatus === "EXPIRED" || (expiry !== undefined && expiry <= now)
         ? "expired"
         : // A balance of zero is spent whatever the service says about its status or
           // end date; the missing end date is carried as its own flag.
-          quota.quotaTotal === 0
+          quota.quotaStatus === "EXHAUST" || quota.quotaTotal === 0
           ? "exhausted"
           : quota.quotaStatus !== "VALID" || expiry === undefined
             ? "unknown"
@@ -665,7 +651,7 @@ async function checkFreeTier(
       !Number.isFinite(quota.quotaInitTotal) ||
       quota.quotaInitTotal <= 0 ||
       !expiryKnown(quota.quotaValidityPeriod) ||
-      (quota.quotaStatus !== "VALID" &&
+      (!["VALID", "EXHAUST", "EXPIRED"].includes(quota.quotaStatus) &&
         !(expiryKnown(quota.quotaValidityPeriod) && quota.quotaValidityPeriod <= now)),
   );
   /**
@@ -758,25 +744,13 @@ async function checkFreeTier(
       suggestionRisk: "read",
     };
   }
-  const stops = new Map<string, boolean>();
-  let failure: FieldVerdict | undefined;
-  try {
-    const raw = await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-      queryFreeTierOnlyStatusRequest: { models: sample.map((row) => row.quota.model) },
-    });
-    for (const row of extractFreeTierOnlyStatuses(raw))
-      if (typeof row?.freeTierOnly === "boolean") stops.set(row.model, row.freeTierOnly);
-  } catch (error) {
-    failure = queryVerdict(error, localize, identity);
-    evidence.push(errorText(error, secrets));
-  }
   const details = sample.map((row) => {
     const quota = row.quota;
     const expires = row.expiryKnown ? quota.quotaValidityPeriod : null;
     const expiryText = expires
       ? new Date(expires).toISOString()
       : localize({ "en-US": "unknown", "zh-CN": "未知" });
-    const autoStop = stops.get(quota.model) ?? null;
+    const autoStop = quota.freeTierOnly ?? null;
     const atEnd = row.state === "expired" || row.state === "exhausted";
     const behavior =
       autoStop === null
@@ -801,8 +775,7 @@ async function checkFreeTier(
       state: row.state,
     };
   });
-  const partial =
-    Boolean(failure) || incompleteRows.length > 0 || details.some((row) => row.auto_stop === null);
+  const partial = incompleteRows.length > 0 || details.some((row) => row.auto_stop === null);
   const expiryUnknownRows = quotaStates.filter((row) => !row.expiryKnown).length;
   return {
     status: warn
@@ -810,11 +783,7 @@ async function checkFreeTier(
       : partial || !active.length
         ? DoctorStatus.Unknown
         : DoctorStatus.Pass,
-    reason: warn
-      ? null
-      : partial || !active.length
-        ? (failure?.reason ?? DoctorReason.Inconclusive)
-        : null,
+    reason: warn ? null : partial || !active.length ? DoctorReason.Inconclusive : null,
     ...localizedHeadline(localize, {
       "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredRows.length > 0 ? `, ${expiredRows.length} expired` : ""}${unclassifiedRows.length > 0 ? `, ${unclassifiedRows.length} unclear` : ""}${sampleHeadlineEn}`,
       "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredRows.length > 0 ? `，已过期 ${expiredRows.length} 项` : ""}${unclassifiedRows.length > 0 ? `，${unclassifiedRows.length} 项无法判定` : ""}${sampleHeadlineZh}`,
@@ -840,13 +809,11 @@ async function checkFreeTier(
         status: details.every((row) => row.auto_stop !== null)
           ? DoctorStatus.Pass
           : DoctorStatus.Unknown,
-        reason: details.every((row) => row.auto_stop !== null)
-          ? null
-          : (failure?.reason ?? DoctorReason.NoData),
+        reason: details.every((row) => row.auto_stop !== null) ? null : DoctorReason.NoData,
       },
     ],
-    suggestion: failure?.suggestion ?? formatCommand(identity, "benefit free-tier"),
-    suggestionRisk: failure?.suggestionRisk ?? "read",
+    suggestion: formatCommand(identity, "benefit free-tier"),
+    suggestionRisk: "read",
   };
 }
 
@@ -1744,7 +1711,7 @@ export default defineCommand({
               fieldOf("account.free_tier"),
               localize,
               identity,
-              () => checkFreeTier(consoleSurface, localize, identity, model, secrets),
+              () => checkFreeTier(consoleSurface, localize, identity, model),
               withSecrets,
             )
           : skippedConsole(fieldOf("account.free_tier"), localize, identity, consoleSkipOptions),

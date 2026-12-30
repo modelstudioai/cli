@@ -3,9 +3,8 @@ import {
   fetchModelListAll,
   BailianError,
   ExitCode,
-  unwrapResponse,
+  unwrapConsoleResponse,
   type Client,
-  type LocalizedText,
 } from "bailian-cli-core";
 
 import {
@@ -91,16 +90,9 @@ export async function fetchAllModels(client: Client): Promise<ModelInfo[]> {
 // Free-tier quota
 // ---------------------------------------------------------------------------
 
-/** @deprecated Sync quota API; prefer FREE_TIER_QUOTA_ASYN_API (Web-aligned). */
-export const FREE_TIER_API = "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota";
-/** Async quota API used by the console Web (poll with taskId until freeTierQuotas). */
-export const FREE_TIER_QUOTA_ASYN_API =
-  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsyn";
-/** @deprecated Prefer needFreeTierOnlyStatus on the Asyn query. */
-export const FREE_TIER_ONLY_STATUS_API =
-  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierOnlyStatus";
+export const FREE_TIER_QUOTA_V2_API =
+  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2";
 
-/** Web free-tier tabs; one Asyn request per type avoids the 400+ model status batch. */
 export const FREE_TIER_MODEL_TYPES = [
   "Text",
   "Vision",
@@ -118,31 +110,22 @@ export interface FreeTierQuota {
   quotaInitTotal: number;
   quotaTotal: number;
   quotaTotalPercentage?: number;
-  quotaValidityPeriod: number;
+  quotaValidityPeriod?: number;
+  modelTypes?: string[];
   quotaStatus: string;
-  /** Present when needFreeTierOnlyStatus was requested on Asyn. */
+  /** An absent switch must never be interpreted as disabled. */
   freeTierOnly?: boolean;
 }
 
-export interface FreeTierOnlyStatus {
-  model: string;
-  freeTierOnly: boolean;
-}
-
-export type QueryFreeTierQuotaAsynOptions = {
-  signal?: AbortSignal;
-  needOverviewInfo?: boolean;
-  needFreeTierOnlyStatus?: boolean;
-  returnUnissuedModels?: boolean;
-} & (
-  | { models: string[]; modelType?: never }
-  | { modelType: FreeTierModelType; models?: never; localize: (text: LocalizedText) => string }
-);
-
-export interface FreeTierQuotaBundle {
-  quotas: FreeTierQuota[];
-  typeMap: Map<string, string>;
-  stopMap: Map<string, boolean>;
+export function quotaRequest(models?: string[], taskId?: string) {
+  return {
+    queryFreeTierQuotaRequestV2: {
+      ...(taskId ? { taskId } : models ? { models } : {}),
+      needOverviewInfo: false,
+      needFreeTierOnlyStatus: true,
+      returnUnissuedModels: false,
+    },
+  };
 }
 
 function isFreeTierQuota(row: unknown): row is FreeTierQuota {
@@ -154,155 +137,96 @@ function isFreeTierQuota(row: unknown): row is FreeTierQuota {
     quota.quotaStatus.trim().length > 0 &&
     Number.isFinite(quota.quotaInitTotal) &&
     Number.isFinite(quota.quotaTotal) &&
-    Number.isFinite(quota.quotaValidityPeriod) &&
+    (quota.quotaValidityPeriod == null || Number.isFinite(quota.quotaValidityPeriod)) &&
+    (quota.modelTypes === undefined ||
+      (Array.isArray(quota.modelTypes) &&
+        quota.modelTypes.every((type) => typeof type === "string"))) &&
     (quota.quotaTotalPercentage == null || Number.isFinite(quota.quotaTotalPercentage)) &&
     (quota.freeTierOnly === undefined || typeof quota.freeTierOnly === "boolean")
   );
 }
 
-export function extractQuotas(
-  result: unknown,
-  options?: QueryFreeTierQuotaAsynOptions,
-): FreeTierQuota[] {
-  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierQuotas;
-  // The legacy synchronous API can return unissued models without balances.
-  if (
-    !Array.isArray(rows) ||
-    !rows.every((row) =>
-      options ? isFreeTierQuota(row) : typeof row?.model === "string" && row.model.trim(),
-    )
-  ) {
-    throw new BailianError(
-      options?.modelType
-        ? options.localize({
-            "en-US": `Invalid free quota list for model type "${options.modelType}".`,
-            "zh-CN": `模型分类“${options.modelType}”返回的免费额度列表缺失或格式异常。`,
-          })
-        : "Missing or invalid free quota list for the requested models. / 指定模型的免费额度列表缺失或格式异常。",
-      ExitCode.GENERAL,
-    );
-  }
-  return rows;
-}
-
-export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
-  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierOnlyStatuses;
-  if (
-    !Array.isArray(rows) ||
-    !rows.every(
-      (row) =>
-        typeof row?.model === "string" && row.model.trim() && typeof row.freeTierOnly === "boolean",
-    )
-  ) {
-    throw new BailianError(
-      "Missing or invalid free quota only status list. / 用完即停状态列表缺失或格式异常。",
-      ExitCode.GENERAL,
-    );
-  }
-  return rows;
-}
-
-/**
- * Query free-tier quotas the same way as the console Web:
- * `queryFreeTierQuotaAsyn` + taskId poll, optionally with auto-stop status inline.
- */
-export async function queryFreeTierQuotaAsyn(
+// Unlike switch writes, V2 can echo taskId alongside a completed list. Check
+// every protocol layer before trusting even a well-formed list or task ID.
+async function readQuotaRows(
   client: Client,
-  options: QueryFreeTierQuotaAsynOptions,
+  models?: string[],
+  signal?: AbortSignal,
 ): Promise<FreeTierQuota[]> {
-  const returnUnissuedModels = options.returnUnissuedModels ?? false;
-  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? false;
-  const needOverviewInfo = options.needOverviewInfo ?? false;
-
-  const raw = await pollConsoleUntilDone(
-    client,
-    FREE_TIER_QUOTA_ASYN_API,
-    (taskId) => ({
-      queryFreeTierQuotaRequest: taskId
-        ? { taskId, returnUnissuedModels }
-        : {
-            ...(options.models ? { models: options.models } : {}),
-            ...(options.modelType ? { modelType: options.modelType } : {}),
-            needOverviewInfo,
-            needFreeTierOnlyStatus,
-            returnUnissuedModels,
-          },
-    }),
-    FREE_TIER_ASYN_MAX_POLLS,
-    options.signal,
-    { readOnly: true },
-  );
-
-  if (!raw) {
-    throw new BailianError("Timed out waiting for free-tier quota query.", ExitCode.TIMEOUT);
+  let taskId: string | undefined;
+  for (let attempt = 0; attempt < FREE_TIER_ASYN_MAX_POLLS; attempt++) {
+    signal?.throwIfAborted();
+    const raw = await client.console(FREE_TIER_QUOTA_V2_API, quotaRequest(models, taskId), {
+      readOnly: true,
+    });
+    const result = unwrapConsoleResponse(raw) as {
+      taskId?: unknown;
+      freeTierQuotas?: unknown;
+    } | null;
+    const rows = result?.freeTierQuotas;
+    if (Array.isArray(rows) && rows.every(isFreeTierQuota)) return rows;
+    if (rows !== undefined || typeof result?.taskId !== "string" || !result.taskId.trim()) {
+      throw new BailianError(
+        "Missing or invalid free quota list. / 免费额度列表缺失或格式异常。",
+        ExitCode.GENERAL,
+      );
+    }
+    taskId = result.taskId;
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
-
-  return extractQuotas(raw, options);
+  throw new BailianError(
+    "Timed out waiting for free-tier quota query. / 查询免费额度超时。",
+    ExitCode.TIMEOUT,
+  );
 }
 
-/**
- * Fetch issued free-tier quotas across the five Web model-type tabs in parallel.
- * Dedupes by model and builds typeMap / stopMap from the Asyn payload.
+/** V2 may return the entire account even when given a list of model names.
+ * Apply the requested scope locally before any consumer can select write targets.
  */
-export async function fetchFreeTierQuotasByModelTypes(
+export async function queryFreeTierQuotaAsynV2(
   client: Client,
-  options: {
-    localize: (text: LocalizedText) => string;
-    modelTypes?: readonly FreeTierModelType[];
-    needFreeTierOnlyStatus?: boolean;
-    returnUnissuedModels?: boolean;
-  },
-): Promise<FreeTierQuotaBundle> {
-  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? true;
-  const returnUnissuedModels = options.returnUnissuedModels ?? false;
-
-  const controller = new AbortController();
-  const groups = await Promise.all(
-    (options.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
-      modelType,
-      quotas: await queryFreeTierQuotaAsyn(client, {
-        modelType,
-        signal: controller.signal,
-        localize: options.localize,
-        needFreeTierOnlyStatus,
-        returnUnissuedModels,
-      }),
-    })),
-  ).catch((error: unknown) => {
-    controller.abort(error);
-    throw error;
-  });
-
-  const quotas: FreeTierQuota[] = [];
-  const typeMap = new Map<string, string>();
-  const stopMap = new Map<string, boolean>();
+  options: { models?: string[]; signal?: AbortSignal } = {},
+): Promise<FreeTierQuota[]> {
+  const rows = await readQuotaRows(client, options.models, options.signal);
+  const requested = options.models && new Set(options.models);
   const byModel = new Map<string, FreeTierQuota>();
-  for (const group of groups) {
-    for (const quota of group.quotas) {
-      const previous = byModel.get(quota.model);
-      if (typeof quota.freeTierOnly === "boolean") {
-        if (previous?.freeTierOnly !== undefined && previous.freeTierOnly !== quota.freeTierOnly) {
-          throw new BailianError(
-            options.localize({
-              "en-US": `Conflicting free quota only states for ${quota.model} in ${typeMap.get(quota.model)} and ${group.modelType}.`,
-              "zh-CN": `模型 ${quota.model} 在 ${typeMap.get(quota.model)} 和 ${group.modelType} 分类中的用完即停状态不一致。`,
-            }),
-            ExitCode.GENERAL,
-          );
-        }
-        if (previous) previous.freeTierOnly = quota.freeTierOnly;
-        stopMap.set(quota.model, quota.freeTierOnly);
+  for (const row of rows) {
+    if (requested && !requested.has(row.model)) continue;
+    const previous = byModel.get(row.model);
+    if (previous) {
+      if (
+        (previous.freeTierOnly !== undefined &&
+          row.freeTierOnly !== undefined &&
+          previous.freeTierOnly !== row.freeTierOnly) ||
+        previous.quotaStatus !== row.quotaStatus ||
+        previous.quotaTotal !== row.quotaTotal ||
+        previous.quotaInitTotal !== row.quotaInitTotal ||
+        previous.quotaValidityPeriod !== row.quotaValidityPeriod
+      ) {
+        throw new BailianError(
+          `Conflicting free quota records for ${row.model}. / 模型 ${row.model} 的免费额度记录不一致。`,
+          ExitCode.GENERAL,
+        );
       }
-      if (previous) continue;
-      // Merge subsequent categories into an owned copy, never into a response object.
-      const entry = { ...quota };
-      byModel.set(quota.model, entry);
-      quotas.push(entry);
-      typeMap.set(quota.model, group.modelType);
-    }
+      previous.freeTierOnly ??= row.freeTierOnly;
+      previous.modelTypes = [
+        ...new Set([...(previous.modelTypes ?? []), ...(row.modelTypes ?? [])]),
+      ];
+    } else byModel.set(row.model, { ...row });
   }
+  if (!requested) return [...byModel.values()];
+  return [...requested].flatMap((model) => byModel.get(model) ?? []);
+}
 
-  return { quotas, typeMap, stopMap };
+/** Keep the established CLI categories while V2 uses the model center taxonomy. */
+export function quotaModelTypes(quota: FreeTierQuota): string[] {
+  return (quota.modelTypes ?? []).map((type) => {
+    if (type === "Voice") return "Audio";
+    if (type === "Vector") return "Embedding";
+    if (type === "Realtime")
+      return /(?:^|-)omni(?:-|$)/i.test(quota.model) ? "Multimodal" : "Audio";
+    return type;
+  });
 }
 
 /** Remaining percentage for a quota row, or null when it is unavailable/expired. */
@@ -313,7 +237,12 @@ export function quotaRemainingPercent(quota: FreeTierQuota): number | null {
 }
 
 function isExpired(quota: FreeTierQuota): boolean {
-  return quota.quotaValidityPeriod > 0 && quota.quotaValidityPeriod < Date.now();
+  return (
+    quota.quotaStatus === "EXPIRED" ||
+    (quota.quotaValidityPeriod != null &&
+      quota.quotaValidityPeriod > 0 &&
+      quota.quotaValidityPeriod < Date.now())
+  );
 }
 
 export interface FreeTierTableOptions {

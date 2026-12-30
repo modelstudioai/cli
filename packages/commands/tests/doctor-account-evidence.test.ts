@@ -950,13 +950,14 @@ test.each(["visible", "visible-no-total", "partial", "absent", "ambiguous"] as c
           return Response.json({ openStatus: true, instanceStatus: "Ready" });
         throw new Error(`unexpected telemetry request: ${api}`);
       }
-      if (api.endsWith("queryFreeTierQuota"))
+      if (api.endsWith("queryFreeTierQuotaAsynV2"))
         return Response.json({
           data: {
             data: {
               freeTierQuotas: [
                 {
                   model: "fixture",
+                  freeTierOnly: mode === "partial" ? undefined : true,
                   quotaStatus: "VALID",
                   quotaInitTotal: 12,
                   quotaTotal: 0,
@@ -966,12 +967,6 @@ test.each(["visible", "visible-no-total", "partial", "absent", "ambiguous"] as c
             },
           },
         });
-      if (api.endsWith("queryFreeTierOnlyStatus"))
-        return mode === "partial"
-          ? Response.json({}, { status: 403 })
-          : Response.json({
-              data: { data: { freeTierOnlyStatuses: [{ model: "fixture", freeTierOnly: true }] } },
-            });
       if (api.endsWith("/usage"))
         return Response.json({ per1MonthPercentage: 0.5, per1MonthResetTime: now });
       throw new Error(`unexpected request: ${api}`);
@@ -1071,15 +1066,16 @@ test("without --model, free_tier queries only the first catalog page", async () 
         data: { DataV2: { data: { data: { total: 80, list: models } } } },
       });
     }
-    if (api.endsWith("queryFreeTierQuota")) {
+    if (api.endsWith("queryFreeTierQuotaAsynV2")) {
       if (typeof init?.body !== "string") throw new Error("Expected Console gateway form data");
       const { Data: data } = JSON.parse(new URLSearchParams(init.body).get("params")!);
-      const models = data.queryFreeTierQuotaRequest.models as string[];
+      const models = data.queryFreeTierQuotaRequestV2.models as string[];
       queried.push(models);
       return Response.json({
         data: {
           data: {
             freeTierQuotas: models.slice(0, 1).map((model) => ({
+              freeTierOnly: true,
               model,
               quotaStatus: "VALID",
               quotaInitTotal: 10,
@@ -1087,13 +1083,6 @@ test("without --model, free_tier queries only the first catalog page", async () 
               quotaValidityPeriod: Date.now() + 60_000,
             })),
           },
-        },
-      });
-    }
-    if (api.endsWith("queryFreeTierOnlyStatus")) {
-      return Response.json({
-        data: {
-          data: { freeTierOnlyStatuses: [{ model: "fixture-model-1", freeTierOnly: true }] },
         },
       });
     }
@@ -1139,7 +1128,7 @@ test("an unstated catalog total is reported as unknown, not as the page length",
         },
       });
     }
-    if (api.endsWith("queryFreeTierQuota")) {
+    if (api.endsWith("queryFreeTierQuotaAsynV2")) {
       return Response.json({
         data: {
           data: {
@@ -1155,9 +1144,6 @@ test("an unstated catalog total is reported as unknown, not as the page length",
           },
         },
       });
-    }
-    if (api.endsWith("queryFreeTierOnlyStatus")) {
-      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
     }
     return rejectUnexpectedRequest(url);
   });
@@ -1193,7 +1179,7 @@ test.each([
           },
         });
       }
-      if (api.endsWith("queryFreeTierQuota")) {
+      if (api.endsWith("queryFreeTierQuotaAsynV2")) {
         return Response.json({
           data: {
             data: {
@@ -1210,8 +1196,6 @@ test.each([
           },
         });
       }
-      if (api.endsWith("queryFreeTierOnlyStatus"))
-        return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
       return rejectUnexpectedRequest(url);
     });
     const rows = await report([], { access_token: "fixture-console", language: "en-US" });
@@ -1316,7 +1300,7 @@ test("no measurable quota rows produce unknown counts, not exact zeroes", async 
     const url = requestUrl(input);
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
@@ -1348,7 +1332,7 @@ test("a zero balance with no stated end date is counted, not left between the tw
         },
       });
     }
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({
         data: {
           data: {
@@ -1388,8 +1372,6 @@ test("a zero balance with no stated end date is counted, not left between the tw
           },
         },
       });
-    if (api.endsWith("queryFreeTierOnlyStatus"))
-      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
     return rejectUnexpectedRequest(url);
   });
   const rows = await report([], { access_token: "fixture-console", language: "en-US" });
@@ -1436,7 +1418,7 @@ test("a temporary credential is marked as unreplayable and never enters the repo
     sent.push(Object.fromEntries(new Headers(init?.headers ?? {})));
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
@@ -1484,7 +1466,7 @@ test("a temporary credential adds a re-entry note to the text report only when i
     const url = requestUrl(input);
     const api = url.searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
-    if (api.endsWith("queryFreeTierQuota"))
+    if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
     if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
     if (url.pathname.endsWith("/models/limits"))
