@@ -101,7 +101,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -134,7 +133,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -163,7 +161,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -190,7 +187,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -228,7 +224,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -262,7 +257,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -288,7 +282,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -332,7 +325,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -384,7 +376,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -437,7 +428,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -467,7 +457,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -482,7 +471,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -507,7 +495,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -538,7 +525,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -578,7 +564,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -614,7 +599,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -658,7 +642,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -706,7 +689,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -745,7 +727,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);
@@ -766,7 +747,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode).toBe(2);
@@ -793,7 +773,6 @@ describe("e2e: text chat builtin tools", () => {
         BAILIAN_CONFIG_DIR: isolatedDirectory,
         HOME: isolatedDirectory,
         USERPROFILE: isolatedDirectory,
-        DASHSCOPE_API_KEY: "sk-test",
       },
     );
     expect(exitCode, stderr).toBe(0);

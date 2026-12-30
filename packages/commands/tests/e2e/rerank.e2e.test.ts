@@ -208,7 +208,7 @@ describe("e2e: rerank", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+      isolatedEnv(),
     );
     expect(ok.exitCode, ok.stderr).toBe(0);
     expect(
@@ -232,7 +232,7 @@ describe("e2e: rerank", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+      isolatedEnv(),
     );
     expect(keepFalse.exitCode, keepFalse.stderr).toBe(0);
     expect(
@@ -294,7 +294,7 @@ describe("e2e: rerank", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+      isolatedEnv(),
     );
     expect(dryRun.exitCode, dryRun.stderr).toBe(0);
     const data = parseStdoutJson<{
@@ -402,7 +402,7 @@ describe("e2e: rerank", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+      isolatedEnv(),
     );
     expect(ok.exitCode, ok.stderr).toBe(0);
     expect(
@@ -614,7 +614,7 @@ describe("e2e: rerank", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+      isolatedEnv(),
     );
     expect(warned.exitCode, warned.stderr).toBe(0);
     expect(warned.stderr).toMatch(/return_documents|本地输入做预览/);

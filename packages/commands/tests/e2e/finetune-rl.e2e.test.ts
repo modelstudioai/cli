@@ -13,9 +13,10 @@ import {
 import { FINETUNE_ROUTES } from "./topic-routes.ts";
 import * as core from "bailian-cli-core";
 
-// A dummy key keeps the offline cases hermetic; the confirmation gate runs
-// before auth, and dry-run swallows credential resolution for these commands.
-const DUMMY_KEY = ["--api-key", "e2e-dummy-key"];
+// Previews validate any supplied Key and URL as a pair, just like execution.
+const KEY_FLAG = ["--api-key", "e2e-dummy-key"];
+// The shared endpoint lets OPD resource tests specify their own workspace.
+const DUMMY_KEY = [...KEY_FLAG, "--base-url", "https://trial.cn-beijing.maas.aliyuncs.com"];
 
 describe("e2e: finetune rl/opd/runtime help", () => {
   test("rl group lists the job subcommands", async () => {
@@ -876,7 +877,7 @@ describe("e2e: finetune rl/opd offline contracts", () => {
       "--hp",
       "n_epochs=1",
       "--yes",
-      ...DUMMY_KEY,
+      ...KEY_FLAG,
       "--base-url",
       "https://ws-test.cn-beijing.maas.aliyuncs.com",
       "--output",
@@ -1287,7 +1288,7 @@ describe("e2e: finetune rl/opd offline contracts", () => {
         "params",
         "--base-model",
         "qwen3.5-9b",
-        ...DUMMY_KEY,
+        ...KEY_FLAG,
         "--base-url",
         "https://ws-model.cn-beijing.maas.aliyuncs.com",
         "--dry-run",
@@ -1836,7 +1837,7 @@ describe("e2e: finetune rl region availability", () => {
           "get",
           "--job-id",
           "rl-job-example",
-          ...DUMMY_KEY,
+          ...KEY_FLAG,
           "--base-url",
           baseUrl,
           "--output",
@@ -1859,7 +1860,7 @@ describe("e2e: finetune rl region availability", () => {
       "--job-id",
       "rl-job-example",
       "--dry-run",
-      ...DUMMY_KEY,
+      ...KEY_FLAG,
       ...INTL_BASE_URL,
       "--output",
       "json",

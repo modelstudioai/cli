@@ -596,10 +596,12 @@ test("HappyWan dry-run with a local image does not upload", async () => {
       "--dry-run",
       "--output",
       "json",
+      "--api-key",
+      "test-key",
       "--base-url",
       "https://workspace.example.test",
     ],
-    { ...EMPTY_MODEL_ENV, DASHSCOPE_API_KEY: "test-key" },
+    EMPTY_MODEL_ENV,
   );
   expect(exitCode, stderr).toBe(0);
   expect(fetchMock).not.toHaveBeenCalled();
@@ -623,7 +625,7 @@ test("happywan-prime-us preserves the selected gateway", async () => {
       "--output",
       "json",
     ],
-    { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
+    { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test" },
   );
   expect(exitCode, stderr).toBe(0);
   expect(stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
@@ -669,13 +671,15 @@ test("us-east-1 previews local first-frame upload", async () => {
       "Synthetic fixture",
       "--image",
       image,
+      "--api-key",
+      "test-key",
       "--base-url",
       "https://ws_test.us-east-1.maas.aliyuncs.com",
       "--dry-run",
       "--output",
       "json",
     ],
-    { ...EMPTY_MODEL_ENV, DASHSCOPE_API_KEY: "test-key" },
+    EMPTY_MODEL_ENV,
   );
   expect(exitCode, stderr).toBe(0);
   expect(stdout).toContain("pending-upload");

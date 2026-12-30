@@ -12,6 +12,8 @@ interface DryRunBody {
 }
 
 describe("e2e: knowledge stats dry-run", () => {
+  const futureDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const previewEnv = { DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
   test("--dry-run 正常日期范围输出正确时间戳", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_STATS_ROUTES,
@@ -30,7 +32,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<DryRunBody>(stdout);
@@ -53,13 +55,13 @@ describe("e2e: knowledge stats dry-run", () => {
         "--start",
         "2026-07-30",
         "--end",
-        "2026-12-31",
+        futureDate,
         "--workspace-id",
         "ws_test",
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     const afterRun = Math.floor(Date.now() / 1000);
     expect(exitCode, stderr).toBe(0);
@@ -81,13 +83,13 @@ describe("e2e: knowledge stats dry-run", () => {
         "--index-id",
         "idx_test",
         "--start",
-        "2026-12-31",
+        futureDate,
         "--workspace-id",
         "ws_test",
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/future/i);
@@ -109,7 +111,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/Invalid time value/i);
@@ -135,7 +137,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<DryRunBody>(stdout);
@@ -147,7 +149,7 @@ describe("e2e: knowledge stats dry-run", () => {
     const { exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_STATS_ROUTES,
       ["knowledge", "stats", "--dry-run", "--workspace-id", "ws_test"],
-      { DASHSCOPE_API_KEY: "sk-fake-for-dryrun" },
+      previewEnv,
     );
     expect(exitCode).toBe(2);
   });

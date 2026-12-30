@@ -285,11 +285,16 @@ describe("pre-release control-plane isolation", () => {
     expect(() => readConfigFile("team", markerCopy)).toThrow(/environment/i);
     const selected = buildSources({}, undefined, pre);
     expect(selected.configName).toBe("team");
-    expect(selected.file.access_key_id).toBe("pre-ak");
+    expect(selected.file).toMatchObject({
+      access_key_id: "pre-ak",
+      api_key: MODEL_KEY,
+      base_url: "https://model.example.test",
+    });
     expect(buildSources({ config: "default" }, undefined, pre).file.access_key_id).toBeUndefined();
     expect(await auth.logout("all")).toBe(true);
     const remaining = readConfigFile("team", auth.path);
-    expect(remaining).toMatchObject({ api_key: MODEL_KEY, base_url: "https://model.example.test" });
+    expect(remaining.api_key).toBeUndefined();
+    expect(remaining.base_url).toBeUndefined();
     expect(remaining.access_key_id).toBeUndefined();
     expect(readConfigFile("team", onlinePath).access_key_id).toBe("online-ak");
     expect(transport).not.toHaveBeenCalled();

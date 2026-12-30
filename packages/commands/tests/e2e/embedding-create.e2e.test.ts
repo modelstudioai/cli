@@ -185,7 +185,7 @@ describe("e2e: embedding create", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+      isolatedEnv(),
     );
     expect(ok.exitCode, ok.stderr).toBe(0);
     const data = parseStdoutJson<{
@@ -208,7 +208,7 @@ describe("e2e: embedding create", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+      isolatedEnv(),
     );
     expect(alwaysFuse.exitCode, alwaysFuse.stderr).toBe(0);
     const alwaysData = parseStdoutJson<{
@@ -221,7 +221,7 @@ describe("e2e: embedding create", () => {
     const spaced = await runCommandInProcess(
       EMBEDDING_ROUTES,
       ["embedding", "create", "--text", "  hello  ", "--dry-run", "--output", "json"],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+      isolatedEnv(),
     );
     expect(spaced.exitCode, spaced.stderr).toBe(0);
     expect(
@@ -273,7 +273,7 @@ describe("e2e: embedding create", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+      isolatedEnv(),
     );
     expect(text.exitCode, text.stderr).toBe(0);
     const textData = parseStdoutJson<{
@@ -314,7 +314,7 @@ describe("e2e: embedding create", () => {
         "--output",
         "json",
       ],
-      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+      isolatedEnv(),
     );
     expect(multimodal.exitCode, multimodal.stderr).toBe(0);
     const multiData = parseStdoutJson<{
