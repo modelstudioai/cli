@@ -16,8 +16,8 @@ import {
 } from "bailian-cli-core";
 import * as commands from "bailian-cli-commands";
 import { stageConnection } from "../src/commands/token-plan/connect.ts";
+import { comparePersonalKey } from "../src/commands/token-plan/key.ts";
 import { VALID_AGENT_NAMES } from "../src/commands/config/agent/writers.ts";
-import { cardRef } from "../src/commands/token-plan/card-ref.ts";
 let home: IsolatedHomeHandle;
 let secretFile: string;
 beforeEach(() => {
@@ -57,7 +57,7 @@ function setup(
     resolveOpenApiHost: (host: string) => host,
     openApiQueryJson,
     console: call,
-    prepareConsoleCredential: async () => ({ site: "domestic" }),
+    prepareConsoleCredential: async () => ({ site: "domestic", region: "cn-beijing" }),
   };
   const ctx = {
     identity: { binName: "bl", version: "test", clientName: "fixture", npmPackage: "fixture" },
@@ -78,14 +78,186 @@ function setup(
   return { ctx, result, openApiQueryJson, call, execute, prepare };
 }
 const secret = "sk-sp-fixture-private";
+const derivedPath = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/api-keys/42/derived-keys";
+const derivedKey = {
+  parentKeyId: "42",
+  childKeyId: "9007199254740993",
+  maskApikey: "sk-sp-****vate",
+};
+const keyRoot = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/api-keys/";
+const loginInfo = "zeldaEasy.cornerstone-portal.cs-console.loginInfo";
+const resetReads = [
+  [loginInfo, {}],
+  [keyRoot + "getKeyByUid", {}],
+];
+function login(uid = "101", parentUid = "100") {
+  const data = { loginStatus: "ALIYUN_LOGINED", aliyun: { uid, parentUid } };
+  return { data: { success: true, DataV2: { data: { success: true, data } } } };
+}
+async function reviewReset(fixture: ReturnType<typeof setup>) {
+  const review = await fixture.prepare(commands.tokenPlanKeyReset);
+  expect(review?.confirmation?.matched).toBe(false);
+  expect(review?.preview).toMatchObject({
+    accountId: "100",
+    userId: "101",
+    site: "domestic",
+    keyId: fixture.ctx.flags.childKeyId ?? "42",
+    affectedApplications: "unknown",
+  });
+  expect(JSON.stringify(review)).not.toMatch(/sk-sp-|masked-value/);
+  expect(existsSync(secretFile)).toBe(false);
+  fixture.ctx.flags.confirmTarget = review?.data.confirmTarget;
+  fixture.call.mockClear();
+}
+test("personal key IDs preserve large child IDs and connect accepts a child mask", async () => {
+  const fixture = setup({ includeDerived: true }, undefined, (api) => {
+    if (api.endsWith("getKeyByUid")) return { keyId: 42, maskApikey: "sk-sp-****else" };
+    expect(api).toBe(derivedPath + "/list");
+    return { items: [{ ...derivedKey, apikey: secret, name: "private-name" }] };
+  });
+  const result = await fixture.execute(commands.tokenPlanKeyGet);
+  expect(result).toMatchObject({ keyId: 42, childKeyIds: [derivedKey.childKeyId] });
+  expect(JSON.stringify(result)).not.toMatch(/sk-sp-|private-name/);
+  expect(await comparePersonalKey(fixture.ctx.client as unknown as Client, secret)).toBe(
+    "mask_consistent",
+  );
+});
+test.each(["create", "reset"])(
+  "child %s checks the child list and protects the secret",
+  async (operation) => {
+    const create = operation === "create";
+    const fixture = setup(
+      {
+        secretFile,
+        parentKeyId: "42",
+        ...(create
+          ? { name: " Dev ", description: " local " }
+          : { childKeyId: derivedKey.childKeyId }),
+      },
+      undefined,
+      (api) => {
+        if (api === loginInfo) return login();
+        if (api.endsWith("getKeyByUid")) return { keyId: 42 };
+        return api.endsWith("/list") ? { items: [derivedKey] } : { ...derivedKey, apikey: secret };
+      },
+    );
+    if (!create) await reviewReset(fixture);
+    const result = await fixture.execute(
+      create ? commands.tokenPlanKeyCreate : commands.tokenPlanKeyReset,
+    );
+    const checks = [...resetReads, [derivedPath + "/list", {}]];
+    expect(fixture.call.mock.calls).toEqual([
+      ...(create ? [] : [...checks, ...checks]),
+      [
+        create ? derivedPath : derivedPath + "/" + derivedKey.childKeyId + "/reset",
+        create ? { name: "Dev", description: "local" } : {},
+      ],
+      [derivedPath + "/list", {}],
+    ]);
+    expect(result).toMatchObject({ keyId: derivedKey.childKeyId, state: "ok" });
+    const text = fixture.result.mock.calls[0][1].text;
+    expect(text).toContain(derivedKey.childKeyId);
+    expect(text).toContain("/apps/anthropic");
+    expect(text).not.toContain(secret);
+    if (!create) expect(text).toContain("old key is invalid");
+    expect(JSON.stringify(result)).not.toContain("sk-sp-");
+    expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
+  },
+);
+test.each(["account", "user", "site", "key", "file", "lookup failure"])(
+  "a change at final reset verification stops before file reservation or submission: %s",
+  async (change) => {
+    let changed = false;
+    const fixture = setup({ secretFile }, undefined, (api) => {
+      if (api === loginInfo)
+        return login(
+          changed && change === "user" ? "102" : "101",
+          changed && change === "account" ? "200" : "100",
+        );
+      if (changed && change === "lookup failure") throw new Error("Cannot verify " + secret);
+      return { keyId: changed && change === "key" ? 43 : 42, apikey: secret };
+    });
+    await reviewReset(fixture);
+    const command = commands.tokenPlanKeyReset;
+    const prepared = await fixture.prepare(command);
+    expect(prepared?.confirmation?.matched).toBe(true);
+    changed = true;
+    const alternate = secretFile + "-other";
+    if (change === "file") fixture.ctx.flags.secretFile = alternate;
+    if (change === "site")
+      fixture.ctx.client.prepareConsoleCredential = async () => ({
+        site: "international",
+        region: "cn-beijing",
+      });
+    await expect(
+      command.run({ ...fixture.ctx, confirmed: true, prepared: prepared?.data } as never),
+    ).rejects.toThrow(
+      change === "lookup failure" ? "Cannot verify [REDACTED]" : "Reset target changed",
+    );
+    expect(fixture.call.mock.calls).toEqual([...resetReads, ...resetReads]);
+    expect(fixture.result).not.toHaveBeenCalled();
+    expect(existsSync(secretFile) || existsSync(alternate)).toBe(false);
+  },
+);
+test.each([
+  "no account",
+  "no key",
+  "other parent",
+  "missing child",
+  "wrong owner",
+  "duplicate child",
+])("reset refuses unverifiable ownership: %s", async (problem) => {
+  const fixture = setup(
+    { secretFile, parentKeyId: "42", childKeyId: derivedKey.childKeyId },
+    undefined,
+    (api) => {
+      if (api === loginInfo) return problem === "no account" ? login("invalid") : login();
+      if (api.endsWith("getKeyByUid"))
+        return problem === "no key" ? null : { key_id: problem === "other parent" ? 99 : 42 };
+      if (problem === "wrong owner") return { items: [{ ...derivedKey, parentKeyId: 77 }] };
+      return { items: problem === "duplicate child" ? [derivedKey, derivedKey] : [] };
+    },
+  );
+  await expect(fixture.prepare(commands.tokenPlanKeyReset)).rejects.toThrow(/account|key/i);
+  const calls = fixture.call.mock.calls.map(([api]) => api);
+  expect(calls).toEqual([
+    loginInfo,
+    ...(problem === "no account" ? [] : [keyRoot + "getKeyByUid"]),
+    ...(["missing child", "wrong owner", "duplicate child"].includes(problem)
+      ? [derivedPath + "/list"]
+      : []),
+  ]);
+  expect(existsSync(secretFile)).toBe(false);
+});
+test("unrelated child list cannot confirm delivery or authorize connect", async () => {
+  const fixture = setup({ secretFile, parentKeyId: "42" }, undefined, (api) => {
+    if (api.endsWith("getKeyByUid")) return { keyId: 42, maskApikey: "sk-sp-****else" };
+    if (api.endsWith("/list")) return { items: [{ ...derivedKey, parentKeyId: "43" }] };
+    return { ...derivedKey, apikey: secret };
+  });
+  await expect(fixture.execute(commands.tokenPlanKeyCreate)).rejects.toThrow("Keep");
+  expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
+  expect(await comparePersonalKey(fixture.ctx.client as unknown as Client, secret)).toBe(
+    "unverified",
+  );
+});
 test.each(["sk-sp-****abcd", "sk-sp-", "sk-sp-has space", "not-a-key", "sk-sp-value\n"])(
   "personal create and reset reject incomplete secrets without retry: %j",
   async (invalidKey) => {
     for (const command of [commands.tokenPlanKeyCreate, commands.tokenPlanKeyReset]) {
-      const fixture = setup({ secretFile }, undefined, () => ({ key_id: 42, apikey: invalidKey }));
+      const fixture = setup({ secretFile }, undefined, (api) => {
+        if (api === loginInfo) return login();
+        if (api.endsWith("getKeyByUid")) return { key_id: 42 };
+        return { key_id: 42, apikey: invalidKey };
+      });
+      const reset = command === commands.tokenPlanKeyReset;
+      if (reset) await reviewReset(fixture);
       await expect(fixture.execute(command)).rejects.toThrow("Full Token Plan key unavailable");
       expect(existsSync(secretFile)).toBe(false);
-      expect(fixture.call).toHaveBeenCalledTimes(1);
+      expect(fixture.call.mock.calls).toEqual([
+        ...(reset ? [...resetReads, ...resetReads] : []),
+        reset ? [keyRoot + "resetByUid", {}] : [keyRoot + "create", { name: "CLI" }],
+      ]);
       expect(fixture.result.mock.calls[0][0]).toMatchObject({
         state: "pending",
         automaticRetry: false,
@@ -97,18 +269,25 @@ test.each(["sk-sp-****abcd", "sk-sp-", "sk-sp-has space", "not-a-key", "sk-sp-va
 test.each([commands.tokenPlanKeyCreate, commands.tokenPlanKeyReset])(
   "personal write reserves a private file, verifies ID and hides both representations",
   async (command) => {
-    const fixture = setup({ secretFile }, undefined, (api) =>
-      api.endsWith("getKeyByUid")
+    const fixture = setup({ secretFile }, undefined, (api) => {
+      if (api === loginInfo) return login();
+      return api.endsWith("getKeyByUid")
         ? { key_id: 42, mask_apikey: "masked-value" }
-        : { key_id: 42, apikey: secret, mask_apikey: "masked-value" },
-    );
+        : { key_id: 42, apikey: secret, mask_apikey: "masked-value" };
+    });
+    const reset = command === commands.tokenPlanKeyReset;
+    if (reset) await reviewReset(fixture);
     expect((await fixture.execute(command)).state).toBe("ok");
-    expect(fixture.call).toHaveBeenCalledTimes(2);
+    expect(fixture.call.mock.calls).toEqual([
+      ...(reset ? [...resetReads, ...resetReads] : []),
+      reset ? [keyRoot + "resetByUid", {}] : [keyRoot + "create", { name: "CLI" }],
+      [keyRoot + "getKeyByUid", {}],
+    ]);
     expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
     expect(statSync(secretFile).mode & 0o077).toBe(0);
     expect(JSON.stringify(fixture.result.mock.calls)).not.toMatch(/sk-sp-fixture|masked-value/);
     await expect(fixture.execute(command)).rejects.toThrow(/EEXIST/);
-    expect(fixture.call).toHaveBeenCalledTimes(2);
+    expect(fixture.call).toHaveBeenCalledTimes(reset ? 6 : 2);
   },
 );
 test("personal key get emits only ID even on unexpected cleartext", async () => {
@@ -121,9 +300,14 @@ test("personal key get emits only ID even on unexpected cleartext", async () => 
   expect(JSON.stringify(fixture.result.mock.calls)).not.toMatch(/sk-sp-fixture|masked-value/);
 });
 test("readback mismatch keeps delivered key and exits pending", async () => {
-  const fixture = setup({ secretFile }, undefined, (api) =>
-    api.endsWith("getKeyByUid") ? { key_id: 41 } : { key_id: 42, key: secret },
-  );
+  let written = false;
+  const fixture = setup({ secretFile }, undefined, (api) => {
+    if (api === loginInfo) return login();
+    if (api.endsWith("getKeyByUid")) return { key_id: written ? 41 : 42 };
+    written = true;
+    return { key_id: 42, key: secret };
+  });
+  await reviewReset(fixture);
   await expect(fixture.execute(commands.tokenPlanKeyReset)).rejects.toThrow(/Keep/);
   expect(fixture.result.mock.calls[0][0]).toMatchObject({
     state: "pending",
@@ -142,33 +326,6 @@ test("symlink destination stops before mutation and failed creation leaves no em
   await expect(fixture.execute(commands.tokenPlanKeyCreate)).rejects.toThrow(/EEXIST/);
   expect(fixture.call).toHaveBeenCalledTimes(1);
 });
-test("card use selects exactly one card and confirms disappearance", async () => {
-  let used = false;
-  const fixture = setup({ cardRef: cardRef("card-secret") }, undefined, (api, data) => {
-    if (api.endsWith("/usage")) return { per5HourPercentage: used ? 0 : 1 };
-    if (api.endsWith("/use")) {
-      expect(data).toEqual({ cardNo: "card-secret" });
-      used = true;
-      return {};
-    }
-    return { result: used ? [] : [{ cardNo: "card-secret", expiresAt: Date.now() + 300000 }] };
-  });
-  expect(await fixture.execute(commands.tokenPlanResetCardUse)).toMatchObject({
-    available: 0,
-    improvedWindows: ["per5Hour"],
-    state: "ok",
-  });
-  expect(JSON.stringify(fixture.result.mock.calls)).not.toContain("card-secret");
-  await expect(fixture.execute(commands.tokenPlanResetCardUse)).rejects.toThrow("Card");
-  expect(fixture.call.mock.calls.filter(([api]) => api.endsWith("/use"))).toHaveLength(1);
-});
-test("expired reset card never calls use", async () => {
-  const fixture = setup({ cardRef: cardRef("card") }, undefined, () => [
-    { cardNo: "card", expiresAt: 1 },
-  ]);
-  await expect(fixture.execute(commands.tokenPlanResetCardUse)).rejects.toThrow("Card");
-  expect(fixture.call).toHaveBeenCalledTimes(1);
-});
 test("invite create, get and revoke verify organization, encode secrets and never accept", async () => {
   let active = false;
   const request = vi.fn(({ action, queryParams, path }: Request) => {
@@ -181,7 +338,7 @@ test("invite create, get and revoke verify organization, encode secrets and neve
     if (action === "RevokeTokenPlanInviteLink") active = false;
     return {
       Success: true,
-      Data: active ? { Token: "private/?&token", ExpireTime: 1900000000000 } : null,
+      Data: active ? { Token: "invite-secret/?&token", ExpireTime: 1900000000000 } : null,
     };
   });
   const fixture = setup(
@@ -193,17 +350,18 @@ test("invite create, get and revoke verify organization, encode secrets and neve
     state: "ok",
   });
   const url = new URL(readFileSync(secretFile, "utf8").trim());
-  expect(url.searchParams.get("token")).toBe("private/?&token");
+  expect(url.searchParams.get("token")).toBe("invite-secret/?&token");
   expect(url.searchParams.get("orgId")).toBe("org");
   expect(url.hostname).toBe("tokenplan-enterprise.bailian.aliyunportal.com");
-  expect(JSON.stringify(fixture.result.mock.calls)).not.toContain("private/");
+  expect(fixture.result.mock.calls[0][1].text).toContain(secretFile);
+  expect(JSON.stringify(fixture.result.mock.calls)).not.toMatch(/invite-secret|accept-invite/);
   await expect(fixture.execute(commands.tokenPlanInviteLinkCreate)).rejects.toThrow("Revoke");
   expect(
     await setup({ orgId: "org" }, request).execute(commands.tokenPlanInviteLinkGet),
   ).toMatchObject({ exists: true });
-  expect(
-    await setup({ orgId: "org" }, request).execute(commands.tokenPlanInviteLinkRevoke),
-  ).toMatchObject({ revoked: true });
+  const revoke = setup({ orgId: "org" }, request);
+  expect(await revoke.execute(commands.tokenPlanInviteLinkRevoke)).toMatchObject({ revoked: true });
+  expect(revoke.result.mock.calls[0][1].text).toContain("link revoked");
   expect(
     await setup({ orgId: "org" }, request).execute(commands.tokenPlanInviteLinkRevoke),
   ).toMatchObject({ state: "unchanged" });
@@ -597,25 +755,39 @@ test.each(["sk-sp-****abcd", "sk-sp-", "sk-sp-has space", "not-a-key", undefined
       state: "pending",
       automaticRetry: false,
     });
-    expect(
-      fixture.openApiQueryJson.mock.calls.filter(
-        ([request]) => request.action === "CreateTokenPlanKey",
-      ),
-    ).toHaveLength(1);
+    const writes = fixture.openApiQueryJson.mock.calls.filter(
+      ([request]) => request.action === "CreateTokenPlanKey",
+    );
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.[0].queryParams).toMatchObject({ Name: "CLI", Description: "" });
   },
 );
-test("team key still delivers valid cleartext privately", async () => {
+test("team key sends trimmed metadata and delivers valid cleartext privately", async () => {
   const server = seatClient(["owner"]);
-  const fixture = setup({ accountId: "owner", workspaceId: "workspace", secretFile }, (request) =>
-    request.action === "CreateTokenPlanKey"
-      ? { Success: true, Data: { ApiKeyId: "key-fixture", PlainApiKey: secret } }
-      : server.request(request),
+  const fixture = setup(
+    {
+      accountId: "owner",
+      workspaceId: "workspace",
+      secretFile,
+      name: " dev ",
+      description: " Dev key ",
+    },
+    (request) =>
+      request.action === "CreateTokenPlanKey"
+        ? { Success: true, Data: { ApiKeyId: "key-fixture", PlainApiKey: secret } }
+        : server.request(request),
   );
   expect(await fixture.execute(commands.tokenPlanCreateKey)).toMatchObject({
     state: "ok",
     delivered: true,
     keyId: "key-fixture",
   });
+  expect(fixture.openApiQueryJson).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "CreateTokenPlanKey",
+      queryParams: expect.objectContaining({ Name: "dev", Description: "Dev key" }),
+    }),
+  );
   expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
   expect(statSync(secretFile).mode & 0o077).toBe(0);
   expect(JSON.stringify(fixture.result.mock.calls)).not.toContain(secret);
@@ -653,7 +825,10 @@ test("revocation is idempotent and does not remove a member", async () => {
     verified: ["one"],
     unchanged: ["none"],
   });
+  expect(fixture.result.mock.calls[0][1].text).toMatch(/one.*Revoked/);
+  expect(fixture.result.mock.calls[0][1].text).toMatch(/none.*No seat/);
   await fixture.execute(commands.tokenPlanRevokeSeats);
+  expect(fixture.result.mock.calls[1][1].text).toContain("No seats to revoke");
   expect(server.count()).toBe(1);
 });
 test("loss of seat visibility cannot prove revocation", async () => {
@@ -661,6 +836,27 @@ test("loss of seat visibility cannot prove revocation", async () => {
   const fixture = setup({ accountId: ["one"] }, server.request);
   await expect(fixture.execute(commands.tokenPlanRevokeSeats)).rejects.toThrow("list-seats");
   expect(fixture.result.mock.calls[0][0].unresolved).toEqual(["one"]);
+  expect(fixture.result.mock.calls[0][1].text).toMatch(/one.*Unverified/);
+});
+test("seat dry-run keeps the structured plan and only customizes revocation text", async () => {
+  for (const command of [commands.tokenPlanRevokeSeats, commands.tokenPlanAssignSeats]) {
+    const server = seatClient(["one", null]);
+    const revoke = command === commands.tokenPlanRevokeSeats;
+    const fixture = setup({ accountId: [revoke ? "one" : "two"], seatType: "pro" }, server.request);
+    expect((await fixture.prepare(command))?.renderDryRun).toBeUndefined();
+    fixture.ctx.settings.output = "text";
+    const prepared = await fixture.prepare(command);
+    if (revoke) {
+      prepared?.renderDryRun?.();
+      expect(fixture.result.mock.calls[0][0]).toEqual({
+        plan: prepared?.preview,
+        risk: prepared?.risk,
+        notices: [],
+      });
+      expect(fixture.result.mock.calls[0][1].text).toMatch(/one.*To revoke/);
+    } else expect(prepared?.renderDryRun).toBeUndefined();
+    expect(server.count()).toBe(0);
+  }
 });
 test.each([{ workspaces: ["left", "right"] }, { wrongTier: true }])(
   "ambiguous targets never write",
@@ -736,7 +932,8 @@ test("personal agent preview is read-only, checks model membership and selected 
   const gateway = (api: string) => {
     if (api.endsWith("/subscription"))
       return { status: "VALID", specCode: "pro", endTime: Date.now() + 600000 };
-    if (api.endsWith("/usage")) return { per1MonthPercentage: 0.5 };
+    if (api.endsWith("/usage"))
+      return { per1MonthPercentage: 0.5, promoTotalCredits: 100, promoUsedCredits: 25 };
     if (api.endsWith("listTokenPlanModels")) return { total: 1, list: [{ modelId: "supported" }] };
     if (api.endsWith("token-plan.detail"))
       return {
@@ -746,11 +943,22 @@ test("personal agent preview is read-only, checks model membership and selected 
     if (api.endsWith("aiNativeGuide")) return "https://help.aliyun.com/guide";
     if (api.endsWith("queryTokenPlanEquityInfo")) return { tokenPlanEquityInfos: [] };
     if (api.endsWith("addon/summary")) return { activeCount: 0 };
-    if (api.endsWith("reset-card/list")) return { result: [] };
     throw new Error(api);
   };
   const fixture = setup(flags, undefined, gateway);
   const data = await fixture.execute(commands.tokenPlanConnect);
+  const text = fixture.result.mock.calls[0][1].text;
+  expect(text).toContain("No model call made");
+  expect(text).toContain("search");
+  expect(text).toContain("50%");
+  expect(text).toContain("Promotional Credits  Remaining 75 / 100");
+  expect(data.quota.promoRemainingCredits).toBe(75);
+  expect(fixture.call.mock.calls.some(([api]) => api.includes("reset-card"))).toBe(false);
+  expect(text).not.toMatch(/not_checked|not_run|\[\{/);
+  const dry = setup(flags, undefined, gateway);
+  dry.ctx.settings.output = "text";
+  (await dry.prepare(commands.tokenPlanConnect))?.renderDryRun?.();
+  expect(dry.result.mock.calls[0][1].text).toEqual(text);
   expect(fixture.call).toHaveBeenCalledWith(expect.stringMatching(/aiNativeGuide$/), {
     planCodes: ["search"],
   });
@@ -792,6 +1000,7 @@ test("personal agent preview is read-only, checks model membership and selected 
   });
   expect(JSON.stringify(apply.result.mock.calls)).not.toContain(secret);
   expect(JSON.stringify(apply.result.mock.calls)).not.toContain("****vate");
+  expect(apply.result.mock.calls[0][1].text).toContain("Local configuration verified");
 });
 test("ineligible personal plans skip tool requests and never show zero quota", async () => {
   const fixture = setup({}, undefined, () => ({ status: "VALID", specCode: "lite" }));
@@ -807,15 +1016,6 @@ test("credential-bearing service errors cannot leak into diagnostics", async () 
   });
   await expect(fixture.execute(commands.tokenPlanKeyGet)).rejects.toThrow(
     "Rejected [REDACTED] and [REDACTED]",
-  );
-});
-test("a failed reset does not echo the card number", async () => {
-  const fixture = setup({ cardRef: cardRef("private-card") }, undefined, (api) => {
-    if (api.endsWith("/use")) throw new Error("Rejected private-card");
-    return [{ cardNo: "private-card" }];
-  });
-  await expect(fixture.execute(commands.tokenPlanResetCardUse)).rejects.toThrow(
-    "Rejected [REDACTED]",
   );
 });
 test.each(["ORG_MEMBER", "UNKNOWN", "FAILED"])(
@@ -855,29 +1055,20 @@ test.each(["ORG_MEMBER", "UNKNOWN", "FAILED"])(
     expect(JSON.stringify(fixture.result.mock.calls)).not.toContain("hidden");
   },
 );
-test("card disappearance with unchanged quota remains pending", async () => {
-  let used = false;
-  const fixture = setup({ cardRef: cardRef("private-card") }, undefined, (api) => {
-    if (api.endsWith("/usage")) return { per1WeekPercentage: 1 };
-    if (api.endsWith("/use")) {
-      used = true;
-      return {};
-    }
-    return used ? [] : [{ cardNo: "private-card" }];
-  });
-  await expect(fixture.execute(commands.tokenPlanResetCardUse)).rejects.toThrow("Check status");
-  expect(fixture.result.mock.calls[0][0]).toMatchObject({
-    cardAbsent: true,
-    improvedWindows: [],
-    state: "pending",
-  });
-});
 test("lost response during key reset never repeats a write", async () => {
-  const fixture = setup({ secretFile }, undefined, () => {
+  const fixture = setup({ secretFile }, undefined, (api) => {
+    if (api === loginInfo) return login();
+    if (api.endsWith("getKeyByUid")) return { keyId: 42 };
     throw new Error("timeout");
   });
+  await reviewReset(fixture);
   await expect(fixture.execute(commands.tokenPlanKeyReset)).rejects.toThrow("timeout");
-  expect(fixture.call).toHaveBeenCalledTimes(1);
+  expect(fixture.call.mock.calls).toEqual([
+    ...resetReads,
+    ...resetReads,
+    [keyRoot + "resetByUid", {}],
+  ]);
+  expect(existsSync(secretFile)).toBe(false);
   expect(fixture.result.mock.calls[0][0]).toMatchObject({
     state: "pending",
     automaticRetry: false,

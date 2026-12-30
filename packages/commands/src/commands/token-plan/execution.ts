@@ -54,8 +54,19 @@ export function risk(
 ): CommandRisk {
   return { level: "high", message, reason };
 }
-export function plan<Data>(data: Data, preview: unknown, impact: CommandRisk | null) {
-  return { data, preview, risk: impact, notices: [] };
+export function plan<Data>(
+  data: Data,
+  preview: unknown,
+  impact: CommandRisk | null,
+  ctx?: Context,
+  render?: () => string,
+) {
+  const notices: never[] = [];
+  const renderDryRun =
+    ctx?.settings.output === "text" && render
+      ? () => ctx.output.result({ plan: preview, risk: impact, notices }, { text: render() })
+      : undefined;
+  return { data, preview, risk: impact, notices, renderDryRun };
 }
 export function usage(message: string): never {
   throw new BailianError(message, ExitCode.USAGE);
@@ -63,7 +74,21 @@ export function usage(message: string): never {
 export function validId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9._:@-]+$/.test(value);
 }
-type Context = Pick<CommandContext, "client" | "output" | "localize" | "settings">;
+type Context = Pick<CommandContext, "client" | "output" | "localize" | "settings"> & {
+  reportText?: string;
+};
+
+export function present(ctx: Context, text: string): Context {
+  return { ...ctx, reportText: text };
+}
+
+export function regionFor(ctx: Context, edition: "personal" | "team") {
+  const international =
+    edition === "personal" && ctx.settings.consoleSite
+      ? ctx.settings.consoleSite === "international"
+      : billingTarget(ctx.client).international;
+  return international ? "ap-southeast-1" : "cn-beijing";
+}
 export function report(
   ctx: Context,
   edition: "personal" | "team",
@@ -74,13 +99,9 @@ export function report(
   written = false,
   cause?: unknown,
 ) {
-  const target =
-    edition === "personal" && ctx.settings.consoleSite
-      ? { international: ctx.settings.consoleSite === "international" }
-      : billingTarget(ctx.client);
   const pending = state === "pending";
   const scope = source === "connect" ? "self" : edition === "team" ? "organization" : "self";
-  const meta = contract(edition, scope, target.international ? "ap-southeast-1" : "cn-beijing", [
+  const meta = contract(edition, scope, regionFor(ctx, edition), [
     check(
       source,
       pending ? "unknown" : state,
@@ -110,22 +131,24 @@ export function report(
     pending: label("Unverified", "待核验"),
   };
   ctx.output.result(result, {
-    text: [
-      source + " · " + edition + " · " + ctx.localize(names[state]),
-      ...Object.entries(data).map(
-        ([key, value]) =>
-          key +
-          "  " +
-          (value === null
-            ? "—"
-            : typeof value === "object"
-              ? JSON.stringify(value)
-              : String(value)),
-      ),
-      recovery,
-    ]
-      .filter(Boolean)
-      .join("\n"),
+    text: ctx.reportText
+      ? [ctx.reportText, recovery].filter(Boolean).join("\n")
+      : [
+          source + " · " + edition + " · " + ctx.localize(names[state]),
+          ...Object.entries(data).map(
+            ([key, value]) =>
+              key +
+              "  " +
+              (value === null
+                ? "—"
+                : typeof value === "object"
+                  ? JSON.stringify(value)
+                  : String(value)),
+          ),
+          recovery,
+        ]
+          .filter(Boolean)
+          .join("\n"),
   });
   if (pending && cause instanceof Error) throw cause;
   if (pending) throw new BailianError(recovery || ctx.localize(names.pending));

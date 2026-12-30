@@ -329,6 +329,8 @@ export interface CommandPreparation<Prepared> {
   /** Release temporary artifacts on preview, declined confirmation, success and failure. */
   dispose?: () => void;
   risk: CommandRisk | null;
+  /** For risky plans, require the confirmed target to match in addition to --yes. */
+  confirmation?: { matched: boolean; hint: LocalizedText };
   notices: readonly CommandNotice[];
 }
 
@@ -386,6 +388,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * remote request or local write; runtime only owns the confirmation gate.
    */
   risk?: CommandRisk;
+  /** Render a local-only preview before update checks, authentication and preparation. */
+  renderLocalDryRun?: (
+    ctx: Pick<CommandContext<F>, "flags" | "output" | "localize">,
+  ) => void | Promise<void>;
   /** Read-only planning. Temporary package inspection must be cleaned up via dispose; do not change installed files or remote resources. */
   prepare?: (ctx: CommandContext<F>) => Promise<CommandPreparation<Prepared>>;
   /** Usage line arg portion, e.g. "--prompt <text> [flags]". Manually written. */

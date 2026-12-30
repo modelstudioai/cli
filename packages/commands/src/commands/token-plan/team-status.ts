@@ -1,4 +1,5 @@
 import { safeMessage } from "./privacy.ts";
+import { querySource, roleName } from "./query-source.ts";
 import { seatAccess } from "./access.ts";
 import type { loadAccount } from "./account/get.ts";
 import { summaryRequests, loadBillingStats, loadBillingQuota } from "./bss-summary.ts";
@@ -486,7 +487,7 @@ export function renderTeamStatus(
       l("Sources (tiers / seats / shared)", "来源（档位 / 席位总额 / 共享包）") +
         "  " +
         [sources.subscriptionStats, sources.seatQuota, sources.sharedPackages]
-          .map((source) => source ?? "—")
+          .map((source) => (source ? querySource(source, localize) : "—"))
           .join(" / "),
     );
     if (report.errors.some((error) => error.source.startsWith("Get")))
@@ -529,14 +530,20 @@ export function renderTeamStatus(
       );
   }
   lines.push(
-    l("Visibility", "可见范围") + "  " + report.visibility + " · " + report.role,
+    l("Visibility", "可见范围") +
+      "  " +
+      (report.visibility === "self"
+        ? l("Only me", "仅本人")
+        : l("Entire organization", "整个组织")) +
+      " · " +
+      roleName(report.role, localize),
     l("Personal tool benefits do not apply to teams.", "个人附赠工具权益不适用于团队版。"),
   );
   if (s.nearestExpireTime)
     lines.push(l("Nearest seat expiration", "席位最近到期") + " " + time(s.nearestExpireTime));
   for (const error of report.errors ?? [])
     if (error.source !== "sharedPackages" || report.sharedPackages)
-      lines.push(error.source + " · " + error.message);
+      lines.push(querySource(error.source, localize) + " · " + error.message);
   if (report.errors.some((error) => error.source === "seats"))
     lines.push(l("Seat query failed", "席位查询失败"));
   else if (!s.total)
@@ -607,7 +614,7 @@ export function renderTeamStatus(
       [
         seat.seatId,
         seat.tier,
-        seat.status,
+        seat.status === "NORMAL" ? l("Active", "正常") : seat.status,
         state,
         seat.assignedStatus === "ASSIGNED"
           ? seat.mine === null

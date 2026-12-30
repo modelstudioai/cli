@@ -368,7 +368,6 @@ export { default as tokenPlanKeyReset } from "./commands/token-plan/key/reset.ts
 export { default as tokenPlanInviteLinkGet } from "./commands/token-plan/invite/link/get.ts";
 export { default as tokenPlanInviteLinkCreate } from "./commands/token-plan/invite/link/create.ts";
 export { default as tokenPlanInviteLinkRevoke } from "./commands/token-plan/invite/link/revoke.ts";
-export { default as tokenPlanResetCardUse } from "./commands/token-plan/reset-card/use.ts";
 export { default as tokenPlanPaymentGet } from "./commands/token-plan/payment/get.ts";
 export { default as tokenPlanPaymentUnbind } from "./commands/token-plan/payment/unbind.ts";
 export { default as tokenPlanAutorenewPeriods } from "./commands/token-plan/autorenew/periods.ts";

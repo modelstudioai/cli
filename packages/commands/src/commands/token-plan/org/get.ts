@@ -1,4 +1,6 @@
 import { safeMessage } from "../privacy.ts";
+import { fields, translator } from "../presentation.ts";
+import { queryPreview } from "../query-preview.ts";
 import { contract, check, failureCheck } from "../diagnostics.ts";
 import {
   BailianError,
@@ -84,23 +86,37 @@ export function renderOrg(
   report: Awaited<ReturnType<typeof orgReport>>,
   localize: (t: LocalizedText) => string,
 ) {
-  const l = (en: string, zh: string) => localize({ "en-US": en, "zh-CN": zh });
-  const methods = report.displayedSsoTypes?.map((s) =>
-    s === "DINGTALK" ? l("DingTalk", "钉钉") : s === "SAML" ? "SAML SSO" : s,
-  );
+  const translate = translator({ localize });
+  const methods = report.displayedSsoTypes?.map((method) => {
+    if (method === "DINGTALK") return translate("DingTalk", "钉钉");
+    if (method === "SAML") return translate("SAML SSO", "SAML 单点登录");
+    return method;
+  });
   const lines = [
-    l("Token Plan organization", "Token Plan 组织"),
-    "  " + [report.name, report.orgId, report.status].filter(Boolean).join(" · "),
-    "  " + l("Namespace", "命名空间") + "  " + (report.namespaceId ?? "—"),
-    "  " + l("Owner account ID", "所有者账号 ID") + "  " + (report.ownerId ?? "—"),
-    "  " +
-      l("SSO options", "单点登录方式") +
-      "  " +
-      (methods
-        ? methods.join(" / ") || l("None displayed", "暂无可展示的方式")
-        : l("Unknown", "未知")),
+    translate("Token Plan organization", "Token Plan 组织"),
+    fields([
+      [translate("Organization name", "组织名称"), report.name],
+      [translate("Organization ID", "组织 ID"), report.orgId],
+      [
+        translate("Status", "组织状态"),
+        report.status === "NORMAL" || report.status === "ACTIVE"
+          ? translate("Active", "正常")
+          : report.status,
+      ],
+      [translate("Namespace", "命名空间"), report.namespaceId],
+      [translate("Owner account ID", "所有者账号 ID"), report.ownerId],
+      [
+        translate("SSO options", "单点登录方式"),
+        methods
+          ? methods.join(" / ") || translate("None displayed", "暂无可展示的方式")
+          : translate("Unknown", "未知"),
+      ],
+    ]),
   ];
-  for (const error of report.errors) lines.push("  " + error.source + ": " + error.message);
+  for (const error of report.errors)
+    lines.push(
+      "  " + translate("SSO lookup failed", "查询单点登录方式失败") + " · " + error.message,
+    );
   return lines.join("\n");
 }
 function orgEndpoints(client: Client, pre: boolean) {
@@ -161,7 +177,16 @@ export default defineCommand({
   notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     if (ctx.settings.dryRun) {
-      ctx.output.result(orgPreview(ctx.client, Boolean(ctx.settings.preControlPlane)));
+      const translate = translator(ctx);
+      queryPreview(
+        ctx,
+        orgPreview(ctx.client, Boolean(ctx.settings.preControlPlane)),
+        translate("Organization · Preview", "组织 · 查询预览"),
+        [
+          translate("Organization details, status and owner", "组织信息、状态和所有者"),
+          translate("Single sign-on options", "单点登录方式"),
+        ],
+      );
       return;
     }
     const report = await loadOrg(

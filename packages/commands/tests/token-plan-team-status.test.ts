@@ -230,7 +230,9 @@ test("prefer verified BSS totals and skip the standby stats request", async () =
   expect(openApiQueryJson.mock.calls.map(([request]) => request.action)).not.toContain(
     "GetSubscriptionStats",
   );
-  expect(text).toContain("GetSeatSubscriptionSummary");
+  expect(report.sources.subscriptionStats).toBe("GetSeatSubscriptionSummary");
+  expect(text).toContain("账务档位汇总");
+  expect(text).toContain("整个组织 · 组织所有者");
 });
 test("invalid seat quota degrades independently without replacing working package or tier results", async () => {
   for (const invalid of [

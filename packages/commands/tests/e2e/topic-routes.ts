@@ -551,7 +551,6 @@ export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
   "token-plan invite link get": "tokenPlanInviteLinkGet",
   "token-plan invite link create": "tokenPlanInviteLinkCreate",
   "token-plan invite link revoke": "tokenPlanInviteLinkRevoke",
-  "token-plan reset-card use": "tokenPlanResetCardUse",
   "token-plan payment get": "tokenPlanPaymentGet",
   "token-plan payment unbind": "tokenPlanPaymentUnbind",
   "token-plan autorenew periods": "tokenPlanAutorenewPeriods",

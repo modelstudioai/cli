@@ -1,4 +1,7 @@
 import { contract, check } from "../diagnostics.ts";
+import { fields, translator } from "../presentation.ts";
+import { queryPreview } from "../query-preview.ts";
+import { roleName } from "../query-source.ts";
 import { billingTarget } from "../bss-summary.ts";
 import { BailianError, defineCommand, type Client, type LocalizedText } from "bailian-cli-core";
 import {
@@ -61,35 +64,60 @@ export function renderAccount(
   report: ReturnType<typeof accountReport>,
   localize: (t: LocalizedText) => string,
 ) {
-  const l = (en: string, zh: string) => localize({ "en-US": en, "zh-CN": zh });
-  const lines = [
-    l("Token Plan account", "Token Plan 账号"),
-    "  " + [report.name, report.accountType, report.accountId].filter(Boolean).join(" · "),
+  const translate = translator({ localize });
+  function membership(item: ReturnType<typeof role>) {
+    const name = item.roleCode
+      ? roleName(item.roleCode, localize)
+      : item.roleId
+        ? translate("Role ID", "角色 ID") + " " + item.roleId
+        : translate("Role not reported", "未返回角色");
+    if (!item.memberStatus) return name;
+    const status = ["ACTIVE", "ENABLE", "ENABLED", "NORMAL"].includes(item.memberStatus)
+      ? translate("Active", "正常")
+      : item.memberStatus;
+    return name + " · " + status;
+  }
+  const details: [string, string | null][] = [
+    [translate("Account name", "账号名称"), report.name],
+    [translate("Account ID", "账号 ID"), report.accountId],
+    [
+      translate("Account type", "账号类型"),
+      report.accountType === "RAM" ? translate("RAM user", "RAM 子账号") : report.accountType,
+    ],
   ];
   if (report.aliyunUid)
-    lines.push("  " + l("Alibaba Cloud UID", "阿里云 UID") + "  " + report.aliyunUid);
+    details.push([translate("Alibaba Cloud UID", "阿里云 UID"), report.aliyunUid]);
   if (report.isDeleted !== null)
-    lines.push(
-      "  " +
-        l("Account status", "账号状态") +
-        "  " +
-        (report.isDeleted ? l("Frozen", "已冻结") : l("Active", "正常")),
-    );
+    details.push([
+      translate("Account status", "账号状态"),
+      report.isDeleted ? translate("Frozen", "已冻结") : translate("Active", "正常"),
+    ]);
   const orgs = report.organizations;
-  lines.push("", l("Organization and workspace roles", "组织与工作空间角色"));
-  if (!orgs) lines.push("  " + l("Memberships not reported", "未返回组织成员关系"));
-  else if (!orgs.length) lines.push("  " + l("No organization memberships", "暂无所属组织"));
+  const lines = [
+    translate("Token Plan account", "Token Plan 账号"),
+    fields(details),
+    "",
+    translate("Organization and workspace roles", "组织与工作空间角色"),
+  ];
+  if (!orgs) lines.push("  " + translate("Memberships not reported", "未返回组织成员关系"));
+  else if (!orgs.length)
+    lines.push("  " + translate("No organization memberships", "暂无所属组织"));
   for (const org of orgs ?? []) {
     lines.push(
-      "  " + [org.orgId, org.roleCode ?? org.roleId ?? "—", org.memberStatus ?? "—"].join(" · "),
+      "  " + translate("Organization", "组织") + " " + org.orgId + " · " + membership(org),
     );
-    if (!org.workspaces) lines.push("    " + l("Workspaces not reported", "未返回工作空间信息"));
+    if (!org.workspaces)
+      lines.push("    " + translate("Workspaces not reported", "未返回工作空间信息"));
     else if (!org.workspaces.length)
-      lines.push("    " + l("No workspace memberships", "暂无已加入的工作空间"));
-    for (const ws of org.workspaces ?? [])
+      lines.push("    " + translate("No workspace memberships", "暂无已加入的工作空间"));
+    for (const workspace of org.workspaces ?? [])
       lines.push(
         "    " +
-          [ws.workspaceId, ws.roleCode ?? ws.roleId ?? "—", ws.memberStatus ?? "—"].join(" · "),
+          translate("Workspace", "工作空间") +
+          " " +
+          workspace.workspaceId +
+          " · " +
+          membership(workspace),
       );
   }
   return lines.join("\n");
@@ -144,7 +172,16 @@ export default defineCommand({
   notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     if (ctx.settings.dryRun) {
-      ctx.output.result(accountPreview(ctx.client));
+      const translate = translator(ctx);
+      queryPreview(
+        ctx,
+        accountPreview(ctx.client),
+        translate("Account · Preview", "账号 · 查询预览"),
+        [
+          translate("Current account details and status", "当前账号信息和状态"),
+          translate("Organizations, workspaces and roles", "所属组织、工作空间及角色"),
+        ],
+      );
       return;
     }
     const report = await loadAccount(ctx.client);

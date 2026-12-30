@@ -52,7 +52,9 @@ test("account preserves organization and workspace roles and excludes unrelated 
     { orgId: "o", workspaces: [{ workspaceId: "w", roleCode: "WS_ADMIN" }] },
     { orgId: "other", workspaces: [] },
   ]);
-  expect(text).toContain("ORG_MEMBER");
+  expect(text).toContain("组织成员");
+  expect(text).toContain("组织所有者");
+  expect(text).toContain("工作空间管理员");
   expect(JSON.stringify(report)).not.toContain("secret");
   expect(report.partial).toBe(false);
 });

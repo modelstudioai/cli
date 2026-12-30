@@ -6,9 +6,8 @@ import { accountCatalog } from "../src/commands/token-plan/catalog-account.ts";
 const localize: Translate = (label) => (typeof label === "string" ? label : label["zh-CN"]);
 const base = {
   subscription: { status: "VALID", endTime: 3000 },
-  usage: { windows: [], per1MonthRemainingCredits: 0 },
+  usage: { windows: [], per1MonthRemainingCredits: 0, promoRemainingCredits: 0 },
   addons: { activeCount: 0 },
-  resetCards: [],
 };
 function reason(extra: object) {
   return diagnose({ ...base, ...extra } as never, undefined, localize, 2000)[0]?.reasonCode;
@@ -17,15 +16,27 @@ test("personal recovery requires evidence and respects expiration", () => {
   expect(reason({})).toBe("QUOTA_EXHAUSTED");
   expect(reason({ usage: null })).toBe("QUOTA_UNVERIFIED");
   expect(reason({ subscription: { status: "VALID", endTime: 1999 } })).toBe("SUBSCRIPTION_EXPIRED");
-  expect(reason({ resetCards: [{ expiresAt: 3000 }] })).toBe("RESET_CARD_AVAILABLE");
-  expect(reason({ resetCards: [{ expiresAt: 1500 }, { effectiveAt: 3000 }] })).toBe(
-    "QUOTA_EXHAUSTED",
+  const usage = { ...base.usage, promoRemainingCredits: 75 };
+  expect(reason({ usage })).toBe("PROMO_AVAILABLE");
+  expect(reason({ usage, addons: { activeCount: 1, remainingCredits: 100 } })).toBe(
+    "PROMO_AVAILABLE",
+  );
+  expect(reason({ usage, subscription: { status: "VALID", endTime: 1999 } })).toBe(
+    "SUBSCRIPTION_EXPIRED",
+  );
+  expect(reason({ usage: { ...usage, windows: [{ key: "per1Week", percentage: 1 }] } })).toBe(
+    "PROMO_COVERAGE_UNVERIFIED",
+  );
+  expect(reason({ usage: { ...usage, promoRemainingCredits: undefined } })).toBe(
+    "PROMO_UNVERIFIED",
   );
   expect(reason({ addons: null })).toBe("ADDON_UNVERIFIED");
   expect(reason({ addons: { activeCount: 1, remainingCredits: 100 } })).toBe("ADDON_AVAILABLE");
-  expect(reason({ usage: { windows: [{ percentage: 1 }], per1MonthRemainingCredits: 10 } })).toBe(
-    "QUOTA_EXHAUSTED",
-  );
+  expect(
+    reason({
+      usage: { ...base.usage, windows: [{ percentage: 1 }], per1MonthRemainingCredits: 10 },
+    }),
+  ).toBe("QUOTA_EXHAUSTED");
   expect(reason({ usage: { windows: [{ percentage: 0.99999 }] } })).toBe("QUOTA_REMAINING");
 });
 test("another member's quota or shared balance cannot establish usability", () => {

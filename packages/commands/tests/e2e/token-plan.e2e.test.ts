@@ -12,6 +12,143 @@ import {
 import { TOKEN_PLAN_ROUTES } from "./topic-routes.ts";
 
 describe("e2e: token-plan", () => {
+  test.each(["create", "reset"])(
+    "personal key %s previews keep endpoints in verbose stderr",
+    async (operation) => {
+      const args = ["token-plan", "key", operation, "--secret-file", "./unused", "--dry-run"];
+      const plain = await runCommandInProcess(TOKEN_PLAN_ROUTES, [...args, "--output", "text"]);
+      expect(plain.exitCode, plain.stderr).toBe(0);
+      expect(plain.stdout).toContain("./unused");
+      expect(plain.stdout).toMatch(/Preview only|仅预览/);
+      expect(plain.stdout).toMatch(/Only the local file was checked|仅完成本地文件检查/);
+      expect(plain.stdout).not.toMatch(/Remove --dry-run|移除 --dry-run/);
+      expect(plain.stdout + plain.stderr).not.toMatch(/zeldaHttp|parent_accessible|getKeyByUid/);
+      if (operation === "reset") {
+        expect(plain.stdout).toMatch(/invalidates the old key|旧密钥立即失效/);
+        expect(plain.stdout).toMatch(
+          /account, site, target key and impact|账号、站点、目标密钥及影响范围/,
+        );
+      } else {
+        expect(plain.stdout).toMatch(/Create preview|创建预览/);
+        expect(plain.stdout).toMatch(/current account and save location|当前账号及密钥保存位置/);
+      }
+
+      const json = [...args, "--output", "json"];
+      const normal = await runCommandInProcess(TOKEN_PLAN_ROUTES, json);
+      expect(normal.exitCode, normal.stderr).toBe(0);
+      expect(normal.stdout + normal.stderr).not.toContain("zeldaHttp");
+      expect(JSON.parse(normal.stdout)).toMatchObject({
+        operation,
+        dryRun: true,
+        executed: false,
+        secretFile: "./unused",
+        invalidatesOldKeyOnExecution: operation === "reset",
+        preflight: { file: "parent_accessible", remote: "not_checked", reserved: false },
+      });
+      const verbose = await runCommandInProcess(TOKEN_PLAN_ROUTES, [...json, "--verbose"]);
+      expect(verbose.exitCode, verbose.stderr).toBe(0);
+      expect(JSON.parse(verbose.stdout)).toEqual(JSON.parse(normal.stdout));
+      expect(verbose.stderr).toContain(operation === "reset" ? "/resetByUid" : "/create");
+      expect(verbose.stderr).toContain("/getKeyByUid");
+    },
+  );
+
+  test("personal child key reset preview identifies both keys", async () => {
+    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      "key",
+      "reset",
+      "--parent-key-id",
+      "42",
+      "--child-key-id",
+      "43",
+      "--secret-file",
+      "./unused",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      keyType: "child",
+      parentKeyId: "42",
+      childKeyId: "43",
+      readback: "listChildKeys",
+    });
+  });
+
+  test.each(["key create", "create-key"])("%s validates key metadata offline", async (path) => {
+    const personal = path === "key create";
+    const args = ["token-plan", ...path.split(" ")];
+    const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
+    expect(help.stderr).toContain("--name");
+    expect(help.stderr).toContain("--description");
+    args.push("--secret-file", "./unused", "--dry-run", "--output", "json");
+    if (!personal) args.push("--account-id", "member", "--workspace-id", "ws");
+    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      ...args,
+      "--name",
+      " Dev ",
+      "--description",
+      " local ",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject(
+      personal
+        ? { params: { name: "Dev", description: "local" } }
+        : { query: { Name: "Dev", Description: "local" } },
+    );
+    for (const invalid of [
+      ["--name", "  "],
+      ["--name", "x".repeat(129)],
+      ["--description", "x".repeat(201)],
+    ]) {
+      const failed = await runCommandInProcess(TOKEN_PLAN_ROUTES, [...args, ...invalid]);
+      expect(failed.exitCode, failed.stderr).toBe(2);
+    }
+  });
+  test.each([
+    "--child-key-id 3",
+    "--parent-key-id 1",
+    "--parent-key-id 0 --child-key-id 3",
+    "--parent-key-id 1 --child-key-id ../reset",
+  ])("invalid child reset never targets main key: %s", async (input) => {
+    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      "key",
+      "reset",
+      "--secret-file",
+      "./unused",
+      "--dry-run",
+      ...input.split(" "),
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+  });
+  test("key reset validates the target code before auth and requires a session for live review", async () => {
+    const args = ["token-plan", "key", "reset"];
+    const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
+    expect(help.stderr).toContain("--confirm-target <code>");
+    args.push("--secret-file", "./unused", "--output", "json");
+    for (const invalid of [[], [""], ["bogus"]]) {
+      const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+        ...args,
+        "--dry-run",
+        "--confirm-target",
+        ...invalid,
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toContain("--confirm-target");
+    }
+    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, args, {
+      DASHSCOPE_ACCESS_TOKEN: undefined,
+      BAILIAN_ACCESS_KEY_ID: undefined,
+      BAILIAN_ACCESS_KEY_SECRET: undefined,
+      ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
+    });
+    expect(result.exitCode, result.stderr).toBe(3);
+    expect(result.stdout).toBe("");
+  });
   test.each([
     "key get",
     "key create",
@@ -19,7 +156,6 @@ describe("e2e: token-plan", () => {
     "invite link get",
     "invite link create",
     "invite link revoke",
-    "reset-card use",
     "payment get",
     "payment unbind",
     "autorenew periods",
@@ -48,7 +184,6 @@ describe("e2e: token-plan", () => {
     "invite link revoke --org-id org",
     "payment get --edition team",
     "autorenew periods --edition personal",
-    "reset-card use --card-ref 0123456789abcdef",
   ])("%s dry run is offline", async (path) => {
     const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
       "token-plan",
@@ -72,7 +207,6 @@ describe("e2e: token-plan", () => {
     "create-key",
     "invite link create",
     "invite link revoke",
-    "reset-card use",
   ])("%s exposes explicit confirmation", async (path) => {
     const result = await runCommandHelp(TOKEN_PLAN_ROUTES, [
       "token-plan",
@@ -81,22 +215,20 @@ describe("e2e: token-plan", () => {
     ]);
     expect(result.stderr).toContain("--yes");
   });
-  test.each([
-    "key create --secret-file ./unused",
-    "key reset --secret-file ./unused",
-    "invite link revoke --org-id org",
-    "reset-card use --card-ref 0123456789abcdef",
-  ])("%s stops before auth or mutation", async (path) => {
-    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
-      "token-plan",
-      ...path.split(" "),
-      "--output",
-      "json",
-    ]);
-    expect(result.exitCode, result.stderr).toBe(7);
-    expect(result.stdout).toBe("");
-    expect(JSON.parse(result.stderr).error.type).toBe("requires_confirmation");
-  });
+  test.each(["key create --secret-file ./unused", "invite link revoke --org-id org"])(
+    "%s stops before auth or mutation",
+    async (path) => {
+      const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+        "token-plan",
+        ...path.split(" "),
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(7);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr).error.type).toBe("requires_confirmation");
+    },
+  );
   test("autorenew get only previews selected read operations", async () => {
     const args = ["token-plan", "autorenew", "get"];
     const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
@@ -178,17 +310,16 @@ describe("e2e: token-plan", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     const { requests } = JSON.parse(preview.stdout);
-    expect(requests.slice(0, 6).map((request: { api: string }) => request.api)).toEqual([
+    expect(requests.slice(0, 5).map((request: { api: string }) => request.api)).toEqual([
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription",
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage",
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/addon/summary",
-      "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/reset-card/list",
       "zeldaEasy.broadscope-bailian.token-plan.detail",
       "zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo",
     ]);
     expect(
       requests
-        .slice(6)
+        .slice(5)
         .map((row: { api?: string; action?: string }) => row.action ?? row.api?.split(".").pop()),
     ).toEqual([
       "/tokenplan/personal/api/v2/addon/list",
@@ -273,14 +404,15 @@ describe("e2e: token-plan", () => {
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const { requests } = JSON.parse(result.stdout);
-    expect(requests).toHaveLength(22);
-    expect(requests.slice(20).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests).toHaveLength(21);
+    expect(result.stdout).not.toContain("reset-card");
+    expect(requests.slice(19).map((r: { action: string }) => r.action)).toEqual([
       "QueryAvailableInstances",
       "CheckTokenPlanAutoRenewal",
     ]);
-    expect(requests[19]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
+    expect(requests[18]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
     expect(requests[0].api).toContain("/personal/");
-    expect(requests.slice(11, 19).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests.slice(10, 18).map((r: { action: string }) => r.action)).toEqual([
       "GetSubscriptionSeatDetails",
       "ListSubscriptionSharedPackages",
       "GetSubscriptionStats",
@@ -317,7 +449,7 @@ describe("e2e: token-plan", () => {
       "--output",
       "json",
     ]);
-    expect(JSON.parse(preview.stdout).requests).toHaveLength(22);
+    expect(JSON.parse(preview.stdout).requests).toHaveLength(21);
     for (const args of [
       ["--tier", "standard"],
       ["--edition", "team", "--assignment", "assigned", "--seat-id", "abc"],
@@ -405,7 +537,12 @@ describe("e2e: token-plan", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     const { requests } = JSON.parse(preview.stdout);
-    expect(requests).toHaveLength(20);
+    expect(requests).toHaveLength(21);
+    expect(requests.at(-1)).toMatchObject({
+      api: expect.stringContaining("/personal/api/v2/subscription"),
+      data: { queryInstanceInfoRequest: { commodityCode: "sfm_tokenplansolo_public_cn" } },
+      when: "authenticated",
+    });
     expect(requests[1].endpoint).toContain("action=GetCommodity");
     for (const [index, tier] of ["lite", "essential", "standard", "pro"].entries()) {
       expect(requests[2 + 4 * index].data.queryCodingPlanSaleStatusRequest).toEqual({

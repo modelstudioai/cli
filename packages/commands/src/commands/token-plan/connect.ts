@@ -12,9 +12,21 @@ import {
   stripJsonc,
   writeTextAtomic,
 } from "../config/agent/writers/utils.ts";
-import { editionFlag, previewFlag, usage, label, risk, report, plan } from "./execution.ts";
+import {
+  editionFlag,
+  previewFlag,
+  usage,
+  label,
+  risk,
+  report,
+  plan,
+  present,
+} from "./execution.ts";
+import { fields, lines, translator } from "./presentation.ts";
+import { formatDateTime } from "../shared/format.ts";
 import { loadAccount } from "./account/get.ts";
 import { loadPersonalStatus, statusRequests } from "./personal-status.ts";
+import { renderPromoCredits } from "./promo-credits.ts";
 import { loadTeamStatus } from "./team-status.ts";
 import { billingTarget } from "./bss-summary.ts";
 import { loadEdition } from "./catalog.ts";
@@ -188,7 +200,11 @@ export default defineCommand({
     const info =
       team || !tools.length
         ? null
-        : (await accountCatalog(client, true, [], international, ctx.localize, tools)).account;
+        : (
+            await accountCatalog(client, true, [], international, ctx.localize, {
+              selectedCodes: tools,
+            })
+          ).account;
     const selected = tools.map((code) => {
       const tool = info?.benefits?.find((item) => item.planCodes.includes(code));
       return {
@@ -243,16 +259,136 @@ export default defineCommand({
       usage(
         "Check subscription, model and configuration conflicts via --preview / 请通过 --preview 核对订阅、模型和配置冲突",
       );
+    const render = (result?: ReturnType<typeof local.apply>) => {
+      const translate = translator(ctx);
+      const keyChecks = {
+        not_checked: translate("No key checked", "未检查密钥"),
+        format_only: translate("Only the key format was checked", "仅检查了密钥格式"),
+        mask_consistent: translate("Key mask matches", "密钥掩码匹配"),
+        missing: translate("No main key found", "未找到主密钥"),
+        mismatch: translate("Key mask mismatch", "密钥掩码不匹配"),
+        unverified: translate("Could not verify key", "无法核验密钥"),
+      };
+      const units: Record<string, string> = { Hour: "小时", Day: "天", Week: "周", Month: "个月" };
+      const remaining = translate("Remaining quota", "剩余额度");
+      const balances = Array.isArray(quota)
+        ? quota.map((row) =>
+            [
+              row.tier ?? "—",
+              row.remainingCredits == null ? "—" : row.remainingCredits + " Credits",
+              row.cycleEndTime
+                ? translate("Cycle ends ", "周期结束 ") + formatDateTime(row.cycleEndTime)
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          )
+        : (quota?.windows.map(
+            (row) =>
+              translate(
+                row.count + " " + row.unit.toLowerCase(),
+                row.count + " " + (units[row.unit] ?? row.unit),
+              ) +
+              "  " +
+              (row.remainingPercent == null ? "—" : row.remainingPercent + "%"),
+          ) ?? []);
+      if (!Array.isArray(quota) && quota?.per1MonthRemainingCredits != null)
+        balances.push(
+          translate("Monthly credits", "月度 Credits") + "  " + quota.per1MonthRemainingCredits,
+        );
+      if (quota && !Array.isArray(quota)) balances.push(renderPromoCredits(quota, translate));
+      return lines(
+        agent +
+          " · " +
+          (!result
+            ? translate("Setup preview", "接入预览")
+            : result.success
+              ? translate("Local configuration verified", "本地配置已核验")
+              : translate("Local setup incomplete", "本地配置未完成")),
+        fields([
+          [
+            translate("Edition", "订阅版本"),
+            team ? translate("Team", "团队版") : translate("Personal", "个人版"),
+          ],
+          [translate("Model", "使用模型"), model],
+          [
+            translate("Region", "服务地域"),
+            international ? translate("Singapore", "新加坡") : translate("Beijing", "北京"),
+          ],
+          ["Base URL", local.endpoint],
+        ]),
+        "",
+        translate("Setup checks", "接入检查"),
+        active
+          ? translate("  ✓ Active subscription", "  ✓ 套餐已生效")
+          : translate("  ⚠ Active subscription not verified", "  ⚠ 未确认套餐已生效"),
+        included
+          ? translate("  ✓ Model included", "  ✓ 套餐支持所选模型")
+          : included === false
+            ? translate("  ⚠ Model not listed", "  ⚠ 所选模型不在套餐列表中")
+            : translate("  — Model support unknown", "  — 未能确认模型支持情况"),
+        "  " + keyChecks[credential],
+        local.warningCount > 0 &&
+          translate("  ⚠ Configuration warnings", "  ⚠ 配置警告数") + "  " + local.warningCount,
+        translate("  — No model call made", "  — 尚未验证模型调用"),
+        "",
+        remaining,
+        ...(balances.length ? balances : [translate("Not reported", "未返回额度")]).map(
+          (row) => "  " + row,
+        ),
+        "",
+        translate("Configuration files", "配置文件"),
+        ...local.changes.flatMap(({ path, change }) => {
+          const file = result?.saved.find((item) => item.path === path);
+          const status =
+            change === "unchanged"
+              ? translate("Unchanged", "无变化")
+              : result
+                ? file?.verified
+                  ? translate("Verified", "已写入并核验")
+                  : translate("Unverified", "未完成核验")
+                : change === "create"
+                  ? translate("Create", "拟新增")
+                  : translate("Back up and update", "拟备份并修改");
+          return [
+            "  " + status + "  " + path,
+            file?.backup && "    " + translate("Backup", "备份") + "  " + file.backup,
+          ];
+        }),
+        !result && translate("Preview only. No files written.", "仅预览，尚未修改本地文件。"),
+        selected.length > 0 && "\n" + translate("Tool guidance", "工具接入指引"),
+        ...selected.map((tool) =>
+          [
+            "  " + tool.code,
+            tool.status === "not_applicable"
+              ? translate("Not applicable", "不适用")
+              : tool.status === "unknown"
+                ? translate("Unknown", "未知")
+                : translate("Guidance only", "仅提供指引"),
+            tool.quota?.remainingPercent != null
+              ? remaining + " " + tool.quota.remainingPercent + "%"
+              : "",
+            tool.documentation,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+        ...preview.guide.map((url) => "  " + url),
+        translate("Verification guide", "验证指南") + "  " + preview.verificationGuide,
+      );
+    };
     return plan(
-      { preview, apply: local.apply, compare: local.compare },
+      { preview, apply: local.apply, compare: local.compare, render },
       preview,
       flags.preview ? null : impact,
+      ctx,
+      render,
     );
   },
   async run(ctx) {
-    const { preview, apply, compare } = ctx.prepared!;
+    const { preview, apply, compare, render } = ctx.prepared!;
     if (ctx.flags.preview || ctx.settings.dryRun)
-      return report(ctx, preview.edition, "connect", preview, "preview");
+      return report(present(ctx, render()), preview.edition, "connect", preview, "preview");
     if (preview.edition === "personal" && (await compare(ctx.client)) !== "mask_consistent")
       usage("Personal key changed after preview / 预览后个人密钥状态已变化");
     const { saved, success } = apply();
@@ -263,7 +399,7 @@ export default defineCommand({
       ),
     );
     report(
-      ctx,
+      present(ctx, render({ saved, success })),
       preview.edition,
       "connect",
       {

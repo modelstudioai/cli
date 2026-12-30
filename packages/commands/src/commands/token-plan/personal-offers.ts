@@ -167,8 +167,69 @@ export async function loadOffer(
   };
 }
 
+type PersonalOffer = Awaited<ReturnType<typeof loadOffer>>["offer"];
+type PurchaseStatus = "unknown" | "unavailable" | "subscribed" | "upgrade" | "purchasable";
+
+export function withEligibility(
+  offer: PersonalOffer,
+  subscription: { status: unknown; specCode: unknown } | null | undefined,
+  accountIssue: string | undefined,
+  localize: (text: LocalizedText) => string,
+) {
+  function result(status: PurchaseStatus, reasonCode: string, english: string, chinese: string) {
+    return {
+      ...offer,
+      eligibility: {
+        status,
+        purchasable: status === "unknown" ? null : status === "purchasable" || status === "upgrade",
+        reasonCode,
+        reason: localize({ "en-US": english, "zh-CN": chinese }),
+        source: "client_inferred",
+      },
+    };
+  }
+  const current =
+    subscription?.status === "VALID"
+      ? TIERS.find((tier) => tier === subscription.specCode)
+      : undefined;
+  if (current === offer.tier)
+    return result("subscribed", "ALREADY_SUBSCRIBED", "Current plan", "当前已订阅");
+  if (current && TIERS.indexOf(current) > TIERS.indexOf(offer.tier))
+    return result(
+      "unavailable",
+      "DOWNGRADE_NOT_SUPPORTED",
+      `No downgrade from ${title(current)}`,
+      `${title(current)} 不支持降级`,
+    );
+  if (offer.saleStatus === false)
+    return result("unavailable", "SOLD_OUT", "Sold out", "当前套餐已售罄");
+  if (accountIssue === "ANONYMOUS")
+    return result("unknown", accountIssue, "Account check skipped", "已跳过账号查询");
+  if (accountIssue === "AUTH_REQUIRED" || accountIssue === "SITE_MISMATCH")
+    return result("unknown", accountIssue, "Sign in to this site", "请登录对应站点");
+  if (!current && subscription?.status !== "INVALID")
+    return result(
+      "unknown",
+      accountIssue ?? "SUBSCRIPTION_UNKNOWN",
+      "Subscription unknown",
+      "无法确认订阅状态",
+    );
+  if (offer.saleStatus !== true)
+    return result("unknown", "STOCK_UNKNOWN", "Stock unknown", "无法确认库存");
+  if (!Object.values(offer.prices).some(Boolean))
+    return result("unknown", "PRICE_UNKNOWN", "No quote", "未获取到报价");
+  if (current)
+    return result(
+      "upgrade",
+      "UPGRADE_AVAILABLE",
+      `Upgrade from ${title(current)}`,
+      `可从 ${title(current)} 升级`,
+    );
+  return result("purchasable", "AVAILABLE", "In stock, no active plan", "有库存，未订阅");
+}
+
 export function renderOffers(
-  offers: Awaited<ReturnType<typeof loadOffer>>["offer"][] | TeamOffer[],
+  offers: (ReturnType<typeof withEligibility> | TeamOffer)[],
   localize: (text: LocalizedText) => string,
 ) {
   const label = (english: string, chinese: string) =>
@@ -178,6 +239,13 @@ export function renderOffers(
   const quarter = offers.some((o) => "quarter" in o.prices);
   const year = offers.some((o) => "year" in o.prices);
   const hasCredits = team || personalReference;
+  const purchaseLabels = {
+    unknown: label("Unknown", "待确认"),
+    unavailable: label("Unavailable", "不可购买"),
+    subscribed: label("Subscribed", "已订阅"),
+    upgrade: label("Upgrade", "可升级"),
+    purchasable: label("Eligible", "可购买"),
+  };
   const lines = renderBoxTable({
     headers: [
       label("Tier", "档位"),
@@ -189,6 +257,7 @@ export function renderOffers(
         ? [team ? label("Credits/seat/mo", "额度/席/月") : label("Ref. Credits/mo", "参考额度/月")]
         : []),
       label("Availability", "售卖状态"),
+      ...(team ? [] : [label("Purchase", "购买状态"), label("Reason", "原因")]),
     ],
     align: [
       "left",
@@ -198,6 +267,7 @@ export function renderOffers(
       ...(year ? ["right" as const] : []),
       ...(hasCredits ? ["right" as const] : []),
       "left",
+      ...(team ? [] : ["left" as const, "left" as const]),
     ],
     rows: offers.map((offer) => {
       const amount = (
@@ -235,12 +305,22 @@ export function renderOffers(
           ? [offer.referenceCreditsPerMonth?.toLocaleString("en-US") ?? "—"]
           : []),
         status,
+        purchaseLabels[offer.eligibility.status],
+        offer.eligibility.reason,
       ];
     }),
   });
   return [
     ...(team ? [label("Prices per seat · Monthly Credits", "单席报价 · 每月额度（Credits）")] : []),
     ...lines,
+    ...(team
+      ? []
+      : [
+          label(
+            "Purchase estimates are per tier. Confirm the billing cycle and final eligibility on Buy.",
+            "购买状态按档位预估，计费周期和最终购买资格以购买页为准。",
+          ),
+        ]),
     ...(personalReference
       ? [
           label(

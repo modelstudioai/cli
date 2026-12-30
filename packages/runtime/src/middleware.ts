@@ -635,6 +635,10 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
  * so confirmation-required failures remain observable.
  */
 export const confirmationStage: Middleware = async (ctx, next) => {
+  if (ctx.settings.dryRun && ctx.command.renderLocalDryRun) {
+    const { flags, output, localize } = ctx;
+    return ctx.command.renderLocalDryRun({ flags, output, localize });
+  }
   if (
     ctx.command.prepare ||
     ctx.command.risk === undefined ||

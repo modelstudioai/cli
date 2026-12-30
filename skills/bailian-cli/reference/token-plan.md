@@ -23,13 +23,12 @@ Index: [index.md](index.md)
 | `bl token-plan invite link get`    | AK/SK                      | Check invitation, optionally save privately                                                            |
 | `bl token-plan invite link revoke` | AK/SK                      | Permanently revoke the current invitation link                                                         |
 | `bl token-plan key create`         | Console                    | Create a personal key in a new private file                                                            |
-| `bl token-plan key get`            | Console                    | Read personal key ID only                                                                              |
+| `bl token-plan key get`            | Console                    | Read personal key IDs only                                                                             |
 | `bl token-plan key reset`          | Console                    | Reset personal key. The old key stops working immediately.                                             |
 | `bl token-plan list-seats`         | AK/SK                      | List Token Plan subscription seat details                                                              |
 | `bl token-plan org get`            | AK/SK                      | Show the current Token Plan organization and its SSO options                                           |
 | `bl token-plan payment get`        | AK/SK                      | Check Alipay withholding agreement                                                                     |
 | `bl token-plan payment unbind`     | AK/SK                      | Unbind Alipay. Future automatic deductions may fail.                                                   |
-| `bl token-plan reset-card use`     | Console                    | Consume one reset card permanently. Obtain the reference from status.                                  |
 | `bl token-plan revoke-seats`       | AK/SK                      | Revoke seats only. Membership remains and key invalidation is not guaranteed.                          |
 | `bl token-plan status`             | Console or OpenAPI by mode | Check remaining Credits, seat ownership, recovery steps and 24-hour model and tool activity            |
 
@@ -279,6 +278,7 @@ bl token-plan autorenew set --edition team --mode off --dry-run
 
 #### Notes
 
+- Sign in for estimated personal purchase status and reasons (JSON: editions[].offers[].eligibility). Confirm billing cycle and eligibility on Buy.
 - Domestic quotes are totals for each supported payment period, per seat for teams. Personal monthly Credits are plan card references. International teams support monthly and annual USD quotes per seat, before tax; check taxes on Buy. Their tier quotas use verified product configuration, not live subscription balances.
 
 #### Examples
@@ -369,7 +369,8 @@ bl token-plan connect --edition personal --agent codex --model <model-id> --prev
 | `--secret-file <path>`         | string | yes      | New private file for the secret (0600, never overwrite)                |
 | `--account-id <id>`            | string | yes      | Target member account ID                                               |
 | `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID, config: workspace_id)         |
-| `--description <text>`         | string | no       | API key description                                                    |
+| `--name <text>`                | string | no       | API key name (1–128 characters, default: CLI)                          |
+| `--description <text>`         | string | no       | API key description (up to 200 characters)                             |
 | `--caller-uac-account-id <id>` | string | no       | Caller UAC account ID                                                  |
 | `--namespace-id <id>`          | string | no       | Product namespace ID (Token Plan default: namespace-1)                 |
 | `--yes`                        | switch | no       | Confirm this high-risk operation                                       |
@@ -389,7 +390,7 @@ bl token-plan create-key --account-id acc_123 --workspace-id ws_456 --secret-fil
 ```
 
 ```bash
-bl token-plan create-key --account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --description 'Dev key'
+bl token-plan create-key --account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --name dev --description 'Dev key'
 ```
 
 ### `bl token-plan harness-quota`
@@ -513,14 +514,14 @@ bl token-plan invite link revoke --org-id org_example --dry-run
 
 ### `bl token-plan key create`
 
-| Field              | Value                                                   |
-| ------------------ | ------------------------------------------------------- |
-| **Name**           | `token-plan key create`                                 |
-| **Description**    | Create a personal key in a new private file             |
-| **Authentication** | Console                                                 |
-| **Usage**          | `bl token-plan key create --secret-file <path> [--yes]` |
-| **Risk**           | `high`                                                  |
-| **Risk message**   | Create a personal key in a new private file             |
+| Field              | Value                                                           |
+| ------------------ | --------------------------------------------------------------- |
+| **Name**           | `token-plan key create`                                         |
+| **Description**    | Create a personal key in a new private file                     |
+| **Authentication** | Console                                                         |
+| **Usage**          | `bl token-plan key create --secret-file <path> [flags] [--yes]` |
+| **Risk**           | `high`                                                          |
+| **Risk message**   | Create a personal key in a new private file                     |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
@@ -529,6 +530,9 @@ bl token-plan invite link revoke --org-id org_example --dry-run
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--secret-file <path>`         | string | yes      | New private file for the secret (0600, never overwrite)  |
+| `--parent-key-id <id>`         | string | no       | Main key ID for a child key                              |
+| `--name <name>`                | string | no       | Key name (1–128, default CLI)                            |
+| `--description <text>`         | string | no       | Description (up to 200 characters)                       |
 | `--yes`                        | switch | no       | Confirm this high-risk operation                         |
 | `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
@@ -541,19 +545,24 @@ bl token-plan invite link revoke --org-id org_example --dry-run
 bl token-plan key create --secret-file ./personal.key --dry-run
 ```
 
+```bash
+bl token-plan key create --name Dev --description Testing --parent-key-id 42 --secret-file ./child.key --dry-run
+```
+
 ### `bl token-plan key get`
 
-| Field              | Value                           |
-| ------------------ | ------------------------------- |
-| **Name**           | `token-plan key get`            |
-| **Description**    | Read personal key ID only       |
-| **Authentication** | Console                         |
-| **Usage**          | `bl token-plan key get [flags]` |
+| Field              | Value                                       |
+| ------------------ | ------------------------------------------- |
+| **Name**           | `token-plan key get`                        |
+| **Description**    | Read personal key IDs only                  |
+| **Authentication** | Console                                     |
+| **Usage**          | `bl token-plan key get [--include-derived]` |
 
 #### Flags
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
+| `--include-derived`            | switch | no       | Include child IDs                                        |
 | `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
 | `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
@@ -562,37 +571,57 @@ bl token-plan key create --secret-file ./personal.key --dry-run
 #### Examples
 
 ```bash
-bl token-plan key get --output json
+bl token-plan key get --include-derived --output json
 ```
 
 ### `bl token-plan key reset`
 
-| Field              | Value                                                      |
-| ------------------ | ---------------------------------------------------------- |
-| **Name**           | `token-plan key reset`                                     |
-| **Description**    | Reset personal key. The old key stops working immediately. |
-| **Authentication** | Console                                                    |
-| **Usage**          | `bl token-plan key reset --secret-file <path> [--yes]`     |
-| **Risk**           | `high`                                                     |
-| **Risk message**   | Reset personal key. The old key stops working immediately. |
+| Field              | Value                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan key reset`                                                                 |
+| **Description**    | Reset personal key. The old key stops working immediately.                             |
+| **Authentication** | Console                                                                                |
+| **Usage**          | `bl token-plan key reset --secret-file <path> [flags] [--confirm-target <code> --yes]` |
+| **Risk**           | `high`                                                                                 |
+| **Risk message**   | Reset personal key. The old key stops working immediately.                             |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                              |
-| ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--secret-file <path>`         | string | yes      | New private file for the secret (0600, never overwrite)  |
-| `--yes`                        | switch | no       | Confirm this high-risk operation                         |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                    |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
+| Flag                           | Type   | Required | Description                                                                |
+| ------------------------------ | ------ | -------- | -------------------------------------------------------------------------- |
+| `--secret-file <path>`         | string | yes      | New private file for the secret (0600, never overwrite)                    |
+| `--parent-key-id <id>`         | string | no       | Main key ID for a child key                                                |
+| `--confirm-target <code>`      | string | no       | Target code shown after remote verification. Required with --yes to reset. |
+| `--child-key-id <id>`          | string | no       | Child to reset with --parent-key-id                                        |
+| `--yes`                        | switch | no       | Confirm this high-risk operation                                           |
+| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                   |
+| `--console-site <site>`        | string | no       | Console site: domestic, international                                      |
+| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                      |
+| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                   |
+
+#### Notes
+
+- --dry-run checks the local file only. Run without --dry-run or --yes to review the account, site and key IDs. After explicit approval, repeat with the displayed --confirm-target code and --yes.
 
 #### Examples
 
 ```bash
 bl token-plan key reset --secret-file ./personal.key --dry-run
+```
+
+```bash
+bl token-plan key reset --child-key-id 43 --parent-key-id 42 --secret-file ./child.key --dry-run
+```
+
+```bash
+bl token-plan key reset --secret-file ./personal.key
+```
+
+```bash
+# Only after explicit user confirmation:
+bl token-plan key reset --secret-file ./personal.key --confirm-target <code> --yes
 ```
 
 ### `bl token-plan list-seats`
@@ -729,36 +758,6 @@ bl token-plan payment get --edition personal
 bl token-plan payment unbind --edition team --dry-run
 ```
 
-### `bl token-plan reset-card use`
-
-| Field              | Value                                                                 |
-| ------------------ | --------------------------------------------------------------------- |
-| **Name**           | `token-plan reset-card use`                                           |
-| **Description**    | Consume one reset card permanently. Obtain the reference from status. |
-| **Authentication** | Console                                                               |
-| **Usage**          | `bl token-plan reset-card use --card-ref <ref> [--yes]`               |
-| **Risk**           | `high`                                                                |
-| **Risk message**   | Consume one reset card permanently. Obtain the reference from status. |
-
-> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
-
-#### Flags
-
-| Flag                           | Type   | Required | Description                                              |
-| ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--card-ref <ref>`             | string | yes      | Non-secret card reference                                |
-| `--yes`                        | switch | no       | Confirm this high-risk operation                         |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                    |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
-
-#### Examples
-
-```bash
-bl token-plan reset-card use --card-ref 0123456789abcdef --dry-run
-```
-
 ### `bl token-plan revoke-seats`
 
 | Field              | Value                                                                         |
@@ -826,6 +825,7 @@ bl token-plan revoke-seats --workspace-id ws_456 --account-id acc_1 --account-id
 
 #### Notes
 
+- Personal usage reports promotional Credits separately from base quota, add-ons and tool benefits. Check usage.promoStatus before using usage.promoRemainingCredits.
 - All shows the account, organization, roles, auto-renewal and balances for one OpenAPI identity. Check partial and errors before using the separate personal and team balances.
 - Team mode uses OpenAPI credentials (OAuth STS supported). BSS supplies tier, seat and shared balances. Failed reads fall back independently to ModelStudio stats or paged details. Check sources and errors. --seat-id skips team summaries.
 - Read-only. The preview lists all possible requests. Plans without tool benefits skip both tool queries.

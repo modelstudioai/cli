@@ -3,7 +3,9 @@ import { checkCaller, seatAccess } from "./access.ts";
 import { BailianError, defineCommand, type Client, type AcsQueryParams } from "bailian-cli-core";
 import { loadAccount } from "./account/get.ts";
 import { loadBillingStats, summaryRequests } from "./bss-summary.ts";
-import { plan, label, report, risk, usage, validId } from "./execution.ts";
+import { renderBoxTable } from "bailian-cli-runtime";
+import { plan, label, present, report, risk, usage, validId } from "./execution.ts";
+import { fields, lines, translator } from "./presentation.ts";
 import { organization } from "./invite.ts";
 import { pages } from "./team-status.ts";
 import type { TokenPlanSeatDetail } from "./types.ts";
@@ -134,7 +136,8 @@ export function seatAction(revoke: boolean) {
       !flags.accountId?.length || !flags.accountId.every(validId)
         ? "Invalid --account-id / 需指定有效账号"
         : undefined,
-    async prepare({ client, flags, settings }) {
+    async prepare(ctx) {
+      const { client, flags, settings } = ctx;
       const common: AcsQueryParams = {};
       appendCommonQueryParams(common, flags);
       const context = await seatContext(
@@ -169,12 +172,76 @@ export function seatAction(revoke: boolean) {
         submit,
         unchanged,
       };
-      return plan({ preview, common }, preview, submit.length ? risk(description) : null);
+      const render = (verified?: string[], failure?: unknown) => {
+        const translate = translator(ctx);
+        const done = new Set(verified);
+        const pending = submit.length - done.size;
+        const title = !verified
+          ? translate("Seat revocation preview", "席位回收预览")
+          : !submit.length
+            ? translate("No seats to revoke", "无需回收席位")
+            : failure || pending
+              ? translate("Seat revocation · review required", "席位回收 · 待核验")
+              : translate("Seat revocation verified", "席位回收已核验");
+        return lines(
+          title,
+          fields([
+            [translate("Organization", "所属组织"), preview.orgId],
+            [translate("Workspace", "工作空间"), preview.workspaceId],
+            [translate("Members", "目标成员"), current.length],
+            [translate("No seat", "无席位"), unchanged.length],
+            [
+              verified ? translate("Revoked", "已回收") : translate("To revoke", "拟回收"),
+              verified ? done.size : submit.length,
+            ],
+          ]),
+          verified && pending > 0 && translate("Pending verification", "待核验") + "  " + pending,
+          "",
+          ...renderBoxTable({
+            headers: [
+              translate("Account ID", "成员账号 ID"),
+              translate("Tier", "档位"),
+              translate("Status", "状态"),
+            ],
+            rows: current.map(({ accountId, tier, seatId }) => [
+              accountId,
+              tier ?? "—",
+              !seatId
+                ? translate("No seat", "无席位，无需操作")
+                : !verified
+                  ? translate("To revoke", "拟回收")
+                  : done.has(accountId)
+                    ? translate("Revoked", "已回收")
+                    : translate("Unverified", "待核验"),
+            ]),
+          }),
+          !verified && translate("Preview only. No seats revoked.", "仅预览，尚未回收席位。"),
+          ctx.localize(description),
+          Boolean(failure) &&
+            (failure instanceof Error
+              ? safeMessage(failure)
+              : translate("Unknown failure", "未知错误")),
+        );
+      };
+      return plan(
+        { preview, common, render },
+        preview,
+        submit.length ? risk(description) : null,
+        ctx,
+        revoke ? render : undefined,
+      );
     },
     async run(ctx) {
-      const { preview, common } = ctx.prepared!;
+      const { preview, common, render } = ctx.prepared!;
       const { submit, workspaceId } = preview;
-      if (!submit.length) return report(ctx, "team", action, preview, "unchanged");
+      if (!submit.length)
+        return report(
+          revoke ? present(ctx, render([])) : ctx,
+          "team",
+          action,
+          preview,
+          "unchanged",
+        );
       const fresh = await seatContext(ctx.client, workspaceId, preview.orgId, common);
       for (const expected of preview.current) {
         const rows = fresh.seats.filter((row) => row.AccountId === expected.accountId);
@@ -224,7 +291,7 @@ export function seatAction(revoke: boolean) {
       });
       const unresolved = submit.filter((id) => !verified.includes(id));
       report(
-        ctx,
+        revoke ? present(ctx, render(verified, failure)) : ctx,
         "team",
         action,
         {

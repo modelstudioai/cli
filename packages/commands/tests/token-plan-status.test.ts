@@ -20,6 +20,8 @@ const fixture = {
     per1MonthResetTime: 1799000000000,
     per1MonthUsedCredits: 380.5,
     per1MonthTotalCredits: 1000,
+    promoTotalCredits: 100,
+    promoUsedCredits: 25,
   },
   benefits: {
     items: [{ title: "Search", hasResourcePack: true, planCodes: ["search"], quotaUnit: "calls" }],
@@ -28,9 +30,6 @@ const fixture = {
     tokenPlanEquityInfos: [
       { equityType: "search", totalQuota: 10, availableQuota: 7, instanceId: "secret-instance" },
     ],
-  },
-  resetCards: {
-    result: [{ cardNo: "secret-card", cardType: "RESET_ALL", expiresAt: 1800000000000 }],
   },
   addons: {
     activeCount: 2,
@@ -158,9 +157,10 @@ async function run(
   return { data, text: view?.text, call };
 }
 
-test("aggregates eleven read-only sources without printing card numbers or instance identifiers", async () => {
+test("aggregates ten read-only sources without disclosing instance identifiers or requesting cards", async () => {
   const { data, text, call } = await run();
-  expect(call).toHaveBeenCalledTimes(11);
+  expect(call).toHaveBeenCalledTimes(10);
+  expect(call.mock.calls.some(([api]) => api.includes("reset-card"))).toBe(false);
   expect(call).toHaveBeenCalledWith(requests.subscription.api, {
     queryInstanceInfoRequest: { commodityCode: "sfm_tokenplansolo_public_cn" },
   });
@@ -177,16 +177,16 @@ test("aggregates eleven read-only sources without printing card numbers or insta
     remainingPercent: 70,
     availableQuota: 7,
   });
-  expect(data.resetCards).toEqual([
-    {
-      cardRef: expect.stringMatching(/^[a-f0-9]{16}$/),
-      cardType: "RESET_ALL",
-      expiresAt: 1800000000000,
-    },
-  ]);
+  expect(data).not.toHaveProperty("resetCards");
+  expect(data.usage).toMatchObject({
+    promoTotalCredits: 100,
+    promoUsedCredits: 25,
+    promoRemainingCredits: 75,
+    promoStatus: "reported",
+  });
   expect(JSON.stringify(data)).not.toContain("secret-");
   expect(text).not.toContain("secret-");
-  expect(text).not.toContain("已用");
+  expect(text).not.toMatch(/重置卡|卡引用/);
   expect(data.usage.per1MonthRemainingCredits).toBe(619.5);
   for (const part of [
     "生效中",
@@ -198,7 +198,8 @@ test("aggregates eleven read-only sources without printing card numbers or insta
     "7 / 10 calls",
     "619.5 / 1,000",
     "0 / 1,200",
-    "可用重置卡",
+    "赠送额度（Credits）  剩余 75 / 100 · 已用 25",
+    "随套餐到期",
     "不自动转按量付费",
   ])
     expect(text).toContain(part);
@@ -206,7 +207,7 @@ test("aggregates eleven read-only sources without printing card numbers or insta
 
 test.each(["lite", "essential"])("%s skips inapplicable tool calls", async (specCode) => {
   const { data, call, text } = await run({ subscription: { status: "VALID", specCode } });
-  expect(call).toHaveBeenCalledTimes(9);
+  expect(call).toHaveBeenCalledTimes(8);
   expect(data.harness.status).toBe("not_applicable");
   expect(text).toContain("不适用");
 });
@@ -214,14 +215,9 @@ test.each(["lite", "essential"])("%s skips inapplicable tool calls", async (spec
 test("a failed entitlement query cannot become a pending grant", async () => {
   const { data, text } = await run({
     equity: new Error("original service message"),
-    resetCards: null,
   });
   expect(data.partial).toBe(true);
-  expect(data.errors.map((error: { source: string }) => error.source)).toEqual([
-    "resetCards",
-    "equity",
-  ]);
-  expect(data.resetCards).toBeNull();
+  expect(data.errors.map((error: { source: string }) => error.source)).toEqual(["equity"]);
   expect(data.harness.status).toBe("unknown");
   expect(text).not.toContain("发放中");
   expect(text).toContain("original service message");
@@ -235,7 +231,7 @@ test("an empty successful entitlement list allows a pending grant on an eligible
 
 test("unknown subscription and missing credit values do not imply zero", async () => {
   const { data, text } = await run(
-    { subscription: {}, usage: { per1MonthPercentage: 0.4 }, resetCards: { result: [] } },
+    { subscription: {}, usage: { per1MonthPercentage: 0.4 } },
     "json",
   );
   expect(text).toBeUndefined();
@@ -243,7 +239,8 @@ test("unknown subscription and missing credit values do not imply zero", async (
   expect(data.usage.per1MonthTotalCredits).toBeUndefined();
   expect(data.usage.per1MonthRemainingCredits).toBeUndefined();
   expect(data.usage.windows[0].remainingPercent).toBe(60);
-  expect(data.resetCards).toEqual([]);
+  expect(data.usage.promoStatus).toBe("not_reported");
+  expect(data.usage.promoRemainingCredits).toBeUndefined();
 });
 
 test.each([1, 1.1])("exhausted model quota never shows negative balances (%s)", async (ratio) => {
@@ -280,21 +277,52 @@ test("the original failure propagates if no query succeeds", async () => {
     run(Object.fromEntries(Object.keys(fixture).map((key) => [key, failure]))),
   ).rejects.toBe(failure);
 });
-test("all preserves both editions and accepts direct card arrays without card numbers", async () => {
-  const { data, text } = await run({ resetCards: fixture.resetCards.result }, "text", {});
+test("all preserves promotional Credits only in personal usage", async () => {
+  const { data, text } = await run({}, "text", {});
   expect(data).toMatchObject({
     edition: "all",
     partial: false,
     errors: [],
     team: { edition: "team", summary: { total: 0 } },
-    personal: { edition: "personal", resetCards: [{ cardType: "RESET_ALL" }] },
+    personal: { edition: "personal", usage: { promoRemainingCredits: 75 } },
   });
-  expect(JSON.stringify(data)).not.toContain("secret-card");
+  expect(data.team).not.toHaveProperty("promoRemainingCredits");
   expect(text).toContain("团队版");
   expect(text).toContain("个人版");
-  const empty = await run({ resetCards: [] }, "json", {});
-  expect(empty.data.personal.resetCards).toEqual([]);
+  expect(text).toContain("赠送额度");
+  const empty = await run(
+    { usage: { ...fixture.usage, promoTotalCredits: 0, promoUsedCredits: 0 } },
+    "json",
+    {},
+  );
+  expect(empty.data.personal.usage.promoRemainingCredits).toBe(0);
   expect(empty.data.partial).toBe(false);
+});
+test("promotional balance survives depletion of base Credits and a failed add-on request", async () => {
+  const { data, text } = await run({
+    subscription: { status: "VALID", specCode: "standard", endTime: Date.now() + 86400000 },
+    usage: {
+      ...fixture.usage,
+      per1MonthPercentage: 1,
+      per1MonthUsedCredits: 1000,
+      per1MonthResetTime: Date.now() + 3600000,
+    },
+    addons: new Error("no add-ons data"),
+  });
+  expect(data.partial).toBe(true);
+  expect(data.checks[0]).toMatchObject({
+    reasonCode: "PROMO_AVAILABLE",
+    evidence: { remainingCredits: 0, promoRemainingCredits: 75 },
+  });
+  expect(text).toContain("仍有赠送额度");
+});
+test("incomplete promotional data preserves the monthly balance and uncertainty", async () => {
+  const { data, text } = await run({ usage: { ...fixture.usage, promoUsedCredits: null } });
+  expect(data.partial).toBe(true);
+  expect(data.usage.per1MonthRemainingCredits).toBe(619.5);
+  expect(data.usage.promoRemainingCredits).toBeUndefined();
+  expect(text).toContain("赠送额度（Credits）  剩余 — / 100");
+  expect(data.warnings).toContainEqual(expect.objectContaining({ reasonCode: "PROMO_INCOMPLETE" }));
 });
 test("all isolates source and edition failures and fails when all sources reject", async () => {
   const first = await run({ usage: new Error("quota") }, "json", {
@@ -326,7 +354,8 @@ test("all shows identity, roles and organization before balances", async () => {
   expect(text).toContain("自动续费");
   expect(data.account.organizations[0].roleCode).toBe("ORG_OWNER");
   expect(data.organization).toMatchObject({ orgId: "o", ownerId: "a", ssoTypes: ["SAML"] });
-  expect(text).toContain("WS_ADMIN");
+  expect(data.account.organizations[0].workspaces[0].roleCode).toBe("WS_ADMIN");
+  expect(text).toContain("工作空间管理员");
   expect(text).toContain("Demo Org");
   expect(text.indexOf("Token Plan 账号")).toBeLessThan(text.indexOf("Token Plan 个人版"));
 });
@@ -366,5 +395,6 @@ test("distinguishes zero short-window usage, missing reset and missing window", 
       }),
     ]),
   );
-  expect(text).toContain("1周  未提供");
+  expect(text).not.toContain("1周");
+  expect(text).toContain("5小时");
 });

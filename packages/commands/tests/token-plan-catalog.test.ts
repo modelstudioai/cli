@@ -1,6 +1,7 @@
 import { httpTransport, type LocalizedText } from "bailian-cli-core";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import catalog from "../src/commands/token-plan/catalog.ts";
+import { subscriptionRequest } from "../src/commands/token-plan/harness-quota.ts";
 import { personalRequests } from "../src/commands/token-plan/personal-offers.ts";
 
 afterEach(() => {
@@ -87,13 +88,18 @@ function gateway(
   });
 }
 
-async function run(flags: { edition?: string; includeModels?: boolean }, consoleSite = "domestic") {
+async function run(
+  flags: { edition?: string; includeModels?: boolean; anonymous?: boolean },
+  consoleSite = "domestic",
+  client = {},
+  locale: "en-US" | "zh-CN" = "en-US",
+) {
   const result = vi.fn();
   await catalog.run({
     settings: { consoleSite, timeout: 5, output: "text" },
     flags,
-    client: {},
-    localize: (label: LocalizedText) => (typeof label === "string" ? label : label["en-US"]),
+    client,
+    localize: (label: LocalizedText) => (typeof label === "string" ? label : label[locale]),
     output: { result, debug: vi.fn() },
   } as never);
   return result.mock.calls[0]!;
@@ -183,6 +189,90 @@ function quote(tier: string, amount = 1950) {
     },
   };
 }
+
+function signedIn(subscription: unknown) {
+  return {
+    prepareConsoleCredential: vi.fn(async () => ({ site: "domestic" })),
+    console: vi.fn(async (api: string, _data: unknown) => {
+      if (api !== subscriptionRequest(false).api) return { items: [] };
+      if (subscription instanceof Error) throw subscription;
+      return subscription;
+    }),
+  };
+}
+
+test("personal offers explain current, lower and higher tiers in JSON and the Chinese table", async () => {
+  gateway(() => ({ data: { total: 0, list: [] } }), {
+    quote: (tier) => quote(tier),
+    stock: () => ({ saleStatus: true }),
+  });
+  const client = signedIn({ status: "VALID", specCode: "standard" });
+  const [data, view] = await run({ edition: "personal" }, "domestic", client, "zh-CN");
+  const request = subscriptionRequest(false);
+  expect(client.console).toHaveBeenCalledWith(request.api, request.data);
+  const offers = data.editions[0].offers;
+  expect(offers).toMatchObject([
+    {
+      tier: "lite",
+      eligibility: {
+        status: "unavailable",
+        purchasable: false,
+        reasonCode: "DOWNGRADE_NOT_SUPPORTED",
+        source: "client_inferred",
+        reason: expect.stringContaining("降级"),
+      },
+    },
+    { tier: "essential", eligibility: { status: "unavailable", purchasable: false } },
+    { tier: "standard", eligibility: { status: "subscribed", purchasable: false } },
+    { tier: "pro", eligibility: { status: "upgrade", purchasable: true } },
+  ]);
+  expect(view.text).toMatch(/购买状态.*原因/);
+  expect(view.text).toMatch(/Lite.*不可购买.*降级/);
+  expect(view.text).toMatch(/Standard.*已订阅/);
+  expect(view.text).toMatch(/Pro.*可升级/);
+});
+
+test("personal purchases require both stock and a quote when no subscription is active", async () => {
+  gateway(() => ({ data: { total: 0, list: [] } }), {
+    quote: (tier) => (tier === "pro" ? { code: 403, message: "no quote" } : quote(tier, 0)),
+    stock: (tier) => (tier === "standard" ? {} : { saleStatus: tier !== "lite" }),
+  });
+  const [data, view] = await run(
+    { edition: "personal" },
+    "domestic",
+    signedIn({ status: "INVALID" }),
+  );
+  expect(data.editions[0].offers).toMatchObject([
+    { tier: "lite", eligibility: { status: "unavailable", purchasable: false } },
+    { tier: "essential", eligibility: { status: "purchasable", purchasable: true } },
+    { tier: "standard", eligibility: { status: "unknown", purchasable: null } },
+    { tier: "pro", eligibility: { status: "unknown", purchasable: null } },
+  ]);
+  expect(view.text).toMatch(/Purchase.*Reason/);
+});
+
+test("anonymous, failed and unrecognized subscriptions never imply purchase eligibility", async () => {
+  gateway(() => ({ data: { total: 0, list: [] } }), {
+    quote: (tier) => quote(tier),
+    stock: () => ({ saleStatus: true }),
+  });
+  const client = signedIn({ status: "INVALID" });
+  const [anonymous] = await run({ edition: "personal", anonymous: true }, "domestic", client);
+  expect(client.prepareConsoleCredential).not.toHaveBeenCalled();
+  expect(client.console).not.toHaveBeenCalled();
+  const [failed] = await run({ edition: "personal" }, "domestic", signedIn(new Error("offline")));
+  const [unknown] = await run(
+    { edition: "personal" },
+    "domestic",
+    signedIn({ status: "VALID", specCode: "future-tier" }),
+  );
+  for (const data of [anonymous, failed, unknown]) {
+    expect(data.editions[0].offers).toHaveLength(4);
+    for (const offer of data.editions[0].offers) {
+      expect(offer.eligibility).toMatchObject({ status: "unknown", purchasable: null });
+    }
+  }
+});
 
 test("personal offers match tiers, preserve zero and separate quote and stock failures", async () => {
   const fetch = gateway(() => ({ data: { total: 1, list: [] } }), {
@@ -315,6 +405,8 @@ test("team tiers and monthly credits are dynamic, mismatched quotes and missing 
   ]);
   expect(view.text).toContain("12,345");
   expect(view.text).toContain("CNY 0.00");
+  expect(view.text).not.toMatch(/Purchase.*Reason/);
+  expect(data.editions[0].offers[0]).not.toHaveProperty("eligibility");
 });
 test("team specifications survive model and price failures", async () => {
   gateway(() => ({ success: false, message: "model failure" }), { commodity });

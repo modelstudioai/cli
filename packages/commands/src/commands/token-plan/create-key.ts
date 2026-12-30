@@ -1,4 +1,5 @@
 import { loadAccount } from "./account/get.ts";
+import { keyInput } from "./key-input.ts";
 import { plainTokenPlanKey } from "./privacy.ts";
 import { checkCaller, seatAccess } from "./access.ts";
 import { seatInventory } from "./seat-actions.ts";
@@ -41,10 +42,21 @@ const CREATE_KEY_FLAGS = {
     required: true,
   },
   ...TOKEN_PLAN_WORKSPACE_FLAG,
+  name: {
+    type: "string",
+    valueHint: "<text>",
+    description: {
+      "en-US": "API key name (1–128 characters, default: CLI)",
+      "zh-CN": "API Key 名称（1–128 个字符，默认 CLI）",
+    },
+  },
   description: {
     type: "string",
     valueHint: "<text>",
-    description: { "en-US": "API key description", "zh-CN": "API Key 描述" },
+    description: {
+      "en-US": "API key description (up to 200 characters)",
+      "zh-CN": "API Key 描述（最多 200 个字符）",
+    },
   },
   ...TOKEN_PLAN_COMMON_QUERY_FLAGS,
 } satisfies FlagsDef;
@@ -63,12 +75,16 @@ export default defineCommand({
     "--account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key",
     {
       "en-US":
-        "--account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --description 'Dev key'",
+        "--account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --name dev --description 'Dev key'",
       "zh-CN":
-        "--account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --description '开发密钥'",
+        "--account-id acc_123 --workspace-id ws_456 --secret-file ./seat.key --name dev --description '开发密钥'",
     },
   ],
   notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
+  validate(flags) {
+    keyInput(flags);
+    return undefined;
+  },
   async run(ctx) {
     const { identity, settings, flags } = ctx;
 
@@ -183,7 +199,9 @@ function buildQueryParams(
 
   params.AccountId = resolved.accountId;
   params.WorkspaceId = resolved.workspaceId;
-  if (flags.description) params.Description = flags.description;
+  const { name, description } = keyInput(flags);
+  params.Name = name;
+  params.Description = description ?? "";
   appendCommonQueryParams(params, flags);
 
   return params;

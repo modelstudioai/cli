@@ -1,4 +1,8 @@
 import { safeMessage } from "./privacy.ts";
+import { queryPreview } from "./query-preview.ts";
+import { querySource } from "./query-source.ts";
+import { formatDateTime } from "../shared/format.ts";
+import { translator } from "./presentation.ts";
 import { accountCatalog, accountRequests } from "./catalog-account.ts";
 import { check, contract, failureCheck } from "./diagnostics.ts";
 import { STOCK_API } from "./personal-offers.ts";
@@ -24,6 +28,7 @@ import {
   personalCommodity,
   personalPeriods,
   loadOffer,
+  withEligibility,
   personalRequests,
   renderOffers,
 } from "./personal-offers.ts";
@@ -157,6 +162,12 @@ export default defineCommand({
   notes: [
     {
       "en-US":
+        "Sign in for estimated personal purchase status and reasons (JSON: editions[].offers[].eligibility). Confirm billing cycle and eligibility on Buy.",
+      "zh-CN":
+        "登录后可查看个人版各档位的预计购买状态和原因（JSON 字段 editions[].offers[].eligibility）。计费周期和最终资格以购买页为准。",
+    },
+    {
+      "en-US":
         "Domestic quotes are totals for each supported payment period, per seat for teams. Personal monthly Credits are plan card references. International teams support monthly and annual USD quotes per seat, before tax; check taxes on Buy. Their tier quotas use verified product configuration, not live subscription balances.",
       "zh-CN":
         "国内站按付款周期展示整期报价，团队版按单席计价。个人版月度额度为套餐卡片参考值。国际站团队版支持单席月付、年付美元报价，不含税，税费以购买页为准；档位额度来自已核对的商品配置，并非实时订阅余额。",
@@ -201,6 +212,8 @@ export async function readCatalog(
       : settings,
     ctx.client.baseUrl,
   );
+  const international = config.consoleSite === "international";
+  const region = international ? "ap-southeast-1" : "cn-beijing";
   const requests = editions.includes("personal") ? personalRequests(config) : [];
   const personal =
     requests.length && config.consoleSite !== "international"
@@ -217,7 +230,7 @@ export async function readCatalog(
     },
   });
   if (settings.dryRun) {
-    ctx.output.result({
+    const data = {
       requests: [
         ...editions.map((edition) => requestFor(edition, 1)),
         ...(team
@@ -241,9 +254,34 @@ export async function readCatalog(
         ]),
         ...(flags.anonymous
           ? []
-          : accountRequests(editions.includes("personal"), flags.includeModels)),
+          : accountRequests(
+              editions.includes("personal"),
+              flags.includeModels,
+              config.consoleSite === "international",
+            )),
       ],
-    });
+    };
+    const translate = translator(ctx);
+    queryPreview(
+      ctx,
+      data,
+      translate("Plan catalog · Preview", "套餐目录 · 查询预览"),
+      [
+        translate("Plan tiers and prices by billing cycle", "套餐档位及各付款周期的报价"),
+        (requests.length > 0 || config.consoleSite !== "international") &&
+          translate("Availability by tier", "各档位售卖状态"),
+        flags.includeModels
+          ? translate("Supported models", "支持的模型清单")
+          : translate("Number of supported models", "支持的模型数量"),
+        !flags.anonymous &&
+          editions.includes("personal") &&
+          translate(
+            "Estimated personal purchase eligibility if signed in",
+            "登录后预估个人版购买资格",
+          ),
+      ],
+      { edition: flags.edition ?? "all", region },
+    );
     return;
   }
 
@@ -265,7 +303,7 @@ export async function readCatalog(
   const { pricing } = personalData;
   const offers = pricing.map(({ offer }) => offer);
   const errors: { edition: Edition; source: string; tier?: string; message: string }[] = [];
-  const entries: {
+  const rawEntries: {
     edition: Edition;
     total: number | null;
     models?: CatalogModel[];
@@ -284,7 +322,7 @@ export async function readCatalog(
       });
       if (edition === "personal" ? !hasOffer : !teamData?.offers.length) continue;
     }
-    entries.push({
+    rawEntries.push({
       ...(result.status === "fulfilled" ? result.value : { edition, total: null }),
       ...(edition === "personal"
         ? { offers }
@@ -293,22 +331,22 @@ export async function readCatalog(
           : {}),
     });
   }
-  if (!entries.length && results[0]?.status === "rejected") throw results[0].reason;
+  if (!rawEntries.length && results[0]?.status === "rejected") throw results[0].reason;
   errors.push(
     ...personalData.errors,
     ...pricing.flatMap((entry) => entry.errors),
     ...(teamData?.errors ?? []),
   );
 
-  const international = config.consoleSite === "international";
-  const region = international ? "ap-southeast-1" : "cn-beijing";
   const label = (english: string, chinese: string) =>
     localize({ "en-US": english, "zh-CN": chinese });
-  const models = entries.flatMap((entry) => entry.models ?? []);
+  const models = rawEntries.flatMap((entry) => entry.models ?? []);
   const [enrichment, stockErrors] = await Promise.all([
     flags.anonymous
       ? { account: null, checks: [] }
-      : accountCatalog(ctx.client, editions.includes("personal"), models, international, localize),
+      : accountCatalog(ctx.client, editions.includes("personal"), models, international, localize, {
+          includeSubscription: true,
+        }),
     Promise.all(
       (config.consoleSite === "international" ? [] : (teamData?.offers ?? [])).map(
         async (offer) => {
@@ -334,6 +372,19 @@ export async function readCatalog(
     ),
   ]);
   for (const error of stockErrors) if (error) errors.push(error);
+  const subscription = "subscription" in enrichment ? enrichment.subscription : null;
+  const accountIssue = flags.anonymous
+    ? "ANONYMOUS"
+    : enrichment.checks.find((item) => item.source === "account" || item.source === "subscription")
+        ?.reasonCode;
+  const entries = rawEntries.map(({ offers: prices, ...entry }) => ({
+    ...entry,
+    offers: prices?.map((offer) =>
+      "creditsPerSeatPerMonth" in offer
+        ? offer
+        : withEligibility(offer, subscription, accountIssue, localize),
+    ),
+  }));
   const origin = international
     ? "https://common-buy-intl.alibabacloud.com"
     : "https://common-buy.aliyun.com";
@@ -467,14 +518,18 @@ export async function readCatalog(
     ].join("\n");
   });
   for (const error of errors) {
-    const location = [error.edition, error.tier, error.source].filter(Boolean).join("/");
-    sections.push(`${location}: ${error.message}`);
+    const location = [error.edition, error.tier, error.source].filter(Boolean).join(".");
+    sections.push(querySource(location, localize) + " · " + error.message);
   }
   const account = enrichment.account;
   sections.unshift(
     region +
-      " · QueryOrderLight · " +
-      meta.queriedAt +
+      " · " +
+      label("Public prices", "套餐公开报价") +
+      " · " +
+      formatDateTime(Date.parse(meta.queriedAt)) +
+      " " +
+      meta.timeZone +
       "\n" +
       label(
         "Public quotes. Validity is unknown. Team tier quotas include their source; configured quotas are references, not live subscription balances.",
@@ -506,13 +561,16 @@ export async function readCatalog(
   if (account?.access)
     sections.push([label("Access guide", "接入指南"), ...account.access.documentation].join("\n"));
   sections.push(
-    [confirm, ...Object.entries(buy).map(([edition, url]) => edition + " · " + url)].join("\n"),
+    [
+      confirm,
+      ...Object.entries(buy).map(([edition, url]) => querySource(edition, localize) + " · " + url),
+    ].join("\n"),
   );
   if (meta.warnings.length)
     sections.push(
       meta.warnings
         .filter((row) => !["buyer", "quotaWindows"].includes(row.source))
-        .map((row) => row.source + " · " + row.nextAction)
+        .map((row) => querySource(row.source, localize) + " · " + row.nextAction)
         .join("\n"),
     );
   return {

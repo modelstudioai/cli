@@ -65,6 +65,29 @@ function wrapResponse(usage: Record<string, unknown>): Record<string, unknown> {
 }
 
 describe("usage token-plan view", () => {
+  test.each([
+    [{ promoTotalCredits: 100, promoUsedCredits: 25 }, "Remaining 75 / 100 · Used 25"],
+    [{ promoTotalCredits: 100, promoUsedCredits: 100 }, "Depleted"],
+    [{ promoTotalCredits: 0 }, "None this period"],
+    [{}, "Not reported"],
+    [{ promoTotalCredits: 10, promoUsedCredits: 0 }, "Remaining 10 / 10 · Used 0"],
+    [{ promoTotalCredits: 10, promoUsedCredits: 9.9999 }, "Remaining <0.01"],
+  ] as const)("displays the separate promotional balance for %j", async (credits, message) => {
+    const output = captureStdout();
+    await runTokenPlan(wrapResponse({ per1MonthPercentage: 0.5, ...credits }));
+    const text = output.join("");
+    expect(text).toContain("Promotional Credits");
+    expect(text).toContain(message);
+    expect(text.match(/Resets:/g)).toHaveLength(1);
+  });
+
+  test("shows a promotional balance alone without inventing a monthly window", async () => {
+    const output = captureStdout();
+    await runTokenPlan(wrapResponse({ promoTotalCredits: 100, promoUsedCredits: 25 }));
+    expect(output.join("")).toContain("Remaining 75 / 100 · Used 25");
+    expect(output.join("")).not.toMatch(/Monthly quota|unlimited|Resets:/);
+  });
+
   test("renders the gauge with the usage-free brand fill color", async () => {
     delete process.env.NO_COLOR;
     process.env.FORCE_COLOR = "3";
@@ -159,6 +182,72 @@ describe("usage token-plan view", () => {
 });
 
 describe("usage token-plan json", () => {
+  test("keeps window availability independent of promotional data", async () => {
+    const output = captureStdout();
+    await runTokenPlan(wrapResponse({ promoTotalCredits: 100, promoUsedCredits: 25 }), "json");
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      hasQuotaData: false,
+      partial: true,
+      promoStatus: "reported",
+      promoRemainingCredits: 75,
+    });
+  });
+
+  test("reports fractional Credits independently of window ratios", async () => {
+    const output = captureStdout();
+    await runTokenPlan(
+      wrapResponse({
+        per1MonthPercentage: 1,
+        per1MonthResetTime: 1_786_000_000_000,
+        promoTotalCredits: 1000,
+        promoUsedCredits: 999.99,
+      }),
+      "json",
+    );
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      per1MonthPercentage: 1,
+      promoStatus: "reported",
+      promoTotalCredits: 1000,
+      promoUsedCredits: 999.99,
+      promoRemainingCredits: 0.01,
+      partial: false,
+    });
+  });
+
+  test.each([
+    [{}, "not_reported"],
+    [{ promoTotalCredits: 100 }, "incomplete"],
+    [{ promoUsedCredits: 1 }, "incomplete"],
+    [{ promoTotalCredits: 100, promoUsedCredits: -1 }, "invalid"],
+    [{ promoTotalCredits: "100", promoUsedCredits: 10 }, "invalid"],
+    [{ promoTotalCredits: 1, promoUsedCredits: 2 }, "invalid"],
+    [{ promoTotalCredits: 1, promoUsedCredits: Number.NaN }, "invalid"],
+  ] as const)("does not invent a balance for %j", async (credits, status) => {
+    const output = captureStdout();
+    await runTokenPlan(
+      wrapResponse({
+        per1MonthPercentage: 0.5,
+        per1MonthResetTime: 1_786_000_000_000,
+        ...credits,
+      }),
+      "json",
+    );
+    const data = JSON.parse(output.join(""));
+    expect(data.promoStatus).toBe(status);
+    expect(data.partial).toBe(status !== "not_reported");
+    expect(data).not.toHaveProperty("promoRemainingCredits");
+    expect(data.per1MonthPercentage).toBe(0.5);
+  });
+
+  test("preserves a service error instead of returning an empty balance", async () => {
+    await expect(
+      runTokenPlan(
+        { data: { DataV2: { data: { success: false, message: "usage denied" } } } },
+        "json",
+      ),
+    ).rejects.toThrow("usage denied");
+  });
+
   test("outputs the monthly usage fields with --output json", async () => {
     const output = captureStdout();
 

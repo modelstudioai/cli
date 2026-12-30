@@ -6,7 +6,19 @@ import {
   unwrapConsoleResponse,
 } from "bailian-cli-core";
 import { billingTarget } from "./bss-summary.ts";
-import { submitOnce, editionFlag, label, report, risk, usage, plan, validId } from "./execution.ts";
+import {
+  submitOnce,
+  editionFlag,
+  label,
+  present,
+  report,
+  risk,
+  usage,
+  plan,
+  validId,
+} from "./execution.ts";
+import { cycle, editionName, paymentText, renewalText } from "./billing-text.ts";
+import { fields, lines, translator } from "./presentation.ts";
 import { loadRenewals, personalReads } from "./autorenew/get.ts";
 type Edition = "personal" | "team";
 function commodity(client: Client, edition: Edition) {
@@ -70,14 +82,35 @@ export const renewPeriods = defineCommand({
   exampleArgs: ["--edition team"],
   async run(ctx) {
     const { edition } = ctx.flags;
+    const translate = translator(ctx);
+    const title =
+      editionName(translate, edition) +
+      " · " +
+      translate("Supported renewal periods", "可选续费周期");
     if (ctx.settings.dryRun) {
-      ctx.output.result({
-        action: "QueryRenewPeriod",
-        CommodityCode: commodity(ctx.client, edition),
-      });
+      ctx.output.result(
+        {
+          action: "QueryRenewPeriod",
+          CommodityCode: commodity(ctx.client, edition),
+        },
+        {
+          text: lines(
+            title,
+            translate(
+              "Preview only. Renewal periods have not been queried.",
+              "仅预览，尚未查询实际可选周期。",
+            ),
+          ),
+        },
+      );
       return;
     }
-    report(ctx, edition, "QueryRenewPeriod", { periods: await periods(ctx.client, edition) });
+    const supported = await periods(ctx.client, edition);
+    const text = lines(
+      title,
+      fields(supported.map((code) => [cycle(translate, code), "--period " + code])),
+    );
+    report(present(ctx, text), edition, "QueryRenewPeriod", { periods: supported });
   },
 });
 const renewImpact = risk(
@@ -122,7 +155,8 @@ export const renewSet = defineCommand({
       : flags.period
         ? "Omit --period / 关闭时无需指定周期"
         : undefined,
-  async prepare({ client, flags }) {
+  async prepare(ctx) {
+    const { client, flags } = ctx;
     const { edition, period, mode } = flags;
     const reads = edition === "personal" ? personalReads(client) : undefined;
     const current = (await loadRenewals(client, edition, reads))[edition];
@@ -156,13 +190,23 @@ export const renewSet = defineCommand({
       query.RenewalPeriodUnit = selected.slice(-1);
     }
     const preview = { edition, id, current, supported, mode, period: period ?? null, unchanged };
-    return plan({ query, preview, reads }, preview, unchanged ? null : renewImpact);
+    return plan({ query, preview, reads }, preview, unchanged ? null : renewImpact, ctx, () =>
+      renewalText(translator(ctx), preview, "preview"),
+    );
   },
   async run(ctx) {
     const { query, preview, reads } = ctx.prepared!;
     const { edition, mode, period } = preview;
     const action = edition === "team" ? "TokenPlanSetRenewal" : "SetRenewal";
-    if (preview.unchanged) return report(ctx, edition, action, preview, "unchanged");
+    const translate = translator(ctx);
+    if (preview.unchanged)
+      return report(
+        present(ctx, renewalText(translate, preview, "unchanged")),
+        edition,
+        action,
+        preview,
+        "unchanged",
+      );
     const freshReads = edition === "personal" ? personalReads(ctx.client) : undefined;
     const fresh = (await loadRenewals(ctx.client, edition, freshReads))[edition];
     if (
@@ -173,7 +217,7 @@ export const renewSet = defineCommand({
     )
       usage("Subscription changed. Preview again / 订阅已变化，请重新预览");
     const updated = await submitOnce(
-      ctx,
+      present(ctx, renewalText(translate, preview, "pending")),
       edition,
       action,
       "autorenew get",
@@ -192,12 +236,13 @@ export const renewSet = defineCommand({
       (mode === "off" ||
         (after.period &&
           String(after.period.count) + (after.period.unit === "month" ? "M" : "Y") === period));
+    const state = verified ? "ok" : "pending";
     report(
-      ctx,
+      present(ctx, renewalText(translate, preview, state, after)),
       edition,
       action,
       { ...preview, after },
-      verified ? "ok" : "pending",
+      state,
       verified ? "" : "Check autorenew get / 请回查自动续费状态",
       true,
     );
@@ -245,15 +290,25 @@ export const paymentGet = defineCommand({
   usageArgs: "--edition <personal|team>",
   exampleArgs: ["--edition personal"],
   async run(ctx) {
+    const { edition } = ctx.flags;
+    const translate = translator(ctx);
     if (ctx.settings.dryRun) {
-      ctx.output.result({ action: "GetBindPaymentMethod", edition: ctx.flags.edition });
+      const text = lines(
+        editionName(translate, edition) +
+          " · " +
+          translate("Payment agreement preview", "代扣协议查询预览"),
+        translate(
+          "Check binding status, payment account and agreement ID. No request sent.",
+          "将查询绑定状态、支付账号和协议编号。尚未发起查询。",
+        ),
+      );
+      ctx.output.result({ action: "GetBindPaymentMethod", edition }, { text });
       return;
     }
-    const id = await binding(ctx.client, ctx.flags.edition);
-    report(ctx, ctx.flags.edition, "GetBindPaymentMethod", {
-      id,
-      ...(await payment(ctx.client, id)),
-    });
+    const id = await binding(ctx.client, edition);
+    const agreement = { id, ...(await payment(ctx.client, id)) };
+    const text = paymentText(translate, edition, agreement, "query");
+    report(present(ctx, text), edition, "GetBindPaymentMethod", agreement);
   },
 });
 const impact = risk(
@@ -270,16 +325,22 @@ export const paymentUnbind = defineCommand({
   flags: editionFlag,
   usageArgs: "--edition <personal|team> [--yes]",
   exampleArgs: ["--edition team --dry-run"],
-  async prepare({ client, flags }) {
+  async prepare(ctx) {
+    const { client, flags } = ctx;
     const id = await binding(client, flags.edition);
     const data = { id, ...(await payment(client, id)) };
-    return plan(data, data, data.bound ? impact : null);
+    return plan(data, data, data.bound ? impact : null, ctx, () =>
+      paymentText(translator(ctx), flags.edition, data, "preview"),
+    );
   },
   async run(ctx) {
-    const { pid, id } = ctx.prepared!;
+    const agreement = ctx.prepared!;
+    const { pid, id } = agreement;
+    const render = (state: "unchanged" | "ok" | "pending") =>
+      present(ctx, paymentText(translator(ctx), ctx.flags.edition, agreement, state));
     if (!pid)
       return report(
-        ctx,
+        render("unchanged"),
         ctx.flags.edition,
         "DeletePaymentMethod",
         { id, bound: false },
@@ -291,7 +352,7 @@ export const paymentUnbind = defineCommand({
     )
       usage("Agreement changed. Preview again / 协议已变化，请重新预览");
     const response = await submitOnce(
-      ctx,
+      render("pending"),
       ctx.flags.edition,
       "DeletePaymentMethod",
       "payment get",
@@ -300,12 +361,13 @@ export const paymentUnbind = defineCommand({
     );
     const after = await payment(ctx.client, id).catch(() => null);
     const verified = response.Data !== false && after?.bound === false;
+    const state = verified ? "ok" : "pending";
     report(
-      ctx,
+      render(state),
       ctx.flags.edition,
       "DeletePaymentMethod",
       { id, bound: after?.bound ?? null },
-      verified ? "ok" : "pending",
+      state,
       verified ? "" : "Check payment get / 请回查代扣协议",
       true,
     );

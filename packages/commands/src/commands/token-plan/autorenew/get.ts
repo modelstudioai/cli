@@ -1,4 +1,6 @@
 import { safeMessage } from "../privacy.ts";
+import { queryPreview } from "../query-preview.ts";
+import { translator } from "../presentation.ts";
 import { contract, check } from "../diagnostics.ts";
 import {
   BailianError,
@@ -260,7 +262,17 @@ export default defineCommand({
   async run(ctx) {
     const edition = ctx.flags.edition ?? "all";
     if (ctx.settings.dryRun) {
-      ctx.output.result({ requests: renewalPreview(ctx.client, edition) });
+      const translate = translator(ctx);
+      queryPreview(
+        ctx,
+        { requests: renewalPreview(ctx.client, edition) },
+        translate("Auto-renewal · Preview", "自动续费 · 查询预览"),
+        [
+          translate("Auto-renewal status and billing cycle", "自动续费状态和续费周期"),
+          edition !== "team" && translate("Personal plan expiry", "个人版订阅到期时间"),
+        ],
+        { edition },
+      );
       return;
     }
     const report = await loadRenewals(ctx.client, edition);

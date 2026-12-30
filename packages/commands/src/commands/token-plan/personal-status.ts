@@ -1,5 +1,5 @@
 import { safeMessage } from "./privacy.ts";
-import { cardRef } from "./card-ref.ts";
+import { readPromoCredits } from "./promo-credits.ts";
 import { failureCode } from "./diagnostics.ts";
 import { BailianError, type ConsoleCall, unwrapConsoleResponse } from "bailian-cli-core";
 import { readNumber } from "../usage/quota-box.ts";
@@ -18,7 +18,6 @@ export function statusRequests(international: boolean) {
       api: PERSONAL + "addon/summary",
       data: { commodityCode: `sfm_tokenplansoloaddon_public_${suffix}` },
     },
-    resetCards: { api: PERSONAL + "reset-card/list", data: {} },
     ...harnessRequests(),
   };
 }
@@ -76,6 +75,7 @@ function parseUsage(data: Payload) {
     per1MonthRemainingCredits: remainingCredits,
     per1MonthUsedCredits: usedCredits,
     per1MonthTotalCredits: totalCredits,
+    ...readPromoCredits(data),
   };
 }
 
@@ -90,16 +90,6 @@ function parseAddons(data: Payload) {
     throw new BailianError("Missing add-on summary. / 缺少额外用量包汇总。");
   }
   return summary;
-}
-
-function parseCards(data: unknown) {
-  // The endpoint lists available cards. Never expose their redeemable card numbers.
-  return items(Array.isArray(data) ? data : record(data).result).map((card) => ({
-    ...(typeof card.cardNo === "string" && card.cardNo ? { cardRef: cardRef(card.cardNo) } : {}),
-    cardType: typeof card.cardType === "string" ? card.cardType : null,
-    effectiveAt: readNumber(card.effectiveAt),
-    expiresAt: readNumber(card.expiresAt),
-  }));
 }
 
 async function query<T>(
@@ -122,7 +112,6 @@ export async function loadPersonalStatus(call: ConsoleCall, requests: Requests) 
   const resources = Promise.all([
     query(call, requests.usage, (value) => parseUsage(record(value))),
     query(call, requests.addons, (value) => parseAddons(record(value))),
-    query(call, requests.resetCards, parseCards),
   ]);
   const subscription = await subscriptionQuery;
   const plan = subscription.value;
@@ -138,9 +127,9 @@ export async function loadPersonalStatus(call: ConsoleCall, requests: Requests) 
           (data) => items(record(data).tokenPlanEquityInfos) as TokenPlanEquityInfo[],
         ),
       ]);
-  const [usage, addons, resetCards] = await resources;
+  const [usage, addons] = await resources;
   const [benefits, equity] = tools ?? [];
-  const results = { subscription, usage, addons, resetCards, benefits, equity };
+  const results = { subscription, usage, addons, benefits, equity };
   const errors = Object.entries(results).flatMap(([source, result]) => {
     if (!result || result.value !== null) return [];
     const error = result.error;
@@ -186,7 +175,6 @@ export async function loadPersonalStatus(call: ConsoleCall, requests: Requests) 
     subscription: plan,
     usage: usage.value,
     addons: addons.value,
-    resetCards: resetCards.value,
     harness,
     onExhaustion: {
       modelCredits: "blocked",

@@ -9,6 +9,7 @@ import {
   type RunContext,
 } from "../src/middleware.ts";
 import { checkForUpdate } from "../src/utils/update-checker.ts";
+import { ConfirmationRequiredError } from "../src/confirm.ts";
 import { handleError } from "../src/error-handler.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
 
@@ -82,6 +83,62 @@ test("read-only plan is included in confirmation error before execution", async 
     });
   }
 });
+
+test("local dry-run gets only preview inputs and stops before update and auth", async () => {
+  const { context, prepare, run } = fixture({ dryRun: true, confirmed: true });
+  const renderLocalDryRun = vi.fn(async () => {});
+  context.command.renderLocalDryRun = renderLocalDryRun;
+  const next = vi.fn(async () => {});
+  await confirmationStage(context, next);
+  expect(renderLocalDryRun).toHaveBeenCalledOnce();
+  expect(renderLocalDryRun).toHaveBeenCalledWith({
+    flags: context.flags,
+    output: context.output,
+    localize: context.localize,
+  });
+  expect(next).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+});
+
+test.each([
+  { confirmed: false, matched: true },
+  { confirmed: true, matched: false },
+  { confirmed: true, matched: true },
+])(
+  "a risky plan with target confirmation requires both checks %j",
+  async ({ confirmed, matched }) => {
+    const { context, prepare, run } = fixture({ confirmed });
+    context.command.renderLocalDryRun = vi.fn();
+    context.command.prepare = async () => ({
+      ...(await prepare()),
+      confirmation: {
+        matched,
+        hint: { "en-US": "Confirm the target", "zh-CN": "请确认操作目标" },
+      },
+    });
+    vi.spyOn(context.output, "warning").mockImplementation(() => {});
+    const result = await compose([confirmationStage, runCommandStage])(context).catch((error) => {
+      if (!(error instanceof ConfirmationRequiredError)) throw error;
+      return error.toJSON();
+    });
+    expect(context.command.renderLocalDryRun).not.toHaveBeenCalled();
+    if (confirmed && matched) {
+      expect(run).toHaveBeenCalledOnce();
+    } else {
+      expect(run).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        error: {
+          code: 7,
+          type: "requires_confirmation",
+          hint: "Confirm the target",
+          plan: { creates: ["index"] },
+          notices: [{ code: "BILLING" }],
+        },
+      });
+    }
+  },
+);
 
 test("dry-run returns the prepared preview and notices even when quiet, without executing", async () => {
   const output: string[] = [];

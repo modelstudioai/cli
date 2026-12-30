@@ -1,5 +1,6 @@
 import { BailianError, ExitCode, type LocalizedText } from "bailian-cli-core";
 import type { PersonalStatus } from "./personal-status.ts";
+import type { PromoCredits } from "./promo-credits.ts";
 import type { loadTeamStatus } from "./team-status.ts";
 
 export type Translate = (label: LocalizedText) => string;
@@ -70,6 +71,22 @@ export function failureCheck(
     ),
   );
 }
+export function promoCheck(promo: PromoCredits, localize: Translate) {
+  const reported = promo.promoStatus === "reported";
+  const absent = promo.promoStatus === "not_reported";
+  return check(
+    "personal.usage.promoCredits",
+    reported ? "ok" : absent ? "no_data" : "unknown",
+    "PROMO_" + promo.promoStatus.toUpperCase(),
+    { remainingCredits: promo.promoRemainingCredits ?? null },
+    reported || absent
+      ? ""
+      : localize({
+          "en-US": "Verify promotional Credits in the subscription console.",
+          "zh-CN": "请在订阅控制台核对赠送额度。",
+        }),
+  );
+}
 export function diagnose(
   personal: PersonalStatus | null | undefined,
   team: Awaited<ReturnType<typeof loadTeamStatus>> | null | undefined,
@@ -90,11 +107,7 @@ export function diagnose(
     const balance = usage?.per1MonthRemainingCredits;
     const windows = usage?.windows ?? [];
     const exhausted = windows.filter((row) => row.percentage !== undefined && row.percentage >= 1);
-    const cards = personal?.resetCards?.filter(
-      (card) =>
-        (card.effectiveAt === undefined || card.effectiveAt <= now) &&
-        (card.expiresAt === undefined || card.expiresAt > now),
-    );
+    const promo = usage?.promoRemainingCredits;
     const extra = personal?.addons;
     const evidence = {
       subscription: plan?.status ?? null,
@@ -102,7 +115,7 @@ export function diagnose(
       remainingCredits: balance ?? null,
       windows,
       addonCredits: extra?.remainingCredits ?? null,
-      availableCards: cards?.length ?? null,
+      promoRemainingCredits: promo ?? null,
     };
     function add(status: string, code: string, action: string) {
       checks.push(check("personal", status, code, evidence, action));
@@ -122,7 +135,33 @@ export function diagnose(
     else if (plan?.status !== "VALID" || !plan.endTime || (plan.startTime ?? 0) > now)
       add("unknown", "SUBSCRIPTION_UNVERIFIED", unknown);
     else if (exhausted.length || balance === 0) {
-      if (
+      if (promo !== undefined && promo > 0) {
+        // A promotional balance does not prove that a separate rolling limit can be bypassed.
+        const limited = windows.some(
+          (row) =>
+            (row.key !== "per1Month" &&
+              (row.percentage === undefined || row.percentage < 0 || row.percentage >= 1)) ||
+            (row.resetTime !== undefined && row.resetTime <= now),
+        );
+        if (limited)
+          add(
+            "unknown",
+            "PROMO_COVERAGE_UNVERIFIED",
+            label(
+              "Promotional Credits remain. Check quota windows and reset times.",
+              "赠送额度仍有余额，请核对各周期的限额和重置时间。",
+            ),
+          );
+        else
+          add(
+            "available",
+            "PROMO_AVAILABLE",
+            label(
+              "Base quota depleted. Promotional Credits remain and apply before add-ons.",
+              "套餐内额度已用完，仍有赠送额度，优先于额外用量包抵扣。",
+            ),
+          );
+      } else if (
         extra?.activeCount &&
         extra.remainingCredits &&
         extra.remainingCredits > 0 &&
@@ -138,13 +177,13 @@ export function diagnose(
         );
       else if (extra?.activeCount !== 0 && extra?.remainingCredits !== 0)
         add("unknown", "ADDON_UNVERIFIED", unknown);
-      else if (cards?.length)
+      else if (promo === undefined)
         add(
-          "exhausted",
-          "RESET_CARD_AVAILABLE",
+          "unknown",
+          "PROMO_UNVERIFIED",
           label(
-            "Quota depleted. Review a card reference before reset-card use.",
-            "额度耗尽，请核对重置卡引用后再执行 reset-card use。",
+            "Base quota depleted. Promotional balance unknown, check the subscription console.",
+            "套餐内额度已用完，赠送余额未知，请到订阅控制台核对。",
           ),
         );
       else

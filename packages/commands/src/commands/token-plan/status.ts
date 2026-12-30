@@ -1,8 +1,12 @@
 import { safeMessage } from "./privacy.ts";
+import { queryPreview } from "./query-preview.ts";
+import { querySource } from "./query-source.ts";
+import { translator } from "./presentation.ts";
+import { renderPromoCredits } from "./promo-credits.ts";
 import { readCatalog } from "./catalog.ts";
 import { prepareTokenPlanRequest } from "./utils.ts";
 import { activityRequests, loadActivity } from "./activity.ts";
-import { contract, diagnose, failureCheck, failureCode, check } from "./diagnostics.ts";
+import { contract, diagnose, failureCheck, failureCode, check, promoCheck } from "./diagnostics.ts";
 import { loadRenewals, personalReads, renewalPreview, renderRenewals } from "./autorenew/get.ts";
 import { accountPreview, loadAccount, renderAccount } from "./account/get.ts";
 import { orgPreview, loadOrg, renderOrg } from "./org/get.ts";
@@ -25,7 +29,7 @@ function renderStatus(
   const amount = (value?: number) => (value === undefined ? "—" : formatNumber(value));
   const gauge = (percent: number) =>
     renderGauge(percent, label(`${percent}% remaining`, `剩余 ${percent}%`)).colored;
-  const { subscription, usage, addons, resetCards, harness } = report;
+  const { subscription, usage, addons, harness } = report;
   const lines = [
     label("Token Plan Personal", "Token Plan 个人版") + " · " + time(report.generatedAt),
   ];
@@ -46,18 +50,7 @@ function renderStatus(
   if (!usage) lines.push("  " + unknown);
   else {
     const units: Record<string, string> = { Hour: "小时", Day: "天", Week: "周", Month: "个月" };
-    const windows = [
-      ...usage.windows,
-      ...(
-        [
-          { key: "per5Hour", count: 5, unit: "Hour" },
-          { key: "per1Week", count: 1, unit: "Week" },
-        ] as const
-      )
-        .filter((expected) => !usage.windows.some((window) => window.key === expected.key))
-        .map((window) => ({ ...window, remainingPercent: undefined, resetTime: undefined })),
-    ];
-    for (const window of windows) {
+    for (const window of usage.windows) {
       const name = label(
         `${window.count}-${window.unit.toLowerCase()}`,
         `${window.count}${units[window.unit]}`,
@@ -68,11 +61,19 @@ function renderStatus(
         lines.push(`    ${label("Resets", "下次重置")}  ${time(window.resetTime)}`);
     }
     const { per1MonthRemainingCredits: remaining, per1MonthTotalCredits: total } = usage;
-    if (usage.per1MonthUsedCredits !== undefined || total !== undefined || usage.hasQuotaData) {
+    if (usage.per1MonthUsedCredits !== undefined || total !== undefined) {
       lines.push(
         `  ${label("Monthly Credits remaining / total", "月度 Credits 剩余 / 总量")}  ${amount(remaining)} / ${amount(total)}`,
       );
     }
+    lines.push("  " + renderPromoCredits(usage, label));
+    if (usage.promoTotalCredits && subscription?.endTime)
+      lines.push(
+        "    " +
+          label("Expires with subscription", "随套餐到期") +
+          "  " +
+          time(subscription.endTime),
+      );
   }
 
   lines.push("", label("Harness benefits", "附赠工具权益"));
@@ -100,19 +101,8 @@ function renderStatus(
   lines.push(
     "",
     label("Extra resources", "额外资源"),
-    `  ${label("Available reset cards", "可用重置卡")}  ${resetCards?.length ?? unknown}`,
     `  ${label("Active add-ons", "生效用量包")}  ${addons?.activeCount ?? unknown}`,
   );
-  for (const card of resetCards ?? [])
-    if (card.cardRef)
-      lines.push(
-        "  " +
-          card.cardRef +
-          " · " +
-          (card.cardType ?? unknown) +
-          " · " +
-          (card.expiresAt ? time(card.expiresAt) : unknown),
-      );
   if (addons) {
     lines.push(
       `  ${label("Add-on Credits remaining / total", "额外 Credits 剩余 / 总量")}  ${amount(addons.remainingCredits)} / ${amount(addons.totalCredits)}`,
@@ -173,7 +163,8 @@ function renderStatus(
   );
   if (report.partial) {
     lines.push("", label("Partial results", "部分查询失败"));
-    for (const error of report.errors) lines.push(`  ${error.source}: ${error.message}`);
+    for (const error of report.errors)
+      lines.push("  " + querySource(error.source, localize) + " · " + error.message);
   }
   return lines.join("\n");
 }
@@ -378,6 +369,12 @@ export default defineCommand({
   notes: [
     {
       "en-US":
+        "Personal usage reports promotional Credits separately from base quota, add-ons and tool benefits. Check usage.promoStatus before using usage.promoRemainingCredits.",
+      "zh-CN":
+        "个人版赠送额度与套餐、用量包和工具权益分开展示。读取 usage.promoRemainingCredits 前先核对 usage.promoStatus。",
+    },
+    {
+      "en-US":
         "All shows the account, organization, roles, auto-renewal and balances for one OpenAPI identity. Check partial and errors before using the separate personal and team balances.",
       "zh-CN":
         "all 使用同一 OpenAPI 身份查询账号、组织、角色、单点登录方式和自动续费状态，分开展示个人与团队余额。可通过 partial 和 errors 判断结果是否完整。",
@@ -418,7 +415,7 @@ export default defineCommand({
           : []),
         ...(id ? [] : renewalPreview(ctx.client, edition, false)),
       ];
-      ctx.output.result({
+      const data = {
         requests,
         ...(ctx.flags.includePrices ? { publicPricing: ["GetCommodity", "QueryOrderLight"] } : {}),
         ...(edition !== "team"
@@ -437,7 +434,37 @@ export default defineCommand({
               ],
             }
           : {}),
-      });
+      };
+      const translate = translator(ctx);
+      const { tier, assignment, includePrices } = ctx.flags;
+      queryPreview(
+        ctx,
+        data,
+        translate("Subscription status · Preview", "订阅状态 · 查询预览"),
+        [
+          edition !== "team" &&
+            translate("Personal plan, balances and reset times", "个人版套餐、剩余额度及刷新时间"),
+          edition !== "team" &&
+            translate(
+              "Recent usage, promotional Credits and add-ons",
+              "近期用量、赠送额度和加量包",
+            ),
+          edition !== "personal" &&
+            (id
+              ? translate("Seat details", "席位明细") + " · " + id
+              : translate("Team tiers, seats and shared balances", "团队版档位、席位及共享额度")),
+          tier && translate("Seat tier", "席位档位") + " · " + tier,
+          assignment &&
+            (assignment === "assigned"
+              ? translate("Assigned seats only", "仅看已分配席位")
+              : translate("Unassigned seats only", "仅看未分配席位")),
+          edition !== "personal" && translate("Account and roles", "账号和角色"),
+          edition === "all" && translate("Organization and SSO options", "组织和单点登录方式"),
+          !id && translate("Auto-renewal status", "自动续费状态"),
+          includePrices && translate("Public plan prices", "套餐公开报价"),
+        ],
+        { edition, region },
+      );
       return;
     }
     const localize = ctx.localize;
@@ -477,6 +504,7 @@ export default defineCommand({
           ),
         );
       if (personal) {
+        if (personal.usage) checks.push(promoCheck(personal.usage, localize));
         checks.push(
           check(
             "harness",
@@ -573,12 +601,11 @@ export default defineCommand({
           "适用的模型 Credits 全部耗尽后阻断调用，不自动转按量付费。",
         ),
       );
-      if (meta.partial)
-        summary.push(
-          label("Partial results", "部分完整") +
-            " · " +
-            meta.warnings.map((row) => row.source).join(", "),
-        );
+      if (meta.partial) {
+        summary.push(label("Partial results", "部分信息未能确认"));
+        for (const warning of meta.warnings)
+          summary.push("  • " + querySource(warning.source, localize) + " · " + warning.nextAction);
+      }
       ctx.output.result(
         { ...report, ...meta, ...(pricing ? { catalog: pricing.result?.data ?? null } : {}) },
         ctx.settings.output === "text"

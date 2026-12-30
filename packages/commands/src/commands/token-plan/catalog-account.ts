@@ -1,4 +1,5 @@
 import { safeMessage } from "./privacy.ts";
+import { subscriptionRequest } from "./harness-quota.ts";
 import { type Client, unwrapConsoleResponse, BailianError } from "bailian-cli-core";
 import { check, failureCheck, failureCode, type Translate } from "./diagnostics.ts";
 const center = "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/";
@@ -6,10 +7,14 @@ const detail = "zeldaEasy.broadscope-bailian.token-plan.detail";
 const guide = "zeldaEasy.broadscope-bailian.token-plan.aiNativeGuide";
 const providers = center + "listModelProviders";
 const foundation = center + "listFoundationModels";
-export function accountRequests(personal: boolean, models: boolean) {
-  return [...(personal ? [detail, guide] : []), ...(models ? [providers, foundation] : [])].map(
-    (api) => ({ api, when: "authenticated", ...(api === guide ? { dependsOn: detail } : {}) }),
-  );
+export function accountRequests(personal: boolean, models: boolean, international: boolean) {
+  const requests = [
+    ...(personal ? [detail, guide] : []),
+    ...(models ? [providers, foundation] : []),
+  ].map((api) => ({ api, when: "authenticated", ...(api === guide ? { dependsOn: detail } : {}) }));
+  return personal
+    ? [...requests, { ...subscriptionRequest(international), when: "authenticated" }]
+    : requests;
 }
 type Row = Record<string, unknown>;
 function rows(data: unknown): Row[] {
@@ -41,7 +46,13 @@ export async function accountCatalog(
   models: { modelId: string; provider?: string }[],
   international: boolean,
   localize: Translate,
-  selectedCodes?: readonly string[],
+  {
+    selectedCodes,
+    includeSubscription = false,
+  }: {
+    selectedCodes?: readonly string[];
+    includeSubscription?: boolean;
+  } = {},
 ) {
   const checks: ReturnType<typeof check>[] = [];
   const label = (english: string, chinese: string) =>
@@ -78,7 +89,14 @@ export async function accountCatalog(
     }
   }
   const ids = new Set(models.map((row) => row.modelId));
-  const [benefits, providerList, specs] = await Promise.all([
+  const [subscription, benefits, providerList, specs] = await Promise.all([
+    personal && includeSubscription
+      ? attempt("subscription", async () => {
+          const { api, data } = subscriptionRequest(international);
+          const row = await read(api, data);
+          return { status: row?.status, specCode: row?.specCode };
+        })
+      : null,
     personal
       ? attempt("benefits", async () =>
           rows((await read(detail)).items).map((row) => {
@@ -179,6 +197,7 @@ export async function accountCatalog(
     );
   return {
     checks,
+    subscription,
     account: {
       benefits,
       access,
