@@ -179,7 +179,18 @@ export default defineCommand({
     const { settings, flags: runtimeFlags } = ctx;
     const message = runtimeFlags.message;
     const top = runtimeFlags.top ?? 3;
+    const model = runtimeFlags.model ?? DEFAULT_LLM_MODEL;
     const useAgent = !runtimeFlags.noAgent && process.stdin.isTTY === true;
+    if (settings.dryRun) {
+      ctx.output.result({
+        action: "advisor.recommend",
+        model,
+        top,
+        agent: useAgent,
+        base_url: ctx.client.hasCredential("apiKey") ? ctx.client.baseUrl : null,
+      });
+      return;
+    }
     if (useAgent && settings.output === "json")
       throw new BailianError(
         ctx.localize({
@@ -232,7 +243,7 @@ export default defineCommand({
           settings: ctx.settings,
           debug: (diagnostic) => ctx.output.debug(diagnostic),
         }),
-        defaultModel: runtimeFlags.model ?? DEFAULT_LLM_MODEL,
+        defaultModel: model,
         // Disable thinking for every advisor LLM call. Intent analysis was the
         // only thinking stage, but it dominated latency without improving
         // clear recommendation requests. `--no-thinking` remains accepted as

@@ -35,6 +35,46 @@ describe("e2e: advisor recommend 传输（离线）", () => {
   });
 
   test.each([true, false])(
+    "dry-run skips wiki sync and inference, configured=%s",
+    async (configured) => {
+      const transport = vi
+        .spyOn(core.httpTransport, "fetch")
+        .mockRejectedValue(new Error("unexpected network request"));
+      const result = await runCommandInProcess(
+        ADVISOR_ROUTES,
+        [
+          "advisor",
+          "recommend",
+          "--message",
+          "private request",
+          "--dry-run",
+          "--no-agent",
+          ...(configured ? ["--model", "fixture-model", "--top", "2"] : []),
+        ],
+        {
+          DASHSCOPE_API_KEY: configured ? "sk-advisor-fixture" : "",
+          DASHSCOPE_BASE_URL: configured ? "https://ws-test.cn-beijing.maas.aliyuncs.com" : "",
+          BAILIAN_PRE: "1",
+          DO_NOT_TRACK: "1",
+        },
+      );
+      expect(core.maybeSyncWikiData).not.toHaveBeenCalled();
+      expect(core.loadCatalog).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        action: "advisor.recommend",
+        model: configured ? "fixture-model" : core.DEFAULT_LLM_MODEL,
+        top: configured ? 2 : 3,
+        agent: false,
+        base_url: configured ? "https://ws-test.cn-beijing.pre-maas.aliyuncs.com" : null,
+      });
+      expect(result.stdout + result.stderr).not.toMatch(/private request|sk-advisor-fixture/);
+    },
+  );
+
+  test.each([true, false])(
     "真实命令注入统一传输且默认关闭 thinking，verbose=%s",
     async (verbose) => {
       const endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
