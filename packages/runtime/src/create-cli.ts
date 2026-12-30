@@ -367,98 +367,97 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
         throw res.error;
 
       case "run": {
-        try {
-          const { parsedFlags } = res;
-          const { globalFlags, ownFlags, warnings } = splitCommandFlags(
-            parsedFlags,
-            credentialFlagDefs(res.command),
-            res.command.flags,
+        const { parsedFlags } = res;
+        const { globalFlags, ownFlags, warnings } = splitCommandFlags(
+          parsedFlags,
+          credentialFlagDefs(res.command),
+          res.command.flags,
+        );
+        if (typeof globalFlags.workspaceId === "string" && !globalFlags.workspaceId.trim()) {
+          throw new UsageError(
+            localize({
+              "en-US": "--workspace-id must not be empty or whitespace.",
+              "zh-CN": "--workspace-id 不能为空或仅包含空白字符。",
+            }),
           );
-          if (typeof globalFlags.workspaceId === "string" && !globalFlags.workspaceId.trim()) {
-            throw new UsageError(
-              localize({
-                "en-US": "--workspace-id must not be empty or whitespace.",
-                "zh-CN": "--workspace-id 不能为空或仅包含空白字符。",
-              }),
-            );
-          }
+        }
+        try {
           const invalid = await res.command.validate?.(ownFlags);
           if (invalid) throw new UsageError(localize(invalid));
-
-          // 校验通过 → 建源、解析 settings、组 ctx,进中间件执行命令。
-          const sources = { ...initialSources, flags: globalFlags };
-          const settings = { ...buildSettings(sources), ...outputSettings };
-          const modelEndpoint = optionalModelBaseUrlState(sources);
-          const openApiRegion =
-            res.command.flags?.regionId && !preControlPlane
-              ? modelStudioRegionOverride(
-                  typeof ownFlags.regionId === "string" ? ownFlags.regionId : undefined,
-                )
-              : undefined;
-          const setRecoveryConfigName = (name: string | undefined, selected: ResolutionSources) => {
-            const endpoint =
-              selected === sources ? modelEndpoint : optionalModelBaseUrlState(selected);
-            reporter.setRecoveryConfigName(name, {
-              openApiRegion,
-              consoleRegion:
-                selected === sources ? settings.consoleRegion : selected.file.console_region,
-              consoleSite: selected === sources ? settings.consoleSite : selected.file.console_site,
-              baseUrl:
-                endpoint.baseUrlIsDefault && !selected.file._model_key_origin
-                  ? undefined
-                  : endpoint.baseUrl,
-            });
-          };
-          setRecoveryConfigName(settings.recoveryConfigName, sources);
-          const ctx: RunContext = {
-            hasCommand,
-            withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
-            commandPath: (command) => registry.commandPath(command),
-            identity,
-            output: reporter.output,
-            path: res.path,
-            command: res.command,
-            provisionModelKey:
-              opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
-            flags: ownFlags,
-            flagWarnings: warnings,
-            positionals: res.positionals,
-            confirmed: parsedFlags.yes === true,
-            localize,
-            settings,
-            sources,
-            configStore: makeConfigStore(sources.configName, sources.configPath),
-            authStore: makeAuthStore(sources, {
-              onAuthExchange: authExchangeReporter(reporter.output),
-              identity,
-              timeout: settings.timeout,
-              debug: (diagnostic) => reporter.output.debug(diagnostic),
-              warning: (diagnostic) => reporter.output.warning(diagnostic),
-            }),
-            commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
-            setRecoveryConfigName,
-            client: new Client({
-              identity,
-              settings,
-              debug: (diagnostic) => reporter.output.debug(diagnostic),
-              ...modelEndpoint,
-              // `auth: "none"` commands keep this Client, so it needs its own
-              // per-run record; the other auth domains get a fresh one from
-              // authStage.
-              requestSignals: createRequestSignals(),
-            }),
-          };
-          await runMiddleware(ctx);
-          await flushTelemetry(1000);
-        } catch (err) {
-          // 裸调用（命令后什么都没写）下的 UsageError → 当"还没写完"，打 help、exit 0；
-          // 写了 flag 却无效、或执行时报错 → 报错、exit 2。
-          if (err instanceof UsageError && res.rest.length === 0 && !preControlPlane) {
+        } catch (error) {
+          // Only argument validation can treat a bare command as a request for help.
+          if (error instanceof UsageError && res.rest.length === 0 && !preControlPlane) {
             registry.printHelp(res.path, process.stderr);
             return;
           }
-          throw err;
+          throw error;
         }
+
+        // 校验通过 → 建源、解析 settings、组 ctx,进中间件执行命令。
+        const sources = { ...initialSources, flags: globalFlags };
+        const settings = { ...buildSettings(sources), ...outputSettings };
+        const modelEndpoint = optionalModelBaseUrlState(sources);
+        const openApiRegion =
+          res.command.flags?.regionId && !preControlPlane
+            ? modelStudioRegionOverride(
+                typeof ownFlags.regionId === "string" ? ownFlags.regionId : undefined,
+              )
+            : undefined;
+        const setRecoveryConfigName = (name: string | undefined, selected: ResolutionSources) => {
+          const endpoint =
+            selected === sources ? modelEndpoint : optionalModelBaseUrlState(selected);
+          reporter.setRecoveryConfigName(name, {
+            openApiRegion,
+            consoleRegion:
+              selected === sources ? settings.consoleRegion : selected.file.console_region,
+            consoleSite: selected === sources ? settings.consoleSite : selected.file.console_site,
+            baseUrl:
+              endpoint.baseUrlIsDefault && !selected.file._model_key_origin
+                ? undefined
+                : endpoint.baseUrl,
+          });
+        };
+        setRecoveryConfigName(settings.recoveryConfigName, sources);
+        const ctx: RunContext = {
+          hasCommand,
+          withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
+          commandPath: (command) => registry.commandPath(command),
+          identity,
+          output: reporter.output,
+          path: res.path,
+          command: res.command,
+          provisionModelKey:
+            opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
+          flags: ownFlags,
+          flagWarnings: warnings,
+          positionals: res.positionals,
+          confirmed: parsedFlags.yes === true,
+          localize,
+          settings,
+          sources,
+          configStore: makeConfigStore(sources.configName, sources.configPath),
+          authStore: makeAuthStore(sources, {
+            onAuthExchange: authExchangeReporter(reporter.output),
+            identity,
+            timeout: settings.timeout,
+            debug: (diagnostic) => reporter.output.debug(diagnostic),
+            warning: (diagnostic) => reporter.output.warning(diagnostic),
+          }),
+          commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
+          setRecoveryConfigName,
+          client: new Client({
+            identity,
+            settings,
+            debug: (diagnostic) => reporter.output.debug(diagnostic),
+            ...modelEndpoint,
+            // `auth: "none"` commands keep this Client, so it needs its own
+            // per-run record; the other auth domains get a fresh one from
+            // authStage.
+            requestSignals: createRequestSignals(),
+          }),
+        };
+        await runMiddleware(ctx);
+        await flushTelemetry(1000);
         return;
       }
     }

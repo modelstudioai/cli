@@ -20,6 +20,35 @@ const cleanEnv = {
   DASHSCOPE_API_KEY: "",
 };
 
+test.each(["mcp", "finetune"])(
+  "%s list without flags reports an unusable region instead of help",
+  async (group) => {
+    const directory = makeE2eOutputDir("invalid-model-region");
+    writeFileSync(
+      join(directory, "config.json"),
+      JSON.stringify({ api_key: "sk-fixture", console_region: "cn-shanghai" }),
+    );
+    const result = await runCommandInProcess(
+      { "mcp list": "mcpList", "finetune list": "finetuneList" },
+      [group, "list"],
+      { ...cleanEnv, BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: "" },
+    );
+    expect(result.exitCode, result.stderr).toBe(ExitCode.USAGE);
+    expect(result.stderr).toContain("--base-url");
+    expect(result.stderr).not.toContain("Usage: bl");
+  },
+);
+
+test("bare commands still show help for missing command arguments", async () => {
+  const result = await runCommandInProcess(
+    { "finetune capability": "finetuneCapability" },
+    ["finetune", "capability"],
+    cleanEnv,
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stderr).toContain("Usage: bl finetune capability");
+});
+
 test.each(["text", "json"])(
   "missing credentials guide only the blocked step (%s)",
   async (format) => {
