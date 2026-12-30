@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { publicContext } from "./release-trace-details.mjs";
 import { createTrace } from "./release-ai-trace.mjs";
 
 const warn = () => console.warn("::warning::部分 AI 轨迹未能记录，不影响发版校验。");
@@ -96,9 +97,15 @@ export async function runTracedCodex(args, prompt, env = process.env, executable
     "GITHUB_STATE",
   ])
     delete childEnv[key];
-  trace = createTrace(Date.now());
-  const started = performance.now();
-  const elapsed = () => Math.round(performance.now() - started);
+  try {
+    const context = publicContext(prompt, env);
+    trace = createTrace(Date.now, context);
+  } catch {
+    warn();
+    trace = createTrace(Date.now);
+    trace.markIncomplete();
+  }
+  const { elapsed } = trace;
   let success = false;
   let failure;
   try {

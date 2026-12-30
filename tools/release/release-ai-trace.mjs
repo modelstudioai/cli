@@ -1,5 +1,6 @@
-// All output is public. Build new records from constants and measured numbers.
-// Never persist raw CLI events, arguments, paths, identifiers, text or diagnostics.
+import { createDetails, failureReason } from "./release-trace-details.mjs";
+
+// Summary receives only counts. Detailed events are filtered before storage.
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 const metric = (value) => (/^\d{1,10}$/.test(String(value)) ? count(Number(value)) : null);
 const toolTypes = new Map([
@@ -32,8 +33,14 @@ function commandLabel(command) {
   return [label, ...mentions].join(" · ");
 }
 
-export function createTrace(start) {
+export function createTrace(now, context) {
+  const details = context && createDetails(context);
+  // Indexing can take longer than a model request. Start both clocks after it.
+  const start = now();
+  const started = performance.now();
+  let toolIndex = 0;
   const events = [{ type: "start", at: 0 }];
+  if (details) Object.assign(events[0], { prompt: details.prompt, refs: details.refs });
   const pending = new Map();
   const streams = new Map();
   let usage,
@@ -62,20 +69,37 @@ export function createTrace(start) {
       };
       events.push({ type: "usage", at, ...usage });
     } else if (type === "error" || type === "turn.failed" || item?.type === "error") {
-      events.push({ type: "diagnostic", at });
+      events.push({
+        type: "diagnostic",
+        at,
+        reason: failureReason(item?.message ?? data.error?.message ?? data.message),
+      });
     } else if (item && (type === "item.started" || type === "item.completed")) {
+      if (details && type === "item.completed" && item.type === "agent_message") {
+        events.push({ type: "message", at, text: details.message(item.text) });
+        return;
+      }
       const label =
         item.type === "command_execution" ? commandLabel(item.command) : toolTypes.get(item.type);
       if (!label || typeof item.id !== "string") return;
-      if (type === "item.started") {
-        const event = { type: "tool", label, at, ms: null, ok: null };
+      const begin = () => {
+        const event = { type: "tool", label, at, ms: null, ok: null, index: ++toolIndex };
+        details?.link(event, item, toolIndex);
         events.push(event);
+        return event;
+      };
+      if (type === "item.started") {
+        const event = begin();
+        if (details)
+          event.command = details.tool({ type: item.type, command: item.command }).command;
         pending.set(item.id, event);
       } else {
         const event = pending.get(item.id);
         const ok = item.status === "completed" ? true : item.status === "failed" ? false : null;
-        if (event) Object.assign(event, { ms: Math.max(0, at - event.at), ok });
-        else events.push({ type: "tool", label, at, ms: null, ok });
+        const completed = event ?? begin();
+        if (event) completed.ms = Math.max(0, at - event.at);
+        completed.ok = ok;
+        if (details) Object.assign(completed, details.tool(item));
         pending.delete(item.id);
       }
     }
@@ -118,13 +142,28 @@ export function createTrace(start) {
             )
           ) {
             const event = streams.get(conversation);
-            if (event && event.headersMs !== null && elapsed >= event.at)
-              event.ms = elapsed - event.at;
-            streams.delete(conversation);
+            // CLI 0.162.1 emits a second completion containing usage. Keep the
+            // first end time and expire this association on the next request.
+            if (
+              event &&
+              elapsed >= event.at &&
+              (!event.outcome || event.outcome === fields["event.kind"])
+            ) {
+              event.outcome = fields["event.kind"];
+              const tokens = {
+                input: metric(fields.input_token_count),
+                output: metric(fields.output_token_count),
+                cached: metric(fields.cached_token_count),
+                reasoning: metric(fields.reasoning_token_count),
+              };
+              if (Object.values(tokens).some((value) => value !== null)) event.usage ??= tokens;
+              if (event.headersMs !== null) event.ms ??= elapsed - event.at;
+            }
           }
         }
   }
   return {
+    elapsed: () => Math.round(performance.now() - started),
     line,
     batch,
     markIncomplete() {
@@ -133,6 +172,12 @@ export function createTrace(start) {
     report(elapsed, ok) {
       events.push({ type: "exit", ok, at: elapsed });
       events.sort((left, right) => left.at - right.at);
+      let request = 0;
+      for (const event of events) {
+        if (event.type === "model") event.request = ++request;
+        else if (["message", "tool", "diagnostic"].includes(event.type))
+          event.request = request || null;
+      }
       return render(events, elapsed, ok, usage, incomplete);
     },
   };
@@ -148,17 +193,32 @@ function describe(event) {
       return event.ok ? "Codex 完成" : "Codex 失败";
     case "usage":
       return "Token 用量";
+    case "message":
+      return "可见回复";
     case "diagnostic":
-      return "CLI 诊断事件";
+      return "CLI 诊断事件 · " + event.reason;
     case "tool":
-      return event.label + (event.ok === false ? "（失败）" : "");
+      return (
+        "工具 #" +
+        event.index +
+        " · " +
+        event.label +
+        (event.repeatOf ? " · 同 #" + event.repeatOf : "") +
+        (event.ok === false ? "（失败 " + (event.reason ?? "unknown") + "）" : "")
+      );
     case "model":
       return (
         (event.retry ? "重试" : "模型请求") +
         " · HTTP " +
         show(event.status) +
         " · 响应头 " +
-        duration(event.headersMs)
+        duration(event.headersMs) +
+        (event.usage
+          ? " · 输入 / 缓存 / 输出 / 推理 Token " +
+            [event.usage.input, event.usage.cached, event.usage.output, event.usage.reasoning]
+              .map(show)
+              .join(" / ")
+          : "")
       );
   }
 }
@@ -193,6 +253,7 @@ function render(events, elapsed, ok, usage, incomplete) {
       " / " +
       tools.filter((event) => event.ok === false).length +
       " |",
+    "| 完全相同的重复命令 | " + tools.filter((tool) => tool.repeatOf).length + " |",
     "| 工具执行时间（并发去重） | " +
       duration(tools.some((event) => event.ms !== null) ? toolTime : null) +
       " |",
@@ -209,17 +270,42 @@ function render(events, elapsed, ok, usage, incomplete) {
       : []),
     "",
   ].join("\n");
+  const mentions = new Map();
+  for (const tool of tools)
+    for (const file of tool.files ?? []) mentions.set(file, (mentions.get(file) ?? 0) + 1);
+  const repeated = [...mentions]
+    .filter(([, total]) => total > 1)
+    .sort((left, right) => right[1] - left[1]);
   const timeline = [
     "# AI 执行时间线",
     "",
-    "| 距启动 | 事件 | 用时 |",
-    "| ---: | --- | ---: |",
+    "请求编号按最近已开始的 HTTP 请求关联，可能与工具执行重叠。重复编号只说明命令相同。详情见 events.jsonl。",
+    "",
+    ...(repeated.length
+      ? [
+          "多条命令提到的文件（不代表实际重复读取）",
+          "",
+          ...repeated.map(([file, total]) => "- " + file + "（" + total + " 次）"),
+          "",
+        ]
+      : []),
+    "| 距启动 | 相邻请求 | 事件 | 用时 |",
+    "| ---: | ---: | --- | ---: |",
     ...events.map(
       (event) =>
         "| " +
         duration(event.at) +
         " | " +
+        (event.request ?? "—") +
+        " | " +
         describe(event) +
+        (event.command ? " · " + event.command.replace(/[|<>\x60[\]\\]/g, " ") : "") +
+        (event.changes?.length
+          ? " · " + event.changes.map((change) => change.path).join(", ")
+          : "") +
+        (event.outputBytes !== undefined
+          ? " · " + event.outputLines + " 行 / " + event.outputBytes + " B"
+          : "") +
         " | " +
         (event.ms === undefined ? "—" : duration(event.ms)) +
         " |",
