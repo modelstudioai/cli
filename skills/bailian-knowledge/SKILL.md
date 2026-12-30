@@ -1,7 +1,7 @@
 ---
 name: bailian-knowledge
 metadata:
-  version: "2.30.0"
+  version: "2.31.0"
   requires:
     bins: ["bl"]
 description: >-
