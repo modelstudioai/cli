@@ -6,6 +6,42 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.31.0] - 2026-12-30
+
+### Token Plan
+
+- [新增] **套餐选购对比**：`bl token-plan catalog --anonymous` 免登录对比档位、报价、月额度与模型覆盖；登录后附预计购买资格，成交价以购买页为准。
+- [新增] **订阅与用量状态**：`bl token-plan status --edition personal` 查订阅、周期额度、赠送 Credits 与席位；`bl usage token-plan` 新增赠送额度字段。团队版用 `--edition team`。
+- [新增] **密钥与邀请管理**：新增 `token-plan key get/create/reset` 与 `invite link get/create/revoke`；秘密只写入新建 0600 私有文件。重置使旧密钥立即失效，需 `--confirm-target` 加 `--yes`。
+- [新增] **续费与组织查询**：新增 `autorenew get/set/periods`、`payment get/unbind`、`account get`、`org get` 与 `revoke-seats`；回收席位保留成员身份。
+- [新增] **接入编程工具**：`bl token-plan connect --edition personal --agent codex --model <model-id> --preview` 先核验订阅再配置单个宿主；写入需 0600 的 `--key-file`，不自动建密钥。
+- [变更] **create-key 秘密交付（不兼容变更）**：`--secret-file <新文件>` 现为必填，明文密钥不再打印到终端；确认后加 `--yes`。旧脚本请补这两个参数。
+- [变更] **写操作确认与结果（不兼容变更）**：add-member、assign-seats 等写操作需 `--yes` 确认，JSON 改为含 `state` 的报告；`pending` 表示未核验，先回查远端再决定是否重试，勿直接重发。
+- [变更] **list-seats 默认全量**：默认返回全部席位（原仅第 1 页 10 条）；非组织管理员仅见本人已分配席位。单页查询显式传 `--page-no`。
+
+### 监控与日志
+
+- [变更] **quota／alert／log 并入 monitor**：改用 `bl monitor quota|alert|log …`；旧路径保留为弃用别名并提示，未来版本移除。脚本请迁移到新路径。
+- [变更] **日志详情空结果**：`monitor log audit/inference/trace get` 未查到时退出 0 并返回 `null`（原报错退出 1）。脚本改判 JSON 是否为 null，勿再凭退出码重试。
+
+### 数据集
+
+- [新增] **类型配置判型**：`dataset validate/upload` 按后端类型配置识别类型并校验；`--schema` 可用配置名称、编号或旧别名，`--refresh-type-config` 刷新本地快照。无配置时回退旧版逐条识别并警告。
+
+### 精调 OPD
+
+- [新增] **LoRA 蒸馏**：`finetune opd run/params` 新增 `--training-type pg-opd-lora`（默认 pg-opd）；LoRA 超参经 `--hp` 原样传入，CLI 不填默认值。
+- [新增] **finetune list 空间过滤**：`--workspace-id` 限定可访问多空间的 API Key 的列表范围。
+- [修复] **opd run --watch 结果**：任务成功后不再因重复输出而退出 1；仅输出最终任务状态，Ctrl-C 也返回含 job_id 的最后状态。
+
+### 鉴权
+
+- [修复] **缺凭证引导**：缺凭证错误、`auth status` 与 AK/SK 向导统一给出按站点／地域的下一步；Token Plan Profile 指向订阅页；向导 JSON 含 `paste_command`。
+
+### dsh 插件
+
+- [修复] **发布包路径隐私**：kb／memo 插件发布包不再嵌入构建机绝对路径。
+
 ## [2.30.0] - 2026-12-28
 
 ### 诊断
