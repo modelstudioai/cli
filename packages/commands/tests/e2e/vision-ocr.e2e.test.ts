@@ -153,8 +153,6 @@ describe("e2e: vision ocr task routing", () => {
       "https://example.com/a.png",
       "--ocr-task",
       "invoice_parser",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
     ]);
     expect(exitCode, stderr).toBe(2);
@@ -175,8 +173,6 @@ describe("e2e: vision ocr task routing", () => {
         "--image",
         "https://example.com/a.png",
         ...args,
-        "--api-key",
-        "sk-e2e",
         "--dry-run",
       ]);
       expect(exitCode, `${args.join(" ")} → ${stderr}`).toBe(2);
@@ -191,8 +187,6 @@ describe("e2e: vision ocr task routing", () => {
       "https://example.com/clip.mp4",
       "--min-pixels",
       "3072",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
     ]);
     expect(exitCode, stderr).toBe(2);
@@ -209,8 +203,6 @@ describe("e2e: vision ocr task routing", () => {
       "https://example.com/clip.mp4",
       "--ocr-task",
       "text_recognition",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
     ]);
     expect(viaVideo.exitCode, viaVideo.stderr).toBe(2);
@@ -225,8 +217,6 @@ describe("e2e: vision ocr task routing", () => {
       "https://example.com/clip.mp4",
       "--ocr-task",
       "text_recognition",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
     ]);
     expect(imageIsVideo.exitCode, imageIsVideo.stderr).toBe(2);
@@ -243,8 +233,6 @@ describe("e2e: vision ocr task routing", () => {
         "table_parsing",
         "--model",
         model,
-        "--api-key",
-        "sk-e2e",
         "--dry-run",
       ]);
       expect(exitCode, `${model} → ${stderr}`).toBe(2);
@@ -308,8 +296,6 @@ describe("e2e: vision ocr task routing", () => {
       imagePath,
       "--ocr-task",
       "text_recognition",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -366,8 +352,6 @@ describe("e2e: vision ocr task routing", () => {
       "table_parsing",
       "--model",
       "qwen-vl-ocr-2025-11-20",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -414,8 +398,6 @@ describe("e2e: vision ocr task routing", () => {
       dirAsImage,
       "--ocr-task",
       "text_recognition",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -434,8 +416,6 @@ describe("e2e: vision ocr task routing", () => {
       "table_parsing",
       "--prompt",
       "把表格转成 HTML",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -456,8 +436,6 @@ describe("e2e: vision ocr task routing", () => {
       "qwen3.5-ocr",
       "--prompt",
       "把表格转成 HTML",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -483,8 +461,6 @@ describe("e2e: vision ocr task routing", () => {
       "qwen3.5-ocr",
       "--prompt",
       "",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -502,8 +478,6 @@ describe("e2e: vision ocr task routing", () => {
       "text_recognition",
       "--prompt",
       "",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",
@@ -523,8 +497,6 @@ describe("e2e: vision ocr task routing", () => {
       oversized,
       "--ocr-task",
       "text_recognition",
-      "--api-key",
-      "sk-e2e",
       "--dry-run",
       "--output",
       "json",

@@ -9,6 +9,7 @@ export default defineCommand({
     "zh-CN": "建立 MCP 会话并列出服务提供的工具（tools/list）",
   },
   auth: "apiKey",
+  apiKeyEndpoint: (flags) => flags.url,
   usageArgs: "--server <code> [--url <url>]",
   flags: {
     server: {

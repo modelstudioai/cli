@@ -20,7 +20,6 @@ import type { CatalogSkill } from "./catalog.ts";
 import {
   combinesSources,
   installedSource,
-  selectedEntries,
   skillSource,
   validName,
   type Selection,
@@ -193,8 +192,6 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
         });
         return { flags: { ...flags, source: "oss" } };
       }
-      if (combined && !selectedEntries({ ...selection, source: "store" }).length)
-        return { flags: { ...flags, source: "oss" } };
     },
     async run(ctx) {
       try {

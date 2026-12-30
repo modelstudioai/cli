@@ -45,6 +45,7 @@ interface ModelConfirmationTarget {
 export function confirmationTarget(
   ctx: RunContext,
   sources?: ResolutionSources,
+  fixedOrigin?: string,
 ): ModelConfirmationTarget | undefined {
   if (!sources) return;
   const resourceId = ctx.command.confirmationResourceId?.(ctx.flags);
@@ -59,7 +60,7 @@ export function confirmationTarget(
     return target;
   }
   try {
-    const credential = resolveApiKey(sources);
+    const credential = resolveApiKey(sources, fixedOrigin);
     target.base_url = ctx.settings.preControlPlane
       ? rewriteUrlForPre(credential.baseUrl)
       : credential.baseUrl;

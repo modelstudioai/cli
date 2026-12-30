@@ -22,7 +22,7 @@ describe("e2e: agents security overview", () => {
   test("只有 trial 地址时仍能生成原请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       SECURITY_ROUTES,
-      ["agents", "security", "overview", "--api-key", "sk-fake", "--dry-run", "--output", "json"],
+      ["agents", "security", "overview", "--dry-run", "--output", "json"],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",

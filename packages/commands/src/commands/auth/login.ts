@@ -9,6 +9,7 @@ import {
   validateConsoleAccessToken,
   getModelProfilePreset,
   getApiKeyLoginKind,
+  emptyModelFlagError,
   normalizeModelBaseUrl,
   preOpenApiHostsForSite,
   requirePreConsoleGateway,
@@ -247,6 +248,8 @@ export default defineCommand({
     },
   ],
   validate: (flags) => {
+    const invalidFlag = emptyModelFlagError(flags.apiKey, flags.baseUrl);
+    if (invalidFlag) return invalidFlag;
     const apiKeyMode = hasValue(flags.apiKey);
     const consoleMode = flags.console === true;
     const openApiMode = flags.openApi === true;

@@ -162,8 +162,6 @@ describe("e2e: knowledge chat", () => {
         "Hello",
         "--agent-id",
         "aid_test",
-        "--api-key",
-        "sk-fake",
         "--dry-run",
         "--output",
         "json",

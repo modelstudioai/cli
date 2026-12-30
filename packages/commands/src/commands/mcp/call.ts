@@ -22,6 +22,7 @@ export default defineCommand({
     "zh-CN": "建立 MCP 会话并调用工具（tools/call）",
   },
   auth: "apiKey",
+  apiKeyEndpoint: (flags) => flags.url,
   usageArgs:
     "--target <server.tool> [--arg k=v ...] [--json '{...}'] [--query <text>] [--url <url>]",
   flags: {

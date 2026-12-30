@@ -433,6 +433,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * `--mode mcp` keeps the MCP-only `search.web` capability.
    */
   authCapability?: (flags: ParsedFlags<F>) => string;
+  /** A validated independent destination needs an existing Key only. */
+  apiKeyEndpoint?: (flags: ParsedFlags<F>) => string | undefined;
   /** Service-specific region for deriving an unconfigured model endpoint. */
   modelRegion?: (flags: ParsedFlags<F>) => string | undefined;
   /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.

@@ -130,6 +130,14 @@ export function resolveModelBaseUrl(s: ResolutionSources, fallback?: string): st
   return resolveModelBaseUrlState(s, fallback).baseUrl;
 }
 
+/** Omitted flags may use defaults. Explicit empty flags must never select them. */
+export function emptyModelFlagError(apiKey?: string, baseUrl?: string): string | undefined {
+  if (apiKey !== undefined && !apiKey.trim())
+    return "--api-key cannot be empty. / --api-key 不能为空。";
+  if (baseUrl !== undefined && !baseUrl.trim())
+    return "--base-url cannot be empty. / --base-url 不能为空。";
+}
+
 export function isUnpairedModelKey(key?: string, baseUrl?: string): boolean {
   const token = key?.trim();
   return !!token && !baseUrl?.trim() && getApiKeyLoginKind(token) !== "token-plan";
@@ -141,6 +149,11 @@ export function isUnpairedModelKey(key?: string, baseUrl?: string): boolean {
  * destination only needs the key. Never pair that key with an unrelated model gateway.
  */
 export function resolveApiKey(s: ResolutionSources, fixedOrigin?: string): ApiKeyCredential {
+  const invalidFlag = emptyModelFlagError(
+    s.flags.apiKey,
+    fixedOrigin ? undefined : s.flags.baseUrl,
+  );
+  if (invalidFlag) throw new UsageError(invalidFlag);
   const envKey = s.env.DASHSCOPE_API_KEY?.trim();
   const injectedKey = s.flags.apiKey || envKey;
   const pairedUrl = s.flags.apiKey ? s.flags.baseUrl : s.env.DASHSCOPE_BASE_URL;

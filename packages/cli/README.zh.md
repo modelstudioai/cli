@@ -287,7 +287,9 @@ bl auth login --oauth --config aliyun --no-browser
 
 示例同样适用于首次登录；`--client-id` 与 `--authorization-url` 仅用于覆盖内置默认。
 
-#### 国内预发控制面
+#### 预发环境
+
+预发的登录、配置和模型调用统一使用 `pre/control-pre.json`，与常规环境的 `config.json` 各自保存凭证、激活的 Profile 和默认选项。之前依赖线上 Key 的用户需在预发重新登录一次。完整退出只清理当前环境中选定的 Profile。两个环境都读取 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`，临时参数和环境变量仍优先于本地配置。
 
 用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。预发模式下 CLI 按规则改写已知 host（`dashscope` / `dashscope-intl` / `dashscope-us` → `pre-dashscope`，`batch.dashscope` → `pre-batch.dashscope`，`{workspace}.{region}.maas` → `{workspace}.{region}.pre-maas`），入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 只把 API Key 交给沙箱内 SDK，SDK 使用自带的线上管理面网关，因此在 `BAILIAN_PRE` 下仍会打到线上。
 

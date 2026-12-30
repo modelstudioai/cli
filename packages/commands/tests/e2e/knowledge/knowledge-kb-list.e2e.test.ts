@@ -24,7 +24,7 @@ describe("e2e: knowledge kb list", () => {
   test("只有 trial 地址时仍能生成原请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_LIST_ROUTES,
-      ["knowledge", "list", "--api-key", "sk-fake", "--dry-run", "--output", "json"],
+      ["knowledge", "list", "--dry-run", "--output", "json"],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",

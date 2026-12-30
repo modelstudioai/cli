@@ -191,6 +191,8 @@ async function updateInstalled(ctx: CommandContext, flags: Selection) {
   if (!combinesSources(flags))
     return skillSource(flags) === "oss" ? updateOss(ctx, flags) : updateSource(ctx, flags, "store");
 
+  if (!selectedEntries({ ...flags, source: "store" }).length)
+    return updateOss(ctx, { ...flags, source: "oss" });
   // Both lifecycles write the same lock file. Read the committed store records
   // before updating OSS entries and repairing legacy agent links.
   const store = await updateSource(ctx, flags, "store");
@@ -204,7 +206,10 @@ export default defineSkillCommand({
     "zh-CN": "按原安装来源更新已安装的 Skill",
   },
   auth: "apiKey",
-  requiresApiKey: (flags) => combinesSources(flags) || needsCloud(flags),
+  requiresApiKey: (flags) =>
+    combinesSources(flags)
+      ? selectedEntries({ ...flags, source: "store" }).length > 0
+      : needsCloud(flags),
   updateCheck: "update",
   defaultOutput: "text",
   usageArgs:

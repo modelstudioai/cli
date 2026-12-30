@@ -46,17 +46,7 @@ describe("e2e: memory list", () => {
   test("只有 trial 地址时仍能生成原请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       MEMORY_LIST_ROUTES,
-      [
-        "memory",
-        "list",
-        "--user-id",
-        "user1",
-        "--api-key",
-        "sk-fake",
-        "--dry-run",
-        "--output",
-        "json",
-      ],
+      ["memory", "list", "--user-id", "user1", "--dry-run", "--output", "json"],
       {
         BAILIAN_WORKSPACE_ID: "",
         DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",

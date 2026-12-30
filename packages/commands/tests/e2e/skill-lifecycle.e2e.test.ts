@@ -324,6 +324,12 @@ test("update --all defaults to a table and respects flag, environment and Profil
 test("default and --all update both sources for same-name installs in one report", async () => {
   const { home, state, run, invoke, requests, publishOssRevision } = fixture("ws-mixed");
   const noKey = { DASHSCOPE_API_KEY: "" };
+  const publicOnly = await run(["update", "--all", "--dry-run"], {
+    ...noKey,
+    DASHSCOPE_BASE_URL: "invalid-address",
+  });
+  expect(publicOnly.exitCode, publicOnly.stderr).toBe(0);
+  expect(JSON.parse(publicOnly.stdout).results).toEqual([]);
   const empty = await run(["update"], noKey);
   expect(empty.exitCode, empty.stderr).toBe(0);
   expect(JSON.parse(empty.stdout).results).toEqual([]);

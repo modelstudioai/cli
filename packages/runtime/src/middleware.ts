@@ -265,7 +265,9 @@ function selectLocalApiKeyTarget(ctx: RunContext) {
   const apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
   if (!apiKeyRequirement) return;
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
-  const selection = selectApiKeyResolutionSources(sources, capability);
+  const destination = command.apiKeyEndpoint?.(ctx.flags);
+  const fixedOrigin = destination ? new URL(destination).origin : undefined;
+  const selection = selectApiKeyResolutionSources(sources, capability, !!fixedOrigin);
   if (!command.requiresOpenApi && typeof ctx.flags?.workspaceId === "string") {
     validateModelWorkspaceId(ctx.flags.workspaceId);
     selection.sources = {
@@ -275,7 +277,7 @@ function selectLocalApiKeyTarget(ctx: RunContext) {
   }
   if (command.modelRegion)
     selection.sources = { ...selection.sources, modelRegion: command.modelRegion(ctx.flags) };
-  return { capability, selection, apiKeyRequirement };
+  return { fixedOrigin, selection, apiKeyRequirement };
 }
 
 function selectApiKeyTarget(ctx: RunContext) {
@@ -283,7 +285,7 @@ function selectApiKeyTarget(ctx: RunContext) {
   const { command, settings } = ctx;
   if (!local || !command.resolveApiTarget) return local;
   const effective = local.selection.sources;
-  const oauth = activeConsoleOAuth(effective.file);
+  const oauth = activeConsoleOAuth(effective.file, effective.preControlPlane?.consoleGateway);
   const endpoint =
     local.apiKeyRequirement === "optional"
       ? optionalModelBaseUrlState(effective)
@@ -306,9 +308,8 @@ function selectApiKeyTarget(ctx: RunContext) {
 }
 
 /**
- * Bake the credential for the command's declared `auth` into `ctx.client`, and
- * gate: no credential → throw before the command runs. dry-run 例外:凭证解析失败
- * 不抛(dry-run 只打印请求,无需凭证;console 的 dry-run 展示读 settings.console*)。
+ * Bind the credential for the command's declared `auth` to `ctx.client`.
+ * Static previews tolerate absent credentials, never invalid explicit input.
  * `auth: "none"` commands keep a credential-less client.
  */
 export const authStage: Middleware = async (ctx, next) => {
@@ -444,7 +445,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
   };
   const apiTarget = selectApiKeyTarget(ctx);
   if (apiTarget) {
-    const { capability, selection, apiKeyRequirement } = apiTarget;
+    const { fixedOrigin, selection, apiKeyRequirement } = apiTarget;
     const needsOpenApi = command.requiresOpenApi?.(ctx.flags);
     if (needsOpenApi && !settings.dryRun) {
       const provider = createProvider(sources);
@@ -455,27 +456,17 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         openApiAccountSources: sources,
       });
     }
-    // MCP validates --url before auth and passes the full URL to its transport.
-    // Keep paths and query strings out of the client origin. Never mint a key for it.
-    const externalMcp =
-      (capability === "mcp.tools" || capability === "mcp.call") && typeof ctx.flags.url === "string"
-        ? {
-            baseUrl: new URL(ctx.flags.url).origin,
-            baseUrlIsDefault: false,
-            modelWorkspaceId: undefined,
-          }
-        : undefined;
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       connectionWarning(
         ctx,
-        apiKeyFallbackNotice(ctx, selection.fallbackFrom, Boolean(externalMcp)),
+        apiKeyFallbackNotice(ctx, selection.fallbackFrom, Boolean(fixedOrigin)),
       );
       // API Key now comes from default; recovery commands must pin default, not
       // the profile that was selected and then bypassed.
       ctx.setRecoveryConfigName?.("default", apiSources);
     }
-    const provenance = externalMcp ? undefined : resolveModelConnectionProvenance(apiSources);
+    const provenance = fixedOrigin ? undefined : resolveModelConnectionProvenance(apiSources);
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
@@ -491,7 +482,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     const optional = apiKeyRequirement === "optional";
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
-      cred = resolveApiKey(apiSources, externalMcp?.baseUrl);
+      cred = resolveApiKey(apiSources, fixedOrigin);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
       if (
@@ -499,13 +490,17 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         apiKeyRequirement === true &&
         ctx.provisionModelKey &&
         needsOpenApi !== false &&
-        !externalMcp
+        !fixedOrigin
       ) {
         missingKey = err;
       } else if (optional) {
         modelConnectionIssue = describeModelConnectionIssue(apiSources, err);
         if (!missing && !modelConnectionIssue) throw err;
-      } else if (requireCredential) throw err;
+      } else if (
+        requireCredential ||
+        !(missing || (err instanceof CredentialError && err.reason === "missing-target-api-key"))
+      )
+        throw err;
     }
     if (
       cred &&
@@ -527,9 +522,11 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     // diagnostic that describes the run must read the same value.
     ctx.modelSources = apiSources;
     // Public sources and independent diagnostics can run without a model connection.
-    const modelEndpoint =
-      externalMcp ??
-      (optional ? optionalModelBaseUrlState(apiSources) : resolveModelBaseUrlState(apiSources));
+    const modelEndpoint = fixedOrigin
+      ? { baseUrl: fixedOrigin, baseUrlIsDefault: false, modelWorkspaceId: undefined }
+      : optional
+        ? optionalModelBaseUrlState(apiSources)
+        : resolveModelBaseUrlState(apiSources);
     const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
     const boundWorkspace = modelEndpoint.modelWorkspaceId;
     if (
@@ -801,13 +798,15 @@ export const confirmationStage: Middleware = async (ctx, next) => {
     return;
   }
 
-  const selection = selectLocalApiKeyTarget(ctx)?.selection;
+  const local = selectLocalApiKeyTarget(ctx);
+  const selection = local?.selection;
   const warnings = [...(ctx.flagWarnings ?? [])];
-  if (selection?.fallbackFrom) warnings.push(apiKeyFallbackNotice(ctx, selection.fallbackFrom));
+  if (selection?.fallbackFrom)
+    warnings.push(apiKeyFallbackNotice(ctx, selection.fallbackFrom, !!local?.fixedOrigin));
   throw new ConfirmationRequiredError({
     message: ctx.localize(ctx.command.risk.message),
     hint: ctx.localize(confirmationHint()),
-    target: confirmationTarget(ctx, selection?.sources),
+    target: confirmationTarget(ctx, selection?.sources, local?.fixedOrigin),
     notices: warnings.length
       ? warnings.map(({ code, message }) => ({ code, message: ctx.localize(message) }))
       : undefined,

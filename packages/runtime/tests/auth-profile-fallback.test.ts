@@ -747,6 +747,14 @@ test("service routing runs before provisioning and shares the selected flags wit
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
+const independentEndpointCommand = defineCommand({
+  description: "fixture",
+  auth: "apiKey",
+  flags: { url: { type: "string", valueHint: "<url>", description: "MCP address" } },
+  apiKeyEndpoint: (flags) => flags.url,
+  async run() {},
+});
+
 test("an explicit MCP destination never receives an automatically issued Key", async () => {
   useTempConfigDir();
   await writeConfigFile(
@@ -754,7 +762,12 @@ test("an explicit MCP destination never receives an automatically issued Key", a
     "company-plan",
   );
   const calls = mockWorkspaceCreation();
-  const ctx = makeContext(["mcp", "call"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+  const ctx = makeContext(
+    ["mcp", "call"],
+    { config: "company-plan" },
+    { DO_NOT_TRACK: "1" },
+    independentEndpointCommand,
+  );
   ctx.flags.url = "https://external.example.test/mcp";
   ctx.provisionModelKey = true;
   await expect(runAuth(ctx)).rejects.toThrow("No API key found");
@@ -1469,3 +1482,79 @@ test.each(
     });
   },
 );
+
+test.each([true, false])(
+  "model flags fail closed on empty values, even with saved credentials (preview %s)",
+  async (dryRun) => {
+    useTempConfigDir();
+    await writeConfigFile({ api_key: "sk-stored", base_url: "https://saved.example" });
+    for (const flags of [
+      { apiKey: "" },
+      { apiKey: "  " },
+      { baseUrl: "" },
+      { baseUrl: "   " },
+      { apiKey: "sk-explicit" },
+    ]) {
+      const ctx = makeContext(["text", "chat"], { ...flags, dryRun });
+      await expect(runAuth(ctx)).rejects.toThrow(/--api-key|--base-url/i);
+    }
+    const injected = makeContext(
+      ["text", "chat"],
+      { dryRun },
+      { DASHSCOPE_API_KEY: "sk-from-env" },
+    );
+    await expect(runAuth(injected)).rejects.toThrow(/DASHSCOPE_BASE_URL/);
+  },
+);
+
+test("a static preview accepts a URL alone and never provisions a Key", async () => {
+  useTempConfigDir();
+  const ctx = makeContext(["text", "chat"], {
+    dryRun: true,
+    baseUrl: "https://configured.example",
+  });
+  ctx.provisionModelKey = true;
+  const request = vi.spyOn(httpTransport, "fetch");
+  await runAuth(ctx);
+  expect(ctx.client.baseUrl).toBe("https://configured.example");
+  expect(request).not.toHaveBeenCalled();
+});
+
+test.each(["tools", "call"])(
+  "explicit MCP %s ignores irrelevant URL overrides before Profile choice",
+  async (name) => {
+    useTempConfigDir();
+    await writeConfigFile({ api_key: "sk-default" });
+    await writeConfigFile(
+      { api_key: "sk-plan", api_key_capabilities: ["text.chat"] },
+      "company-plan",
+    );
+    const ctx = makeContext(
+      ["mcp", name],
+      undefined,
+      {
+        DASHSCOPE_BASE_URL: "https://irrelevant.example",
+      },
+      independentEndpointCommand,
+    );
+    ctx.sources.flags.baseUrl = "bad-url";
+    ctx.flags.url = "https://external.example.test/path?secret=never";
+    await runAuth(ctx);
+    expect(ctx.client.exportApiCredential()).toMatchObject({
+      token: "sk-default",
+      baseUrl: "https://external.example.test",
+    });
+  },
+);
+
+test("whitespace in environment URL does not disable a Profile fallback", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ api_key: "sk-default" });
+  await writeConfigFile(
+    { api_key: "sk-plan", api_key_capabilities: ["text.chat"] },
+    "company-plan",
+  );
+  const ctx = makeContext(["video", "generate"], undefined, { DASHSCOPE_BASE_URL: "   " });
+  await runAuth(ctx);
+  expect(ctx.client.exportApiCredential()?.token).toBe("sk-default");
+});

@@ -374,7 +374,7 @@ test("explicit MCP fallback reports just the Key and keeps the original endpoint
   const result = await run(["tools", ...target, "--url", url], {
     BAILIAN_CONFIG_DIR: directory,
     DASHSCOPE_API_KEY: "",
-    DASHSCOPE_BASE_URL: "",
+    DASHSCOPE_BASE_URL: "https://irrelevant.example.test",
   });
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stderr).warning).toMatchObject({

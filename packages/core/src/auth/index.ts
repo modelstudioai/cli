@@ -1,5 +1,6 @@
 export { activeConsoleOAuth } from "./console-token.ts";
 export {
+  emptyModelFlagError,
   resolveApiKey,
   resolveApiKeySource,
   resolveConsole,

@@ -116,3 +116,22 @@ test("pre-release overrides, named profiles and rejected logins never change pro
     }
   });
 });
+
+test.each([
+  ["--api-key", "  ", "--oauth"],
+  ["--api-key", "sk-sp-fixture", "--base-url", ""],
+])(
+  "login rejects blank inputs instead of choosing another mode or gateway (%s %s %s)",
+  async (...args) => {
+    await withIsolatedHome(async (home, configDir) => {
+      const result = await runCommandInProcess(routes, ["auth", "login", ...args, "--dry-run"], {
+        HOME: home,
+        BAILIAN_CONFIG_DIR: configDir,
+        BAILIAN_PRE: "1",
+      });
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toMatch(/cannot be empty|不能为空/);
+      expect(existsSync(join(configDir, "pre", "control-pre.json"))).toBe(false);
+    });
+  },
+);

@@ -241,7 +241,17 @@ describe("e2e: doctor credential gating and dry-run", () => {
   test("the front door --dry-run stays offline", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "ask", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
+      [
+        "doctor",
+        "ask",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
+        "--output",
+        "json",
+      ],
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
@@ -268,6 +278,8 @@ describe("e2e: doctor credential gating and dry-run", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "json",
       ],
@@ -291,6 +303,8 @@ describe("e2e: doctor credential gating and dry-run", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "json",
       ],
@@ -321,6 +335,8 @@ describe("e2e: doctor live progress", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "text",
       ],
@@ -352,6 +368,8 @@ describe("e2e: doctor live progress", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "text",
         "--verbose",
@@ -375,6 +393,8 @@ describe("e2e: doctor live progress", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "json",
       ],
@@ -435,6 +455,8 @@ describe("e2e: doctor ticket suggestion", () => {
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
         "--output",
         "json",
       ],
@@ -447,7 +469,17 @@ describe("e2e: doctor ticket suggestion", () => {
 
     const bare = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "ask", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
+      [
+        "doctor",
+        "ask",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--base-url",
+        "https://ws-fixture.cn-beijing.maas.aliyuncs.com",
+        "--output",
+        "json",
+      ],
       NO_CREDENTIALS,
     );
     expect(bare.exitCode, bare.stderr).toBe(0);
