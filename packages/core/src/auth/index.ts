@@ -63,6 +63,7 @@ export {
   resolveCLIAccessTokenTarget,
   resolveModelStudioHost,
   identifyConsoleAccount,
+  consoleCallerFromLoginInfo,
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
 

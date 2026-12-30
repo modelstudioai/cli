@@ -65,6 +65,7 @@ describe("e2e: bl registry smoke", () => {
     expect(stderr).toMatch(/app call\s+\[API Key\]\s+\[Deprecated\] Call a Bailian application/);
     expect(stderr).toMatch(/app list\s+\[Console\]\s+\[Deprecated\] List Bailian applications/);
     expect(stderr).toMatch(/token-plan create-key\s+\[AK\/SK\]\s+Create a Token Plan API key/);
+    expect(stderr).not.toContain("token-plan reset-card");
     expect(stderr).toMatch(/config show\s+\[No Auth\]\s+Display current configuration/);
     expect(stderr).toMatch(/--base-url/);
     expect(stderr).toMatch(/--console-region/);

@@ -89,6 +89,7 @@ const GROUP_AGENT_NOTICE: Readonly<Record<string, string>> = {
   decision: "[Classification and decision models](../guides/structured-output.md)",
   batch: "[File batch or synchronous Chat](../guides/batch-inference.md)",
   "flow-agent": "[Apps and workflow drafts](../guides/workflow-canvas.md)",
+  "token-plan": "[Token Plan offers, usage, seats and agent setup](../guides/token-plan.md)",
   eval: "[Evaluation workflow](../guides/evaluation-workflow.md) · [Graders](../guides/custom-grader.md) · [Reports](../guides/report-comparison.md) · [Annotation](../guides/human-annotation.md)",
   monitor:
     "[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md) · " +
@@ -116,6 +117,7 @@ const AUTH_LABELS = {
 } satisfies Record<AuthRequirement, string>;
 
 function authLabel(command: AnyCommand): string {
+  if (command.useOpenApiWhen) return "Console or OpenAPI by mode";
   if (command.requiresOpenApi) return "API Key + OpenAPI for live queries";
   return command.requiresApiKey ? "API Key when required by source" : AUTH_LABELS[command.auth];
 }

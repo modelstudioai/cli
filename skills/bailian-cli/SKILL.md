@@ -6,7 +6,8 @@ metadata:
     bins: ["bl"]
 description: >-
   阿里云百炼 / Aliyun Bailian / DashScope CLI (bl) 的任务入口。用于指定百炼的文本对话、原生 PDF 理解与 ParseX 解析、
-  结构化输出、决策模型、向量、重排序、翻译、Batch、应用与工作流、MCP、连接器、模型目录与推荐、套餐额度、权限、工作空间、登录配置和 Skill 管理。
+  结构化输出、决策模型、向量、重排序、翻译、Batch、应用与工作流、MCP、连接器、模型目录与推荐、权限、工作空间、登录配置和 Skill 管理。
+  Token Plan 套餐选购与模型支持、个人或团队用量、赠送额度、席位、续费、密钥及编程工具接入。
   按任务转交媒体、训练部署、模型评测、运维诊断、账单用量、知识库、记忆、Sandbox 等领域 Skill。
   普通写作、编程和未指定百炼的附件问答由宿主处理。通过 `bl skill init` 安装，执行前读取 bailian-protocol。
 ---
@@ -15,7 +16,7 @@ description: >-
 
 本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
-先读[共享协议](../bailian-protocol/SKILL.md)。读不到时停止执行，提示 `bl skill init`。按服务选择、授权、版本检查和鉴权规则执行。仅在已选择百炼后使用下表。产品不明确的用量、套餐或限流问题先确认产品。高风险操作按[确认规则](../bailian-protocol/SKILL.md#high-risk-operation-confirmation-mandatory)处理，禁止自动加 `--yes`。
+先读[共享协议](../bailian-protocol/SKILL.md)。读不到时停止执行，提示 `bl skill init`。按服务选择、授权、版本检查和鉴权规则执行。仅在已选择百炼后使用下表。用量、套餐或限流查询沿用已知产品、站点和版本，仅在缺失信息会改变查询时再确认。高风险操作按[确认规则](../bailian-protocol/SKILL.md#high-risk-operation-confirmation-mandatory)处理，禁止自动加 `--yes`。
 
 ## When to use which command
 
@@ -62,16 +63,16 @@ description: >-
 
 ### 平台管理与工具
 
-| 用户意图                                       | 命令或领域 Skill                              | 手册与边界                                                                                                                                  |
-| ---------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 模型目录、价格、示例代码与推荐                 | `bl model`、`bl advisor`                      | [model](references/commands/model.md) · [advisor](references/commands/advisor.md)                                                           |
-| 限流配额、调用监控、日志、链路、告警、支持工单 | `bailian-ops`                                 | 诊断与提交工单分别授权                                                                                                                      |
-| 模型消耗、账单、免费额度和用完即停             | `bailian-usage-and-billing`                   | 只查余额不修改开关                                                                                                                          |
-| Token Plan / Coding Plan 套餐用量              | `bl usage`                                    | [套餐额度](references/commands/usage.md)                                                                                                    |
-| Token Plan 席位、成员、密钥、Harness 额度      | `bl token-plan`                               | [token-plan](references/commands/token-plan.md)                                                                                             |
-| 工作空间、模型授权、控制台 API                 | `bl workspace`、`bl permission`、`bl console` | [workspace](references/commands/workspace.md) · [permission](references/commands/permission.md) · [console](references/commands/console.md) |
-| Agent 安全防护概览与告警                       | `bl agents security`                          | [agents](references/commands/agents.md)                                                                                                     |
-| 临时上传、解析控制台文件 key                   | `bl file`                                     | [file](references/commands/file.md) · 临时 OSS URI 与控制台文件 key 不通用                                                                  |
+| 用户意图                                              | 命令或领域 Skill                              | 手册与边界                                                                                                                                  |
+| ----------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 模型目录、价格、示例代码与推荐                        | `bl model`、`bl advisor`                      | [model](references/commands/model.md) · [advisor](references/commands/advisor.md)                                                           |
+| 限流配额、调用监控、日志、链路、告警、支持工单        | `bailian-ops`                                 | 诊断与提交工单分别授权                                                                                                                      |
+| 模型消耗、账单、免费额度和用完即停                    | `bailian-usage-and-billing`                   | 只查余额不修改开关                                                                                                                          |
+| Token Plan / Coding Plan 套餐用量                     | `bl usage`                                    | [套餐额度](references/commands/usage.md)                                                                                                    |
+| Token Plan 选购、用量诊断、席位、密钥、续费与工具接入 | `bl token-plan`                               | [套餐命令](references/commands/token-plan.md) · [选购、用量、席位与接入指南](references/guides/token-plan.md)                               |
+| 工作空间、模型授权、控制台 API                        | `bl workspace`、`bl permission`、`bl console` | [workspace](references/commands/workspace.md) · [permission](references/commands/permission.md) · [console](references/commands/console.md) |
+| Agent 安全防护概览与告警                              | `bl agents security`                          | [agents](references/commands/agents.md)                                                                                                     |
+| 临时上传、解析控制台文件 key                          | `bl file`                                     | [file](references/commands/file.md) · 临时 OSS URI 与控制台文件 key 不通用                                                                  |
 
 ### CLI 工具
 

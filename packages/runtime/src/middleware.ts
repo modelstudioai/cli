@@ -593,6 +593,15 @@ export const authStage: Middleware = async (ctx, next) => {
       }
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
+  } else if (command.auth === "none" && command.optionalConsole && !settings.dryRun) {
+    const control =
+      settings.preControlPlane && !sources.preControlPlane ? ctx.controlSources : sources;
+    try {
+      if (control) ctx.client = new Client({ ...base, ...consoleDependencies(control) });
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      // Public requests must remain available without a signed-in profile.
+    }
   } else if (command.auth === "console") {
     ctx.client = new Client({
       ...base,
@@ -621,6 +630,15 @@ export const authStage: Middleware = async (ctx, next) => {
     try {
       provider.assertAvailable();
     } catch (error) {
+      if (
+        command.optionalConsole &&
+        error instanceof CredentialError &&
+        error.reason === "missing-openapi-pair" &&
+        !settings.dryRun
+      ) {
+        ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
+        return next();
+      }
       if (!settings.dryRun || command.prepare) throw error;
     }
     const boundProvider = bindOpenApiConsoleCredentials(provider);
@@ -799,6 +817,10 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
  * so confirmation-required failures remain observable.
  */
 export const confirmationStage: Middleware = async (ctx, next) => {
+  if (ctx.settings.dryRun && ctx.command.renderLocalDryRun) {
+    const { flags, output, localize } = ctx;
+    return ctx.command.renderLocalDryRun({ flags, output, localize });
+  }
   if (
     ctx.command.prepare ||
     ctx.command.risk === undefined ||

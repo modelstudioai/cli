@@ -271,6 +271,7 @@ export function credentialFlagDefs(cmd: {
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   optionalConsole?: boolean;
+  useOpenApiWhen?: AnyCommand["useOpenApiWhen"];
   optionalOpenApi?: boolean;
   requiresOpenApi?: AnyCommand["requiresOpenApi"];
 }): FlagsDef {
@@ -282,8 +283,11 @@ export function credentialFlagDefs(cmd: {
       ...(cmd.optionalOpenApi ? OPENAPI_AUTH_FLAGS : {}),
     };
   }
-  if (cmd.auth === "console")
-    return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "console") {
+    const consoleFlags =
+      cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+    return cmd.useOpenApiWhen ? { ...consoleFlags, ...OPENAPI_AUTH_FLAGS } : consoleFlags;
+  }
   if (cmd.auth === "openapi") {
     return cmd.optionalConsole
       ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
@@ -375,6 +379,8 @@ export interface CommandPreparation<Prepared> {
   /** Release temporary artifacts on preview, declined confirmation, success and failure. */
   dispose?: () => void;
   risk: CommandRisk | null;
+  /** For risky plans, require the confirmed target to match in addition to --yes. */
+  confirmation?: { matched: boolean; hint: LocalizedText };
   notices: readonly CommandNotice[];
 }
 
@@ -412,6 +418,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Console commands with a mutually exclusive OpenAPI mode select it before auth. */
+  useOpenApiWhen?: (flags: ParsedFlags<F>) => boolean;
   /** Commands with their own credentials must never inherit the Profile account. */
   telemetryAccountSource?: "console";
   /** Account-wide Console operations do not accept a workspace filter. */
@@ -448,11 +456,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
     positionals?: Record<string, string>,
   ) => boolean | "optional";
   /**
-   * Best-effort secondary console credential for `auth: "apiKey"` or
-   * `auth: "openapi"` commands. When true, the runtime additionally resolves
-   * the console credential and injects it when available; a missing/expired
-   * console session never blocks the command. Console-domain flags become
-   * visible so the precheck target can be selected explicitly.
+   * Use an available Console credential to enrich public, API Key or OpenAPI
+   * queries. API Key and OpenAPI commands expose Console flags to select the
+   * precheck target. Mixed OpenAPI reads can fall back to an existing Console
+   * session when the key pair is absent.
    */
   optionalConsole?: boolean;
   /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
@@ -472,6 +479,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * remote request or local write; runtime only owns the confirmation gate.
    */
   risk?: CommandRisk;
+  /** Render a local-only preview before update checks, authentication and preparation. */
+  renderLocalDryRun?: (
+    ctx: Pick<CommandContext<F>, "flags" | "output" | "localize">,
+  ) => void | Promise<void>;
   /** Read-only planning. Temporary package inspection must be cleaned up via dispose; do not change installed files or remote resources. */
   prepare?: (ctx: CommandContext<F>) => Promise<CommandPreparation<Prepared>>;
   /** Usage line arg portion, e.g. "--prompt <text> [flags]". Manually written. */

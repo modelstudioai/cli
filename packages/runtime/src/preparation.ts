@@ -15,10 +15,11 @@ export async function runPreparedCommand(context: RunContext): Promise<void> {
       context.output.result({ plan: preparation.preview, risk: preparation.risk, notices });
       return;
     }
-    if (preparation.risk && !context.confirmed) {
+    const { confirmation } = preparation;
+    if (preparation.risk && (!context.confirmed || (confirmation && !confirmation.matched))) {
       throw new ConfirmationRequiredError({
         message: context.localize(preparation.risk.message),
-        hint: context.localize(confirmationHint()),
+        hint: context.localize(confirmation?.hint ?? confirmationHint()),
         plan: preparation.preview,
         notices,
       });
