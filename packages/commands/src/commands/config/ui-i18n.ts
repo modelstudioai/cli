@@ -260,6 +260,7 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ["Console login (compatible)", "控制台浏览器登录（兼容）"],
   ["OAuth login failed", "OAuth 登录失败"],
   ["Logout failed", "退出登录失败"],
+  ["Profile not found", "Profile 不存在"],
   ["Profile changed", "Profile 已切换"],
   [
     "Refresh the page and check the selected profile before signing in.",

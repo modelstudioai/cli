@@ -314,6 +314,49 @@ test("UI applies a revision once, preserves unrelated changes and rejects missin
   );
 });
 
+test.each([false, true])(
+  "UI (pre=%s) requires a missing --config Profile to be created before either login starts",
+  async (pre) => {
+    const oauth = vi.spyOn(aliyunLogin, "runAliyunOAuthLogin").mockResolvedValue(undefined);
+    const consoleFlow = vi.spyOn(consoleLogin, "runConsoleLogin").mockResolvedValue(undefined);
+    try {
+      await withServer(
+        async (port) => {
+          const status = () => httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+          const login = (method: string, revision: string) =>
+            httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, {
+              body: { profile: "absent", method },
+              headers: { "X-Profile-Revision": revision },
+            });
+          const missing = (await status()).json;
+          expect(missing.profile).toBe("absent");
+          for (const method of ["oauth", "console"]) {
+            const result = await login(method, missing.revision);
+            expect(result.status).toBe(400);
+            expect(result.json.error).toMatch(/create.*absent/i);
+          }
+          expect(oauth).not.toHaveBeenCalled();
+          expect(consoleFlow).not.toHaveBeenCalled();
+          const path = getConfigPath(pre ? {} : undefined);
+          expect(readConfigProfiles(path).named).not.toHaveProperty("absent");
+          await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
+            body: { name: "absent", data: {} },
+          });
+          expect((await login("oauth", missing.revision)).status).toBe(409);
+          expect((await login("oauth", (await status()).json.revision)).status).toBe(200);
+          expect(oauth).toHaveBeenCalledTimes(1);
+          expect(readConfigProfiles(path).active).toBe("default");
+        },
+        "absent",
+        { pre },
+      );
+    } finally {
+      oauth.mockRestore();
+      consoleFlow.mockRestore();
+    }
+  },
+);
+
 test("UI login uses the selected Profile and site, including after an explicit --config", async () => {
   const oauth = vi.spyOn(aliyunLogin, "runAliyunOAuthLogin").mockResolvedValue(undefined);
   const consoleFlow = vi.spyOn(consoleLogin, "runConsoleLogin").mockResolvedValue(undefined);

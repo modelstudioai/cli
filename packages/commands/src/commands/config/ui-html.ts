@@ -2804,7 +2804,9 @@ const PAGE_HTML = `<!doctype html>
       }
       setLoginUi(false, 'Log in');
       var errMsg = (result.body && result.body.error) ? String(result.body.error) : '';
-      if (loginMethod === 'oauth') {
+      if (revision === 'new') {
+        notify('Profile not found', errMsg);
+      } else if (loginMethod === 'oauth') {
         notify(
           'OAuth login failed',
           (errMsg ? errMsg + ' ' : '') + 'Try Console login (compatible) or configure an API key with auth login --api-key <key> --base-url <url>.'

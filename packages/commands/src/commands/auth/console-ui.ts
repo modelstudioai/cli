@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   maskToken,
   profileSite,
+  UsageError,
   type AuthStore,
   type CommandOutput,
   type Identity,
@@ -73,6 +74,13 @@ export function makeAuthUiBridge(ctx: {
     const bound = ctx.authStore.bindProfile(profile, revision, (next) => {
       completed.set(profile, { loginId, revision: next });
     });
+    if (bound.revision === "new") {
+      const message = {
+        "en-US": `Create the profile "${profile}" before signing in.`,
+        "zh-CN": `请先新建 Profile “${profile}”，再登录。`,
+      };
+      throw new UsageError(localize?.(message) ?? message["en-US"]);
+    }
     return { ...bound, loginId };
   }
   const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
