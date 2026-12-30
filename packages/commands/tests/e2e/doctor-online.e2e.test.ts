@@ -173,6 +173,68 @@ async function runDoctorAuthWithConfig(
   }
 }
 
+test.each([
+  {
+    file: {},
+    issue: { issue: "missing_model_base_url", source: "env" },
+    fix: "DASHSCOPE_BASE_URL",
+  },
+  {
+    file: {
+      api_key: "sk-saved-fixture",
+      base_url: "https://proxy.example.test",
+      access_token: "console-fixture",
+    },
+    issue: { issue: "missing_model_base_url", source: "env" },
+    fix: "DASHSCOPE_BASE_URL",
+  },
+  {
+    file: { api_key: "sk-saved-fixture", base_url: "bad-secret-address" },
+    issue: { issue: "invalid_model_base_url", source: "config" },
+    fix: "base_url",
+  },
+  {
+    file: { api_key: "sk-saved-fixture", console_region: "cn-shanghai" },
+    issue: { issue: "unsupported_model_region" },
+    fix: "Base URL",
+  },
+])(
+  "offline doctor diagnoses $issue.issue separately from local Key presence",
+  async ({ file, issue, fix }) => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-doctor-local-model-"));
+    const path = join(directory, "config.json");
+    const config = JSON.stringify({ language: "en-US", ...file });
+    writeFileSync(path, config);
+    const transport = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected request"));
+    try {
+      const result = await runCommandInProcess(DOCTOR_ROUTES, ["doctor", "--output", "json"], {
+        ...doctorEnv(directory),
+        DASHSCOPE_API_KEY: issue.source === "env" ? "sk-env-fixture" : undefined,
+        DASHSCOPE_BASE_URL: undefined,
+      });
+      const report = parseStdoutJson<DoctorJson>(result.stdout);
+      expect(result.exitCode, result.stderr).toBe(1);
+      expectVerdictReasonConsistency(report);
+      const configCheck = report.findings.find((row) => row.id === "config");
+      expect(configCheck).toMatchObject({ status: "fail", structured: issue });
+      expect(configCheck?.suggestion).toContain(fix);
+      expect(report.findings.find((row) => row.id === "identity")).toMatchObject({
+        structured: { configured: "access_token" in file ? ["api-key", "console"] : ["api-key"] },
+      });
+      expect(result.stdout + result.stderr).not.toMatch(
+        /no credentials configured|auth login --oauth|sk-(saved|env)-fixture|bad-secret-address|console-fixture/i,
+      );
+      expect(transport).not.toHaveBeenCalled();
+      expect(readFileSync(path, "utf8")).toBe(config);
+    } finally {
+      transport.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each(["auth", "account"])(
   "doctor %s identifies the missing Base URL source without retrying login or probing the saved key",
   async (topic) => {
@@ -206,7 +268,11 @@ test.each(["auth", "account"])(
           status: "fail",
           structured: { issue: "missing_model_base_url", source },
         });
-        expect(finding?.headline).toContain(source === "env" ? "DASHSCOPE_BASE_URL" : "--base-url");
+        expect(finding?.headline).toContain("Base URL");
+        expect(finding?.suggestion).toContain(
+          source === "env" ? "DASHSCOPE_BASE_URL" : "--base-url",
+        );
+        expect(finding?.suggestionRisk).toBe("write-user-exec");
         expect(result.exitCode, result.stderr).toBe(1);
         expect(result.stdout + result.stderr).not.toMatch(
           /sk-(saved|env|flag)-fixture|auth login --api-key/,
@@ -214,6 +280,34 @@ test.each(["auth", "account"])(
       }
       expect(transport).not.toHaveBeenCalled();
       expect(readFileSync(path, "utf8")).toBe(file);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["doctor", "doctor auth", "doctor account"])(
+  "%s keeps the missing environment variable visible in terminal output",
+  async (command) => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-doctor-fix-"));
+    try {
+      for (const language of ["zh-CN", "en-US"]) {
+        writeFileSync(join(directory, "config.json"), JSON.stringify({ language }));
+        const result = await runCommandInProcess(
+          DOCTOR_ROUTES,
+          [...command.split(" "), "--output", "text"],
+          {
+            ...doctorEnv(directory),
+            DASHSCOPE_API_KEY: "sk-env-fixture",
+            DASHSCOPE_BASE_URL: undefined,
+          },
+        );
+        const text = result.stdout + result.stderr;
+        expect(text).toContain("DASHSCOPE_BASE_URL");
+        expect(text).not.toMatch(
+          /sk-env-fixture|unset DASHSCOPE_API_KEY|取消设置 DASHSCOPE_API_KEY/,
+        );
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

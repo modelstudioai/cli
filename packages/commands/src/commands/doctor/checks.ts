@@ -15,7 +15,7 @@ import {
   type Identity,
   type LocalizedText,
 } from "bailian-cli-core";
-import type { DoctorLocalContext } from "./local-context.ts";
+import { modelConnectionFinding, type DoctorLocalContext } from "./local-context.ts";
 import { loginRecoveryCommand } from "./recovery.ts";
 import { scanPathHits } from "./path-scan-child.ts";
 export { scanPathHits } from "./path-scan-child.ts";
@@ -866,6 +866,15 @@ export function checkConfig(
       suggestionRisk: "write-user-exec",
     };
   }
+  if (context.auth.modelConnectionIssue) {
+    return {
+      id: "config",
+      section: DoctorSection.Environment,
+      scope,
+      evidence: [headline],
+      ...modelConnectionFinding(context.auth.modelConnectionIssue, localize),
+    };
+  }
   if (context.connectionMismatch) {
     return {
       id: "config",
@@ -910,9 +919,13 @@ export function checkIdentity(
   const { apiKey, console: consoleCred, openapi, aliyunOAuth } = context.auth;
   const configured: string[] = [];
   const parts: string[] = [];
-  if (apiKey) {
+  // Local presence is independent of endpoint validity, diagnosed under config.
+  const keySource = context.auth.modelConnectionIssue
+    ? context.provenance.apiKeySource
+    : apiKey?.source;
+  if (keySource) {
     configured.push("api-key");
-    parts.push(`api-key(${apiKey.source})`);
+    parts.push(`api-key(${keySource})`);
   }
   if (consoleCred) {
     configured.push("console");

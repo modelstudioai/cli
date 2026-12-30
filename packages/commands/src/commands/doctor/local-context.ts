@@ -3,6 +3,7 @@ import {
   describeAuthState,
   DoctorStatus,
   localizedHeadline,
+  localizedSuggestion,
   type LocalizedText,
   getConfigPath,
   getInstallMethod,
@@ -20,7 +21,7 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { readFileSync } from "node:fs";
-import { modelConnectionHint } from "../shared/model-base-url.ts";
+import { modelConnectionGuidance } from "../shared/model-base-url.ts";
 
 /**
  * A read-only snapshot of everything the offline checks need, resolved from the
@@ -66,10 +67,13 @@ export function modelConnectionFinding(
   problem: ModelConnectionIssue,
   localize: (text: LocalizedText) => string,
 ) {
+  const { headline, suggestion } = modelConnectionGuidance(problem);
   return {
     status: DoctorStatus.Fail,
     reason: null,
-    ...localizedHeadline(localize, modelConnectionHint(problem)),
+    ...localizedHeadline(localize, headline),
+    ...localizedSuggestion(localize, suggestion),
+    suggestionRisk: "write-user-exec" as const,
     structured: problem,
   };
 }
