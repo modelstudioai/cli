@@ -62,13 +62,19 @@ export function buildToolSources(ctx: DoctorContext): ResolutionSources {
     );
   return {
     ...sources,
+    // A missing model credential must stay missing even if the control Profile holds a Key.
+    ...(!credential && {
+      file: { ...sources.file, api_key: undefined, api_key_capabilities: undefined },
+      env: { ...sources.env, DASHSCOPE_API_KEY: undefined },
+    }),
     flags: {
       ...sources.flags,
       output: "json",
       quiet: true,
       verbose: false,
       // A forwarded key is a flag credential, so even a derived trial URL must travel with it.
-      ...(credential?.token ? { apiKey: credential.token, baseUrl: credential.baseUrl } : {}),
+      apiKey: credential?.token,
+      baseUrl: credential?.baseUrl ?? sources.flags.baseUrl,
       ...(ctx.settings.workspaceId ? { workspaceId: ctx.settings.workspaceId } : {}),
       ...(ctx.settings.consoleRegion ? { consoleRegion: ctx.settings.consoleRegion } : {}),
       ...(ctx.settings.consoleSite ? { consoleSite: ctx.settings.consoleSite } : {}),

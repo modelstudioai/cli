@@ -222,6 +222,32 @@ describe("e2e: doctor credential gating and dry-run", () => {
     expect(exitCode).toBe(3);
   });
 
+  test("offline diagnosis never reports a Key excluded by pre-release Profile fallback", async () => {
+    const configDir = join(workRoot, "pre-plan");
+    mkdirSync(join(configDir, "pre"), { recursive: true });
+    writeFileSync(
+      join(configDir, "pre", "control-pre.json"),
+      JSON.stringify({
+        control_environment: "pre",
+        active_config: "plan",
+        plan: { api_key: "sk-sp-excluded", api_key_capabilities: ["text.chat"] },
+      }),
+    );
+    const result = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--message", "429", "--dry-run", "--output", "json"],
+      {
+        ...NO_CREDENTIALS,
+        BAILIAN_CONFIG_DIR: configDir,
+        BAILIAN_PRE: "1",
+        BAILIAN_SKILLS_DIR: wikiRoot,
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson<ReportShape>(result.stdout).credentials.apiKey).toBe("missing");
+    expect(result.stdout + result.stderr).not.toContain("sk-sp-excluded");
+  });
+
   test("doctor inherits the trial endpoint for a legacy Profile with only a key", async () => {
     const home = join(workRoot, "legacy-key");
     const configDir = join(home, ".bailian");

@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import {
   BailianError,
   buildDoctorReport,
+  resolveCredentialState,
   DoctorStatus,
   ExitCode,
   type DoctorCheckResult,
@@ -105,6 +106,29 @@ describe("pre-release credential isolation", () => {
     expect(tools.preControlPlane).toEqual({});
     expect(tools.flags).toMatchObject({ apiKey: "sk-temp", baseUrl: "https://model.example" });
     expect(selected.flags.apiKey).toBeUndefined();
+  });
+  test("a failed model fallback cannot reintroduce the excluded profile key into Doctor tools", () => {
+    const selected = {
+      ...sourcesOf(
+        {
+          access_token: "pre-session",
+          api_key: "sk-sp-fixture",
+          api_key_capabilities: ["text.chat"],
+        },
+        PRE_PATH,
+      ),
+      configName: "plan",
+      preControlPlane: {},
+    };
+    const tools = buildToolSources({
+      sources: selected,
+      modelSources: { ...selected, configName: undefined, file: {} },
+      settings: { configName: "plan", preControlPlane: {} },
+      client: { exportApiCredential: () => undefined },
+    } as never);
+    expect(resolveCredentialState(tools)).toMatchObject({ console: "resolved", apiKey: "missing" });
+    expect(tools.configName).toBe("plan");
+    expect(selected.file.api_key).toBe("sk-sp-fixture");
   });
   test("an unpaired temporary key and an overridden gateway both require reentry", () => {
     for (const flags of [{ apiKey: "sk-fixture" }, { baseUrl: "https://example.invalid" }]) {
