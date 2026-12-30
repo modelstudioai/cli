@@ -283,6 +283,12 @@ test("native MCP uses the selected origin unless a trusted URL is given", async 
     const explicit = await run([...args, "--url", url, "--dry-run"], env);
     expect(explicit.exitCode, explicit.stderr).toBe(0);
     expect(JSON.parse(explicit.stdout).url).toBe(url);
+    const pre = await run([...args, "--url", REGIONS.cn + "/custom/protocol", "--dry-run"], {
+      ...env,
+      BAILIAN_PRE: "1",
+    });
+    expect(pre.exitCode, pre.stderr).toBe(0);
+    expect(JSON.parse(pre.stdout).url).toBe("https://pre-dashscope.aliyuncs.com/custom/protocol");
     for (const base of [REGIONS.cn, REGIONS.intl, origin]) {
       const preview = await run([...args, "--dry-run"], { ...env, DASHSCOPE_BASE_URL: base });
       expect(preview.exitCode, preview.stderr).toBe(0);

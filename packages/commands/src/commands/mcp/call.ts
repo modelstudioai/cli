@@ -1,4 +1,4 @@
-import { defineCommand, BailianError, bailianMcpPath } from "bailian-cli-core";
+import { defineCommand, BailianError } from "bailian-cli-core";
 import { rethrowWithMcpActivateHint } from "./activate-hint.ts";
 import {
   argumentFlags,
@@ -69,7 +69,7 @@ export default defineCommand({
     if (settings.dryRun) {
       ctx.output.result({
         server: serverCode,
-        url: flags.url || ctx.client.baseUrl + bailianMcpPath(serverCode),
+        url: ctx.client.bailianMcpUrl(serverCode, flags.url),
         tool: toolName,
         arguments: toolArgs,
       });

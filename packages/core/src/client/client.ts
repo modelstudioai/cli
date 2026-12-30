@@ -70,6 +70,8 @@ export interface ClientDeps {
   debug?: HttpDeps["debug"];
   /** Model 域 base URL(凭证无关链解析,resolveModelBaseUrl;有 apiCred 时两者一致)。 */
   baseUrl: string;
+  /** Logical origin before regions are mapped to the same pre-release host. */
+  routingBaseUrl?: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
   /** Only --base-url overrides a mode selected by flag. Omitted by standalone callers. */
@@ -421,7 +423,9 @@ export class Client {
   batchChatUrl(): string {
     if (
       this.usesTokenPlanConnection() ||
-      isNonBeijingDashScopeEndpoint(this.baseUrl) ||
+      isNonBeijingDashScopeEndpoint(
+        this.deps.routingBaseUrl ?? this.deps.apiCred?.baseUrl ?? this.deps.baseUrl,
+      ) ||
       /^pre-dashscope-(?:intl|us)\.aliyuncs\.com$/.test(new URL(this.baseUrl).hostname)
     )
       return this.url(chatPath());
@@ -516,6 +520,11 @@ export class Client {
     });
   }
 
+  /** Preview the same first HTTP destination used for the MCP handshake. */
+  bailianMcpUrl(serverCode: string, urlOverride?: string): string {
+    return urlOverride ? this.applyPreHost(urlOverride) : this.baseUrl + bailianMcpPath(serverCode);
+  }
+
   /**
    * Connect to a Bailian MCP: try Streamable HTTP, then SSE on 405 (except WebSearch).
    * `urlOverride` maps to `--url`: Streamable first, then classic SSE on the same URL (405/404).
@@ -527,15 +536,10 @@ export class Client {
     urlOverride?: string,
     serviceSource?: string,
   ): ReturnType<typeof connectBailianMcpWithFallback> {
-    const { baseUrl, token } = this.requireApi();
-    const origin = this.applyPreHost(baseUrl);
-    const httpUrl = origin + bailianMcpPath(serverCode);
-    const sseUrl = origin + bailianMcpSsePath(serverCode);
-    // Known online DashScope/MaaS overrides rewrite under pre; unknown hosts stay.
-    const resolvedOverride =
-      urlOverride && /^https?:\/\//i.test(urlOverride)
-        ? this.applyPreHost(urlOverride)
-        : urlOverride;
+    const { token } = this.requireApi();
+    const httpUrl = this.bailianMcpUrl(serverCode);
+    const sseUrl = this.baseUrl + bailianMcpSsePath(serverCode);
+    const resolvedOverride = urlOverride ? this.bailianMcpUrl(serverCode, urlOverride) : undefined;
     if (resolvedOverride) {
       // A user-supplied path can resemble a different Bailian product's API.
       if (URL.canParse(resolvedOverride)) this.recordRequest(new URL(resolvedOverride).origin);

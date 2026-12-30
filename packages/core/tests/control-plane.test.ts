@@ -165,6 +165,19 @@ test("endpoint builders stay on online hosts; Client rewrites under preControlPl
     dryRun: false,
     telemetry: false,
   };
+  const international = new Client({
+    identity,
+    settings: { ...settingsBase, preControlPlane: {} },
+    ...resolveModelBaseUrlState({
+      flags: {},
+      env: {},
+      file: { base_url: REGIONS.intl },
+      preControlPlane: {},
+    }),
+    baseUrlFromFlag: false,
+  });
+  expect(international.batchChatUrl()).toBe(`https://${PRE_DASHSCOPE_HOST}${chatPath()}`);
+
   const online = new Client({
     identity,
     settings: settingsBase,

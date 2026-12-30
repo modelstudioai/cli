@@ -1,4 +1,4 @@
-import { BailianError, defineCommand, bailianMcpPath, type McpTool } from "bailian-cli-core";
+import { BailianError, defineCommand, type McpTool } from "bailian-cli-core";
 import { rethrowWithMcpActivateHint } from "./activate-hint.ts";
 import { validateServer } from "./server-management.ts";
 import { endpointFlag, validateEndpoint } from "./protocol-endpoint.ts";
@@ -36,7 +36,7 @@ export default defineCommand({
     const code = flags.server;
 
     if (settings.dryRun) {
-      const url = flags.url || ctx.client.baseUrl + bailianMcpPath(code);
+      const url = ctx.client.bailianMcpUrl(code, flags.url);
       ctx.output.result({ server: code, url, action: "tools/list" });
       return;
     }

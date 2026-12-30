@@ -50,6 +50,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `bl` 在入口按 `BAILIAN_PRE` 选一次配置文件。常规环境读写 `config.json`，预发读写 `pre/control-pre.json`。API Key、OAuth、AK/SK、激活项和默认模型均限当前文件。旧版借用常规配置的用户需在预发重新配置，不自动复制。预发不自动建 Key。
 - 两个环境都接受 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。预发继续隔离通用 AK/SK、STS 和 `BAILIAN_WORKSPACE_ID` 环境变量。同一环境内允许各鉴权域属于不同账号。
 - 登录校验和请求使用同一套预发域名规则，配置文件保留原始域名。`config show` 的 `effective_base_url` 和 `auth status` 展示实际生效的地址。域名映射不保证后端可用。
+- 旧公共域名在预发共用同一主机。Skill 目录和 Batch 先按改写前的地址判断站点，MCP 预览与实际连接统一使用 Client 生成的地址。
 - 显式传空模型 Key 或地址时报错。全空白模型环境变量视为未设置。静态预览允许缺少 Key，传了普通 Key 则必须同时给同源地址。公开 Skill 只更新 OSS 时不校验模型地址。
 - 排查时在两份文件中放入不同的测试 Key，分别核对登录校验、请求、诊断和退出。确认另一份配置没有变化。见 [预发回归](../../packages/commands/tests/e2e/pre-profile.e2e.test.ts)。
 

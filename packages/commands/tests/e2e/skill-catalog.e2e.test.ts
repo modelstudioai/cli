@@ -282,6 +282,28 @@ test("international search uses only the public index, including preview, filter
   expect(requests).toEqual([registry + "/index.json", registry + "/index.json"]);
 });
 
+test("pre-release keeps the international catalog site before rewriting the shared host", async () => {
+  const registry = "https://public.example.test";
+  const requests: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request.url);
+    expect(request.headers.has("Authorization")).toBe(false);
+    return Response.json({ skills: { demo: {} } });
+  });
+  for (const baseUrl of [REGIONS.intl, REGIONS.us, "https://cn-hongkong.dashscope.aliyuncs.com"]) {
+    const result = await run(["search", "--keyword", "demo"], {
+      BAILIAN_PRE: "1",
+      DASHSCOPE_API_KEY: "",
+      DASHSCOPE_BASE_URL: baseUrl,
+      BAILIAN_SKILL_REGISTRY_URL: registry,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).skills).toMatchObject([{ skill_name: "demo", source: "oss" }]);
+    expect(requests.splice(0)).toEqual([registry + "/index.json"]);
+  }
+});
+
 test("international site detection follows the effective profile before requiring a key", async ({
   onTestFinished,
 }) => {

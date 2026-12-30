@@ -333,7 +333,7 @@ export interface Identity {
  * 真实调用走 ConsoleCredential(同链解析,受控重叠)。
  */
 export interface Settings {
-  /** Control-plane routing only; model configuration may still come from the production file. */
+  /** Selects the pre-release Profile file and request hosts for every credential domain. */
   preControlPlane?: PreControlPlane;
   configPath?: string;
   configName?: string;

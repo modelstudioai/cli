@@ -74,7 +74,12 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,
   fallback?: string,
-): { baseUrl: string; baseUrlIsDefault: boolean; modelWorkspaceId?: string } {
+): {
+  baseUrl: string;
+  baseUrlIsDefault: boolean;
+  modelWorkspaceId?: string;
+  routingBaseUrl?: string;
+} {
   const { flags, env, file } = sources;
   const endpoint = configuredModelEndpoint(sources);
   if (endpoint && !endpoint.url) throw new InvalidModelBaseUrlError();
@@ -109,6 +114,8 @@ export function resolveModelBaseUrlState(
   const modelWorkspaceId = (useBinding && workspaceId) || gateway.workspaceId;
   return {
     modelWorkspaceId,
+    // Several regions share one pre-release host. Keep their identity for service selection.
+    ...(sources.preControlPlane ? { routingBaseUrl: baseUrl } : {}),
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl && !registered && !workspaceId && !plan,
   };
@@ -116,7 +123,9 @@ export function resolveModelBaseUrlState(
 
 /** Control-plane and offline commands can run without a usable model gateway.
  * An empty origin cannot send requests. Model commands always resolve strictly. */
-export function optionalModelBaseUrlState(sources: ResolutionSources) {
+export function optionalModelBaseUrlState(
+  sources: ResolutionSources,
+): ReturnType<typeof resolveModelBaseUrlState> {
   try {
     return resolveModelBaseUrlState(sources);
   } catch (error) {
