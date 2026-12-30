@@ -52,6 +52,12 @@ export interface ModelAccessOptions {
 }
 
 function modelConsoleProfile(sources: ResolutionSources) {
+  if (
+    sources.preControlPlane ||
+    sources.configName === "token-plan" ||
+    hasConnectionOverride(sources)
+  )
+    return undefined;
   const { file } = sources;
   const { region } = savedConsoleScope(file);
   const origin =
@@ -70,6 +76,11 @@ function modelConsoleProfile(sources: ResolutionSources) {
     }
   }
   return { origin, token };
+}
+
+/** Read-only eligibility for a future model command. Never exchange or create credentials. */
+export function canProvisionModelApiKey(sources: ResolutionSources): boolean {
+  return Boolean(modelConsoleProfile(sources));
 }
 
 /** One Console lookup supplies both the routing identity and the model origin. */
@@ -149,14 +160,9 @@ export async function ensureModelApiKey(
 ): Promise<ConfigFile | undefined> {
   const { settings, identity } = options;
   const { configName } = sources;
-  if (
-    settings.dryRun ||
-    settings.preControlPlane ||
-    sources.preControlPlane ||
-    configName === "token-plan" ||
-    hasConnectionOverride(sources)
-  )
-    return undefined;
+  if (settings.dryRun || settings.preControlPlane) return undefined;
+  const initial = modelConsoleProfile(sources);
+  if (!initial) return undefined;
 
   const path = sources.configPath ?? getConfigPath();
   const reusableSources = (file: ConfigFile): ResolutionSources => ({
@@ -165,8 +171,6 @@ export async function ensureModelApiKey(
     configPath: path,
   });
   const workspaceId = resolveWorkspaceId(sources);
-  const initial = modelConsoleProfile(sources);
-  if (!initial) return undefined;
   const cannotSave = () =>
     new CredentialError(
       "changed-openapi-identity",

@@ -1611,6 +1611,36 @@ describe("e2e: auth", () => {
     }
   });
 
+  test.each(["config", "env"])(
+    "auth status 只有 %s 地址时提示补齐 Key，不承诺自动创建",
+    async (source) => {
+      const directory = makeE2eOutputDir("auth-status-url-only-" + source);
+      const baseUrl = "https://ws-test.cn-beijing.maas.aliyuncs.com";
+      writeFileSync(
+        join(directory, "config.json"),
+        JSON.stringify({
+          language: "zh-CN",
+          access_token: "console-fixture",
+          base_url: source === "config" ? baseUrl : undefined,
+        }),
+      );
+      for (const output of ["json", "text"]) {
+        const result = await runCommandInProcess(
+          AUTH_ROUTES,
+          ["auth", "status", "--output", output],
+          {
+            BAILIAN_CONFIG_DIR: directory,
+            DASHSCOPE_API_KEY: undefined,
+            DASHSCOPE_BASE_URL: source === "env" ? baseUrl : undefined,
+          },
+        );
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(result.stdout).toContain("请补充对应的 API Key");
+        expect(result.stdout).not.toMatch(/可创建普通 Key|自动创建|console-fixture/);
+      }
+    },
+  );
+
   test("auth status 在只有控制台会话时标明模型 API Key 仍未配置", async () => {
     const configDir = makeE2eOutputDir("auth-status-console-only");
     writeFileSync(
@@ -1646,6 +1676,7 @@ describe("e2e: auth", () => {
     expect(data.api_key).toBeUndefined();
     expect(data.console?.region).toBe("cn-beijing");
     expect(data.hint).toContain("尚未配置模型 API Key");
+    expect(data.hint).toContain("可用已保存的凭证创建普通 Key");
     expect(data.hint).toContain("bl auth login --api-key <your-key>");
     expect(data.hint).toContain("https://bailian.console.aliyun.com/cn-beijing/?tab=app#/api-key");
     expect(data.hint).toContain("浏览器");

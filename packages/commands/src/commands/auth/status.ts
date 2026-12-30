@@ -6,8 +6,8 @@ import {
   maskToken,
   profileSite,
 } from "bailian-cli-core";
-import { credentialGuidance, isTokenPlanProfile } from "bailian-cli-runtime";
-import { invalidModelBaseUrlHint, unpairedEnvKeyHint } from "../shared/model-base-url.ts";
+import { credentialGuidance } from "bailian-cli-runtime";
+import { modelConnectionHint } from "../shared/model-base-url.ts";
 
 export default defineCommand({
   description: {
@@ -100,31 +100,28 @@ export default defineCommand({
       consoleRegion: settings.consoleRegion ?? auth.aliyunOAuth?.console_region,
       baseUrl: ctx.client.baseUrlIsDefault ? undefined : ctx.client.baseUrl,
     };
-    const connectionHint = auth.invalidModelBaseUrlSource
-      ? localize(invalidModelBaseUrlHint(auth.invalidModelBaseUrlSource))
-      : auth.missingModelBaseUrlSource === "env"
-        ? localize(unpairedEnvKeyHint)
-        : undefined;
-    const modelKeyHint =
-      connectionHint ??
-      (apiKey
-        ? undefined
-        : [
-            localize(
-              !pre && consoleCred && !isTokenPlanProfile(options)
-                ? {
-                    "en-US":
-                      "No model API key is configured. With a saved Console login, the first model command can create an ordinary key.",
-                    "zh-CN":
-                      "尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。",
-                  }
-                : {
-                    "en-US": "No model API key is configured.",
-                    "zh-CN": "尚未配置模型 API Key。",
-                  },
-            ),
-            credentialGuidance("apiKey", prefix, localize, options),
-          ].join(" "));
+    const connectionHint = auth.modelConnectionIssue
+      ? localize(modelConnectionHint(auth.modelConnectionIssue))
+      : undefined;
+    let modelKeyHint = connectionHint;
+    if (!apiKey && !connectionHint) {
+      const message = options.baseUrl
+        ? {
+            "en-US": "A model Base URL is configured. Provide its matching API key.",
+            "zh-CN": "已配置模型 Base URL，请补充对应的 API Key。",
+          }
+        : !pre && auth.canProvisionModelApiKey
+          ? {
+              "en-US":
+                "No model API key is configured. The first model command can create an ordinary key using the saved credentials.",
+              "zh-CN": "尚未配置模型 API Key。首次调用模型时可用已保存的凭证创建普通 Key。",
+            }
+          : { "en-US": "No model API key is configured.", "zh-CN": "尚未配置模型 API Key。" };
+      modelKeyHint = [
+        localize(message),
+        credentialGuidance("apiKey", prefix, localize, options),
+      ].join(" ");
+    }
     // Missing Console sessions are actionable on Console commands. The OpenAPI
     // hint already suggests OAuth when no control-plane credential is configured.
     const openApiHint = openapi

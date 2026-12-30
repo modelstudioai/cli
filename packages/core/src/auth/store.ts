@@ -22,6 +22,7 @@ import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, isUnpairedModelKey, resolveModelBaseUrl } from "./resolver.ts";
+import { canProvisionModelApiKey } from "./model-api-key.ts";
 import { savedConsoleScope, hasUsableConsoleToken } from "./console-token.ts";
 import { bindVerifiedConsoleAccount, normalizeAccountUid } from "../config/telemetry-account.ts";
 import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
@@ -83,7 +84,7 @@ export interface AuthStore {
   /** Result of the last login committed by this store instance. */
   readonly lastLogin?: AuthLoginResult;
   /** 各域"将会解析出"的凭证快照(auth status 用)。 */
-  describe(): AuthState;
+  describe(): AuthState & { canProvisionModelApiKey?: boolean };
   /** 磁盘上当前是否存有各域凭证，以及 model baseUrl/capability 配置（只看 file，不含 flag/env 源）。 */
   stored(): {
     apiKey: boolean;
@@ -144,7 +145,11 @@ export function makeAuthStore(
     // long-lived processes like `config ui` reflect a fresh login without a
     // restart. For one-shot commands this reads the same content the snapshot
     // held, so behavior is unchanged.
-    describe: () => describeAuthState({ ...sources, file: readBoundConfig() }),
+    describe() {
+      const current = { ...sources, file: readBoundConfig() };
+      const state = describeAuthState(current);
+      return canProvisionModelApiKey(current) ? { ...state, canProvisionModelApiKey: true } : state;
+    },
     stored() {
       const file = readRecoverableConfig();
       return {

@@ -1,4 +1,4 @@
-import type { CredentialSource, LocalizedText } from "bailian-cli-core";
+import type { AuthState, LocalizedText } from "bailian-cli-core";
 
 export const unpairedEnvKeyHint: LocalizedText = {
   "en-US":
@@ -8,7 +8,18 @@ export const unpairedEnvKeyHint: LocalizedText = {
 };
 
 /** Name the input to fix, never the potentially sensitive address. */
-export function invalidModelBaseUrlHint(source: CredentialSource): LocalizedText {
+export function modelConnectionHint({
+  issue,
+  source,
+}: NonNullable<AuthState["modelConnectionIssue"]>): LocalizedText {
+  if (issue === "missing_model_base_url") {
+    return source === "env"
+      ? unpairedEnvKeyHint
+      : {
+          "en-US": "Provide --base-url together with --api-key.",
+          "zh-CN": "使用 --api-key 时，请同时提供 --base-url。",
+        };
+  }
   const field =
     source === "flag" ? "--base-url" : source === "env" ? "DASHSCOPE_BASE_URL" : "base_url";
   return {

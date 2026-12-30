@@ -3,7 +3,6 @@ import {
   describeAuthState,
   DoctorStatus,
   localizedHeadline,
-  type CredentialSource,
   type LocalizedText,
   getConfigPath,
   getInstallMethod,
@@ -20,7 +19,7 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { readFileSync } from "node:fs";
-import { invalidModelBaseUrlHint } from "../shared/model-base-url.ts";
+import { modelConnectionHint } from "../shared/model-base-url.ts";
 
 /**
  * A read-only snapshot of everything the offline checks need, resolved from the
@@ -62,15 +61,15 @@ export interface DoctorLocalContextOptions {
   controlSources?: ResolutionSources;
 }
 
-export function invalidModelAddressFinding(
-  source: CredentialSource,
+export function modelConnectionFinding(
+  problem: NonNullable<AuthState["modelConnectionIssue"]>,
   localize: (text: LocalizedText) => string,
 ) {
   return {
     status: DoctorStatus.Fail,
     reason: null,
-    ...localizedHeadline(localize, invalidModelBaseUrlHint(source)),
-    structured: { issue: "invalid_model_base_url", source },
+    ...localizedHeadline(localize, modelConnectionHint(problem)),
+    structured: problem,
   };
 }
 
@@ -150,9 +149,7 @@ function mergeAuthState(model: AuthState, control: AuthState): AuthState {
   return {
     ...(aliyunOAuth ? { aliyunOAuth } : {}),
     ...(model.apiKey ? { apiKey: model.apiKey } : {}),
-    ...(model.invalidModelBaseUrlSource
-      ? { invalidModelBaseUrlSource: model.invalidModelBaseUrlSource }
-      : {}),
+    ...(model.modelConnectionIssue ? { modelConnectionIssue: model.modelConnectionIssue } : {}),
     ...(consoleCred ? { console: consoleCred } : {}),
     ...(openapi ? { openapi } : {}),
   };

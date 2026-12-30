@@ -291,10 +291,13 @@ export function describeAuthState(s: ResolutionSources): AuthState {
   try {
     state.apiKey = resolveApiKey(s);
   } catch (error) {
-    if (error instanceof InvalidModelBaseUrlError)
-      state.invalidModelBaseUrlSource = resolveModelBaseUrlSource(s);
-    else if (error instanceof CredentialError && error.reason === "missing-model-url")
-      state.missingModelBaseUrlSource = resolveApiKeySource(s);
+    if (error instanceof InvalidModelBaseUrlError) {
+      const source = resolveModelBaseUrlSource(s);
+      if (source) state.modelConnectionIssue = { issue: "invalid_model_base_url", source };
+    } else if (error instanceof CredentialError && error.reason === "missing-model-url") {
+      const source = resolveApiKeySource(s);
+      if (source) state.modelConnectionIssue = { issue: "missing_model_base_url", source };
+    }
   }
   try {
     state.console = resolveConsole(s);

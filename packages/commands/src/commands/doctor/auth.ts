@@ -31,7 +31,7 @@ import {
   buildDoctorLocalContext,
   credentialReplayFields,
   doctorCredentialState,
-  invalidModelAddressFinding,
+  modelConnectionFinding,
   type DoctorLocalContext,
 } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
@@ -210,10 +210,10 @@ async function checkApiKeyOnline(
   // Same sources as authStage via DoctorLocalContext; do not call exportApiCredential
   // (lint-scoped to embedded-SDK adapters).
   const credential = context.auth.apiKey;
-  if (context.auth.invalidModelBaseUrlSource)
+  if (context.auth.modelConnectionIssue)
     return {
       ...base,
-      ...invalidModelAddressFinding(context.auth.invalidModelBaseUrlSource, localize),
+      ...modelConnectionFinding(context.auth.modelConnectionIssue, localize),
     };
 
   if (!credential) {

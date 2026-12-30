@@ -55,8 +55,10 @@ export interface OpenApiCredential {
 /** Full auth snapshot for display (`bl auth status`) — what would resolve per domain. */
 export interface AuthState {
   /** The rejected address is deliberately excluded from diagnostics. */
-  invalidModelBaseUrlSource?: CredentialSource;
-  missingModelBaseUrlSource?: CredentialSource;
+  modelConnectionIssue?: {
+    issue: "invalid_model_base_url" | "missing_model_base_url";
+    source: CredentialSource;
+  };
   aliyunOAuth?: AliyunOAuthProfile;
   apiKey?: ApiKeyCredential;
   console?: ConsoleCredential;

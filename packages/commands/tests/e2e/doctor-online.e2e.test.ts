@@ -174,6 +174,53 @@ async function runDoctorAuthWithConfig(
 }
 
 test.each(["auth", "account"])(
+  "doctor %s identifies the missing Base URL source without retrying login or probing the saved key",
+  async (topic) => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-doctor-key-pair-"));
+    const path = join(directory, "config.json");
+    const file = JSON.stringify({
+      api_key: "sk-saved-fixture",
+      base_url: "https://proxy.example.test",
+    });
+    writeFileSync(path, file);
+    const transport = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected request"));
+    try {
+      for (const source of ["env", "flag"]) {
+        const args = source === "flag" ? ["--api-key", "sk-flag-fixture"] : [];
+        const result = await runCommandInProcess(
+          DOCTOR_ROUTES,
+          ["doctor", topic, "--output", "json", ...args],
+          {
+            ...doctorEnv(directory),
+            DASHSCOPE_API_KEY: source === "env" ? "sk-env-fixture" : undefined,
+            DASHSCOPE_BASE_URL: undefined,
+          },
+        );
+        const report = parseStdoutJson<DoctorJson>(result.stdout);
+        const finding = report.findings.find(
+          (row) => row.id === (topic === "auth" ? "auth.api_key" : "account.model_limits"),
+        );
+        expect(finding).toMatchObject({
+          status: "fail",
+          structured: { issue: "missing_model_base_url", source },
+        });
+        expect(finding?.headline).toContain(source === "env" ? "DASHSCOPE_BASE_URL" : "--base-url");
+        expect(result.exitCode, result.stderr).toBe(1);
+        expect(result.stdout + result.stderr).not.toMatch(
+          /sk-(saved|env|flag)-fixture|auth login --api-key/,
+        );
+      }
+      expect(transport).not.toHaveBeenCalled();
+      expect(readFileSync(path, "utf8")).toBe(file);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["auth", "account"])(
   "doctor %s isolates an invalid model URL from Console probes",
   async (topic) => {
     const directory = mkdtempSync(join(tmpdir(), "bl-doctor-bad-model-url-"));
