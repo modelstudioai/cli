@@ -2049,7 +2049,7 @@ test.each([
   });
   expect(JSON.parse(result.stdout).metricCode).toBe(expected);
 });
-test.each([{}, { freeTierQuotas: {} }, { freeTierQuotas: [{ model: "only-name" }] }])(
+test.each([{}, { freeTierQuotas: {} }, { freeTierQuotas: [{ model: "named" }] }])(
   "named quota rejects malformed %j",
   async (data) => {
     const result = await invoke(
@@ -3005,6 +3005,103 @@ test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
     );
     expect(result.exitCode).toBe(ExitCode.GENERAL);
     expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  },
+);
+
+test.each([
+  { returned: [], overview: undefined },
+  { returned: ["first"], overview: undefined },
+  {
+    returned: ["first", "first"],
+    overview: { availableQuotaModelCount: 2, exhaustedOrExpiredModelCount: 0 },
+  },
+  {
+    returned: ["first"],
+    overview: { availableQuotaModelCount: 0, exhaustedOrExpiredModelCount: 1 },
+  },
+  { returned: ["first"], overview: { availableQuotaModelCount: 1 } },
+])(
+  "legacy disable-all blocks writes on unverifiable V2 coverage %#",
+  async ({ returned, overview }) => {
+    modelList = [{ model: "first" }, { model: "second" }];
+    const result = await invoke(
+      {
+        ...cases[1]!,
+        flags: { all: true, off: true },
+        response: {
+          ...quotaResponse(returned).data.data,
+          freeTierQuotaOverview: overview,
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stderr).toContain("second");
+    expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  },
+);
+
+test("an unrecognized quota status cannot silently pass disable-all reconciliation", async () => {
+  modelList = [{ model: "first" }, { model: "second" }];
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      flags: { all: true, off: true },
+      response: {
+        freeTierQuotas: [
+          { ...quota, model: "first", quotaStatus: "SUSPENDED", freeTierOnly: true },
+        ],
+        freeTierQuotaOverview: { availableQuotaModelCount: 0, exhaustedOrExpiredModelCount: 0 },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
+test("legacy disable-all reconciles issued quotas before excluding catalog-only models", async () => {
+  modelList = [{ model: "first" }, { model: "no-grant" }];
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      flags: { all: true, off: true },
+      response: {
+        freeTierQuotas: [
+          { ...quota, model: "first", freeTierOnly: true },
+          { ...quota, model: "outside", quotaStatus: "EXPIRED", quotaTotal: 0, freeTierOnly: true },
+        ],
+        freeTierQuotaOverview: { availableQuotaModelCount: 1, exhaustedOrExpiredModelCount: 1 },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls[1]?.data).toMatchObject({ queryFreeTierQuotaRequestV2: { needOverviewInfo: true } });
+  expect(calls.filter((call) => call.api.includes("batch")).map((call) => call.data)).toEqual([
+    { BatchDeactivateFreeTierOnlyRequest: { models: ["first"] } },
+  ]);
+});
+
+test.each([{}, { modelType: "text" }])(
+  "named quota reads ignore malformed unrelated rows %#",
+  async (filters) => {
+    const result = await invoke(
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { model: "qwen-test", ...filters },
+        response: {
+          freeTierQuotas: [
+            { model: "other", quotaTotal: null },
+            { ...quota, modelTypes: ["Text"], freeTierOnly: true },
+          ],
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).items).toMatchObject([{ model: "qwen-test", autoStop: true }]);
   },
 );
 

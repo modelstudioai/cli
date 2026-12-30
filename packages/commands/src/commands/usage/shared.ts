@@ -117,11 +117,11 @@ export interface FreeTierQuota {
   freeTierOnly?: boolean;
 }
 
-export function quotaRequest(models?: string[], taskId?: string) {
+export function quotaRequest(models?: string[], taskId?: string, needOverviewInfo = false) {
   return {
     queryFreeTierQuotaRequestV2: {
       ...(taskId ? { taskId } : models ? { models } : {}),
-      needOverviewInfo: false,
+      needOverviewInfo,
       needFreeTierOnlyStatus: true,
       returnUnissuedModels: false,
     },
@@ -146,25 +146,37 @@ function isFreeTierQuota(row: unknown): row is FreeTierQuota {
   );
 }
 
+interface QuotaResponse {
+  taskId?: unknown;
+  freeTierQuotas?: unknown;
+  freeTierQuotaOverview?: {
+    availableQuotaModelCount?: unknown;
+    exhaustedOrExpiredModelCount?: unknown;
+  };
+}
+
 // Unlike switch writes, V2 can echo taskId alongside a completed list. Check
 // every protocol layer before trusting even a well-formed list or task ID.
 async function readQuotaRows(
   client: Client,
-  models?: string[],
+  models: string[] | undefined,
+  needOverviewInfo: boolean,
   signal?: AbortSignal,
-): Promise<FreeTierQuota[]> {
+) {
   let taskId: string | undefined;
   for (let attempt = 0; attempt < FREE_TIER_ASYN_MAX_POLLS; attempt++) {
     signal?.throwIfAborted();
-    const raw = await client.console(FREE_TIER_QUOTA_V2_API, quotaRequest(models, taskId), {
-      readOnly: true,
-    });
-    const result = unwrapConsoleResponse(raw) as {
-      taskId?: unknown;
-      freeTierQuotas?: unknown;
-    } | null;
+    const raw = await client.console(
+      FREE_TIER_QUOTA_V2_API,
+      quotaRequest(models, taskId, needOverviewInfo),
+      {
+        readOnly: true,
+      },
+    );
+    const result = unwrapConsoleResponse(raw) as QuotaResponse | null;
     const rows = result?.freeTierQuotas;
-    if (Array.isArray(rows) && rows.every(isFreeTierQuota)) return rows;
+    if (Array.isArray(rows))
+      return { rows: rows as unknown[], overview: result?.freeTierQuotaOverview };
     if (rows !== undefined || typeof result?.taskId !== "string" || !result.taskId.trim()) {
       throw new BailianError(
         "Missing or invalid free quota list. / 免费额度列表缺失或格式异常。",
@@ -180,18 +192,85 @@ async function readQuotaRows(
   );
 }
 
+// The catalog includes models without a grant. V2 can omit those even with
+// returnUnissuedModels enabled. Reconcile the account before intersecting it
+// with the catalog so a truncated response cannot authorize a partial disable.
+function verifyQuotaCoverage(
+  catalog: ModelInfo[],
+  byModel: Map<string, FreeTierQuota>,
+  overview: QuotaResponse["freeTierQuotaOverview"],
+) {
+  const missing = catalog.filter(({ name }) => !byModel.has(name));
+  if (!missing.length && overview === undefined) return;
+  let available = 0;
+  let exhaustedOrExpired = 0;
+  let unissued = 0;
+  for (const quota of byModel.values()) {
+    if (quota.quotaStatus === "VALID" && quota.quotaTotal > 0) available++;
+    else if (
+      quota.quotaStatus === "EXHAUST" ||
+      quota.quotaStatus === "EXPIRED" ||
+      (quota.quotaStatus === "VALID" && quota.quotaTotal === 0)
+    ) {
+      exhaustedOrExpired++;
+    } else if (
+      quota.quotaStatus === "UNKNOWN" &&
+      quota.quotaInitTotal === 0 &&
+      quota.quotaTotal === 0 &&
+      !quota.freeTierOnly
+    ) {
+      unissued++;
+    }
+  }
+  if (
+    available + exhaustedOrExpired + unissued === byModel.size &&
+    overview?.availableQuotaModelCount === available &&
+    overview.exhaustedOrExpiredModelCount === exhaustedOrExpired
+  )
+    return;
+  const examples = missing
+    .slice(0, 5)
+    .map(({ name }) => name)
+    .join(", ");
+  throw new BailianError(
+    "Cannot verify the complete free quota list. No changes were made. / 无法核实免费额度列表是否完整，未执行任何修改。" +
+      (examples ? ` Missing models / 未返回模型（示例）: ${examples}` : ""),
+    ExitCode.GENERAL,
+  );
+}
+
 /** V2 may return the entire account even when given a list of model names.
  * Apply the requested scope locally before any consumer can select write targets.
  */
 export async function queryFreeTierQuotaAsynV2(
   client: Client,
-  options: { models?: string[]; signal?: AbortSignal } = {},
+  options: {
+    models?: string[];
+    /** Restrict a full account response locally without sending names to V2. */
+    filterModels?: string[];
+    /** Legacy disable-all needs the complete account set before catalog selection. */
+    verifyCatalog?: ModelInfo[];
+    signal?: AbortSignal;
+  } = {},
 ): Promise<FreeTierQuota[]> {
-  const rows = await readQuotaRows(client, options.models, options.signal);
-  const requested = options.models && new Set(options.models);
+  const { rows, overview } = await readQuotaRows(
+    client,
+    options.models,
+    !!options.verifyCatalog,
+    options.signal,
+  );
+  const scope = options.models ?? options.filterModels;
+  const requested = scope && new Set(scope);
   const byModel = new Map<string, FreeTierQuota>();
   for (const row of rows) {
-    if (requested && !requested.has(row.model)) continue;
+    const name = (row as { model?: unknown } | null)?.model;
+    if (requested && typeof name === "string" && name.trim() && !requested.has(name)) continue;
+    if (!isFreeTierQuota(row)) {
+      throw new BailianError(
+        "Missing or invalid free quota list. / 免费额度列表缺失或格式异常。",
+        ExitCode.GENERAL,
+      );
+    }
     const previous = byModel.get(row.model);
     if (previous) {
       if (
@@ -214,6 +293,7 @@ export async function queryFreeTierQuotaAsynV2(
       ];
     } else byModel.set(row.model, { ...row });
   }
+  if (options.verifyCatalog) verifyQuotaCoverage(options.verifyCatalog, byModel, overview);
   if (!requested) return [...byModel.values()];
   return [...requested].flatMap((model) => byModel.get(model) ?? []);
 }

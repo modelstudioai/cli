@@ -141,6 +141,18 @@ test("the V2 gateway can return the entire account for a named read", async () =
   expect(rows.map((item) => item.model)).toEqual(["wanted"]);
 });
 
+test.each([
+  { models: ["wanted"], invalid: { model: "wanted" } },
+  { models: ["wanted"], invalid: { model: " " } },
+  { models: ["wanted"], invalid: null },
+  { models: undefined, invalid: { model: "other" } },
+])("V2 rejects malformed in-scope or unidentifiable rows %#", async ({ models, invalid }) => {
+  const request = vi.fn().mockResolvedValue({ freeTierQuotas: [invalid] });
+  await expect(
+    queryFreeTierQuotaAsynV2({ console: request } as unknown as Client, { models }),
+  ).rejects.toThrow("invalid free quota list");
+});
+
 test("failed async envelopes stop before following task IDs", async () => {
   const request = vi
     .fn()

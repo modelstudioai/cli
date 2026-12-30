@@ -239,12 +239,9 @@ function createQuotaQuery(legacy: boolean) {
         quotas = await queryModelQuotas(ctx.client, models, failures);
         if (!quotas.length && failures.length) throw failures[0]!.error;
       } else {
-        quotas = await queryFreeTierQuotaAsynV2(ctx.client);
-        if (legacy) {
-          // Keep catalog scope and order without loading the full account once per batch.
-          const byModel = new Map(quotas.map((quota) => [quota.model, quota]));
-          quotas = [...new Set(models)].flatMap((model) => byModel.get(model) ?? []);
-        }
+        quotas = await queryFreeTierQuotaAsynV2(ctx.client, {
+          filterModels: legacy || modelFlag ? models : undefined,
+        });
       }
       quotas = quotas.filter((quota) => {
         const types = quotaModelTypes(quota);
@@ -262,10 +259,7 @@ function createQuotaQuery(legacy: boolean) {
             (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
           );
       } else {
-        const named = modelFlag && modelTypes ? new Set(models) : undefined;
-        quotas = quotas.filter(
-          (quota) => (!named || named.has(quota.model)) && matchesQuotaStatus(quota, quotaStatus),
-        );
+        quotas = quotas.filter((quota) => matchesQuotaStatus(quota, quotaStatus));
       }
       if (expiringDays > 0) {
         const cutoff = Date.now() + expiringDays * 24 * 60 * 60 * 1000;

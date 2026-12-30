@@ -1527,8 +1527,8 @@ export default defineCommand({
         "控制台字段需要已有会话（静态令牌或 OAuth 缓存）。doctor 不会换取或刷新控制台令牌；缺少会话时报「未核验」。",
     },
     {
-      "en-US": "Without --model, free-tier reads a capped catalog sample rather than every model.",
-      "zh-CN": "未指定 --model 时，免费额度只查询目录抽样，不会拉全量模型。",
+      "en-US": `Without --model, the free-tier check evaluates a sample of up to ${FREE_TIER_CATALOG_QUERY_LIMIT} models from the catalog.`,
+      "zh-CN": `未指定 --model 时，免费额度诊断从目录中抽取最多 ${FREE_TIER_CATALOG_QUERY_LIMIT} 个模型进行评估。`,
     },
     {
       "en-US":

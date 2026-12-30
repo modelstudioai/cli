@@ -216,7 +216,9 @@ function createFreeQuotaOnly(legacy: boolean) {
 
       if (!modelFlag) {
         const catalog = legacy ? await fetchAllModels(ctx.client) : undefined;
-        const quotas = await queryFreeTierQuotaAsynV2(ctx.client);
+        const quotas = await queryFreeTierQuotaAsynV2(ctx.client, {
+          verifyCatalog: off ? catalog : undefined,
+        });
         const candidates = quotas.filter((quota) =>
           off
             ? (legacy && quota.freeTierOnly === false) || quotaSwitchState(quota) !== "unsupported"
