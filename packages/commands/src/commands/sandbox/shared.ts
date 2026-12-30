@@ -60,9 +60,9 @@ export const SANDBOX_NOTES: LocalizedText[] = [
   },
   {
     "en-US":
-      "Base URL: --base-url > DASHSCOPE_BASE_URL > login/profile base_url. The CLI uses its origin and appends /api/v1/agentstudio/sandbox; otherwise it uses the workspace-scoped cn-beijing endpoint.",
+      "Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.",
     "zh-CN":
-      "Base URL 优先级：--base-url > DASHSCOPE_BASE_URL > 登录/Profile 的 base_url。CLI 取其 origin 并追加 /api/v1/agentstudio/sandbox；未配置时使用工作空间的 cn-beijing Endpoint。",
+      "沙箱沿用 CLI 模型网关，接口路径为 /api/v1/agentstudio/sandbox。已保存的普通 API Key 若未配置 Base URL 且未绑定空间，CLI 使用对应地域的 trial 网关。",
   },
   {
     "en-US": "The service checks whether this endpoint supports Sandbox.",

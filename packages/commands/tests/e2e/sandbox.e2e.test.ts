@@ -46,6 +46,32 @@ function runCommandInProcess(routes: typeof SANDBOX_ROUTES, args: string[]) {
 }
 
 describe("e2e: Sandbox command discovery", () => {
+  test("help matches the regional trial gateway for a saved key without a model endpoint", async () => {
+    writeFileSync(
+      join(configDirectory, "config.json"),
+      JSON.stringify({
+        api_key: "sk-fixture",
+        workspace_id: "ws-console",
+        console_region: "ap-southeast-1",
+      }),
+    );
+    const help = await runCommandHelp(SANDBOX_ROUTES, ["sandbox", "create", "--help"]);
+    expect(help.stderr).toContain("trial");
+    const preview = await runCommandInProcess(SANDBOX_ROUTES, [
+      "sandbox",
+      "create",
+      "--template-id",
+      "tpl-fixture",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(JSON.parse(preview.stdout).endpoint).toContain(
+      "https://trial.ap-southeast-1.maas.aliyuncs.com/",
+    );
+  });
+
   test("built-in images are discoverable without API Key authentication", async () => {
     const { stderr, exitCode } = await runCommandHelp(SANDBOX_ROUTES, [
       "sandbox",
