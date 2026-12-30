@@ -2,11 +2,14 @@ name: CI
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A review must never replace a pending PR test run.
+  group: ci-${{ github.event_name == 'pull_request_review' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -14,7 +17,55 @@ permissions:
   actions: read
 
 jobs:
+  # Forward approval without checking out PR code or granting any token permissions.
+  notify:
+    name: 通知发布流程核对审批
+    permissions: {}
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      github.event.review.state == 'approved' &&
+      github.event.pull_request.user.login == vars.RELEASE_BOT_LOGIN &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/agent-test/')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo '已收到审批，发布流程将核对当前提交的审批和 CI 结果。'
+
+  # No runner for ordinary PRs or main pushes. A missing proof selects full CI.
+  release:
+    name: 核实发版变更与 main 全量 CI
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && !github.event.pull_request.draft &&
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.user.login == vars.RELEASE_BOT_LOGIN &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/agent-test/')
+    runs-on: ubuntu-latest
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+        run: node tools/ci/release-candidate.mjs
+
   quality:
+    needs: release
+    if: ${{ !cancelled() && github.event_name != 'pull_request_review' && needs.release.outputs.verified != 'true' }}
     name: lint + typecheck + build
     runs-on: ubuntu-latest
     steps:
@@ -27,6 +78,9 @@ jobs:
           node-version: "22"
           cache: pnpm
 
+      - name: Check both CLI README copies
+        run: node --input-type=module -e 'import { assertReadmeSync } from "./tools/release/lib/validate.mjs"; assertReadmeSync()'
+
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm run sync:skill-assets
@@ -36,6 +90,8 @@ jobs:
       - run: pnpm run check
 
   test:
+    needs: release
+    if: ${{ !cancelled() && github.event_name != 'pull_request_review' && needs.release.outputs.verified != 'true' }}
     name: test shard ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     strategy:
@@ -84,23 +140,41 @@ jobs:
   # Keep the existing required-check identity. Upstream failure/skip/cancellation
   # must produce a failing check, rather than silently skipping the gate.
   check:
-    name: lint + typecheck + test
-    if: ${{ always() }}
-    needs: [quality, test]
+    # A skipped job can count as a passing check. Give reviews a distinct name.
+    name: ${{ github.event_name == 'pull_request_review' && '评审通知（不运行测试）' || 'lint + typecheck + test' }}
+    if: ${{ always() && github.event_name != 'pull_request_review' }}
+    needs: [release, quality, test]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERIFIED: ${{ needs.release.outputs.verified }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Confirm release-only CI
+        if: ${{ always() && env.RELEASE_VERIFIED == 'true' }}
+        env:
+          RELEASE_RESULT: ${{ needs.release.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          test "$RELEASE_RESULT" = success
+          test "$QUALITY_RESULT" = skipped
+          test "$TEST_RESULT" = skipped
+      - if: env.RELEASE_VERIFIED != 'true'
+        uses: actions/checkout@v6
 
-      - uses: pnpm/action-setup@v6
+      - if: env.RELEASE_VERIFIED != 'true'
+        uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v6
+      - if: env.RELEASE_VERIFIED != 'true'
+        uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      - if: env.RELEASE_VERIFIED != 'true'
+        run: pnpm install --frozen-lockfile
 
       - name: Download shard reports
+        if: env.RELEASE_VERIFIED != 'true'
         id: download
         uses: actions/download-artifact@v8
         with:
@@ -110,10 +184,11 @@ jobs:
 
       # list --filesOnly discovers the full inventory, independently of sharding.
       - name: Discover complete test inventory
+        if: env.RELEASE_VERIFIED != 'true'
         run: pnpm exec vp test list --filesOnly --json=.ci-test-inventory.json
 
       - name: Verify complete shard coverage
-        if: ${{ always() }}
+        if: ${{ always() && env.RELEASE_VERIFIED != 'true' }}
         env:
           QUALITY_RESULT: ${{ needs.quality.result }}
           TEST_RESULT: ${{ needs.test.result }}
@@ -122,13 +197,13 @@ jobs:
           --reports .ci-test-results --inventory .ci-test-inventory.json --shards 4
 
       - name: Merge test reports
-        if: ${{ always() && steps.download.outcome == 'success' }}
+        if: ${{ always() && env.RELEASE_VERIFIED != 'true' && steps.download.outcome == 'success' }}
         run: >-
           pnpm exec vp test --mergeReports=.ci-test-results/blob
           --reporter=default --reporter=json --outputFile.json=.ci-test-summary.json
 
       - name: Upload merged report
-        if: ${{ always() }}
+        if: ${{ always() && env.RELEASE_VERIFIED != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: test-summary

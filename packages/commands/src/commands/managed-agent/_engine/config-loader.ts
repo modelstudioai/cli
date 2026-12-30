@@ -69,9 +69,7 @@ export async function resolveAgentProjectConfig(
       formatCommand(host.identity, args),
     );
     if ((options.credentials ?? "all") !== "none") {
-      assertProviderCredentials(resolved.config.providers, (args) =>
-        formatCommand(host.identity, args),
-      );
+      assertProviderCredentials(resolved.config.providers);
     }
     return resolved;
   });

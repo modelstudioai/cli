@@ -19,6 +19,7 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { listenLocalServer, openInBrowser } from "../shared/local-server.ts";
+import { BAILIAN_CONSOLE_ROOT, INTERNATIONAL_CONSOLE_ROOT } from "bailian-cli-runtime";
 import { persistApiKey } from "./login-api-key.ts";
 
 /** 登录流程的能力面:身份(UA)、有效配置(timeout 等)、auth 域落盘。 */
@@ -43,8 +44,8 @@ const MAX_AUTH_CALLBACK_BODY = 65536;
 const REGEX_DOUBLE_NEWLINE = new RegExp("\r\n\r\n|\n\n");
 
 const CONSOLE_ORIGINS: Record<string, string> = {
-  domestic: "https://bailian.console.aliyun.com",
-  international: "https://modelstudio.console.alibabacloud.com",
+  domestic: BAILIAN_CONSOLE_ROOT,
+  international: INTERNATIONAL_CONSOLE_ROOT,
 };
 
 export function resolveConsoleOrigin(site?: string): string {
@@ -441,6 +442,7 @@ export async function runConsoleTokenLogin(
     { ...validationTarget, token },
     deps.settings,
     {
+      identity: deps.identity,
       debug: deps.output.debug,
     },
   );
@@ -586,6 +588,7 @@ async function waitForConsoleLogin(
             { ...preTarget, token: accessToken },
             deps.settings,
             {
+              identity: deps.identity,
               debug: deps.output.debug,
             },
           );
@@ -621,6 +624,7 @@ async function waitForConsoleLogin(
             callbackPatch.accountUid = await identifyConsoleAccount(
               { ...accountScope, token: accessToken },
               deps.settings,
+              { identity: deps.identity },
             );
           }
           if (apiKey) {

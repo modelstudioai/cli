@@ -19,6 +19,7 @@ import {
   type FlagsDef,
   type ParsedFlags,
 } from "bailian-cli-core";
+import { WORKSPACE_CONFIG_ARGS } from "../shared/workspace.ts";
 import { downloadFile } from "bailian-cli-runtime";
 
 const DEFAULT_MODEL = "qwen-audio-3.1-tts-next";
@@ -239,8 +240,8 @@ function resolveGenerateEndpoint(ctx: {
         }),
         ExitCode.USAGE,
         ctx.localize({
-          "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID, configure: ${formatCommand(ctx.identity, "config set workspace_id <id>")}, or override with --base-url.`,
-          "zh-CN": `请传 --workspace-id、设置 BAILIAN_WORKSPACE_ID、执行 ${formatCommand(ctx.identity, "config set workspace_id <id>")}，或用 --base-url 覆盖。`,
+          "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID, configure: ${formatCommand(ctx.identity, WORKSPACE_CONFIG_ARGS)}, or override with --base-url.`,
+          "zh-CN": `请传 --workspace-id、设置 BAILIAN_WORKSPACE_ID、执行 ${formatCommand(ctx.identity, WORKSPACE_CONFIG_ARGS)}，或用 --base-url 覆盖。`,
         }),
       );
     }

@@ -30,7 +30,7 @@
 | 命令声明          | 凭证 / 请求域                                       | 主要请求出口                                                                                    | 后端埋点标识                                                                      | 前端埋点标识（AEM）                                                                                                     |
 | ----------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `auth: "apiKey"`  | API Key；DashScope / OpenAI-compatible 模型域       | `Client.request/requestJson`、`McpClient`、Managed Agent / Advisor instrumented fetch、上传策略 | 有：`User-Agent`、`x-dashscope-source-config`、`X-Dashscope-Service: bailian-cli` | 有：先按 service plane 产品归属、否则按模型 host 分流 `bailian-cli-node` / `bailian-cli-node-intl`、`authMethod=apiKey` |
-| `auth: "console"` | Console access token；Bailian Console Gateway       | `callConsoleGateway()` → `/cli/api.json`                                                        | 有：Console Gateway 后端直接标识                                                  | 有：按 `consoleSite` 分流 pid、`authMethod=console`                                                                     |
+| `auth: "console"` | Console access token；Bailian Console Gateway       | `callConsoleGateway()` → `/cli/api.json`                                                        | 有：`Data.cornerstoneParam.cli`                                                   | 有：按 `consoleSite` 分流 pid、`authMethod=console`                                                                     |
 | `auth: "openapi"` | AccessKey ID/Secret，可选 STS token；阿里云 OpenAPI | `Client.openApiJson()`                                                                          | 有：`x-dashscope-source-config`、`X-Dashscope-Service: bailian-cli`               | 有：先按产品站点，否则按实际地域化 POP host 分流 pid，`authMethod=openapi`                                              |
 | `auth: "none"`    | 无凭证域                                            | 本地逻辑或命令自行管理的登录/配置流程                                                           | 无                                                                                | 有：service plane ∨ `consoleSite` ∨ 模型 host 分流、`authMethod=none`                                                   |
 
@@ -41,7 +41,8 @@
 
 - Managed Agent 与 Advisor 通过宿主注入的 `createInstrumentedFetch` 统一携带 `User-Agent`；渠道头仅对阿里云 host 注入。Advisor 的引擎保持独立，普通聊天、工具调用、SSE 与 JSON 重试共用该传输，`--verbose` 在 stderr 输出 endpoint、HTTP 状态与响应头中的 request_id，凭证脱敏且不输出请求体
 - DashScope 上传策略 `getPolicy` 走 `trackingHeaders()`（含 source-config 与 `X-Dashscope-Service`），没有显式 CLI `User-Agent`
-- Console Gateway 用户数据由后端直接区分，不依赖 `x-dashscope-source-config`；AEM 的 `authMethod=console` 是独立的命令侧统计
+- Console Gateway 的 `/cli/api.json` 请求将与 DashScope 相同的来源对象写入 `params` 中的 `Data.cornerstoneParam.cli`。Client 层通过 `buildSourceConfig(identity)` 统一构造，业务命令使用 `client.console()` 或 `client.consoleAnonymous()`。鉴权模块校验新 Token 时复用同一份来源构造逻辑，跳过现有会话解析。AEM 的 `authMethod=console` 是独立的命令侧统计
+- 微调能力查询用 `findModelCapability` 接收 Client 的匿名调用函数。原有 `fetchModelCapability(settings, ...)` 保留给 SDK 兼容调用。命令层 lint 禁止从 core 直接导入该兼容入口、`anonymousConsoleCall` 和 `callConsoleGateway`。
 - OpenAPI 的 ACS 签名头，以及 Console Gateway 的 `product`、`action`、`api` 是鉴权或路由字段，不计为埋点标识
 
 ### 2. 后端渠道参数
@@ -194,7 +195,7 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
 
 `uid` 记录已验证的阿里云主账号 ID，作为 Tracker 公共字段发送。`--console` 和 `--oauth` 登录使用 Console `loginInfo`，存量用户在首个合格的联网命令使用现有会话补录。站点和账号分别归因。跨站调用保留本次签名凭证或 Console 会话已验证的 UID，不能用其他 Profile 的账号补齐。API Key 命令、未关联账号和预览事件省略 `uid`。纯账号 UV 按新版本的非空账号 `uid` 去重。AEM 内置 UV 会对没有 `uid` 的事件回退到 `device_id`，历史版本的 `uid` 记录的是匿名 UUID。
 
-`workspace init` 自行管理显式 AK/SK，声明 `telemetryAccountSource: "console"`。只复用本次 `loginInfo` 已确认的身份，优先取主账号 `parentUid`，缺失时取有效的 `uid`。无法确认时留空，不读取或覆盖 Profile 的账号。业务授权仍用实际用户的 `uid`。
+`workspace init` 按实际 OpenAPI 签名账号归因。创建用户和配置权限仍使用本次 Console `loginInfo` 返回的实际用户 `aliyun.uid`。
 
 Console 与 OpenAPI 分别按实际凭证缓存和记录 `uid`。旧配置中普通 Console Token 与 OAuth 会话并存时，普通 Token 不读写 OAuth 会话的 UID。同一类请求中有 UID 缺失或 UID 不一致时，该类请求不提供账号归因。UID 只用于遥测，不参与建 Key 或保存 Key 的判断。`auth login` 事件使用当次成功写入的 Profile 和站点，账号 UID 取自当次登录验证结果。
 

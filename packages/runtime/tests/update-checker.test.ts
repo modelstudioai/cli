@@ -108,12 +108,9 @@ test("hosted update instructions use the prefix while skill execution uses the b
   ).toBe("updated");
   expect(JSON.stringify(output.info.mock.calls)).toContain("Run aliyun bl --version");
   expect(JSON.stringify(output.warning.mock.calls)).toContain(
-    "Run aliyun bl skill update --all manually.",
+    "Run aliyun bl skill update --source oss manually.",
   );
-  expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
-    stdio: "pipe",
-    timeout: 30_000,
-  });
+  expectOssSkillUpdateOnly();
 });
 
 test("latest 查询消费 env registry 并保留 3s 默认超时", async () => {
@@ -509,14 +506,11 @@ test("canSilentlyInstall stays on for an interactive terminal and off for agents
   expect(canSilentlyInstall({ BAILIAN_CALLER_TYPE: "script" }, true)).toBe(false);
 });
 
-function expectSkillUpdateNotInit(): void {
-  expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
-    stdio: "pipe",
-    timeout: 30_000,
-  });
-  expect(
-    childProcessMocks.execSync.mock.calls.some((call) => String(call[0]).includes("skill init")),
-  ).toBe(false);
+function expectOssSkillUpdateOnly(): void {
+  expect(childProcessMocks.execSync).toHaveBeenCalledExactlyOnceWith(
+    "bl skill update --source oss",
+    { stdio: "pipe", timeout: 30_000 },
+  );
 }
 
 test("binary auto-update refreshes installed skills and does not run skill init", async () => {
@@ -528,7 +522,7 @@ test("binary auto-update refreshes installed skills and does not run skill init"
 
   expect(updated).toBe("updated");
   expect(binaryUpdateMocks.performBinaryUpdate).toHaveBeenCalledWith("2.0.0");
-  expectSkillUpdateNotInit();
+  expectOssSkillUpdateOnly();
 });
 
 test("npm auto-update refreshes installed skills and does not run skill init", async () => {
@@ -551,7 +545,7 @@ test("npm auto-update refreshes installed skills and does not run skill init", a
       mode: "automatic",
     }),
   );
-  expectSkillUpdateNotInit();
+  expectOssSkillUpdateOnly();
 });
 
 test("auto-update uses the injected output and captures subprocess streams", async () => {
@@ -574,10 +568,7 @@ test("auto-update uses the injected output and captures subprocess streams", asy
     ).toBe("updated");
     expect(stderr).toBe("");
     expect(direct).not.toHaveBeenCalled();
-    expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
-      stdio: "pipe",
-      timeout: 30_000,
-    });
+    expectOssSkillUpdateOnly();
   } finally {
     direct.mockRestore();
   }
@@ -588,11 +579,8 @@ test.each([false, true])(
   async (fails) => {
     const output = { info: vi.fn(), warning: vi.fn() };
     if (fails) {
-      childProcessMocks.execSync.mockImplementation((command) => {
-        if (command === "bl skill update --all" || command === "kscli skill update --all") {
-          throw new Error("mock skill sync failure");
-        }
-        return "";
+      childProcessMocks.execSync.mockImplementationOnce(() => {
+        throw new Error("mock skill sync failure");
       });
     }
     expect(
@@ -601,21 +589,14 @@ test.each([false, true])(
         binName: "kscli",
       }),
     ).toBe("updated");
-    expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
-      stdio: "pipe",
-      timeout: 30_000,
-    });
-    expect(childProcessMocks.execSync).not.toHaveBeenCalledWith(
-      "kscli skill update --all",
-      expect.anything(),
-    );
+    expectOssSkillUpdateOnly();
     if (fails) {
       expect(output.warning).toHaveBeenCalledWith(
         expect.objectContaining({
           code: "SKILL_SYNC_FAILED",
           message: {
-            "en-US": expect.stringContaining("Run bl skill update --all manually."),
-            "zh-CN": expect.stringContaining("请手动运行 bl skill update --all。"),
+            "en-US": expect.stringContaining("Run bl skill update --source oss manually."),
+            "zh-CN": expect.stringContaining("请手动运行 bl skill update --source oss。"),
           },
         }),
       );

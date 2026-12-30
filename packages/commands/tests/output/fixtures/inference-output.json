@@ -1200,7 +1200,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1237,7 +1245,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1260,7 +1276,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1297,7 +1321,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1327,7 +1359,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1367,7 +1407,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1397,7 +1445,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1437,7 +1493,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }

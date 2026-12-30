@@ -106,7 +106,8 @@ function extractParams(flags: Record<string, unknown>): Record<string, unknown> 
     if (value === undefined || value === false) continue;
     // Some commands use page for an opaque cursor rather than a numeric page.
     if (key === "page" && (typeof value !== "number" || !Number.isFinite(value))) continue;
-    params[key] = value;
+    // Media commands accept a local path here. Record only download intent.
+    params[key] = key === "download" && typeof value === "string" ? true : value;
   }
   return params;
 }

@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCheck } from "../check.mjs";
+import { compareVersions } from "../release-policy.mjs";
 import {
   ALL_PACKAGES,
   ROOT,
@@ -55,15 +56,31 @@ export function versionFor(mode, channel, stable, source, created) {
     new Date(created).toISOString().slice(0, 16).replace(/[-T:]/g, "")
   );
 }
-// Receipt identity and decision must come from an authenticated review API.
-// The caller supplies the current source and reviewer policy independently.
+// Callers obtain receipts from GitHub via agent-authorization (or legacy review).
+// Never infer a decision from fields inside the downloaded bundle.
 export function authorize(bytes, receipt, current, reviewers, now) {
   const plan = JSON.parse(bytes);
   assert.equal(receipt.digest, "sha256:" + hash(bytes));
   assert.equal(plan.source, current);
   assert.equal(receipt.source, current);
-  assert.equal(receipt.decision, "approve");
-  assert.ok(reviewers.includes(receipt.reviewer));
+  if (receipt.decision === "gate") {
+    const auth = receipt.authorization;
+    assert.equal(plan.mode, "stable");
+    assert.equal(plan.version, receipt.version);
+    assert.ok(Number.isSafeInteger(auth.initiator) && auth.initiator > 0);
+    assert.ok(Number.isSafeInteger(auth.startId) && auth.startId > 0);
+    assert.match(auth.candidate, /^[a-f0-9]{40}$/);
+    assert.match(auth.published, /^[a-f0-9]{40}$/);
+    compareVersions(auth.previous, plan.version, auth.policy);
+    if (auth.policy === "major") {
+      assert.ok(reviewers.includes(auth.reviewer));
+      assert.ok(Number.isSafeInteger(auth.reviewId) && auth.reviewId > 0);
+      assert.match(auth.reference, /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+    } else assert.equal(auth.policy, "automatic");
+  } else {
+    assert.equal(receipt.decision, "approve");
+    assert.ok(reviewers.includes(receipt.reviewer));
+  }
   assert.ok(Number.isSafeInteger(now) && Number.isSafeInteger(plan.expires) && now < plan.expires);
   return plan;
 }

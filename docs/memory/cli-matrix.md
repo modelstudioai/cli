@@ -1,6 +1,6 @@
 # Memory CLI 能力矩阵
 
-[文档首页](README.md) · [命令完整用法指南](memory-cli-guide.md) · [完整参数参考](../../skills/bailian-memory/reference/memory.md)
+[文档首页](README.md) · [命令完整用法指南](memory-cli-guide.md) · [完整参数参考](../../skills/bailian-memory/references/commands/memory.md)
 
 范围：当前工作区源码，共 **25 个公开命令**。版本与发布状态见[文档首页](README.md)。所有命令使用 API Key，均需要解析出 Workspace ID。
 

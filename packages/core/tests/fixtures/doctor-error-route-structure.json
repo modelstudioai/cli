@@ -1,0 +1,989 @@
+{
+  "anchor": {
+    "contentHash": "sha256:96bd482b07cb00b28e0138ce7a0c4020d5be99f1a59eaed61b681b48489e8f84",
+    "publishedAt": "2026-12-15T11:50:53+08:00"
+  },
+  "structure": [
+    {
+      "aliases": ["1\\. 查找错误原因"],
+      "http": null,
+      "line": 33
+    },
+    {
+      "aliases": ["2\\. 恢复调用"],
+      "http": null,
+      "line": 47
+    },
+    {
+      "aliases": ["3\\. 联系技术支持"],
+      "http": null,
+      "line": 56
+    },
+    {
+      "aliases": ["BailianGateway.Workspace.NotAuthorised"],
+      "http": 200,
+      "line": 117
+    },
+    {
+      "aliases": ["BailianGateway.Team.NotAuthorised"],
+      "http": 200,
+      "line": 135
+    },
+    {
+      "aliases": ["invalid_format"],
+      "http": 400,
+      "line": 151
+    },
+    {
+      "aliases": ["invalid_sampling_config"],
+      "http": 400,
+      "line": 167
+    },
+    {
+      "aliases": ["invalid_request"],
+      "http": 400,
+      "line": 183
+    },
+    {
+      "aliases": ["context_length_exceeded"],
+      "http": 400,
+      "line": 209
+    },
+    {
+      "aliases": ["image_size_exceeded"],
+      "http": 400,
+      "line": 225
+    },
+    {
+      "aliases": ["image_file_size_exceeded"],
+      "http": 400,
+      "line": 241
+    },
+    {
+      "aliases": ["invalid_image_url"],
+      "http": 400,
+      "line": 257
+    },
+    {
+      "aliases": ["invalid_image_format"],
+      "http": 400,
+      "line": 273
+    },
+    {
+      "aliases": ["invalid_image_base64"],
+      "http": 400,
+      "line": 289
+    },
+    {
+      "aliases": ["image_count_exceeded"],
+      "http": 400,
+      "line": 305
+    },
+    {
+      "aliases": ["image_token_mismatch"],
+      "http": 400,
+      "line": 321
+    },
+    {
+      "aliases": ["image_cache_id_mismatch"],
+      "http": 400,
+      "line": 337
+    },
+    {
+      "aliases": ["InvalidParameter"],
+      "http": 400,
+      "line": 349
+    },
+    {
+      "aliases": ["invalid_request_error-invalid_value"],
+      "http": 400,
+      "line": 1700
+    },
+    {
+      "aliases": ["invalid_request_error"],
+      "http": 400,
+      "line": 1718
+    },
+    {
+      "aliases": ["InvalidParameter.NotSupportEnableThinking"],
+      "http": 400,
+      "line": 1736
+    },
+    {
+      "aliases": ["invalid_value"],
+      "http": 400,
+      "line": 1754
+    },
+    {
+      "aliases": ["Arrearage"],
+      "http": 400,
+      "line": 1772
+    },
+    {
+      "aliases": ["Contain.Forbidden.Label.Error"],
+      "http": 400,
+      "line": 1826
+    },
+    {
+      "aliases": ["DataInspectionFailed", "data_inspection_failed"],
+      "http": 400,
+      "line": 1844
+    },
+    {
+      "aliases": ["InvalidFile.DownloadFailed"],
+      "http": 400,
+      "line": 1880
+    },
+    {
+      "aliases": ["InvalidFile.AudioLengthError"],
+      "http": 400,
+      "line": 1898
+    },
+    {
+      "aliases": ["InvalidFile.NoHuman"],
+      "http": 400,
+      "line": 1926
+    },
+    {
+      "aliases": ["InvalidFile.BodyProportion"],
+      "http": 400,
+      "line": 1944
+    },
+    {
+      "aliases": ["InvalidFile.FacePose"],
+      "http": 400,
+      "line": 1962
+    },
+    {
+      "aliases": ["InvalidFile.Resolution"],
+      "http": 400,
+      "line": 2000
+    },
+    {
+      "aliases": ["InvalidFile.FPS"],
+      "http": 400,
+      "line": 2058
+    },
+    {
+      "aliases": ["InvalidFile.Value"],
+      "http": 400,
+      "line": 2076
+    },
+    {
+      "aliases": ["InvalidFile.FrontBody"],
+      "http": 400,
+      "line": 2094
+    },
+    {
+      "aliases": ["InvalidFile.FullFace"],
+      "http": 400,
+      "line": 2112
+    },
+    {
+      "aliases": ["InvalidFile.FaceNotMatch"],
+      "http": 400,
+      "line": 2130
+    },
+    {
+      "aliases": ["InvalidFile.Content"],
+      "http": 400,
+      "line": 2148
+    },
+    {
+      "aliases": ["InvalidFile.FullBody"],
+      "http": 400,
+      "line": 2216
+    },
+    {
+      "aliases": ["InvalidFile.BodyPose"],
+      "http": 400,
+      "line": 2244
+    },
+    {
+      "aliases": ["InvalidFile.Size"],
+      "http": 400,
+      "line": 2262
+    },
+    {
+      "aliases": ["InvalidFile.Duration"],
+      "http": 400,
+      "line": 2300
+    },
+    {
+      "aliases": ["InvalidFile.ImageSize"],
+      "http": 400,
+      "line": 2318
+    },
+    {
+      "aliases": ["InvalidFile.AspectRatio"],
+      "http": 400,
+      "line": 2336
+    },
+    {
+      "aliases": ["InvalidFile.Openerror"],
+      "http": 400,
+      "line": 2364
+    },
+    {
+      "aliases": ["InvalidFile.Template.Content"],
+      "http": 400,
+      "line": 2382
+    },
+    {
+      "aliases": ["InvalidFile.Format"],
+      "http": 400,
+      "line": 2400
+    },
+    {
+      "aliases": ["InvalidFile.MultiHuman"],
+      "http": 400,
+      "line": 2418
+    },
+    {
+      "aliases": ["InvalidPerson"],
+      "http": 400,
+      "line": 2436
+    },
+    {
+      "aliases": ["InvalidParameter.DataInspection"],
+      "http": 400,
+      "line": 2454
+    },
+    {
+      "aliases": ["FlowNotPublished"],
+      "http": 400,
+      "line": 2472
+    },
+    {
+      "aliases": ["InvalidImage.ImageSize"],
+      "http": 400,
+      "line": 2490
+    },
+    {
+      "aliases": ["InvalidImage.NoHumanFace"],
+      "http": 400,
+      "line": 2508
+    },
+    {
+      "aliases": ["InvalidImageResolution"],
+      "http": 400,
+      "line": 2526
+    },
+    {
+      "aliases": ["InvalidImageFormat"],
+      "http": 400,
+      "line": 2544
+    },
+    {
+      "aliases": ["InvalidURL"],
+      "http": 400,
+      "line": 2562
+    },
+    {
+      "aliases": ["InvalidImage.FileFormat"],
+      "http": 400,
+      "line": 2640
+    },
+    {
+      "aliases": ["InvalidURL.ConnectionRefused"],
+      "http": 400,
+      "line": 2658
+    },
+    {
+      "aliases": ["InvalidURL.Timeout"],
+      "http": 400,
+      "line": 2676
+    },
+    {
+      "aliases": ["BadRequestException"],
+      "http": 400,
+      "line": 2694
+    },
+    {
+      "aliases": ["BadRequest.EmptyInput"],
+      "http": 400,
+      "line": 2712
+    },
+    {
+      "aliases": ["BadRequest.EmptyParameters"],
+      "http": 400,
+      "line": 2730
+    },
+    {
+      "aliases": ["BadRequest.EmptyModel"],
+      "http": 400,
+      "line": 2748
+    },
+    {
+      "aliases": ["BadRequest.IllegalInput"],
+      "http": 400,
+      "line": 2766
+    },
+    {
+      "aliases": ["BadRequest.InputDownloadFailed"],
+      "http": 400,
+      "line": 2784
+    },
+    {
+      "aliases": ["BadRequest.UnsupportedFileFormat"],
+      "http": 400,
+      "line": 2812
+    },
+    {
+      "aliases": ["BadRequest.TooLarge"],
+      "http": 400,
+      "line": 2840
+    },
+    {
+      "aliases": ["BadRequest.ResourceNotExist"],
+      "http": 400,
+      "line": 2861
+    },
+    {
+      "aliases": ["Throttling.AllocationQuota"],
+      "http": 400,
+      "line": 2880
+    },
+    {
+      "aliases": ["InvalidGarment"],
+      "http": 400,
+      "line": 2918
+    },
+    {
+      "aliases": ["InvalidSchema"],
+      "http": 400,
+      "line": 2936
+    },
+    {
+      "aliases": ["InvalidSchemaFormat"],
+      "http": 400,
+      "line": 2964
+    },
+    {
+      "aliases": ["Audio. AudioShortError"],
+      "http": 400,
+      "line": 2982
+    },
+    {
+      "aliases": ["Audio. AudioSilentError"],
+      "http": 400,
+      "line": 3000
+    },
+    {
+      "aliases": ["InvalidInputLength"],
+      "http": 400,
+      "line": 3018
+    },
+    {
+      "aliases": ["FaqRuleBlocked"],
+      "http": 400,
+      "line": 3036
+    },
+    {
+      "aliases": ["ClientDisconnect"],
+      "http": 400,
+      "line": 3052
+    },
+    {
+      "aliases": ["ServiceUnavailableError"],
+      "http": 400,
+      "line": 3070
+    },
+    {
+      "aliases": ["IPInfringementSuspect"],
+      "http": 400,
+      "line": 3088
+    },
+    {
+      "aliases": ["UnsupportedOperation"],
+      "http": 400,
+      "line": 3106
+    },
+    {
+      "aliases": ["CustomRoleBlocked"],
+      "http": 400,
+      "line": 3134
+    },
+    {
+      "aliases": ["Audio.PreprocessError"],
+      "http": 400,
+      "line": 3152
+    },
+    {
+      "aliases": ["BadRequest.VoiceNotFound"],
+      "http": 400,
+      "line": 3180
+    },
+    {
+      "aliases": ["Audio.DecoderError"],
+      "http": 400,
+      "line": 3198
+    },
+    {
+      "aliases": ["Audio.AudioRateError"],
+      "http": 400,
+      "line": 3216
+    },
+    {
+      "aliases": ["Audio.DurationLimitError"],
+      "http": 400,
+      "line": 3234
+    },
+    {
+      "aliases": ["400"],
+      "http": 400,
+      "line": 3260
+    },
+    {
+      "aliases": ["BadRequest.IllegalEndpoint"],
+      "http": 400,
+      "line": 3276
+    },
+    {
+      "aliases": ["100005"],
+      "http": 400,
+      "line": 3286
+    },
+    {
+      "aliases": ["11900024"],
+      "http": 400,
+      "line": 3296
+    },
+    {
+      "aliases": ["INVALID_PARAMETER"],
+      "http": 400,
+      "line": 3308
+    },
+    {
+      "aliases": ["NotExistBizId"],
+      "http": 400,
+      "line": 3318
+    },
+    {
+      "aliases": ["FileDownloadFailed"],
+      "http": 400,
+      "line": 3334
+    },
+    {
+      "aliases": ["FileDownloadTimeout"],
+      "http": 400,
+      "line": 3352
+    },
+    {
+      "aliases": ["FileFormatNotSupported"],
+      "http": 400,
+      "line": 3368
+    },
+    {
+      "aliases": ["FileSizeExceeded"],
+      "http": 400,
+      "line": 3384
+    },
+    {
+      "aliases": ["InvalidFileUrl"],
+      "http": 400,
+      "line": 3400
+    },
+    {
+      "aliases": ["ParseResultExpired"],
+      "http": 400,
+      "line": 3416
+    },
+    {
+      "aliases": ["PageCountExceeded"],
+      "http": 400,
+      "line": 3432
+    },
+    {
+      "aliases": ["PageRangeInvalid"],
+      "http": 400,
+      "line": 3448
+    },
+    {
+      "aliases": ["ParseResultNotReusable"],
+      "http": 400,
+      "line": 3464
+    },
+    {
+      "aliases": ["UnsupportedFileType"],
+      "http": 400,
+      "line": 3482
+    },
+    {
+      "aliases": ["InvalidApiKey", "invalid_api_key"],
+      "http": 401,
+      "line": 3508
+    },
+    {
+      "aliases": ["NOT AUTHORIZED"],
+      "http": 401,
+      "line": 3574
+    },
+    {
+      "aliases": ["invalid access token or token expired"],
+      "http": 401,
+      "line": 3598
+    },
+    {
+      "aliases": ["UNAUTHORIZED"],
+      "http": 401,
+      "line": 3619
+    },
+    {
+      "aliases": ["AccessDenied", "access_denied"],
+      "http": 403,
+      "line": 3637
+    },
+    {
+      "aliases": ["AccessDenied.Unpurchased"],
+      "http": 403,
+      "line": 3707
+    },
+    {
+      "aliases": ["Model.AccessDenied"],
+      "http": 403,
+      "line": 3734
+    },
+    {
+      "aliases": ["App.AccessDenied"],
+      "http": 403,
+      "line": 3755
+    },
+    {
+      "aliases": ["Workspace.AccessDenied"],
+      "http": 403,
+      "line": 3779
+    },
+    {
+      "aliases": ["Endpoint.AccessDenied"],
+      "http": 403,
+      "line": 3803
+    },
+    {
+      "aliases": ["AllocationQuota.FreeTierOnly"],
+      "http": 403,
+      "line": 3834
+    },
+    {
+      "aliases": ["11900007"],
+      "http": 403,
+      "line": 3861
+    },
+    {
+      "aliases": ["FORBIDDEN"],
+      "http": 403,
+      "line": 3871
+    },
+    {
+      "aliases": ["AccountOverdue"],
+      "http": 403,
+      "line": 3881
+    },
+    {
+      "aliases": ["ModelNotFound", "model_not_found"],
+      "http": 404,
+      "line": 3905
+    },
+    {
+      "aliases": ["model_not_supported"],
+      "http": 404,
+      "line": 3944
+    },
+    {
+      "aliases": ["WorkSpaceNotFound"],
+      "http": 404,
+      "line": 3962
+    },
+    {
+      "aliases": ["NotFound"],
+      "http": 404,
+      "line": 3980
+    },
+    {
+      "aliases": ["AGENT_001"],
+      "http": 404,
+      "line": 4014
+    },
+    {
+      "aliases": ["11900006"],
+      "http": 404,
+      "line": 4024
+    },
+    {
+      "aliases": ["11900023"],
+      "http": 404,
+      "line": 4034
+    },
+    {
+      "aliases": ["KB_NOT_FOUND"],
+      "http": 404,
+      "line": 4044
+    },
+    {
+      "aliases": ["DOCUMENT_NOT_FOUND"],
+      "http": 404,
+      "line": 4054
+    },
+    {
+      "aliases": ["DATA_SOURCE_NOT_FOUND"],
+      "http": 404,
+      "line": 4064
+    },
+    {
+      "aliases": ["405"],
+      "http": 405,
+      "line": 4082
+    },
+    {
+      "aliases": ["Conflict"],
+      "http": 409,
+      "line": 4100
+    },
+    {
+      "aliases": ["KB_NAME_CONFLICT"],
+      "http": 409,
+      "line": 4116
+    },
+    {
+      "aliases": ["ResultNotReady"],
+      "http": 409,
+      "line": 4126
+    },
+    {
+      "aliases": ["11900008"],
+      "http": 413,
+      "line": 4150
+    },
+    {
+      "aliases": ["RequestEntityTooLarge"],
+      "http": 413,
+      "line": 4160
+    },
+    {
+      "aliases": ["11900014"],
+      "http": 415,
+      "line": 4178
+    },
+    {
+      "aliases": ["11900019"],
+      "http": 415,
+      "line": 4188
+    },
+    {
+      "aliases": ["rate_limit_exceeded"],
+      "http": 429,
+      "line": 4204
+    },
+    {
+      "aliases": ["throttling.data_inspection"],
+      "http": 429,
+      "line": 4220
+    },
+    {
+      "aliases": ["Throttling"],
+      "http": 429,
+      "line": 4238
+    },
+    {
+      "aliases": [
+        "Throttling.RateQuota",
+        "LimitRequests",
+        "limit_requests",
+        "ResourceExhausted",
+        "Too many requests"
+      ],
+      "http": 429,
+      "line": 4290
+    },
+    {
+      "aliases": ["Throttling.BurstRate", "limit_burst_rate"],
+      "http": 429,
+      "line": 4310
+    },
+    {
+      "aliases": ["Throttling.AllocationQuota", "insufficient_quota"],
+      "http": 429,
+      "line": 4328
+    },
+    {
+      "aliases": ["Throttling.Concurrency"],
+      "http": 429,
+      "line": 4378
+    },
+    {
+      "aliases": ["Throttling.ServiceOverloaded"],
+      "http": 429,
+      "line": 4396
+    },
+    {
+      "aliases": ["Throttling.ResourceExhausted"],
+      "http": 429,
+      "line": 4414
+    },
+    {
+      "aliases": ["CommodityNotPurchased"],
+      "http": 429,
+      "line": 4432
+    },
+    {
+      "aliases": ["PrepaidBillOverdue"],
+      "http": 429,
+      "line": 4450
+    },
+    {
+      "aliases": ["PostpaidBillOverdue"],
+      "http": 429,
+      "line": 4466
+    },
+    {
+      "aliases": ["BudgetLimitExceeded"],
+      "http": 429,
+      "line": 4482
+    },
+    {
+      "aliases": ["QUOTA_EXCEEDED"],
+      "http": 429,
+      "line": 4502
+    },
+    {
+      "aliases": ["RATE_LIMITED"],
+      "http": 429,
+      "line": 4512
+    },
+    {
+      "aliases": ["Audio.DecoderError"],
+      "http": 430,
+      "line": 4530
+    },
+    {
+      "aliases": ["Audio.FileSizeExceed"],
+      "http": 430,
+      "line": 4548
+    },
+    {
+      "aliases": ["Audio.AudioRateError"],
+      "http": 430,
+      "line": 4566
+    },
+    {
+      "aliases": ["Audio.AudioSilentError"],
+      "http": 430,
+      "line": 4584
+    },
+    {
+      "aliases": ["cuda_error"],
+      "http": 500,
+      "line": 4606
+    },
+    {
+      "aliases": ["not_implemented"],
+      "http": 500,
+      "line": 4622
+    },
+    {
+      "aliases": ["InternalError", "internal_error"],
+      "http": 500,
+      "line": 4640
+    },
+    {
+      "aliases": ["InternalError.FileUpload"],
+      "http": 500,
+      "line": 4737
+    },
+    {
+      "aliases": ["InternalError.Upload"],
+      "http": 500,
+      "line": 4755
+    },
+    {
+      "aliases": ["InternalError.Algo"],
+      "http": 500,
+      "line": 4773
+    },
+    {
+      "aliases": ["InternalError.Timeout"],
+      "http": 500,
+      "line": 4921
+    },
+    {
+      "aliases": ["InternalError.Configuration"],
+      "http": 500,
+      "line": 4939
+    },
+    {
+      "aliases": ["InternalError.DataInspection"],
+      "http": 500,
+      "line": 4957
+    },
+    {
+      "aliases": ["InternalError.TranslationFailed"],
+      "http": 500,
+      "line": 4975
+    },
+    {
+      "aliases": ["SystemError"],
+      "http": 500,
+      "line": 4993
+    },
+    {
+      "aliases": ["ModelServiceFailed"],
+      "http": 500,
+      "line": 5011
+    },
+    {
+      "aliases": ["RequestTimeOut"],
+      "http": 500,
+      "line": 5029
+    },
+    {
+      "aliases": ["ResponseTimeout"],
+      "http": 500,
+      "line": 5057
+    },
+    {
+      "aliases": ["InvokePluginFailed"],
+      "http": 500,
+      "line": 5075
+    },
+    {
+      "aliases": ["AppProcessFailed"],
+      "http": 500,
+      "line": 5093
+    },
+    {
+      "aliases": ["RewriteFailed"],
+      "http": 500,
+      "line": 5111
+    },
+    {
+      "aliases": ["RetrivalFailed"],
+      "http": 500,
+      "line": 5129
+    },
+    {
+      "aliases": ["11900001"],
+      "http": 500,
+      "line": 5145
+    },
+    {
+      "aliases": ["EMBEDDING_FAILED"],
+      "http": 500,
+      "line": 5155
+    },
+    {
+      "aliases": ["ProcessingFailed"],
+      "http": 500,
+      "line": 5165
+    },
+    {
+      "aliases": ["ProcessingTimeout"],
+      "http": 500,
+      "line": 5181
+    },
+    {
+      "aliases": ["BatchProcessingFailed"],
+      "http": 500,
+      "line": 5197
+    },
+    {
+      "aliases": ["CustomerOssWriteFailed"],
+      "http": 500,
+      "line": 5213
+    },
+    {
+      "aliases": ["ServiceUnavailable"],
+      "http": 500,
+      "line": 5233
+    },
+    {
+      "aliases": ["internal_error.data_inspection"],
+      "http": 502,
+      "line": 5255
+    },
+    {
+      "aliases": ["SYNC_SOURCE_UNREACHABLE"],
+      "http": 502,
+      "line": 5271
+    },
+    {
+      "aliases": ["ServiceUnavailable", "service_unavailable"],
+      "http": 503,
+      "line": 5287
+    },
+    {
+      "aliases": ["ModelUnavailable"],
+      "http": 503,
+      "line": 5315
+    },
+    {
+      "aliases": ["ServiceQuotaExhausted"],
+      "http": 503,
+      "line": 5331
+    },
+    {
+      "aliases": ["12000093"],
+      "http": 503,
+      "line": 5347
+    },
+    {
+      "aliases": ["12000094"],
+      "http": 503,
+      "line": 5359
+    },
+    {
+      "aliases": ["timeout.data_inspection"],
+      "http": 504,
+      "line": 5377
+    },
+    {
+      "aliases": ["GatewayTimeout.InputDownload"],
+      "http": 504,
+      "line": 5395
+    },
+    {
+      "aliases": ["RETRIEVAL_TIMEOUT"],
+      "http": 504,
+      "line": 5411
+    },
+    {
+      "aliases": ["APIConnectionError（客户端网络异常，服务端未返回状态码）"],
+      "http": null,
+      "line": 5429
+    },
+    {
+      "aliases": ["SDK 报错"],
+      "http": null,
+      "line": 5458
+    },
+    {
+      "aliases": ["NetworkError"],
+      "http": null,
+      "line": 5519
+    },
+    {
+      "aliases": ["mismatched_model"],
+      "http": null,
+      "line": 5565
+    },
+    {
+      "aliases": ["duplicate_custom_id"],
+      "http": null,
+      "line": 5581
+    },
+    {
+      "aliases": ["WebSocket 报错"],
+      "http": null,
+      "line": 5607
+    },
+    {
+      "aliases": ["Coding Plan"],
+      "http": null,
+      "line": 5898
+    },
+    {
+      "aliases": ["Sandbox API 响应示例"],
+      "http": null,
+      "line": 5987
+    }
+  ]
+}

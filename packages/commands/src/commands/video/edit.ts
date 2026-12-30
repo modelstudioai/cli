@@ -1,10 +1,8 @@
 import {
   defineCommand,
   videoGeneratePath,
-  taskPath,
   type DashScopeVideoEditRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   resolveOutputDir,
   BailianError,
   ExitCode,
@@ -14,7 +12,8 @@ import {
   CONCURRENT_FLAG,
   redactDataUri,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, videoActivationNote } from "../shared/model-activation.ts";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
@@ -170,6 +169,7 @@ export default defineCommand({
     },
   ],
   notes: [
+    videoActivationNote,
     {
       "en-US":
         "Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.",
@@ -280,7 +280,7 @@ export default defineCommand({
           async: true,
         }),
       "tasks",
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const taskIds = responses.map((response) => response.output.task_id);
 
@@ -303,21 +303,9 @@ export default defineCommand({
 
     const results = await Promise.all(
       taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(ctx.client, {
-          output: ctx.output,
-          url: ctx.client.url(taskPath(taskId)),
-          intervalSec: pollInterval,
-          timeoutSec: editTimeout,
-          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-          isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-          getErrorMessage: (data) => {
-            const output = (data as DashScopeTaskResponse).output;
-            return output.message || output.code || undefined;
-          },
-        }),
+        pollDashScopeTask({ ...ctx, settings: { timeout: editTimeout } }, taskId, { pollInterval }),
       ),
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const videos: Array<{ taskId: string; videoUrl: string }> = [];
     for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {

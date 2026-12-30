@@ -1,6 +1,15 @@
 import { beforeEach, afterEach, test, expect, vi } from "vite-plus/test";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
-import { existsSync, readFileSync, writeFileSync, statSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
+import { parse as parseToml } from "smol-toml";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import {
@@ -616,9 +625,61 @@ test("agent plan detects concurrent edits and refuses corrupt files", () => {
   writeFileSync(secretFile, secret, { mode: 0o600 });
   stageConnection("codex", "one", "cn-beijing", secretFile).apply();
   const staged = stageConnection("codex", "two", "cn-beijing", secretFile);
-  writeFileSync(staged.changes[0].path, "[broken");
+  writeFileSync(join(home.home, ".codex", "config.toml"), "[broken");
   expect(staged.apply().success).toBe(false);
-  expect(() => stageConnection("codex", "two", "cn-beijing", secretFile)).toThrow("Invalid local");
+  expect(() => stageConnection("codex", "two", "cn-beijing", secretFile)).toThrow(
+    "Cannot read Codex config",
+  );
+});
+test("Codex checks provider compatibility when applying a connection", () => {
+  const bin = join(home.home, "bin");
+  mkdirSync(bin);
+  if (process.platform === "win32") {
+    const pkg = join(bin, "node_modules", "@openai", "codex");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(bin, "codex.cmd"), '"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js"');
+    writeFileSync(
+      join(pkg, "package.json"),
+      JSON.stringify({ name: "@openai/codex", version: "0.117.0" }),
+    );
+  } else {
+    writeFileSync(join(bin, "codex"), "#!/bin/sh\nprintf 'codex 0.117.0\\n'\n", { mode: 0o700 });
+  }
+  vi.stubEnv("PATH", bin);
+  writeFileSync(secretFile, secret, { mode: 0o600 });
+  const plan = stageConnection("codex", "model", "cn-beijing", secretFile);
+  expect(existsSync(join(home.home, ".codex"))).toBe(false);
+  expect(plan.apply()).toEqual({ saved: [], success: false });
+  expect(existsSync(join(home.home, ".codex", "config.toml"))).toBe(false);
+});
+test("Codex activates a new private provider credential only after the connection is applied", () => {
+  const directory = join(home.home, ".codex");
+  mkdirSync(directory);
+  const globalLogin = join(directory, "auth.json");
+  writeFileSync(globalLogin, JSON.stringify({ auth_mode: "chatgpt" }));
+  writeFileSync(secretFile, secret, { mode: 0o600 });
+  const first = stageConnection("codex", "model", "cn-beijing", secretFile);
+  expect(readdirSync(directory)).toEqual(["auth.json"]);
+  expect(first.apply().success).toBe(true);
+  const configPath = join(directory, "config.toml");
+  const credentialPath = () => {
+    const config = parseToml(readFileSync(configPath, "utf8")) as {
+      model_providers: Record<string, { auth: { args: string[] } }>;
+    };
+    return config.model_providers["bailian-cli"]!.auth.args[1]!;
+  };
+  const old = credentialPath();
+  writeFileSync(secretFile, "sk-sp-rotated");
+  const next = stageConnection("codex", "model", "cn-beijing", secretFile);
+  const replacement = next.changes.find((change) => change.change === "create")!;
+  expect(existsSync(replacement.path)).toBe(false);
+  expect(credentialPath()).toBe(old);
+  expect(next.apply().success).toBe(true);
+  expect(credentialPath()).toBe(replacement.path);
+  expect(JSON.parse(readFileSync(old, "utf8"))).toEqual({ api_key: secret });
+  expect(JSON.parse(readFileSync(replacement.path, "utf8"))).toEqual({ api_key: "sk-sp-rotated" });
+  expect(statSync(replacement.path).mode & 0o077).toBe(0);
+  expect(JSON.parse(readFileSync(globalLogin, "utf8"))).toEqual({ auth_mode: "chatgpt" });
 });
 function seatClient(
   initial: (string | null)[],
@@ -947,6 +1008,7 @@ test("personal agent preview is read-only, checks model membership and selected 
   };
   const fixture = setup(flags, undefined, gateway);
   const data = await fixture.execute(commands.tokenPlanConnect);
+  expect(data.warningCount).toBeGreaterThan(0);
   const text = fixture.result.mock.calls[0][1].text;
   expect(text).toContain("No model call made");
   expect(text).toContain("search");
@@ -969,7 +1031,7 @@ test("personal agent preview is read-only, checks model membership and selected 
     invocation: "not_run",
     tools: [{ code: "search", status: "guidance_only" }],
   });
-  expect(existsSync(join(home.home, ".codex", "auth.json"))).toBe(false);
+  expect(existsSync(join(home.home, ".codex"))).toBe(false);
   writeFileSync(secretFile, secret, { mode: 0o600 });
   const invalid = setup(
     { ...flags, preview: false, model: "wrong", keyFile: secretFile },
@@ -977,12 +1039,12 @@ test("personal agent preview is read-only, checks model membership and selected 
     gateway,
   );
   await expect(invalid.execute(commands.tokenPlanConnect)).rejects.toThrow("Check subscription");
-  expect(existsSync(join(home.home, ".codex", "auth.json"))).toBe(false);
+  expect(existsSync(join(home.home, ".codex"))).toBe(false);
   const mismatch = setup({ ...flags, preview: false, keyFile: secretFile }, undefined, (api) =>
     api.endsWith("getKeyByUid") ? { key_id: 42, mask_apikey: "sk-****else" } : gateway(api),
   );
   await expect(mismatch.execute(commands.tokenPlanConnect)).rejects.toThrow("key get");
-  expect(existsSync(join(home.home, ".codex", "auth.json"))).toBe(false);
+  expect(existsSync(join(home.home, ".codex"))).toBe(false);
   let keyReads = 0;
   const rotated = setup({ ...flags, preview: false, keyFile: secretFile }, undefined, (api) =>
     api.endsWith("getKeyByUid") && ++keyReads === 2
@@ -990,7 +1052,7 @@ test("personal agent preview is read-only, checks model membership and selected 
       : gateway(api),
   );
   await expect(rotated.execute(commands.tokenPlanConnect)).rejects.toThrow("changed after preview");
-  expect(existsSync(join(home.home, ".codex", "auth.json"))).toBe(false);
+  expect(existsSync(join(home.home, ".codex"))).toBe(false);
   const apply = setup({ ...flags, preview: false, keyFile: secretFile }, undefined, gateway);
   expect((await apply.prepare(commands.tokenPlanConnect))?.risk?.level).toBe("high");
   expect(await apply.execute(commands.tokenPlanConnect)).toMatchObject({

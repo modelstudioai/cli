@@ -138,11 +138,26 @@ export function readJsonc(path: string): Record<string, unknown> {
 }
 
 // Capture the same serialized files as the real adapters without creating backups or directories.
-const staged = new AsyncLocalStorage<Map<string, string>>();
-export function stageAgentFiles(agent: AgentDef, params: WriteParams) {
-  const files = new Map<string, string>();
-  const summary = staged.run(files, () => agent.write(params));
-  return { files, summary };
+interface AgentFilePlan {
+  files: Map<string, string>;
+  immutableFiles: Map<string, string>;
+  hasKey: boolean;
+  beforeApply?: () => void;
+  advisories: string[];
+}
+const staged = new AsyncLocalStorage<AgentFilePlan>();
+export function currentAgentFilePlan() {
+  return staged.getStore();
+}
+export function stageAgentFiles(agent: AgentDef, params: WriteParams, hasKey: boolean) {
+  const plan: AgentFilePlan = {
+    files: new Map(),
+    immutableFiles: new Map(),
+    hasKey,
+    advisories: [],
+  };
+  const summary = staged.run(plan, () => agent.write(params));
+  return { ...plan, summary };
 }
 
 /** Atomically write `data` as pretty JSON with owner-only permissions. */
@@ -150,11 +165,27 @@ export function writeJsonAtomic(path: string, data: unknown): void {
   writeTextAtomic(path, JSON.stringify(data, null, 2) + "\n");
 }
 
+/** Create a new private file, without replacing an existing path. */
+export function writeTextExclusive(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const handle = openSync(path, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(handle, content);
+    } finally {
+      closeSync(handle);
+    }
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  }
+}
+
 /** Atomically write raw text with owner-only permissions. */
 export function writeTextAtomic(path: string, content: string): void {
   const target = staged.getStore();
   if (target) {
-    target.set(path, content);
+    target.files.set(path, content);
     return;
   }
   mkdirSync(dirname(path), { recursive: true });

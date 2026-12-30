@@ -2,7 +2,7 @@
 import { fileURLToPath } from "url";
 
 import { packAndScan } from "./lib/pack-scan.mjs";
-import { run } from "./lib/proc.mjs";
+import { run, runCapture } from "./lib/proc.mjs";
 import { assertReadmeSync, loadAndValidatePackages } from "./lib/validate.mjs";
 import { ALL_PACKAGES, KSCLI_PACKAGE, DSH_PACKAGES } from "./lib/packages.mjs";
 
@@ -20,7 +20,7 @@ function step(msg) {
  *
  * @param {{ channel?: boolean, archiveDir?: string }} [options]
  * @param {boolean} [options.channel] — When true (publish-channel): regenerate
- *   `reference/` and assert it matches git, but do not sync `SKILL.md` from the
+ *   `references/commands/` and assert it matches git, but do not sync `SKILL.md` from the
  *   temporary beta `package.json` version (repo skill stays aligned with stable).
  */
 export async function runCheck(options = {}) {
@@ -51,35 +51,23 @@ export async function runCheck(options = {}) {
 
   step(
     channel
-      ? "verify committed reference/ matches generator"
+      ? "verify committed references/commands/ matches generator"
       : "verify committed skill assets match generators",
   );
-  run("git", [
-    "diff",
-    "--exit-code",
+  // Include new untracked command groups as well as changed or removed files.
+  const changes = runCapture("git", [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
     "--",
-    ...(channel
-      ? []
-      : [
-          "skills/bailian-protocol/SKILL.md",
-          "skills/bailian-cli/SKILL.md",
-          "skills/bailian-gen/SKILL.md",
-          "skills/bailian-finetune/SKILL.md",
-          "skills/bailian-managed-agent/SKILL.md",
-          "skills/bailian-sandbox/SKILL.md",
-          "skills/bailian-memory/SKILL.md",
-          "skills/bailian-knowledge/SKILL.md",
-          "skills/bailian-web-search/SKILL.md",
-          "skills/bailian-opd/SKILL.md",
-        ]),
-    "skills/bailian-cli/reference/",
-    "skills/bailian-gen/reference/",
-    "skills/bailian-finetune/reference/",
-    "skills/bailian-managed-agent/reference/",
-    "skills/bailian-sandbox/reference/",
-    "skills/bailian-memory/reference/",
-    "skills/bailian-knowledge/reference/",
+    ...(channel ? [] : [":(glob)skills/bailian-*/SKILL.md"]),
+    ":(glob)skills/bailian-*/references/commands/*.md",
   ]);
+  if (changes) {
+    throw new Error(
+      `Skill assets differ from git. Run pnpm run sync:skill-assets and commit the results.\n${changes}`,
+    );
+  }
 
   step("build bailian-cli");
   run("pnpm", ["--filter", "bailian-cli", "run", "build"]);

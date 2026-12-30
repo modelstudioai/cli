@@ -140,8 +140,8 @@ export default defineCommand({
   ],
   notes: [
     {
-      "en-US": "Usage-vs-limit pressure checks live in `quota check` (console auth).",
-      "zh-CN": "用量与限流压力检查位于 `quota check`（Console 鉴权）。",
+      "en-US": "Usage-vs-limit pressure checks live in `monitor quota check` (console auth).",
+      "zh-CN": "用量与限流压力检查位于 `monitor quota check`（Console 鉴权）。",
     },
   ],
   async run(ctx) {

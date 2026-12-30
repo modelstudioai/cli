@@ -1,5 +1,6 @@
 import type { FlagDef, LocalizedText } from "../packages/core/src/types/command.ts";
 import type { CommandSchema } from "../packages/runtime/src/introspect.ts";
+import { knowledgeHeader, knowledgeIndexHeader } from "./command-reference-files.ts";
 
 type Locale = "en-US" | "zh-CN";
 const text = (value: LocalizedText, locale: Locale) =>
@@ -33,10 +34,7 @@ export function renderKnowledgeReference(schema: CommandSchema, locale: Locale =
   const lines = [
     `# ${schema.bin} ${pick("command reference", "命令参考")}`,
     "",
-    pick(
-      "> Generated from the same schema as `--introspect`. Do not edit by hand.",
-      "> 与 `--introspect` 使用同一份 schema 自动生成，请勿手动修改。",
-    ),
+    pick(knowledgeHeader, "> 与 `--introspect` 使用同一份 schema 自动生成，请勿手动修改。"),
     // Channel releases temporarily bump package versions before checking these tracked assets.
     `> ${pick("Schema version", "Schema 版本")}: ${schema.schema_version}.`,
     pick(
@@ -124,7 +122,7 @@ export function renderKnowledgeReferenceIndex(): string {
   return [
     "# Knowledge CLI references",
     "",
-    "> Generated from the same command schema as `--introspect`. Do not edit by hand.",
+    knowledgeIndexHeader,
     "",
     "- [bl knowledge commands](knowledge.md)",
     "- [kscli commands](kscli.md)",

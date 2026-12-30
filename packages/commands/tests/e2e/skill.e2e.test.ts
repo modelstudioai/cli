@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -363,5 +370,43 @@ describe.skipIf(!isBailianE2EEnabled())("e2e: skill (real registry)", () => {
     );
     expect(removeData.skills?.[0]?.status).toBe("removed");
     expect(existsSync(join(configDir, "skills", WIKI_SKILL))).toBe(false);
+  }, 300_000);
+
+  test("skill_fanout=false 时 skill add 只装 canonical，不写入已检测到的 agent 目录", async () => {
+    const configDir = makeTempConfigDir();
+    const fakeHome = makeTempConfigDir();
+    mkdirSync(join(fakeHome, ".claude"), { recursive: true });
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ skill_fanout: false }));
+
+    const added = await runCommandE2e(
+      SKILL_ROUTES,
+      ["skill", "add", "--name", WIKI_SKILL, "--output", "json"],
+      { BAILIAN_CONFIG_DIR: configDir, HOME: fakeHome, USERPROFILE: fakeHome },
+    );
+    expect(added.exitCode, added.stderr).toBe(0);
+    expect(existsSync(join(configDir, "skills", WIKI_SKILL, "SKILL.md"))).toBe(true);
+    expect(existsSync(join(fakeHome, ".claude", "skills"))).toBe(false);
+    expect(added.stderr).toContain("SKILL_FANOUT_DISABLED");
+    const lock = JSON.parse(
+      readFileSync(join(configDir, "skills", "skill-lock.json"), "utf-8"),
+    ) as { skills: Record<string, { links?: string[] }> };
+    expect(lock.skills[WIKI_SKILL]?.links).toEqual([]);
+  }, 300_000);
+
+  test("skill_fanout=false 时显式 --agent 仍安装到指定 agent", async () => {
+    const configDir = makeTempConfigDir();
+    const fakeHome = makeTempConfigDir();
+    mkdirSync(join(fakeHome, ".claude"), { recursive: true });
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ skill_fanout: false }));
+
+    const added = await runCommandE2e(
+      SKILL_ROUTES,
+      ["skill", "add", "--name", WIKI_SKILL, "--agent", "claude-code", "--output", "json"],
+      { BAILIAN_CONFIG_DIR: configDir, HOME: fakeHome, USERPROFILE: fakeHome },
+    );
+    expect(added.exitCode, added.stderr).toBe(0);
+    expect(existsSync(join(fakeHome, ".claude", "skills", WIKI_SKILL, "SKILL.md"))).toBe(true);
+    expect(existsSync(join(configDir, "skills", WIKI_SKILL))).toBe(false);
+    expect(added.stderr).not.toContain("SKILL_FANOUT_DISABLED");
   }, 300_000);
 });

@@ -80,7 +80,7 @@ export function makeIssue(
   severity: ValidationIssue["severity"],
   code: string,
   message: string,
-  extra: Partial<Pick<ValidationIssue, "line" | "path">> = {},
+  extra: Partial<Pick<ValidationIssue, "line" | "path" | "file">> = {},
 ): ValidationIssue {
   return { severity, code, message, ...extra };
 }

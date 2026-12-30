@@ -11,6 +11,7 @@ import {
   stageAgentFiles,
   stripJsonc,
   writeTextAtomic,
+  writeTextExclusive,
 } from "../config/agent/writers/utils.ts";
 import {
   editionFlag,
@@ -32,9 +33,12 @@ import { billingTarget } from "./bss-summary.ts";
 import { loadEdition } from "./catalog.ts";
 import { accountCatalog } from "./catalog-account.ts";
 
-function contents(path: string) {
+function contents(path: string, privateFile = false) {
   if (!existsSync(path)) return null;
-  if (!lstatSync(path).isFile()) usage("Expected regular configuration file / 配置必须为常规文件");
+  const info = lstatSync(path);
+  if (!info.isFile()) usage("Expected regular configuration file / 配置必须为常规文件");
+  if (privateFile && (info.nlink !== 1 || (info.mode & 0o077) !== 0))
+    usage("Expected private provider file / provider 文件必须为私有文件（0600）");
   return readFileSync(path, "utf8");
 }
 function parse(path: string, value: string) {
@@ -61,21 +65,37 @@ function readKeyFile(keyFile: string) {
     usage("Use a Token Plan key starting with sk-sp- / 请使用 sk-sp- 开头的 Token Plan 专属密钥");
   return apiKey;
 }
+function changedFields(path: string, before: string | null, value: string) {
+  const original = before === null ? {} : parse(path, before);
+  const next = parse(path, value);
+  return Object.keys(next).filter(
+    (field) => JSON.stringify(next[field]) !== JSON.stringify(original[field]),
+  );
+}
 export function stageConnection(agent: string, model: string, region: string, keyFile?: string) {
   const baseUrl = resolveRegionBaseUrl(region);
   const apiKey = keyFile ? readKeyFile(keyFile) : "preview-only";
-  const { files, summary } = stageAgentFiles(AGENTS[agent]!, { baseUrl, apiKey, model });
-  const targets = [...files].map(([path, value]) => {
-    const before = contents(path);
-    const original = before === null ? {} : parse(path, before);
-    const next = parse(path, value);
-    const changed = Object.keys(next).filter(
-      (field) => JSON.stringify(next[field]) !== JSON.stringify(original[field]),
-    );
+  const { files, immutableFiles, summary, beforeApply, advisories } = stageAgentFiles(
+    AGENTS[agent]!,
+    { baseUrl, apiKey, model },
+    Boolean(keyFile),
+  );
+  // Install provider dependencies before the configuration is switched to them.
+  const targets = [...immutableFiles, ...files].map(([path, value]) => {
+    const immutable = immutableFiles.has(path);
+    const before = contents(path, immutable);
+    if (immutable && before !== null && before !== value) {
+      throw new BailianError(
+        "Existing provider file differs, no overwrite / 已有 provider 文件内容不符，拒绝覆盖 " +
+          path,
+      );
+    }
+    const changed = immutable ? [] : changedFields(path, before, value);
     return {
       path,
       before,
       value,
+      immutable,
       change: before === null ? "create" : changed.length ? "update" : "unchanged",
       changed,
     };
@@ -85,14 +105,21 @@ export function stageConnection(agent: string, model: string, region: string, ke
     const saved: { path: string; backup?: string; verified: boolean }[] = [];
     try {
       if (!keyFile || readKeyFile(keyFile) !== apiKey) throw new Error();
-      if (targets.some((target) => contents(target.path) !== target.before)) throw new Error();
+      if (targets.some((target) => contents(target.path, target.immutable) !== target.before))
+        throw new Error();
+      beforeApply?.();
       for (const target of targets) {
-        if (contents(target.path) !== target.before) throw new Error();
+        if (contents(target.path, target.immutable) !== target.before) throw new Error();
         if (target.change === "unchanged") continue;
-        const step = { path: target.path, backup: backup(target.path), verified: false };
+        const step = {
+          path: target.path,
+          backup: target.immutable ? undefined : backup(target.path),
+          verified: false,
+        };
         saved.push(step);
-        writeTextAtomic(target.path, target.value);
-        if (contents(target.path) !== target.value) throw new Error();
+        if (target.immutable) writeTextExclusive(target.path, target.value);
+        else writeTextAtomic(target.path, target.value);
+        if (contents(target.path, target.immutable) !== target.value) throw new Error();
         step.verified = true;
       }
       return { saved, success: true };
@@ -105,7 +132,8 @@ export function stageConnection(agent: string, model: string, region: string, ke
     apply,
     compare: (client: Parameters<typeof comparePersonalKey>[0]) =>
       comparePersonalKey(client, apiKey),
-    warningCount: summary.warnings?.length ?? 0,
+    warningCount: (summary.warnings?.length ?? 0) + advisories.length,
+    hasConfigurationConflicts: Boolean(summary.warnings?.length),
     endpoint: agent === "claude-code" ? resolveClaudeCodeBaseUrl(baseUrl).url : baseUrl,
   };
 }
@@ -255,7 +283,11 @@ export default defineCommand({
       usage(
         "Check the current personal key via key get before applying / 请先用 key get 核对当前个人密钥，标识不匹配或无法核对",
       );
-    if (!flags.preview && !ctx.settings.dryRun && (!active || !included || local.warningCount))
+    if (
+      !flags.preview &&
+      !ctx.settings.dryRun &&
+      (!active || !included || local.hasConfigurationConflicts)
+    )
       usage(
         "Check subscription, model and configuration conflicts via --preview / 请通过 --preview 核对订阅、模型和配置冲突",
       );

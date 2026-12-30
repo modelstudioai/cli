@@ -354,6 +354,181 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     expect(stderr).toMatch(/OPD_DEFAULT_LAYOUT_CAPACITY/);
   });
 
+  test("opd run --training-type pg-opd-lora previews a pg_opd_lora body with verbatim LoRA hyper-parameters", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "opd",
+      "run",
+      "--base-model",
+      "qwen3.5-27b",
+      "--teacher-model",
+      "qwen3.8-max",
+      "--training-type",
+      "pg-opd-lora",
+      "--datasets",
+      "file-train",
+      "--validations",
+      "file-valid",
+      "--mtu-spec",
+      "MTU4",
+      "--mtu-count",
+      "80",
+      "--hp",
+      "lora_rank=64",
+      "--hp",
+      "lora_alpha=64",
+      "--hp",
+      "lora_dropout=0",
+      "--hp",
+      "lora_target_modules=all-linear",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      body: {
+        training_type: string;
+        hyper_parameters: Record<string, unknown>;
+        resource_config: Record<string, unknown>;
+      };
+    }>(stdout);
+    expect(data.body.training_type).toBe("pg_opd_lora");
+    // LoRA hyper-parameters travel verbatim: numeric ranks, the explicit zero
+    // dropout (never dropped as falsy) and the free-text target modules.
+    expect(data.body.hyper_parameters).toEqual({
+      lora_rank: 64,
+      lora_alpha: 64,
+      lora_dropout: 0,
+      lora_target_modules: "all-linear",
+    });
+    expect(data.body.resource_config).toEqual({
+      charge_type: "mtu_postpaid",
+      mtu_spec_code: "MTU4",
+      mtu_capacity: 80,
+    });
+    // The pair is a published LoRA pair at its published capacity: no
+    // "not published" warning and no capacity advisory pushing the user back to 24.
+    expect(stderr).not.toMatch(/OPD_PAIR_NOT_PUBLISHED/);
+    expect(stderr).not.toMatch(/OPD_DEFAULT_LAYOUT_CAPACITY/);
+  });
+
+  test("opd run LoRA pair below its published capacity is advised with 80, not 24", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "opd",
+      "run",
+      "--base-model",
+      "qwen3.5-27b",
+      "--teacher-model",
+      "qwen3.8-max",
+      "--training-type",
+      "pg-opd-lora",
+      "--datasets",
+      "file-train",
+      "--mtu-spec",
+      "MTU4",
+      "--mtu-count",
+      "24",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).not.toMatch(/OPD_PAIR_NOT_PUBLISHED/);
+    expect(stderr).toMatch(/OPD_DEFAULT_LAYOUT_CAPACITY/);
+    expect(stderr).toMatch(/pg_opd_lora pair is MTU4 x 80/);
+    expect(stderr).not.toMatch(/MTU4 x 24/);
+  });
+
+  test("opd run with LoRA hyper-parameters but full-parameter training warns before any network call", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "opd",
+      "run",
+      "--base-model",
+      "qwen3.5-9b",
+      "--teacher-model",
+      "qwen3.8-flash",
+      "--hp",
+      "lora_rank=64",
+      "--hp",
+      "training_type=pg_opd_lora",
+      "--datasets",
+      "file-train",
+      "--mtu-spec",
+      "MTU4",
+      "--mtu-count",
+      "24",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/OPD_HYPER_PARAM_NOT_FOR_TRAINING_TYPE/);
+    expect(stderr).toMatch(/lora_rank, training_type/);
+    // Never silently switched: the body keeps pg_opd and the keys as given.
+    const data = parseStdoutJson<{ body: { training_type: string } }>(stdout);
+    expect(data.body.training_type).toBe("pg_opd");
+  });
+
+  test("opd run rejects an unknown --training-type as a usage error before any network call", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "opd",
+      "run",
+      "--base-model",
+      "qwen3.5-27b",
+      "--teacher-model",
+      "qwen3.8-max",
+      "--training-type",
+      "lora",
+      "--datasets",
+      "file-train",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/training-type/);
+    expect(stderr).toMatch(/pg-opd-lora/);
+  });
+
+  test("opd params --dry-run previews the selected training_type and resource query inputs", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "opd",
+      "params",
+      "--base-model",
+      "qwen3.5-27b",
+      "--training-type",
+      "pg-opd-lora",
+      "--param-type",
+      "resource",
+      "--mtu-spec-code",
+      "MTU4",
+      "--workspace-id",
+      "ws-xxx",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toEqual({
+      action: "finetune.opd.params",
+      base_model: "qwen3.5-27b",
+      training_type: "pg_opd_lora",
+      param_type: "resource",
+      mtu_spec_code: "MTU4",
+      workspace_id: "ws-xxx",
+    });
+  });
+
   test("opd run dry-run reproduces the historical baseline body from JSON files", async () => {
     const hyperFile = fileURLToPath(
       new URL("./fixtures/opd-hyper-parameters.json", import.meta.url),
@@ -887,6 +1062,123 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  // Loopback fine-tunes backend for `opd run --watch`: params + submit always
+  // succeed, the first status poll already reports `jobStatus` (no real wait).
+  async function startOpdWatchServer(
+    jobStatus: string,
+  ): Promise<{ port: number; close: () => Promise<void> }> {
+    const { createServer } = await import("node:http");
+    const server = createServer((request, response) => {
+      request.resume();
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      response.setHeader("content-type", "application/json");
+      if (url.pathname === "/api/v1/fine-tunes/fine-tunes-params") {
+        response.end(
+          JSON.stringify({
+            output: {
+              hyper_params: [{ name: "batch_size", type: "intInputNumber", editable: true }],
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/fine-tunes" && request.method === "POST") {
+        response.end(JSON.stringify({ output: { job_id: "ft-opd-watch", status: "PENDING" } }));
+        return;
+      }
+      if (url.pathname === "/api/v1/fine-tunes/ft-opd-watch") {
+        response.end(JSON.stringify({ output: { job_id: "ft-opd-watch", status: jobStatus } }));
+        return;
+      }
+      response.statusCode = 404;
+      response.end('{"message":"unexpected path"}');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a local TCP server.");
+    return {
+      port: address.port,
+      close: async () => {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      },
+    };
+  }
+
+  async function runOpdWatch(port: number) {
+    return runCommandInProcess(
+      FINETUNE_ROUTES,
+      [
+        "finetune",
+        "opd",
+        "run",
+        "--base-model",
+        "qwen3.5-9b",
+        "--teacher-model",
+        "qwen3.5-397b-a17b",
+        "--datasets",
+        "ft-file-id-1",
+        "--mtu-spec",
+        "MTU4",
+        "--mtu-count",
+        "24",
+        "--yes",
+        "--watch",
+        ...DUMMY_KEY,
+        "--output",
+        "json",
+      ],
+      {
+        DASHSCOPE_API_KEY: "offline-test-only",
+        DASHSCOPE_BASE_URL: `http://127.0.0.1:${port}`,
+        BAILIAN_WORKSPACE_ID: "",
+        NODE_OPTIONS: "",
+        HTTP_PROXY: "",
+        HTTPS_PROXY: "",
+        ALL_PROXY: "",
+        NO_PROXY: "",
+        http_proxy: "",
+        https_proxy: "",
+        all_proxy: "",
+        no_proxy: "",
+        NODE_USE_ENV_PROXY: "",
+      },
+    );
+  }
+
+  test("opd run --watch writes the terminal job state as the only final result", async () => {
+    const server = await startOpdWatchServer("SUCCEEDED");
+    try {
+      const { stdout, stderr, exitCode } = await runOpdWatch(server.port);
+      expect(exitCode, stderr).toBe(0);
+      expect(stderr).not.toMatch(/already been written/);
+      expect(parseStdoutJson(stdout)).toMatchObject({
+        output: { job_id: "ft-opd-watch", status: "SUCCEEDED" },
+      });
+      expect(stdout).not.toMatch(/PENDING/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("opd run --watch reports a FAILED job instead of a duplicate-result error", async () => {
+    const server = await startOpdWatchServer("FAILED");
+    try {
+      const { stdout, stderr, exitCode } = await runOpdWatch(server.port);
+      expect(exitCode).toBe(1);
+      expect(stderr).toMatch(/ended in status FAILED/);
+      expect(stderr).not.toMatch(/already been written/);
+      expect(parseStdoutJson(stdout)).toMatchObject({
+        output: { job_id: "ft-opd-watch", status: "FAILED" },
+      });
+    } finally {
+      await server.close();
     }
   });
 

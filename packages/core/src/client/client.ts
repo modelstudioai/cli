@@ -10,11 +10,22 @@ import {
   rewriteUrlForPre,
   validatePreConsoleScope,
 } from "../config/control-plane.ts";
-import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
-import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
+import type {
+  ApiKeyCredential,
+  ConsoleCredential,
+  ConsoleCredentialPeek,
+  OpenApiCredential,
+} from "../auth/types.ts";
+import type {
+  OpenApiCredentialProvider,
+  SigningProbe,
+  SigningState,
+} from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { CredentialError } from "../errors/credential.ts";
+import { readSigningProbe } from "../auth/openapi-provider.ts";
+import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
 import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
@@ -26,12 +37,23 @@ import {
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
 import { ConsoleSession } from "./console-session.ts";
+import { anonymousConsoleCall, catalogConsoleSettings } from "../console/gateway.ts";
 import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
-import { trackingHeaders } from "./headers.ts";
+import { buildSourceConfig, trackingHeaders, type TrackingIdentity } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
 import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
+
+type ConsoleArgs = Parameters<ConsoleSession["request"]>;
+
+/** Internal shared transport metadata, also used before a login session exists. */
+export function consoleRequestOptions(deps: {
+  identity?: TrackingIdentity;
+  debug?: HttpDeps["debug"];
+}) {
+  return { cli: deps.identity && buildSourceConfig(deps.identity), debug: deps.debug };
+}
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -65,6 +87,11 @@ export interface ClientDeps {
   onAuthExchange?: AuthExchangeReporter;
   consoleRetryHint?: () => string;
   openApiCred?: OpenApiCredential;
+  /**
+   * When true, ConsoleSession never exchanges or persists a token (doctor-style
+   * read-only probes). Missing/expired sessions surface as auth failures instead.
+   */
+  consoleReadOnly?: boolean;
 }
 
 /** Like {@link RequestOpts} but with a `path` (credential baseUrl prepended) or an absolute URL. */
@@ -92,6 +119,12 @@ export interface ClientOpenApiJsonOpts {
   method: "GET" | "POST";
   /** JSON request body; omit for query-only calls (signed as an empty body). */
   body?: unknown;
+  /**
+   * `application/x-www-form-urlencoded` body built from OpenAPI params. RPC
+   * gateways that declare `formData` parameters ignore a JSON body, so send
+   * them this way. Mutually exclusive with `body`.
+   */
+  formBody?: AcsQueryParams;
   queryParams?: AcsQueryParams;
   signal?: AbortSignal;
   /** Private response field paths to omit from errors without changing successful payloads. */
@@ -103,6 +136,10 @@ export interface OpenApiResponse {
   Success?: boolean;
   Code?: string;
   Message?: string;
+  success?: boolean;
+  code?: string;
+  errorMessage?: string;
+  requestId?: string;
 }
 
 /**
@@ -115,6 +152,7 @@ export interface OpenApiResponse {
  */
 export class Client {
   private consoleSession: ConsoleSession;
+  private readonly consoleOptions: ReturnType<typeof consoleRequestOptions>;
   private readonly requestSignals: RequestSignals;
   private openApiAccount?: { credential: OpenApiCredential; uid: Promise<string | undefined> };
 
@@ -123,7 +161,13 @@ export class Client {
     // tests) still get a coherent private record. The per-run record injected
     // by authStage is preferred, because derived Clients must share it.
     this.requestSignals = deps.requestSignals ?? createRequestSignals();
-    this.consoleSession = new ConsoleSession({ ...deps, requestSignals: this.requestSignals });
+    this.consoleOptions = consoleRequestOptions(deps);
+    this.console = this.console.bind(this);
+    this.consoleSession = new ConsoleSession({
+      ...deps,
+      ...this.consoleOptions,
+      requestSignals: this.requestSignals,
+    });
   }
 
   private get http(): HttpDeps {
@@ -132,17 +176,109 @@ export class Client {
 
   private requireApi(): ApiKeyCredential {
     if (!this.deps.apiCred) {
-      throw new BailianError("This command needs a model-domain API key.", ExitCode.AUTH);
+      throw new CredentialError("missing-api-key", "This command needs a model-domain API key.");
     }
     return this.deps.apiCred;
+  }
+
+  /**
+   * Local availability only: never exchange credentials, send a request or expose a
+   * token. "Available" means this run *holds* a credential for the domain.
+   *
+   * For Console that is a session in hand — the static token the runtime injected.
+   * A `resolveConsoleOpenApiCredential` callback is deliberately not an answer: it
+   * says a session could be minted on the first Console call, which is a capability
+   * and not a credential, and a diagnostic that read it as one would report a session
+   * the run never had. {@link peekConsoleCredential} is the full read-only question,
+   * because a cached OAuth session is only visible after the cache lookup.
+   */
+  hasCredential(domain: "apiKey" | "console" | "openapi"): boolean {
+    if (domain === "apiKey") return Boolean(this.deps.apiCred);
+    if (domain === "console") return Boolean(this.deps.consoleCred);
+    if (!this.deps.openApiProvider) return Boolean(this.deps.openApiCred);
+    try {
+      this.deps.openApiProvider.assertAvailable("openapi");
+      return true;
+    } catch (error) {
+      if (error instanceof CredentialError) return false;
+      throw error;
+    }
+  }
+
+  /** Site and region used by the injected Console session (never its secret). */
+  get consoleTarget() {
+    const { region, site } =
+      this.deps.consoleCred ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    return { region, site };
+  }
+
+  /**
+   * Read a Console credential without exchanging or persisting. Prefers the
+   * injected static token; otherwise peeks via
+   * {@link OpenApiCredentialProvider.peekConsoleCredential} (never
+   * getCredential / refresh / STS / save) — safe even when the provider is the
+   * bound OpenAPI wrapper used by `auth: "openapi"` commands.
+   *
+   * `indeterminate` means the cache itself could not be read, which is not
+   * the same claim as `absent`. A configuration without a supported Console
+   * target, or a provider that reports no usable session record, is `absent`:
+   * nothing is cached to read, so no command could hold a Console session here.
+   */
+  async peekConsoleCredential(): Promise<ConsoleCredentialPeek> {
+    if (this.deps.consoleCred) return { state: "ready", credential: this.deps.consoleCred };
+    const provider = this.deps.openApiProvider;
+    if (!provider) return { state: "absent" };
+    let unresolved: ReturnType<typeof resolveCLIAccessTokenTarget>;
+    try {
+      unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    } catch {
+      return { state: "absent" };
+    }
+    try {
+      const target = provider.resolveConsoleTarget(unresolved, "console");
+      // A provider predating this method simply has no cache to peek.
+      const cached = await provider.peekConsoleCredential?.(target);
+      return cached ? { state: "ready", credential: cached } : { state: "absent" };
+    } catch (error) {
+      if (error instanceof CredentialError && error.reason === "missing-aliyun-session") {
+        return { state: "absent" };
+      }
+      return {
+        state: "indeterminate",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /** Read a reusable signer without refreshing, exchanging or persisting credentials. */
+  async peekCachedOpenApiCredential(): Promise<OpenApiCredential | undefined> {
+    if (this.deps.openApiProvider) {
+      try {
+        return await this.deps.openApiProvider.peekCachedOpenApiCredential?.();
+      } catch {
+        return undefined;
+      }
+    }
+    return this.deps.openApiCred;
+  }
+
+  /** Read-only signing availability; unreadable or conflicting state is not absence. */
+  async probeSigningSnapshot(): Promise<SigningProbe> {
+    if (this.deps.openApiProvider) return readSigningProbe(this.deps.openApiProvider);
+    if (this.deps.openApiCred) return { state: "ready", credential: this.deps.openApiCred };
+    return { state: "absent" };
+  }
+
+  async probeSigningState(): Promise<SigningState> {
+    return (await this.probeSigningSnapshot()).state;
   }
 
   private async requireOpenApi(): Promise<OpenApiCredential> {
     if (this.deps.openApiProvider) return this.deps.openApiProvider.getCredential();
     if (!this.deps.openApiCred) {
-      throw new BailianError(
+      throw new CredentialError(
+        "missing-openapi-pair",
         "This command needs Alibaba Cloud OpenAPI AK/SK credentials.",
-        ExitCode.AUTH,
       );
     }
     return this.deps.openApiCred;
@@ -412,16 +548,45 @@ export class Client {
     return client;
   }
 
+  /**
+   * Bind an already-held Console credential for probes that must never mint,
+   * refresh, or persist a session (e.g. `doctor account`).
+   */
+  withReadOnlyConsole(credential: ConsoleCredential): Client {
+    return new Client({
+      ...this.deps,
+      requestSignals: this.requestSignals,
+      consoleCred: credential,
+      resolveConsoleOpenApiCredential: undefined,
+      consoleReadOnly: true,
+    });
+  }
+
   prepareConsoleCredential(): Promise<ConsoleCredential> {
     return this.consoleSession.prepare();
   }
 
-  console<T>(
+  /** Public catalog requests never prepare a session, even when this Client has credentials. */
+  readonly consoleAnonymous = (
     api: string,
     data: Record<string, unknown>,
-    beforeSend?: () => Promise<void>,
-  ): Promise<T> {
-    return this.consoleSession.request<T>(api, data, beforeSend);
+    options?: {
+      followModelRegion?: boolean;
+      target?: Pick<Settings, "consoleRegion" | "consoleSite">;
+    },
+  ): Promise<unknown> => {
+    const settings = { ...this.deps.settings, ...options?.target };
+    const target = options?.followModelRegion
+      ? catalogConsoleSettings(settings, this.baseUrl)
+      : settings;
+    return anonymousConsoleCall(target, this.consoleOptions)(api, data);
+  };
+
+  /** Only pass readOnly for operations safe to repeat after same-session OAuth renewal. */
+  console<T>(this: void, ...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T> {
+    return this.consoleSession.request<T>(...args);
   }
 
   /** Attribute a command-owned Console login to this invocation only. */
@@ -463,7 +628,8 @@ export class Client {
         "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
       );
     const uid = await this.identifyOpenApiSigner(cred);
-    const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
+    const formBody = opts.formBody ? buildAcsCanonicalQuery(opts.formBody) : undefined;
+    const bodyStr = formBody ?? (opts.body === undefined ? "" : JSON.stringify(opts.body));
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
     const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
     const headers = signAcsRequest({
@@ -477,6 +643,7 @@ export class Client {
       pathname: opts.path,
       method: opts.method,
       queryString,
+      ...(formBody !== undefined ? { contentType: "application/x-www-form-urlencoded" } : {}),
     });
 
     this.recordRequest(endpoint);
@@ -494,59 +661,85 @@ export class Client {
     const rawText = await res.text();
     debugResponse(this.http, res);
 
-    const redact = (value: string) =>
-      [cred.accessKeySecret, cred.securityToken].reduce<string>(
-        (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
-        value,
-      );
-    let data: T;
-    try {
-      data = JSON.parse(rawText) as T;
-    } catch {
-      throw new BailianError(
-        redact(
-          `${res.status} ${res.statusText} - ${
-            opts.sensitiveResponseFields?.length
-              ? "Invalid JSON response / 响应不是有效 JSON"
-              : rawText.slice(0, 500)
-          }`,
-        ),
-        ExitCode.GENERAL,
-        undefined,
-        { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
-      );
-    }
-    if (!res.ok || data.Success === false) {
-      const responseSecrets: string[] = [];
-      for (const fields of opts.sensitiveResponseFields ?? []) {
-        let value: unknown = data;
-        for (const field of fields) {
+    const readOnly = this.deps.consoleReadOnly;
+    const errorRedactor = (payload?: unknown) => {
+      const secrets = [cred.accessKeySecret, cred.securityToken];
+      if (readOnly) secrets.push(cred.accessKeyId);
+      for (const path of opts.sensitiveResponseFields ?? []) {
+        let value: unknown = payload;
+        for (const field of path) {
           if (!value || typeof value !== "object" || !Object.hasOwn(value, field)) {
             value = undefined;
             break;
           }
           value = (value as Record<string, unknown>)[field];
         }
-        if (typeof value === "string" && value) responseSecrets.push(value);
+        if (typeof value === "string") secrets.push(value);
       }
-      const redactResponse = (value: string) =>
-        responseSecrets.reduce(
-          (message, secret) => message.replaceAll(secret, "[REDACTED]"),
-          redact(value),
-        );
+      const values = secrets
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .sort((left, right) => right.length - left.length);
+      return (text: string) =>
+        values.reduce((message, value) => message.replaceAll(value, "[REDACTED]"), text);
+    };
+
+    let data: T;
+    try {
+      data = JSON.parse(rawText) as T;
+    } catch {
+      const redact = errorRedactor();
+      const detail = opts.sensitiveResponseFields?.length
+        ? "Invalid JSON response / 响应不是有效 JSON"
+        : redact(rawText).slice(0, 500);
       throw new BailianError(
-        redactResponse(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+        redact(`${res.status} ${res.statusText} - ${detail}`),
         ExitCode.GENERAL,
         undefined,
-        {
+        { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
+      );
+    }
+
+    if (!readOnly) {
+      // Ordinary OpenAPI commands use the original service envelope.
+      if (!res.ok || data.Success === false) {
+        const redact = errorRedactor(data);
+        throw new BailianError(
+          redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+          ExitCode.GENERAL,
+          undefined,
+          {
+            api: {
+              httpStatus: res.status,
+              apiCode: typeof data.Code === "string" ? redact(data.Code) : data.Code,
+              requestId:
+                typeof data.RequestId === "string" ? redact(data.RequestId) : data.RequestId,
+              retryAfterMs: authRetryAfter(res.headers),
+            },
+          },
+        );
+      }
+    } else {
+      const payload: OpenApiResponse = data !== null && typeof data === "object" ? data : {};
+      if (!res.ok || payload.Success === false || payload.success === false) {
+        const redact = errorRedactor(payload);
+        const cleanField = (value: unknown): string | undefined => {
+          if (typeof value === "string") return redact(value);
+          return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+        };
+        const code = cleanField(payload.Code ?? payload.code);
+        const requestId = cleanField(payload.RequestId ?? payload.requestId);
+        const message =
+          cleanField(payload.Message ?? payload.errorMessage) ?? redact(res.statusText);
+        throw new BailianError(`${code || res.status} - ${message}`, ExitCode.GENERAL, undefined, {
           api: {
+            source: "openapi",
             httpStatus: res.status,
-            apiCode: data.Code && redactResponse(data.Code),
-            requestId: data.RequestId && redactResponse(data.RequestId),
+            apiCode: code,
+            requestId,
             retryAfterMs: authRetryAfter(res.headers),
           },
-        },
-      );
+        });
+      }
     }
 
     if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);

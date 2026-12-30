@@ -121,7 +121,7 @@ export default defineCommand({
       return;
     }
 
-    const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {});
+    const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {}, { readOnly: true });
     const data = unwrapConsoleResponse(result);
     if (!data || typeof data !== "object" || Array.isArray(data))
       throw new BailianError("Invalid Token Plan response. / 套餐响应无效。");

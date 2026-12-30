@@ -132,6 +132,37 @@ function backend(
   };
 }
 
+test("local-input model commands skip OpenAPI and Console workspace discovery with an existing Key", async () => {
+  await withIsolatedHome(async () => {
+    const base = await context({
+      api_key: "sk-fixture-ordinary",
+      access_token: "expired",
+      workspace_id: "ws-test",
+    });
+    const ctx: RunContext = {
+      ...base,
+      flags: {},
+      provisionModelKey: true,
+      path: ["fixture", "analyze"],
+      command: defineCommand({
+        auth: "apiKey",
+        authCapability: () => "text.chat",
+        requiresOpenApi: () => false,
+        description: "fixture",
+        async run() {},
+      }),
+    };
+    const fetch = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected remote lookup"));
+    await authStage(ctx, async () => {
+      expect(ctx.openApiClient).toBeUndefined();
+      expect(ctx.client.baseUrl).toBe("https://dashscope.aliyuncs.com");
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 test("missing pre-release Console routing never reuses an online token or interrupts the model path", async () => {
   await withIsolatedHome(async () => {
     const original = await context({

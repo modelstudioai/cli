@@ -13,7 +13,12 @@ import {
   type MockInstance,
 } from "vite-plus/test";
 import type { AliyunOAuthDeps } from "../src/auth/aliyun-oauth.ts";
-import type { AliyunOAuthProfile, AliyunOAuthSession } from "../src/auth/aliyun-types.ts";
+import type {
+  AliyunOAuthProfile,
+  AliyunOAuthSession,
+  OpenApiCredentialProvider,
+} from "../src/auth/aliyun-types.ts";
+import type { OpenApiCredential } from "../src/auth/types.ts";
 import {
   bindOpenApiConsoleCredentials,
   consoleCredentialKey,
@@ -25,6 +30,7 @@ import type { OAuthSecretStore } from "../src/auth/secure-store.ts";
 import { makeAuthStore } from "../src/auth/store.ts";
 import type { ConsoleCredential } from "../src/auth/types.ts";
 import { Client } from "../src/client/client.ts";
+import { ConsoleSession } from "../src/client/console-session.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { anonymousConsoleCall } from "../src/console/gateway.ts";
 import {
@@ -649,6 +655,348 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(await configText()).toBe(before);
   });
 
+  describe("signing state probes", () => {
+    test("static credentials are ready without storage or transport", async () => {
+      const instance = await setup({
+        file: {},
+        flags: {
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+        },
+      });
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: "ready",
+        credential: { source: "flag", accessKeyId: "fixture-static-id" },
+      });
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a client with only static credentials reports them as ready", async () => {
+      const instance = await setup();
+      const credential: OpenApiCredential = {
+        accessKeyId: "fixture-static-id",
+        accessKeySecret: "fixture-static-secret",
+        source: "flag",
+      };
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+        openApiCred: credential,
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({
+        state: "ready",
+        credential,
+      });
+      await expect(client.peekCachedOpenApiCredential()).resolves.toEqual(credential);
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a client without OpenAPI sources reports absence", async () => {
+      const instance = await setup();
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({ state: "absent" });
+      await expect(client.peekCachedOpenApiCredential()).resolves.toBeUndefined();
+    });
+
+    test("a provider takes precedence over conflicting static credentials for probes and peeks", async () => {
+      const instance = await setup();
+      const probeSigningSnapshot = vi.fn(async () => ({ state: "indeterminate" as const }));
+      const peekCachedOpenApiCredential = vi.fn(async () => undefined);
+      const getCredential = vi.fn(async () => {
+        throw new Error("must not mint credentials");
+      });
+      const provider: OpenApiCredentialProvider = {
+        ...instance.provider,
+        getCredential,
+        probeSigningSnapshot,
+        peekCachedOpenApiCredential,
+      };
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+        openApiProvider: provider,
+        openApiCred: {
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+          source: "flag",
+        },
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({ state: "indeterminate" });
+      await expect(client.probeSigningState()).resolves.toBe("indeterminate");
+      await expect(client.peekCachedOpenApiCredential()).resolves.toBeUndefined();
+      expect(probeSigningSnapshot).toHaveBeenCalledTimes(2);
+      expect(peekCachedOpenApiCredential).toHaveBeenCalledOnce();
+      expect(getCredential).not.toHaveBeenCalled();
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a warm reusable STS is ready without refresh or persistence", async () => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      await instance.provider.getCredential();
+      instance.store.read.mockClear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["expired STS", "absent"],
+      ["empty cache", "absent"],
+      ["pending refresh", "indeterminate"],
+      ["fingerprint mismatch", "indeterminate"],
+      ["corrupt cache", "indeterminate"],
+    ] as const)("%s is classified as %s", async (scenario, expected) => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      if (scenario === "expired STS") {
+        instance.values.set(REFERENCE, JSON.stringify(session({ sts: sts(NOW - 1) })));
+      } else if (scenario === "empty cache") {
+        instance.values.clear();
+      } else if (scenario === "pending refresh") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), refreshPending: true })),
+        );
+      } else if (scenario === "fingerprint mismatch") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), configurationFingerprint: "wrong" })),
+        );
+      } else {
+        instance.values.set(REFERENCE, "not json");
+      }
+      const before = await configText();
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test.each([
+      ["missing pair", {}, "absent"],
+      ["only AK ID", { accessKeyId: "fixture-static-id" }, "indeterminate"],
+      ["only AK secret", { accessKeySecret: "fixture-static-secret" }, "indeterminate"],
+    ] as const)("static %s is %s", async (_label, flags, expected) => {
+      const instance = await setup({ file: {}, flags });
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: expected,
+      });
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["state only", "state", "ready", { state: "ready" }],
+      ["snapshot only", "snapshot", "indeterminate", { state: "indeterminate" }],
+      [
+        "peek only",
+        "peek",
+        "ready",
+        {
+          state: "ready",
+          credential: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+            source: "flag",
+          },
+        },
+      ],
+      ["none", "none", "indeterminate", { state: "indeterminate" }],
+      ["throws", "throws", "indeterminate", { state: "indeterminate" }],
+    ] as const)(
+      "%s providers are read once without recursion",
+      async (_label, mode, _state, expected) => {
+        const instance = await setup({
+          file: {},
+          flags: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+          },
+        });
+        const getCredential = vi.fn(async () => {
+          throw new Error("must not mint credentials");
+        });
+        const probeSigningState = vi.fn(async () => "ready" as const);
+        const probeSigningSnapshot = vi.fn(async () => ({
+          state: "indeterminate" as const,
+        }));
+        const peekCachedOpenApiCredential = vi.fn(async (): Promise<OpenApiCredential> => ({
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+          source: "flag",
+        }));
+        const provider: OpenApiCredentialProvider = {
+          ...instance.provider,
+          getCredential,
+          probeSigningState: mode === "state" || mode === "throws" ? probeSigningState : undefined,
+          probeSigningSnapshot:
+            mode === "snapshot" || mode === "throws" ? probeSigningSnapshot : undefined,
+          peekCachedOpenApiCredential:
+            mode === "peek" || mode === "throws" ? peekCachedOpenApiCredential : undefined,
+        };
+        if (mode === "throws") {
+          probeSigningSnapshot.mockRejectedValueOnce(new Error("probe failed"));
+          probeSigningState.mockRejectedValueOnce(new Error("probe failed"));
+          peekCachedOpenApiCredential.mockRejectedValueOnce(new Error("probe failed"));
+        }
+        for (const surface of [provider, bindOpenApiConsoleCredentials(provider)]) {
+          const client = new Client({
+            identity: deps.identity,
+            baseUrl: "https://model.example.test",
+            settings: buildSettings(instance.sources),
+            openApiProvider: surface,
+          });
+          await expect(client.probeSigningSnapshot()).resolves.toEqual(expected);
+          await expect(client.probeSigningState()).resolves.toBe(expected.state);
+        }
+        expect(getCredential).not.toHaveBeenCalled();
+        expect(instance.store.read).not.toHaveBeenCalled();
+        expect(instance.store.write).not.toHaveBeenCalled();
+        expect(transport).not.toHaveBeenCalled();
+        if (mode === "state") {
+          expect(probeSigningState).toHaveBeenCalledTimes(4);
+          expect(probeSigningSnapshot).not.toHaveBeenCalled();
+        } else if (mode === "snapshot") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        } else if (mode === "peek") {
+          expect(peekCachedOpenApiCredential).toHaveBeenCalledTimes(4);
+        } else if (mode === "throws") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    test("a storage read failure is indeterminate rather than absent", async () => {
+      const instance = await setup();
+      instance.store.read.mockRejectedValueOnce(new Error("permission denied"));
+      await expect(instance.provider.probeSigningState()).resolves.toBe("indeterminate");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a selected OAuth profile without a cached session is absent", async () => {
+      const instance = await setup();
+      instance.values.clear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("absent");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cachedOnly (read-only diagnostics such as bl doctor)", () => {
+    test("an expired access token is never refreshed, while a stored STS is signed from cache", async () => {
+      // The provider's in-memory map is empty on the first call of a run, so the
+      // cache must be read from the store. Reading a session file is not an
+      // exchange: a probe may use it, and may not touch the network or persist.
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      const before = await configText();
+      expect(await provider.getCredential()).toMatchObject({ ...sts(), method: "aliyun-oauth" });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test("cached signer peeks never refresh, exchange, or persist", async () => {
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      const before = await configText();
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test.each([
+      ["expired STS", session({ sts: sts(NOW + 30_000) })],
+      ["missing STS", session({ sts: undefined })],
+      ["pending refresh", session({ refreshPending: true, sts: sts() })],
+    ] as const)("cached signer peek returns unavailable for %s", async (_label, cached) => {
+      const instance = await setup({ oauthSession: cached });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toBeUndefined();
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("cached signer peek accepts static AK/SK without persistence", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        accessKeyId: "fixture-static-id",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("a session without usable STS reports a missing session instead of exchanging one", async () => {
+      const instance = await setup({ oauthSession: session({ sts: undefined }) });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      await expect(provider.getCredential()).rejects.toThrow(CredentialError);
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("static AK/SK still signs, because no exchange is involved", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      expect(await provider.getCredential()).toMatchObject({ accessKeyId: "fixture-static-id" });
+      expect(transport).not.toHaveBeenCalled();
+    });
+  });
+
   test.each([30_001, 30_000, 29_999])(
     "STS expiry margin %i ms has a strict 30-second boundary",
     async (remaining) => {
@@ -814,7 +1162,70 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     },
   );
 
-  test("refresh failure leaves a durable pending marker; same and new providers refuse RT replay", async () => {
+  test.each(["dns", "timeout", "unavailable"] as const)(
+    "only a later invocation may retry a failed refresh (%s)",
+    async (failure) => {
+      const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+      const create = () =>
+        createOpenApiCredentialProvider(
+          instance.sources,
+          { ...deps, recoveryHint: "sign in" },
+          {
+            store: instance.store,
+            directory: isolation.configDir,
+          },
+        );
+      if (failure === "unavailable")
+        transport.mockResolvedValueOnce(json({ error: "temporarily_unavailable" }, 503));
+      else
+        transport.mockRejectedValueOnce(
+          failure === "timeout"
+            ? new DOMException("Timeout", "TimeoutError")
+            : new TypeError("fetch failed", {
+                cause: Object.assign(new Error(), { code: "ENOTFOUND" }),
+              }),
+        );
+      const first = create();
+      const error = await first.getCredential().catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty("hint", "sign in");
+      await expect(first.getCredential()).rejects.toBe(error);
+      expect(transport).toHaveBeenCalledTimes(1);
+      transport.mockResolvedValueOnce(tokenResponse()).mockResolvedValueOnce(stsResponse());
+      await expect(create().getCredential()).resolves.toMatchObject(sts());
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(formBody(transport.mock.calls[1]![1]).get("refresh_token")).toBe(REFRESH);
+      expect(instance.saved()).toMatchObject({
+        refreshToken: ROTATED_REFRESH,
+        refreshPending: false,
+      });
+    },
+  );
+
+  test("a pending refresh from an older CLI recovers under the session lock", async () => {
+    const instance = await setup({
+      oauthSession: session({ accessTokenExpiresAt: NOW, refreshPending: true }),
+    });
+    transport.mockResolvedValueOnce(tokenResponse()).mockResolvedValueOnce(stsResponse());
+    await expect(instance.provider.getCredential()).resolves.toMatchObject(sts());
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failed invocation adopts another writer's persisted token instead of replaying its own", async () => {
+    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+    transport.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await expect(instance.provider.getCredential()).rejects.toThrow("fetch failed");
+    instance.values.set(
+      REFERENCE,
+      JSON.stringify(session({ refreshToken: ROTATED_REFRESH, accessToken: ROTATED_ACCESS })),
+    );
+    transport.mockResolvedValueOnce(stsResponse());
+    await expect(instance.provider.getCredential()).resolves.toMatchObject(sts());
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(endpointUrl(transport.mock.calls[1]![0])).toMatch(/\/v1\/exchange$/);
+  });
+
+  test("invalid_grant preserves service details and prevents another refresh of the rejected token", async () => {
     const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
     const recoveryDeps = { ...deps, recoveryHint: "fixture-recovery-hint" };
     const provider = createOpenApiCredentialProvider(instance.sources, recoveryDeps, {
@@ -836,7 +1247,7 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
       hint: "fixture-recovery-hint",
       api: { httpStatus: 400, apiCode: "invalid_grant", requestId: "fixture-refresh-request" },
     });
-    expect(instance.saved().refreshPending).toBe(true);
+    expect(instance.saved()).toMatchObject({ refreshToken: "", refreshPending: false });
     await expect(provider.getCredential()).rejects.toBeInstanceOf(CredentialError);
     const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
       store: instance.store,
@@ -856,7 +1267,7 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     });
     transport.mockResolvedValue(tokenResponse());
     await expect(instance.provider.getCredential()).rejects.toThrow("fixture-storage-failed");
-    expect(instance.saved()).toMatchObject({ refreshToken: REFRESH, refreshPending: true });
+    expect(instance.saved()).toMatchObject({ refreshToken: "", refreshPending: true });
     await expect(instance.provider.getCredential()).rejects.toBeInstanceOf(CredentialError);
     const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
       store: instance.store,
@@ -865,6 +1276,76 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     await expect(recreated.getCredential()).rejects.toBeInstanceOf(CredentialError);
     expect(transport).toHaveBeenCalledTimes(1);
     expect(endpointUrl(transport.mock.calls[0]![0])).toMatch(/\/v1\/token$/);
+  });
+
+  test("a failed durability check after rename never replaces the persisted successor", async () => {
+    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+    const write = instance.store.write.getMockImplementation()!;
+    instance.store.write.mockImplementation(async (reference, raw) => {
+      await write(reference, raw);
+      if ((JSON.parse(raw) as AliyunOAuthSession).refreshToken === ROTATED_REFRESH)
+        throw new Error("fixture-fsync-failed");
+    });
+    transport.mockResolvedValueOnce(tokenResponse());
+    await expect(instance.provider.getCredential()).rejects.toThrow("fixture-fsync-failed");
+    expect(instance.saved()).toMatchObject({
+      refreshToken: ROTATED_REFRESH,
+      refreshPending: false,
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+    instance.store.write.mockImplementation(write);
+    const next = createOpenApiCredentialProvider(instance.sources, deps, {
+      store: instance.store,
+      directory: isolation.configDir,
+    });
+    transport.mockResolvedValueOnce(stsResponse());
+    await expect(next.getCredential()).resolves.toMatchObject(sts());
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(endpointUrl(transport.mock.calls[1]![0])).toMatch(/\/v1\/exchange$/);
+  });
+
+  test("a transient commit failure writes the same rotated RT again before exchanging STS", async () => {
+    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+    const write = instance.store.write.getMockImplementation()!;
+    instance.store.write.mockImplementationOnce(write).mockRejectedValueOnce(new Error("busy"));
+    transport.mockImplementation(async (endpoint) => {
+      if (endpointUrl(endpoint).endsWith("/v1/token")) return tokenResponse();
+      expect(instance.saved()).toMatchObject({
+        refreshToken: ROTATED_REFRESH,
+        refreshPending: false,
+      });
+      return stsResponse();
+    });
+
+    await instance.provider.getCredential();
+    expect(
+      transport.mock.calls.map(([endpoint]) => new URL(endpointUrl(endpoint)).pathname),
+    ).toEqual(["/v1/token", "/v1/exchange"]);
+    expect(instance.store.write.mock.calls[2]).toEqual(instance.store.write.mock.calls[1]);
+  });
+
+  test("cancellation before sending OAuth refresh clears the unused pending marker", async () => {
+    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+    const controller = new AbortController();
+    const provider = createOpenApiCredentialProvider(
+      instance.sources,
+      { ...deps, signal: controller.signal },
+      { store: instance.store, directory: isolation.configDir },
+    );
+    const write = instance.store.write.getMockImplementation()!;
+    instance.store.write.mockImplementationOnce(async (reference, raw) => {
+      await write(reference, raw);
+      expect(instance.saved().refreshPending).toBe(true);
+      controller.abort();
+    });
+
+    await expect(provider.getCredential()).rejects.toMatchObject({ name: "AbortError" });
+    expect(transport).not.toHaveBeenCalled();
+    expect(instance.saved()).toMatchObject({ refreshToken: REFRESH });
+    expect(instance.saved().refreshPending).toBeUndefined();
+    transport.mockResolvedValueOnce(tokenResponse()).mockResolvedValueOnce(stsResponse());
+    await instance.provider.getCredential();
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   test("failure to save pending marker sends no refresh or business request", async () => {
@@ -1107,6 +1588,61 @@ describe("Console cache and endpoint isolation", () => {
     expectNoPlaintextConfig(await configText());
   });
 
+  test("doctor peek returns an expired Console token without making it requestable", async () => {
+    const instance = await setup();
+    await instance.provider.saveConsoleCredential({
+      ...TARGET,
+      token: "fixture-expired-console-token",
+      expiresAt: NOW - 1,
+      method: "aliyun-oauth",
+      sessionRef: REFERENCE,
+      configurationFingerprint: oauthConfigurationFingerprint(profile()),
+      source: "config",
+    });
+    await expect(instance.provider.peekConsoleCredential?.(TARGET)).resolves.toMatchObject({
+      token: "fixture-expired-console-token",
+      expiresAt: NOW - 1,
+    });
+    expect(await instance.provider.getConsoleCredential(TARGET)).toBeUndefined();
+  });
+
+  test.each(["{broken", "{}", undefined])(
+    "Console session %s preserves ordinary fallback and reports diagnostic state",
+    async (stored) => {
+      const instance = await setup();
+      if (stored === undefined) instance.values.delete(REFERENCE);
+      else instance.values.set(REFERENCE, stored);
+      const settings = buildSettings(instance.sources);
+      const client = new Client({
+        identity: deps.identity,
+        settings,
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+      });
+      const peek = await client.peekConsoleCredential();
+      expect(peek.state).toBe(stored === undefined ? "absent" : "indeterminate");
+
+      await expect(instance.provider.getConsoleCredential(TARGET)).rejects.toMatchObject({
+        reason: "missing-aliyun-session",
+      });
+
+      const fallback = new Error("fallback renewal reached");
+      const renew = vi.fn(async () => {
+        throw fallback;
+      });
+      const ordinary = new ConsoleSession({
+        identity: deps.identity,
+        settings,
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+        resolveConsoleOpenApiCredential: renew,
+      });
+      await expect(ordinary.prepare()).rejects.toBe(fallback);
+      expect(renew).toHaveBeenCalledTimes(1);
+      expect(transport).not.toHaveBeenCalled();
+    },
+  );
+
   test("separate providers write a single Console token under the real session lock", async () => {
     const instance = await setup();
     const second = createOpenApiCredentialProvider(instance.sources, deps, {
@@ -1230,6 +1766,90 @@ describe("Console cache and endpoint isolation", () => {
   );
 });
 
+function openApiConsoleClient(instance: Awaited<ReturnType<typeof setup>>) {
+  const provider = bindOpenApiConsoleCredentials(instance.provider);
+  return new Client({
+    identity: deps.identity,
+    settings: buildSettings(instance.sources),
+    baseUrl: "https://dashscope.aliyuncs.com",
+    openApiProvider: provider,
+    resolveConsoleOpenApiCredential: () => provider.getCredential(),
+  });
+}
+
+test("OpenAPI exchange restores a missing Console login for the next command", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "restored-console" }));
+  const client = openApiConsoleClient(instance);
+  expect((await client.prepareConsoleCredential()).token).toBe("restored-console");
+  const file = readConfigFile();
+  expect(file.aliyun_oauth).toMatchObject({ console_enabled: true, openapi_enabled: true });
+  expect(await configText()).not.toContain("restored-console");
+  const next = createOpenApiCredentialProvider({ ...instance.sources, file }, deps, {
+    store: instance.store,
+    directory: isolation.configDir,
+  });
+  expect((await next.getConsoleCredential(TARGET))?.token).toBe("restored-console");
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+test("restoring Console never switches sites to match an OpenAPI login", async () => {
+  const instance = await setup({
+    file: {
+      console_site: "domestic",
+      console_region: "cn-beijing",
+      aliyun_oauth: profile({
+        console_site: "international",
+        console_region: "ap-southeast-1",
+        console_enabled: false,
+      }),
+    },
+    oauthSession: session({ sts: sts() }),
+  });
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "separate profile",
+  );
+  expect(transport).not.toHaveBeenCalled();
+  expect(instance.store.write).not.toHaveBeenCalled();
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test("failed OAuth storage leaves Console signed out", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  instance.store.write.mockRejectedValueOnce(new Error("storage unavailable"));
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "not-saved" }));
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "storage unavailable",
+  );
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test.each([true, false])(
+  "OpenAPI-bound OAuth keeps a separate Console login (Console enabled: %s)",
+  async (enabled) => {
+    const instance = await setup({
+      file: { aliyun_oauth: profile({ console_enabled: enabled }), access_token: "separate-login" },
+      oauthSession: session({ sts: sts() }),
+    });
+    transport.mockResolvedValueOnce(json({ cliAccessToken: "oauth-console" }));
+    const client = openApiConsoleClient(instance);
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(readConfigFile().access_token).toBe("separate-login");
+    expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(enabled);
+    expect(Object.values(instance.saved().consoleTokens ?? {})).toEqual(
+      enabled ? [{ token: "oauth-console" }] : [],
+    );
+  },
+);
+
 describe("Console retry identity pinning", () => {
   const expired = () =>
     json({ data: { success: false, errorCode: "BailianGateway.Login.NotLogined" } });
@@ -1254,6 +1874,67 @@ describe("Console retry identity pinning", () => {
       });
     return { ...instance, client: createClient(), createClient, key };
   }
+
+  test.each([true, false])(
+    "a read-only OAuth call retries exactly once, success: %s",
+    async (valid) => {
+      const instance = await setupConsoleRetry();
+      transport
+        .mockResolvedValueOnce(expired())
+        .mockResolvedValueOnce(json({ cliAccessToken: "renewed" }))
+        .mockResolvedValueOnce(valid ? json(success) : expired());
+
+      const request = instance.client
+        .withConsoleSwitchAgent(77)
+        .console("fixture.read", {}, { readOnly: true });
+      if (valid) await expect(request).resolves.toEqual(success);
+      else await expect(request).rejects.toMatchObject({ reason: "expired-console-session" });
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(instance.saved().consoleTokens?.[instance.key]?.token).toBe("renewed");
+      const [original, retried] = [transport.mock.calls[0]!, transport.mock.calls[2]!];
+      expect(
+        [original, retried].map(([, init]) => new Headers(init?.headers).get("authorization")),
+      ).toEqual(["Bearer fixture-console-token", "Bearer renewed"]);
+      expect(formBody(original[1]).toString()).toEqual(formBody(retried[1]).toString());
+    },
+  );
+
+  test("a read-only call renews a token already rejected by the same client without resending it", async () => {
+    const instance = await setupConsoleRetry();
+    transport
+      .mockResolvedValueOnce(expired())
+      .mockResolvedValueOnce(json({ cliAccessToken: "renewed" }))
+      .mockResolvedValueOnce(json(success));
+
+    await expect(instance.client.console("fixture.write", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    await expect(instance.client.console("fixture.read", {}, { readOnly: true })).resolves.toEqual(
+      success,
+    );
+    expect(transport).toHaveBeenCalledTimes(3);
+    expect(new Headers(transport.mock.calls[2]![1]?.headers).get("authorization")).toBe(
+      "Bearer renewed",
+    );
+  });
+
+  test("a read-only retry cannot fall back to a static signer when the OAuth session is unusable", async () => {
+    const instance = await setupConsoleRetry();
+    await writeConfigFile({
+      ...readConfigFile(),
+      access_key_id: "other",
+      access_key_secret: "other",
+    });
+    instance.values.set(REFERENCE, JSON.stringify({ ...instance.saved(), refreshPending: true }));
+    transport.mockResolvedValueOnce(expired());
+
+    await expect(
+      instance.client.console("fixture.read", {}, { readOnly: true }),
+    ).rejects.toMatchObject({
+      reason: "aliyun-refresh-uncertain",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
 
   test("OAuth shares rejection and renewal across workspaces without replaying the failed command", async () => {
     const instance = await setupConsoleRetry();

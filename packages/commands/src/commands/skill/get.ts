@@ -11,6 +11,7 @@ import {
 } from "bailian-cli-core";
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
+  describeRegistrySkill,
   describeSkill,
   invalidCatalogResponse,
   requestCatalog,
@@ -34,19 +35,9 @@ async function getRegistrySkill(ctx: Context, name: string) {
       }),
     );
   }
-  const version = entry.version ?? null;
   const local = readCatalogInstalls(getSkillRegistryBaseUrl(), "oss");
   return {
-    details: {
-      skill_name: name,
-      skill_code: entry.remoteId ?? null,
-      description: entry.description ?? null,
-      source: "oss",
-      latest_version: version,
-      published_at: entry.publishedAt ?? null,
-      content_hash: entry.contentHash ?? null,
-      ...local.inspect(entry.remoteId ?? name, version, name, entry.contentHash),
-    },
+    details: describeRegistrySkill(name, entry, local),
     revision: { source: "oss", id: name, version: entry.version, oss: entry } satisfies Revision,
   };
 }
@@ -61,7 +52,7 @@ async function getCloudSkill(ctx: Context, code: string, inspectPackage: boolean
   if (inspectPackage && skill.latest_version !== null) {
     if (!validName(skill.latest_version)) invalidCatalogResponse(ctx, request_id);
     revision = {
-      source: "cloud",
+      source: "store",
       id: code,
       version: skill.latest_version,
       versionPath: `${path}/versions/${encodeURIComponent(skill.latest_version)}`,

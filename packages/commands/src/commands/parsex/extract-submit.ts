@@ -8,7 +8,6 @@ import {
   runSubmit,
   SUBMIT_FLAGS,
   SUBMIT_NOTE,
-  WORKSPACE_FLAG,
 } from "./shared.ts";
 
 const FLAGS = {
@@ -53,7 +52,6 @@ const FLAGS = {
       "zh-CN": "允许推断（配合 --schema-file；服务默认 false）",
     },
   },
-  ...WORKSPACE_FLAG,
 } as const;
 
 async function buildBody(flags: ParsedFlags<typeof FLAGS>) {
@@ -119,9 +117,10 @@ export default defineCommand({
     "zh-CN": "提交 ParseX 结构化字段抽取任务",
   },
   auth: "apiKey",
+  optionalConsole: true,
   flags: FLAGS,
   usageArgs:
-    "(--file-url <url> | --parsed-file-biz-id <id>) (--schema-file <path> | --processing-file <path> | --config-id <id>) [flags]",
+    "(--file-url <url-or-path> | --parsed-file-biz-id <id>) (--schema-file <path> | --processing-file <path> | --config-id <id>) [flags]",
   notes: [
     PARSEX_NOTE,
     SUBMIT_NOTE,
@@ -133,6 +132,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
+    '--file-url "./contract.pdf" --schema-file schema.json --workspace-id ws-example',
     '--file-url "https://example.com/contract.pdf" --schema-file schema.json --workspace-id ws-example',
     "--parsed-file-biz-id parse-example --schema-file schema.json --citation-required true --allow-inference false",
     '--file-url "https://example.com/contract.pdf" --config-id config-example --output json',

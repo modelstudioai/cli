@@ -1,4 +1,10 @@
-import { httpTransport, type LocalizedText } from "bailian-cli-core";
+import {
+  buildSettings,
+  Client,
+  httpTransport,
+  REGIONS,
+  type LocalizedText,
+} from "bailian-cli-core";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import catalog from "../src/commands/token-plan/catalog.ts";
 import { subscriptionRequest } from "../src/commands/token-plan/harness-quota.ts";
@@ -89,21 +95,70 @@ function gateway(
 }
 
 async function run(
-  flags: { edition?: string; includeModels?: boolean; anonymous?: boolean },
-  consoleSite = "domestic",
-  client = {},
+  flags: {
+    edition?: string;
+    includeModels?: boolean;
+    anonymous?: boolean;
+    region?: "cn-beijing" | "ap-southeast-1";
+  },
+  consoleSite?: "domestic" | "international",
+  client: { baseUrl?: string; prepareConsoleCredential?: unknown; console?: unknown } = {},
   locale: "en-US" | "zh-CN" = "en-US",
 ) {
   const result = vi.fn();
+  const debug = vi.fn();
+  const baseUrl = client.baseUrl ?? REGIONS.cn;
+  const settings = buildSettings({
+    flags: { consoleSite, timeout: 5, output: "text" },
+    env: {},
+    file: {},
+  });
+  const publicClient = new Client({
+    settings,
+    baseUrl,
+    identity: { binName: "bl", clientName: "fixture", version: "test", npmPackage: "fixture" },
+    debug,
+  });
   await catalog.run({
-    settings: { consoleSite, timeout: 5, output: "text" },
+    settings,
     flags,
-    client,
+    client: { baseUrl, consoleAnonymous: publicClient.consoleAnonymous, ...client },
     localize: (label: LocalizedText) => (typeof label === "string" ? label : label[locale]),
-    output: { result, debug: vi.fn() },
+    output: { result, debug },
   } as never);
-  return result.mock.calls[0]!;
+  const [data, view] = result.mock.calls[0]!;
+  return [data, view, debug] as const;
 }
+
+test.each([
+  [REGIONS.intl, undefined, "ap-southeast-1", "bailian-singapore-cs.alibabacloud.com"],
+  [REGIONS.intl, "cn-beijing", "cn-beijing", "bailian-cs.console.aliyun.com"],
+  [REGIONS.cn, "ap-southeast-1", "ap-southeast-1", "bailian-singapore-cs.alibabacloud.com"],
+] as const)(
+  "public Zelda catalog follows %s with region %s",
+  async (baseUrl, region, expected, host) => {
+    const fetch = gateway(() => ({ data: { total: 0, list: [] } }));
+    const [data, , debug] = await run({ edition: "team", anonymous: true, region }, undefined, {
+      baseUrl,
+    });
+    expect(data.region).toBe(expected);
+    const [url, init] = fetch.mock.calls.find(
+      ([input]) => typeof input === "string" && input.includes("/cli/api.json"),
+    )!;
+    expect(url).toMatch(`https://${host}/cli/api.json?`);
+    const form = new URLSearchParams(init?.body as string);
+    expect(form.get("region")).toBe(expected);
+    expect(JSON.parse(form.get("params")!).Data.cornerstoneParam.cli).toEqual({
+      channel: "bailian-cli",
+      tags: { t1: "public", t2: "bl", t3: "test" },
+    });
+    expect(debug).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({ url: expect.stringContaining(host) }),
+      }),
+    );
+  },
+);
 
 test("summary reads only the first page of each edition and preserves zero", async () => {
   const fetch = gateway(({ edition }) => ({

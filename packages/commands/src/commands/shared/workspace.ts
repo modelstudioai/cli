@@ -3,14 +3,25 @@
 // credential scope does not apply to these, so the workspace is a per-command
 // flag instead.
 import {
+  classifyModelHost,
+  classifyWorkspaceRegion,
+  commandRef,
   formatCommand,
   BailianError,
   ExitCode,
   LIST_MY_WORKSPACES_API,
+  type Command,
   type CommandContext,
   type FlagsDef,
   type Settings,
 } from "bailian-cli-core";
+
+export const WORKSPACE_CONFIG_ARGS = "config set --key workspace_id --value <id>";
+
+export const WORKSPACE_CONFIG_NOTE = {
+  "en-US": `Pass \`--workspace-id\`, set BAILIAN_WORKSPACE_ID or run \`${commandRef(WORKSPACE_CONFIG_ARGS)}\`.`,
+  "zh-CN": `传入 \`--workspace-id\`、设置 BAILIAN_WORKSPACE_ID 环境变量，或运行 \`${commandRef(WORKSPACE_CONFIG_ARGS)}\`。`,
+};
 
 export const WORKSPACE_FLAG = {
   workspaceId: {
@@ -23,6 +34,28 @@ export const WORKSPACE_FLAG = {
   },
 } satisfies FlagsDef;
 
+export type WorkspaceApiTarget = Parameters<
+  NonNullable<Command<typeof WORKSPACE_FLAG>["resolveApiTarget"]>
+>[0];
+
+/** An explicit host (including a proxy) or a key-bound workspace takes precedence over Console. */
+export function workspaceApiSite(
+  target: Pick<
+    WorkspaceApiTarget,
+    "baseUrl" | "baseUrlIsDefault" | "consoleSite" | "consoleRegion"
+  >,
+) {
+  const host = classifyModelHost(target.baseUrl);
+  if (
+    host === "domestic" &&
+    target.baseUrlIsDefault &&
+    (target.consoleSite === "international" ||
+      (target.consoleRegion && classifyWorkspaceRegion(target.consoleRegion) === "international"))
+  )
+    return "international";
+  return host;
+}
+
 /** Three-level fallback: flag > BAILIAN_WORKSPACE_ID env > config (env/config are merged into settings); missing → USAGE. */
 export function resolveWorkspaceId(ctx: {
   flags: { workspaceId?: string };
@@ -32,7 +65,7 @@ export function resolveWorkspaceId(ctx: {
 }): string {
   const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
   if (!workspaceId) {
-    const configCommand = formatCommand(ctx.identity, "config set workspace_id <id>");
+    const configCommand = formatCommand(ctx.identity, WORKSPACE_CONFIG_ARGS);
     const hint = {
       "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${configCommand}`,
       "zh-CN": `传入 --workspace-id、设置 BAILIAN_WORKSPACE_ID 环境变量，或运行 ${configCommand}。`,

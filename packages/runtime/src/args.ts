@@ -212,6 +212,13 @@ export function parseFlags<F extends FlagsDef>(
 
     if (value === undefined) continue;
 
+    if (
+      definition.choices &&
+      definition.choiceAliases &&
+      Object.hasOwn(definition.choiceAliases, value)
+    ) {
+      value = definition.choiceAliases[value]!;
+    }
     if (definition.caseInsensitiveChoices && definition.choices) {
       const lowerValue = value.toLowerCase();
       value = definition.choices.find((choice) => choice.toLowerCase() === lowerValue) ?? value;

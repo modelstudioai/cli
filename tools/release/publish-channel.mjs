@@ -5,15 +5,14 @@ import { parseArgs } from "util";
 import { checkManualWindow } from "./migration/repository-ledger.mjs";
 import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
-import { headSha7, utcDateStamp } from "./lib/git.mjs";
-import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
+import { npmViewExists, pnpmPublish, readRegistryTags } from "./lib/npm.mjs";
 import {
   ALL_PACKAGES,
   packageJsonPath,
   readPackageJson,
   writePackageJson,
 } from "./lib/packages.mjs";
-import { assertChannel } from "./lib/validate.mjs";
+import { assertChannel, loadAndValidatePackages } from "./lib/validate.mjs";
 import { finalizeRollingPointers, releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
@@ -56,9 +55,14 @@ function restoreOriginals() {
 
 try {
   step("compute channel version");
-  const sha = headSha7();
-  const stamp = utcDateStamp(); // YYYYMMDDHHMM (UTC)
-  const betaVersion = `0.0.0-beta-${sha}-${stamp}`;
+  const { cliJson } = loadAndValidatePackages({ packages });
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(cliJson.version)) {
+    throw new Error("Expected a stable source version, got " + cliJson.version);
+  }
+  // A re-run keeps its number. Only local previews may use a placeholder.
+  const runNumber = process.env.GITHUB_RUN_NUMBER ?? (dryRun ? "1" : "");
+  if (!/^[1-9]\d*$/.test(runNumber)) throw new Error("Expected a positive GITHUB_RUN_NUMBER");
+  const betaVersion = `${cliJson.version}-beta.${runNumber}`;
   log(`channel=${channel}  version=${betaVersion}`);
 
   step("temporarily bump package.json (not committed)");
@@ -74,6 +78,8 @@ try {
   const published = new Map();
   for (const pkg of packages) {
     const exists = npmViewExists(pkg.name, betaVersion);
+    if (exists && !dryRun && (await readRegistryTags(pkg.name))[channel] !== betaVersion)
+      throw new Error(pkg.name + "@" + betaVersion + " exists but does not own tag " + channel);
     published.set(pkg.key, exists);
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
@@ -84,6 +90,8 @@ try {
       source: process.env.GITHUB_SHA,
       owner: "manual",
       digest: null,
+      runId: process.env.GITHUB_RUN_ID,
+      requireExisting: [...published.values()].some(Boolean),
     });
   }
 
@@ -95,7 +103,9 @@ try {
     step(
       `publish binary GitHub Release (mode=channel, npm-tag=${channel}, CDN=sync-release, version=${betaVersion})`,
     );
-    await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
+    const result = await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
+    if (result?.mirrorSkipped && !dryRun)
+      log("OSS mirror skipped. No binary files were uploaded to OSS.");
   }
 
   // 2) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)
@@ -112,7 +122,8 @@ try {
   // 3) Rolling CDN pointer sync-release.json moves only after npm landed.
   if (!skipBinary) {
     step("finalize rolling CDN pointer sync-release.json (after npm)");
-    await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
+    const result = await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
+    if (result?.skipped && !dryRun) log("CDN pointer sync-release.json was not updated.");
   }
 
   const parts = ["npm"];

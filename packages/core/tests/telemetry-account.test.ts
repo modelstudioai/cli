@@ -60,6 +60,11 @@ test("backfills the parent UID on the selected profile only and reuses it withou
   await writeConfigFile({ access_token: "work-token", api_key: "work-key" }, "work");
 
   expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(parentUid);
+  const params = new URLSearchParams(fetch.mock.calls[0]?.[1]?.body as string).get("params");
+  expect(JSON.parse(params!).Data.cornerstoneParam.cli).toEqual({
+    channel: "bailian-cli",
+    tags: { t1: "public", t2: "bl", t3: "test" },
+  });
   expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: "Bearer work-token" });
   expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(parentUid);
   expect(

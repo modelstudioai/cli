@@ -14,7 +14,6 @@ import {
   type TeamOffer,
 } from "./team-offers.ts";
 import {
-  anonymousConsoleCall,
   BailianError,
   catalogConsoleSettings,
   type ConsoleCall,
@@ -285,9 +284,8 @@ export async function readCatalog(
     return;
   }
 
-  const call = anonymousConsoleCall(config, {
-    debug: (details) => ctx.output.debug(details),
-  });
+  const target = { consoleRegion: config.consoleRegion, consoleSite: config.consoleSite };
+  const call: ConsoleCall = (api, data) => ctx.client.consoleAnonymous(api, data, { target });
   const [results, personalData, teamData] = await Promise.all([
     Promise.allSettled(
       editions.map((edition) => loadEdition(call, edition, flags.includeModels, localize)),

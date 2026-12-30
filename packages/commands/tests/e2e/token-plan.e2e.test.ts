@@ -606,7 +606,7 @@ describe("e2e: token-plan", () => {
   test("token-plan non-dry-run requires OpenAPI AK/SK", async () => {
     const configDir = makeE2eOutputDir("token-plan-missing-openapi");
     const { stderr, exitCode } = await runCommandE2e(
-      TOKEN_PLAN_ROUTES,
+      { ...TOKEN_PLAN_ROUTES, "auth login": "authLogin" },
       ["token-plan", "list-seats"],
       {
         BAILIAN_CONFIG_DIR: configDir,
@@ -627,7 +627,7 @@ describe("e2e: token-plan", () => {
   test("token-plan partial OpenAPI env reports AK/SK hint without API key onboarding", async () => {
     const configDir = makeE2eOutputDir("token-plan-partial-openapi-env");
     const { stderr, exitCode } = await runCommandE2e(
-      TOKEN_PLAN_ROUTES,
+      { ...TOKEN_PLAN_ROUTES, "auth login": "authLogin" },
       ["token-plan", "list-seats"],
       {
         BAILIAN_CONFIG_DIR: configDir,

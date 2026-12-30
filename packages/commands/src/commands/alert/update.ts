@@ -22,8 +22,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Alert rule ID (from `alert list`)",
-        "zh-CN": "告警规则 ID（可由 alert list 获得）",
+        "en-US": "Alert rule ID (from `monitor alert list`)",
+        "zh-CN": "告警规则 ID（可由 monitor alert list 获得）",
       },
     },
     ...ALERT_RULE_WRITE_FLAGS,

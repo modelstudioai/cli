@@ -93,8 +93,8 @@ describe("e2e: bl registry smoke", () => {
     expect(stderr).toContain(`Authentication: ${authLabel}`);
   });
 
-  test("quota check --help:Flags 含 console 域鉴权 flag,Global Flags 全量列出", async () => {
-    const { stderr, exitCode } = await runCliSmoke(["quota", "check", "--help"]);
+  test("monitor quota check --help:Flags 含 console 域鉴权 flag,Global Flags 全量列出", async () => {
+    const { stderr, exitCode } = await runCliSmoke(["monitor", "quota", "check", "--help"]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/Global Flags:/);
     expect(stderr).toMatch(/--console-region <region>/);
@@ -102,6 +102,20 @@ describe("e2e: bl registry smoke", () => {
     expect(stderr).toMatch(/--period <minutes>/);
     expect(stderr).toMatch(/--output <text\|json>/);
     expect(stderr).not.toMatch(/API region \(default: cn-beijing\)/);
+  });
+
+  test.each([
+    [["quota", "list"], "monitor quota list"],
+    [["alert", "template", "create"], "monitor alert template create"],
+    [["log", "inference", "get"], "monitor log inference get"],
+  ])("旧路径 %s 仍可执行并标记废弃、指向 %s", async (oldPath, newPath) => {
+    // --help 不需要凭证；废弃说明会随 notes 一起渲染。
+    const { stderr, exitCode } = await runCliSmoke([...oldPath, "--help"]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/\[Deprecated\]/);
+    expect(stderr).toContain(`use \`bl ${newPath}\` instead`);
+    expect(commandAliases[oldPath.join(" ")]).toBeDefined();
+    expect(commands).not.toHaveProperty(oldPath.join(" "));
   });
 
   test.each(commandPaths)("已注册命令 %s --help 成功", (path) => {

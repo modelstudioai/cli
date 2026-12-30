@@ -82,7 +82,11 @@ export async function resolveTelemetryAccountUid(
   if (!credential?.token) return undefined;
 
   return resolveBoundAccount(sources, "_telemetry_account", binding, telemetryAccountBinding, () =>
-    validateConsoleAccessToken(credential, { preControlPlane, timeout: LOOKUP_TIMEOUT_SEC }),
+    validateConsoleAccessToken(
+      credential,
+      { preControlPlane, timeout: LOOKUP_TIMEOUT_SEC },
+      { identity },
+    ),
   );
 }
 

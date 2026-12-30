@@ -627,6 +627,46 @@ test.each([false, "optional"] as const)(
   },
 );
 
+test("service routing runs before provisioning and shares the selected flags with auth", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const requests = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new Error("Unexpected request"));
+  const command = defineCommand({
+    auth: "apiKey",
+    description: "regional service",
+    flags: { anonymous: { type: "switch", description: "public catalog" } },
+    requiresApiKey: (flags) => !flags.anonymous,
+    resolveApiTarget({ flags, workspaceId }) {
+      if (workspaceId === "public") return { flags: { ...flags, anonymous: true } };
+      return {
+        resolveBaseUrl() {
+          throw new Error("Missing workspace");
+        },
+      };
+    },
+    async run() {},
+  });
+  const context = makeContext(["catalog"], { config: "company-plan" }, {}, command);
+  context.provisionModelKey = true;
+  await expect(runAuth(context)).rejects.toThrow("Missing workspace");
+  const anonymous = makeContext(
+    ["catalog"],
+    { config: "company-plan" },
+    {
+      BAILIAN_WORKSPACE_ID: "public",
+    },
+    command,
+  );
+  anonymous.provisionModelKey = true;
+  await runAuth(anonymous);
+  expect(anonymous.flags.anonymous).toBe(true);
+  expect(anonymous.client.exportApiCredential()).toBeUndefined();
+  expect(requests).not.toHaveBeenCalled();
+  expect(readConfigFile("company-plan").api_key).toBeUndefined();
+});
+
 test("an explicit MCP destination never receives an automatically issued Key", async () => {
   useTempConfigDir();
   await writeConfigFile(

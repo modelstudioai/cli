@@ -371,8 +371,10 @@ test("skill partial failure retains the business report before throwing", async 
     ],
   });
 });
-test("skill default format is an ordinary metadata fallback", () => {
-  for (const command of [skillList, skillAdd, skillRemove, skillUpdate, skillInit]) {
+test("skill update defaults to text and skill defaults respect Profile output", () => {
+  expect(skillUpdate.defaultOutput).toBe("text");
+  expect(skillUpdate.defaultOutputOverridesProfile).not.toBe(true);
+  for (const command of [skillList, skillAdd, skillRemove, skillInit]) {
     expect(command.defaultOutput).toBe("json");
     expect(command.defaultOutputOverridesProfile).not.toBe(true);
   }

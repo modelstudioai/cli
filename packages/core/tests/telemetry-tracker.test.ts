@@ -899,3 +899,32 @@ test("absent settings.bizFrom omits the field and c6", async () => {
   expect(event.bizFrom).toBeUndefined();
   expect(buildRemoteAemOptions(event)).not.toHaveProperty("c6");
 });
+
+test("music telemetry records download intent without paths, audio or song content", async () => {
+  sinkMocks.localSink.mockClear();
+  sinkMocks.remoteSink.mockClear();
+  await trackCommandExecution(
+    {
+      identity,
+      settings: { telemetry: true } as Settings,
+      authMethod: "apiKey",
+      caller: unknownCaller,
+    },
+    ["music", "generate"],
+    {
+      model: "happyshrimp-2.0",
+      download: "/private/song.wav",
+      audio: ["./demo.wav"],
+      refAudios: '[{"url":"https://example.org/demo.wav"}]',
+      prompt: "private prompt",
+      lyrics: "private lyrics",
+      title: "private title",
+    },
+    async () => {},
+  );
+  const expected = { model: "happyshrimp-2.0", download: true };
+  expect(asCommand(sinkMocks.localSink.mock.calls[0]![0]).params).toEqual(expected);
+  expect(buildRemoteAemOptions(asCommand(sinkMocks.remoteSink.mock.calls[0]![0])).c1).toEqual(
+    expected,
+  );
+});

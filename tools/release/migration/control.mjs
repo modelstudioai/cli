@@ -1,18 +1,27 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStream } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  openSync,
+  closeSync,
+  createReadStream,
+} from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { releaseSummary } from "../release-policy.mjs";
+import { requireDeliveryWorkflow } from "../release-automation.mjs";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
+import { skillObjects, skillScope, syncReleaseSkills } from "./release-skills.mjs";
 import { claimRelease } from "./ownership.mjs";
-import { deliverGithubAsset, verifyStableRelease } from "./github-delivery.mjs";
-import { deliverNpmArchive } from "./npm-delivery.mjs";
-import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteNpm } from "./promotion.mjs";
+import { deliverGithubAssets } from "./github-delivery.mjs";
+import { getRelease, verifyVersionRelease } from "../lib/gh-release.mjs";
+import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -25,8 +34,7 @@ import {
   requireNpmGrants,
   recordNpmSuccess,
 } from "./repository-ledger.mjs";
-import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
-import { matrixAssetNames } from "../lib/binary-build.mjs";
+import { validateSelection } from "./dispatch-policy.mjs";
 
 const repo = "modelstudioai/cli";
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
@@ -44,7 +52,6 @@ assert.ok(
     "oss-once",
     "oss-confirm",
     "oss-reconcile",
-    "npm",
     "npm-plan",
     "npm-write",
     "npm-confirm",
@@ -90,7 +97,6 @@ if (automatic) {
       "oss-reserve",
       "oss-once",
       "oss-confirm",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -99,10 +105,9 @@ if (automatic) {
       "complete",
     ],
     "reconcile-oss": ["oss-reconcile"],
-    npm: ["claim", "npm"],
+    npm: ["claim", "npm-plan", "npm-write"],
     "finish-npm": [
       "claim",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -112,6 +117,7 @@ if (automatic) {
     ],
     promote: ["claim", "npm-plan", "npm-write", "npm-confirm", "cdn", "complete"],
     "confirm-cdn": ["claim", "complete"],
+    "sync-skills": ["claim", "complete"],
   };
   assert.ok(
     Object.hasOwn(permitted, target) && permitted[target].includes(phase),
@@ -120,6 +126,7 @@ if (automatic) {
   if (!["github", "npm"].includes(target)) assert.equal(process.env.ITEM, "all");
   receipt = await readOriginal();
 }
+const confirmation = ["confirm-cdn", "sync-skills"].includes(target);
 const { runId, attempt, artifactId, artifactDigest, source } = receipt;
 for (const n of [runId, attempt, artifactId]) assert.ok(Number.isSafeInteger(n) && n > 0);
 assert.match(artifactDigest, /^sha256:[0-9a-f]{64}$/);
@@ -127,7 +134,7 @@ const run = api("actions/runs/" + runId + "/attempts/" + attempt);
 assert.equal(run.repository.full_name, repo);
 assert.equal(run.head_branch, "main");
 assert.equal(run.event, "repository_dispatch");
-assert.equal(run.path, ".github/workflows/prepare-release.yml");
+requireDeliveryWorkflow(run, recovery);
 assert.equal(run.head_sha, source);
 assert.equal(run.run_attempt, attempt);
 const art = api("actions/artifacts/" + artifactId);
@@ -136,47 +143,43 @@ assert.equal(art.workflow_run.id, runId);
 assert.equal(art.digest, artifactDigest);
 assert.equal(art.name, "prepared-" + runId + "-" + attempt);
 
-const dir = mkdtempSync(join(tmpdir(), "release-control-"));
-try {
-  {
-    const zip = join(dir, "artifact.zip");
-    const fd = openSync(zip, "wx", 0o600);
-    try {
-      execFileSync("gh", ["api", "repos/" + repo + "/actions/artifacts/" + artifactId + "/zip"], {
-        stdio: ["ignore", fd, "pipe"],
-      });
-    } finally {
-      closeSync(fd);
-    }
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(zip)) hash.update(chunk);
-    assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
-    execFileSync("unzip", ["-q", zip, "-d", dir]);
-    rmSync(zip);
+// Normal delivery reads the exact prepared files from this job. Repair restores
+// once from the protected receipt. Every phase still authenticates the manifest
+// and all its files independently before touching any destination.
+const dir = join(process.env.RUNNER_TEMP, recovery ? "repair-" + artifactId : "bundle");
+if (recovery && (phase === "claim" || phase === "oss-reconcile")) {
+  mkdirSync(dir, { mode: 0o700 });
+  const zip = join(dir, "artifact.zip");
+  const fd = openSync(zip, "wx", 0o600);
+  try {
+    execFileSync("gh", ["api", "repos/" + repo + "/actions/artifacts/" + artifactId + "/zip"], {
+      stdio: ["ignore", fd, "pipe"],
+    });
+  } finally {
+    closeSync(fd);
   }
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(zip)) hash.update(chunk);
+  assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
+  execFileSync("unzip", ["-q", zip, "-d", dir]);
+  rmSync(zip);
+}
+
+async function deliver() {
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   assert.equal(plan.mode, "stable");
   assert.equal(plan.distTag, "latest");
   assert.equal(plan.prerelease, false);
   assert.equal(plan.version, receipt.version);
-  // These routes require successful all-package staging in the same workflow run.
-  // A standalone promote repair verifies the archives before moving tags.
-  const stagedInRun = automatic || target === "resume-before-oss" || target === "finish-npm";
   const destination =
     phase === "claim"
-      ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
+      ? confirmation || ["resume-before-oss", "finish-npm"].includes(target)
         ? "all"
         : target
       : phase;
-  if (["claim", "github", "npm"].includes(phase))
+  if (["claim", "github"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
   else assert.equal(selector, "all");
-  if (
-    phase === "npm-write" ||
-    (phase === "claim" && target !== "confirm-cdn" && ["all", "promote"].includes(destination))
-  ) {
-    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
-  }
   const digest = receipt.digest.slice(7);
   const id = {
     generation: run.run_number,
@@ -229,15 +232,16 @@ try {
     if (phase === "claim") {
       if (target === "resume-before-oss")
         assert.equal(state.oss, null, "OSS attempt cannot be replayed");
-      if (["npm", "finish-npm", "promote", "confirm-cdn"].includes(target))
+      if (confirmation || ["npm", "finish-npm", "promote"].includes(target))
         assert.ok(state.oss?.complete);
-      if (target !== "confirm-cdn") assert.ok(!state.cdnExecution, "Only CDN confirmation remains");
+      if (confirmation) assert.ok(state.cdnExecution, "CDN has not started");
+      else assert.ok(!state.cdnExecution, "Only final confirmation remains");
     } else if (phase === "github-public") {
       assert.ok(state.oss?.complete);
-      verifyStableRelease(plan, repo, true);
+      verifyVersionRelease(plan, repo, { publish: true, expectedId: state.githubReleaseId });
     } else if (phase === "cdn" || phase === "complete") {
       assert.ok(state.oss?.complete && state.cdnExecution);
-      verifyStableRelease(plan, repo);
+      verifyVersionRelease(plan, repo, { expectedId: state.githubReleaseId });
       requireNpmGrants(state);
       currentTip();
       if (phase === "cdn") {
@@ -245,15 +249,36 @@ try {
         await publishCdn(dir, plan, state.oss);
       } else {
         await checkPointers(plan.files["native/latest.json"]);
+        // A repair checkout may be shallow and several commits ahead of the release.
+        if (tip !== source && spawnSync("git", ["cat-file", "-e", source]).status !== 0)
+          execFileSync("git", ["fetch", "--no-tags", "--depth=1", "origin", source]);
+        const original = skillObjects(source, plan.version);
+        const currentSkills = tip === source ? original : skillObjects(tip, plan.version);
+        const scope = skillScope({ source, tip, target, original, current: currentSkills });
+        await syncReleaseSkills({ ...scope, canSync: () => currentTip() === tip });
         currentTip();
         change((current) => {
           assert.deepEqual(current, state);
-          return { ...current, done: true };
+          return { ...current, skillsSource: scope.skillsSource, done: true };
         });
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          try {
+            appendFileSync(
+              process.env.GITHUB_STEP_SUMMARY,
+              releaseSummary(receipt, Number(process.env.RECEIPT_PR)),
+            );
+          } catch {
+            console.warn("::warning::发布已完成，写入运行摘要失败");
+          }
+        }
       }
     } else if (phase === "github-pointer") {
       assert.equal(state.oss, null);
-      change((state) => ({ ...state, github: true }));
+      const githubReleaseId = verifyVersionRelease(plan, repo, {
+        requireDraft: true,
+        expectedId: state.githubReleaseId,
+      });
+      change((current) => ({ ...current, github: true, githubReleaseId }));
     } else if (phase === "oss-reserve") {
       const predecessor = await previousPointers(plan);
       change((state) => {
@@ -283,7 +308,7 @@ try {
         assert.equal(stopped.repository.full_name, repo);
         assert.equal(stopped.id, Number(runId));
         assert.equal(stopped.run_attempt, Number(attempt));
-        assert.equal(stopped.path, ".github/workflows/prepare-release.yml");
+        requireDeliveryWorkflow(stopped, true);
         assert.equal(
           stopped.event,
           execution === receipt.runId + "/" + receipt.attempt
@@ -323,18 +348,18 @@ try {
       }
     } else if (phase.startsWith("npm-")) {
       assert.ok(state.oss?.complete && !state.cdnExecution);
-      verifyStableRelease(plan, repo);
+      verifyVersionRelease(plan, repo, { expectedId: state.githubReleaseId });
       if (phase === "npm-confirm") {
         change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
       } else {
-        await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+        await publishNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
           planOnly: phase === "npm-plan",
-          stagedInRun,
+          recovery,
+          selector: target === "npm" ? process.env.ITEM : "all",
+          verifyOnly: target === "promote",
         });
       }
     } else {
-      if (phase === "npm")
-        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
       if (phase === "github") {
         assert.equal(state.oss, null, "GitHub assets already sealed");
         // A tag creation race is resolved by observing the authoritative ref.
@@ -358,18 +383,9 @@ try {
         const commit = t.type === "tag" ? api("git/tags/" + t.sha).object : t;
         assert.equal(commit.type, "commit");
         assert.equal(commit.sha, source);
-        let release;
-        try {
-          release = gh(
-            "release",
-            "view",
-            plan.tag,
-            "--repo",
-            repo,
-            "--json",
-            "tagName,isPrerelease,isDraft",
-          );
-        } catch {
+        let release = getRelease(plan.tag, repo);
+        if (!release) {
+          assert.equal(state.githubReleaseId, undefined, "Recorded release disappeared");
           const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
             .split(/^## /m)
             .find((s) => s.startsWith("[" + plan.version + "]"));
@@ -390,37 +406,15 @@ try {
               body,
             );
           } catch {}
-          release = gh(
-            "release",
-            "view",
-            plan.tag,
-            "--repo",
-            repo,
-            "--json",
-            "tagName,isPrerelease,isDraft",
-          );
+          release = getRelease(plan.tag, repo);
         }
-        assert.deepEqual(JSON.parse(release), {
-          tagName: plan.tag,
-          isPrerelease: plan.prerelease,
-          isDraft: true,
-        });
+        assert.ok(release?.draft && !release.prerelease, "Expected a stable draft");
+        if (state.githubReleaseId !== undefined) assert.equal(release.id, state.githubReleaseId);
       }
-      const names =
-        phase === "npm"
-          ? ALL_PACKAGES.map((p) => p.name)
-          : [...matrixAssetNames(plan.version), "SHA256SUMS"];
-      const selected = selector === "all" ? names : [selector];
-      assert.ok(selected.every((x) => names.includes(x)));
-      for (const item of selected) {
-        const status =
-          phase === "npm"
-            ? await deliverNpmArchive(dir, plan, item, { recovery })
-            : await deliverGithubAsset(dir, plan, item, repo);
-        console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
-      }
+      await deliverGithubAssets(dir, plan, selector, repo, (result) => {
+        console.log(JSON.stringify({ phase, ...result, digest, source, artifactId }));
+      });
     }
   }
-} finally {
-  rmSync(dir, { recursive: true, force: true });
 }
+await deliver();

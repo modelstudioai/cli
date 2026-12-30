@@ -62,7 +62,10 @@ test("Memory reference contains every registered Memory command only in its owni
     .sort();
   expect(expectedCommands.length).toBeGreaterThan(0);
 
-  const reference = readFileSync(join(memorySkillDirectory, "reference/memory.md"), "utf8");
+  const reference = readFileSync(
+    join(memorySkillDirectory, "references/commands/memory.md"),
+    "utf8",
+  );
   const syncReference = reference
     .split(/^### /m)
     .find((section) => section.startsWith("`bl memory sync`\n"));
@@ -74,13 +77,15 @@ test("Memory reference contains every registered Memory command only in its owni
     .sort();
   expect(documentedCommands).toEqual(expectedCommands);
 
-  const index = readFileSync(join(memorySkillDirectory, "reference/index.md"), "utf8");
+  const index = readFileSync(join(memorySkillDirectory, "references/commands/index.md"), "utf8");
   for (const commandPath of expectedCommands) {
     expect(index).toContain(`\`${commandPath}\``);
   }
-  expect(existsSync(join(repositoryRoot, "skills/bailian-cli/reference/memory.md"))).toBe(false);
+  expect(existsSync(join(repositoryRoot, "skills/bailian-cli/references/commands/memory.md"))).toBe(
+    false,
+  );
   const hubIndex = readFileSync(
-    join(repositoryRoot, "skills/bailian-cli/reference/index.md"),
+    join(repositoryRoot, "skills/bailian-cli/references/commands/index.md"),
     "utf8",
   );
   expect(hubIndex).not.toContain("`bl memory ");

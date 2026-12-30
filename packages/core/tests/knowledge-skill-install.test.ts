@@ -36,24 +36,29 @@ async function archive(files: Record<string, Buffer>): Promise<Buffer> {
   return brotliCompressSync(Buffer.concat(chunks));
 }
 
-test("actual knowledge and protocol archives install with all reference bytes intact", async () => {
+test("all repository skill archives install with all reference bytes intact", async () => {
   const configDirectory = mkdtempSync(join(tmpdir(), "knowledge-skill-install-"));
   const savedConfigDirectory = process.env.BAILIAN_CONFIG_DIR;
   process.env.BAILIAN_CONFIG_DIR = configDirectory;
   try {
-    for (const name of ["bailian-protocol", "bailian-knowledge"]) {
+    for (const entry of readdirSync(skillRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("bailian-")) continue;
+      const name = entry.name;
       const files = collectFiles(join(skillRoot, name));
       if (name === "bailian-knowledge") {
         expect(Object.keys(files).sort()).toEqual([
           "SKILL.md",
-          "reference/index.md",
-          "reference/knowledge.md",
-          "reference/kscli.md",
-          "references/bindings.md",
-          "references/maintenance.md",
-          "references/setup.md",
+          "references/commands/index.md",
+          "references/commands/knowledge.md",
+          "references/commands/kscli.md",
+          "references/guides/bindings.md",
+          "references/guides/maintenance.md",
+          "references/guides/setup.md",
         ]);
       }
+      // An update must replace the old tree, including obsolete reference paths.
+      const oldFiles = { "SKILL.md": files["SKILL.md"], "reference/old.md": Buffer.from("old") };
+      await installSkillFromBuffer(name, await archive(oldFiles));
       await installSkillFromBuffer(name, await archive(files));
       const installed = join(configDirectory, "skills", name);
       expect(validateSkillDir(installed, name).name).toBe(name);

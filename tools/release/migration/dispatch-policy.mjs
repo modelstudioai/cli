@@ -14,12 +14,3 @@ export function validateSelection(destination, item, version) {
       : [...matrixAssetNames(version), "SHA256SUMS"];
   assert.ok(item === "all" || names.includes(item), "Unknown repair item");
 }
-
-export function requireDistTagOidc(version) {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
-  assert.ok(
-    m &&
-      ((Number(m[1]) === 11 && Number(m[2]) >= 21) || (Number(m[1]) === 12 && Number(m[2]) >= 2)),
-    "Expected an OIDC dist-tag capable npm CLI (11.21+ or 12.2+)",
-  );
-}

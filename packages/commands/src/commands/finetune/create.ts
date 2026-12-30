@@ -5,7 +5,7 @@ import {
   detectModality,
   getProfile,
   resolveProfileForAudioModel,
-  fetchModelCapability,
+  findModelCapability,
   listSupportedTrainingTypes,
   preflightBatchSizeGate,
   validateFineTuneHyperParameterOverrides,
@@ -29,7 +29,6 @@ import {
   DEFAULT_OSS_MOUNT_REGION,
   isOssMountToken,
   parseOssMountUri,
-  type HttpDeps,
   type CommandContext,
   type CreateFineTuneRequest,
   type FineTuneDatasetDescriptor,
@@ -957,9 +956,6 @@ async function runCreate<F extends FlagsDef>(
   ctx: CommandContext<F>,
 ): Promise<void> {
   const { settings } = ctx;
-  const diagnostics: Pick<HttpDeps, "debug"> = {
-    debug: (diagnostic) => ctx.output.debug(diagnostic),
-  };
   const flags = ctx.flags as Record<string, unknown>;
   const model = flags.baseModel as string;
   const datasetsRaw = flags.datasets as string;
@@ -1296,9 +1292,12 @@ async function runCreate<F extends FlagsDef>(
   // login required); on lookup failure (network / 401 / etc.) we fall back
   // to letting the server decide rather than blocking the submit.
   if (!settings.dryRun && !profile.shouldSkipCapabilityCheck(modality)) {
-    let capability: Awaited<ReturnType<typeof fetchModelCapability>> | undefined;
+    let capability: Awaited<ReturnType<typeof findModelCapability>> | undefined;
     try {
-      capability = await fetchModelCapability(settings, model, diagnostics, ctx.client.baseUrl);
+      capability = await findModelCapability(
+        (api, data) => ctx.client.consoleAnonymous(api, data, { followModelRegion: true }),
+        model,
+      );
     } catch (error) {
       ctx.output.warning({
         code: "TRAINING_CAPABILITY_LOOKUP_FAILED",

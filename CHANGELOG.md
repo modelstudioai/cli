@@ -6,6 +6,155 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.30.0] - 2026-12-28
+
+### Diagnostics
+
+- [Added] **Local checkup**: New `bl doctor` checks PATH, version, compatibility, config and credential presence offline; `bl doctor agent [--host <id>]` checks skill links and managed MCP registrations. No network, no writes.
+- [Added] **Credential verification**: `bl doctor auth [--type api-key|console|openapi]` verifies credentials online with read-only, non-billable probes; it never refreshes tokens or writes config. OpenAPI credentials are reported as not verified.
+- [Added] **Account evidence**: `bl doctor account [--model <model>]` reads identity, workspaces, free-tier quota, plan usage and team seats read-only. Console fields need an existing session; one failed field does not hide the rest.
+- [Added] **Script-readable reports**: JSON `findings[]` carries fixed `id`, `status` and `reasonCode`. Exit 1 only means a top-level `fail`; exit 0 does not mean every check passed — `unknown` is unverified.
+
+### Agent integration
+
+- [Changed] **Codex credential isolation (Breaking change)**: `bl config agent --agent codex` no longer writes the key into Codex's global `~/.codex/auth.json`; it now uses a provider-only credential file. Re-run the command to migrate; existing configs keep working until then.
+- [Changed] **Codex version requirement (Breaking change)**: The default responses protocol now requires Codex >= 0.118.0 and Node.js on PATH; detected older versions are rejected. Legacy Codex <= 0.80.0 can use `--wire-api chat`.
+- [Fixed] **Project-local Codex binaries**: Version detection no longer executes `codex` found inside the project or via relative PATH entries (symlink targets included); such installs are treated as unknown.
+
+## [2.29.0] - 2026-12-28
+
+### Skills
+
+- [Added] **Evaluation and ops skills**: New `bailian-eval` and `bailian-ops` skills index command manuals and scenario guides by task; `bl skill init` installs them with the family.
+- [Added] **QwenWork install target**: Skill commands detect QwenWork (`~/.qwenworkcn`) apart from Qwen Code; use `--agent qwenwork`. Independently installed QwenWork skills are preserved with a `QWENWORK_SKILL_PRESERVED` warning.
+- [Changed] **Command manual ownership**: eval, monitor, log, alert, doctor, ticket and quota manuals move to the new skills; cmodel moves to bailian-finetune. Refresh installed skills with `bl skill update --source oss`.
+- [Changed] **On-demand skill installation**: When a task needs a missing domain skill, agents ask once and install only that skill (`bl skill add --name <skill> --agent <agent-id> --scope <scope>`); when skipped, they continue with `--help`.
+- [Changed] **Per-skill version checks**: Each official skill's version is checked on first use; agents ask before updating and re-verify afterwards instead of refreshing silently.
+
+### CLI updates
+
+- [Fixed] **Workspace setup hints**: Missing-workspace errors suggested the invalid `config set workspace_id <id>`; they now show the working `config set --key workspace_id --value <id>`.
+- [Fixed] **Help matches real commands**: Hints and examples now use actual paths such as `flow-agent workflow save` and `deploy text create`; `log trace get --hours` documents its real 24-hour default; `speech synthesize` usage marks `--voice` required.
+
+## [2.28.0] - 2026-12-25
+
+### Music generation
+
+- [Added] **Music creation commands**: New `bl music generate`, `bl music ref`, `bl music edit` and `bl music task get` create music from text, create from reference audio, edit existing tracks and query or download tasks with HappyShrimp 2.0.
+- [Added] **Lyrics and reference audio**: `--lyrics`/`--title` set custom lyrics and song title; `--audio` takes up to 3 MP3/WAV inputs (320 KB–25 MB, 10–600 s); `--ref-audios` adds tags and paired start/end milliseconds.
+- [Added] **Saving and async runs**: By default waits and saves MP3 under `music/`; `--download` ending in `.wav` saves WAV. `--async` only submits; query later with `music task get` on the same workspace. Download links expire in 24 hours.
+- [Added] **Requirements**: Beijing workspace endpoint only (`--base-url`); activate HappyShrimp separately on the China site. The default watermark is audible in the audio.
+
+### Document parsing
+
+- [Added] **Local file input**: `--file-url` on `bl parsex parse submit` / `extract submit` now accepts local paths and uploads to Console OSS before submission. Upload needs `bl auth login --oauth`; files stay in OSS after submission.
+
+### Image & video generation
+
+- [Added] **Activation guidance**: On `AccessDenied.Unpurchased` for Wan/Happy models, errors now include the Model Service Management link; FAILED task lookups still exit 0 with a new JSON `hint` field.
+- [Changed] **Resolution tier docs**: `--resolution` help now lists 480P/720P/1080P tiers per model (4K only on happywan-prime; wan2.7 only 720P/1080P); validation unchanged.
+
+### Auth
+
+- [Fixed] **Pinned shared endpoints reject before key creation**: When config pins a shared endpoint but the model needs a workspace, the usage error now comes before automatic API-key creation. Set `--base-url` to the workspace API Host or sign in to Console with a workspace ID.
+
+### Skills
+
+- [Changed] **Activation wait rule**: On `AccessDenied.Unpurchased`, bailian-gen must include the Model Service Management link and wait for the user to confirm activation before retrying, instead of switching models or generating local substitutes.
+
+### CLI updates
+
+- [Fixed] **Telemetry drops local paths**: The `--download` flag is now recorded as download intent (`true`) in telemetry instead of the local path.
+
+## [2.27.1] - 2026-12-24
+
+### Usage & billing
+
+- [Fixed] **Analysis keeps verified results**: When some interpretations fail verification, `bl usage analyze` / `bl billing analyze` no longer fail or discard everything; only unverified statements are omitted and figures are kept. Check JSON `status`: `partial` means omissions, listed in `issues`.
+- [Fixed] **Usage query date and split hints**: For ranges before 2026-09-01, retry suggestions now use granularity-matched `--start`/`--end`; over-limit errors advise splitting at the same granularity (bounds inclusive, limits unchanged); hour/minute spans no longer miscount across daylight-saving transitions.
+
+### Auth
+
+- [Fixed] **OAuth session recovery**: An interrupted OAuth refresh no longer forces re-login: the next command re-reads the session, adopts credentials another process renewed, or retries once if only the old token remains. Re-login is needed only when the server rejects the token.
+- [Fixed] **Console read-only retry**: When a console token is rejected mid-request, read-only queries (workspace list, free-tier quota, model list, plan usage) renew it under the same OAuth identity and retry once in-command; writes are not auto-retried.
+
+## [2.27.0] - 2026-12-23
+
+### Diagnosis
+
+- [Added] **One-message diagnosis**: `bl doctor ask "question"` (or `--message`) answers questions and diagnoses errors; with an API key, qwen4-max plans evidence collection (paid calls), picks a 1–30-day look-back window, and cites documentation.
+- [Added] **Offline error-code routing**: Without an API key, messages containing an error code or HTTP status route fully offline against the installed bailian-docs-llm-wiki (zero network); unmatched codes are never interpreted.
+- [Added] **Redacted support package**: `bl doctor export` builds a support package from the last (or `--report`) diagnosis with only error codes, request ids and the check summary; request/response bodies and auth headers are excluded.
+
+### Tickets
+
+- [Added] **Ticket management**: The new `bl ticket` family lists, creates, replies to, reopens, closes and rates Alibaba Cloud tickets; needs OpenAPI credentials — `auth login --oauth` suffices.
+- [Added] **Submission confirmation and site isolation**: create/reply/reopen/close/evaluate are high-risk: scripts need `--yes`, `--dry-run` previews; endpoints follow `--console-site`, and tickets are not shared between the China and international sites.
+- [Added] **Diagnosis-to-ticket handoff**: Every `doctor ask` answer ends with a ticket command pre-filled from the question; run it only if the answer is unsatisfying.
+
+### Logs
+
+- [Changed] **Single-request default window**: `bl log audit get` / `bl log inference get` now look back 15 days instead of 24 hours when no time flags are given; explicit `--hours`/`--start-time` behavior is unchanged.
+
+### Skills
+
+- [Added] **skill_fanout switch**: After `bl config set --key skill_fanout --value false`, `skill init/add/update` install only under `~/.bailian/skills` without linking agents; explicit `--agent` still installs into that agent.
+- [Changed] **Wiki auto-sync no longer links agents**: The advisor's silent docs-wiki sync only refreshes the copy under `~/.bailian/skills`; run `bl skill add --name bailian-docs-llm-wiki` to link it into agents.
+- [Fixed] **Over-length skill descriptions**: bailian-cli and bailian-finetune SKILL.md descriptions exceeded the 1024-character Agent Skills limit and were rejected by validators; trimmed, with a regression guard test.
+
+## [2.26.0] - 2026-12-23
+
+### Usage & billing
+
+- [Added] **AI usage and billing analysis**: `bl usage analyze` / `bl billing analyze` compare the last 1–31 days (default 7, UTC+8) with the previous period in one paid Chat call; the default model is `qwen4-max`, independent of the default text model, override with `--analysis-model`.
+- [Added] **Reports and offline reuse**: `--report file.html|pdf` writes a visual report (PDF needs local Chrome/Chromium; Edge on Windows) and never overwrites existing files; live reads need OpenAPI credentials, `--input` reuses query JSON offline.
+
+### Monitoring
+
+- [Added] **Stability review**: `bl monitor summary` summarizes the last 30 days (max 31) of model calls read-only: totals, failing models, cause classification, evidence and prioritized todos; `--depth quick|standard|deep` controls depth, missing data is unknown, times use the machine timezone.
+- [Added] **Script gating and archiving**: `--fail-on warning|alert` exits non-zero after printing the report; `--out` archives the JSON report without overwriting existing files; `--sample` without `--depth` runs deep.
+
+### MCP
+
+- [Changed] **Region routing and fail-fast checks**: On international sites, MCP management and `bl mcp tool` commands fail before any request with guidance to use a Beijing workspace; `bl mcp tools`/`bl mcp call` require an explicit trusted `--url` (it receives your API key). Beijing defaults and explicit `--base-url` are unchanged.
+
+### Skills
+
+- [Added] **Public catalog without credentials**: `bl skill search --source oss` searches the public OSS registry without a workspace or API key; international sites default to OSS. `bl skill list` merges store and OSS by default, with separate rows per source and `local` for untracked directories.
+- [Changed] **Updates cover both catalogs by default (Breaking change)**: `bl skill update` and `--all` now update store and OSS installs together and need an API key when store installs exist; use `--source oss` or `--name all` for OSS only, `--source store` for store only. International sites remain OSS-only.
+- [Changed] **Source value renamed cloud to store (Breaking change)**: JSON `source` in `skill list`/`skill get` is now `store`; `skill update` rows gain `source` (`store`/`oss`); combined `skill list` adds `registries.store/oss`. `--source cloud` still works. Scripts must match `store`.
+- [Fixed] **SkillLocation type export**: `bailian-cli-core` now exports the `SkillLocation` type used by skill catalog declarations.
+
+## [2.25.0] - 2026-12-17
+
+### Usage & billing
+
+- [Added] **Usage and cost queries**: Query usage with `bl usage overview/models/trend/breakdown/dimensions` and costs with `bl billing overview/trend/details/breakdown/dimensions`; supports filters, grouping and pagination with OpenAPI credentials (AK/SK or Aliyun OAuth).
+- [Added] **Billing detail export**: `bl billing export` waits and downloads by default; `--async` only submits. Resume or download with `bl billing export get --task-id <id>`; list records with `bl billing export list`.
+- [Deprecated] **Legacy usage commands**: `usage free/freetier/stats/summary` still work and point to `benefit free-tier`, `benefit free-tier free-quota-only` and `usage overview`/`usage models`. Pass `--workspace-id` explicitly to keep the original workspace scope.
+
+### Free tier
+
+- [Added] **Account-wide query and switch**: `bl benefit free-tier` queries balances, expiry and auto-stop status across the account with filters and pagination; `bl benefit free-tier free-quota-only` changes the switch and requires explicit `--on`/`--off` plus `--yes`.
+- [Fixed] **Large-account queries**: Free-tier quotas and auto-stop statuses are queried in batches of up to 100 models and split automatically on server limits, so large accounts no longer fail the whole batch.
+
+### Training & deployment
+
+- [Added] **Singapore region**: `bl cmodel import` supports Singapore (ap-southeast-1) with the host following the profile endpoint; the training capability pre-check follows the endpoint region unless a console region is set explicitly.
+- [Changed] **RL region check**: `bl finetune rl` commands fail fast on non-Beijing official endpoints with a hint to use a cn-beijing profile, instead of failing after submission.
+
+### Workspace
+
+- [Changed] **Init confirmation and credentials (Breaking change)**: `bl workspace init` is now high-risk; scripts must add `--yes` (otherwise exit code 7). It uses saved OpenAPI credentials (AK/SK or Aliyun OAuth) by default; explicit AK/SK still works, and `--dry-run` previews.
+
+### Speech synthesis
+
+- [Fixed] **Timeout covers downloads**: In non-streaming `bl speech synthesize`, the timeout now also bounds audio downloads; on timeout all concurrent requests and downloads are aborted and the command exits with a timeout error instead of waiting indefinitely.
+
+### Skills
+
+- [Added] **Usage & billing skill**: `bl skill init` now installs `bailian-usage-and-billing`; the shared protocol adds capability-reach (T1/T2/T3) and related-capability recommendation rules.
+
 ## [2.24.0] - 2026-12-16
 
 ### Model defaults

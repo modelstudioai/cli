@@ -4,6 +4,8 @@ import { basename } from "path";
 import { BailianError, ExitCode, httpTransport, type Client } from "bailian-cli-core";
 import { unwrapConsoleResponse } from "bailian-cli-core";
 
+export const OSS_POLICY_API = "zeldaEasy.bmp.ossRpcService.getOssPostPolicy";
+
 export interface OssUploadResult {
   fileKey: string;
   url: string;

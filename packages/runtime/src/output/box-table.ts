@@ -102,6 +102,11 @@ function solidHeaderBar(plain: string, level: ColorLevel, chrome: Rgb): string {
   return `\x1b[1;${fgCode};${bgCode}m${plain}\x1b[0m`;
 }
 
+/** Apply the same color-depth aware header to tables with custom layouts. */
+export function renderTableHeader(plain: string, out = process.stdout): string {
+  return solidHeaderBar(plain, colorLevel(out), CHROME_RGB);
+}
+
 export interface BarColumn {
   /** Zero-based index of the column rendered as a gauge. */
   index: number;

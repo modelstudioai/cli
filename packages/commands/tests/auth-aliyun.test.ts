@@ -519,6 +519,7 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
         productCode: "p_efm",
         switchUserType: 3,
         consoleSite: "BAILIAN_ALIYUN",
+        cli: { channel: "bailian-cli", tags: { t1: "public", t2: "bl", t3: "test" } },
       },
     },
   });

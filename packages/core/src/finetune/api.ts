@@ -158,7 +158,7 @@ export async function getFineTuneLogs(
 export interface GetFineTuneParamsParams {
   /** Base model ID, e.g. qwen3-14b. */
   inputModel: string;
-  /** Server training_type: sft | efficient_sft | dpo_full | dpo_lora | cpt. */
+  /** Server training_type: sft | efficient_sft | dpo_full | dpo_lora | cpt | pg_opd | pg_opd_lora. */
   trainingType: string;
   /** MTU spec code; forwarded when present (resource params queries). */
   mtuSpecCode?: string;
@@ -206,7 +206,7 @@ export async function getFineTuneParams(
 export interface ListPresetDatasetsParams {
   /** Base model ID (e.g. qwen3-8b), or a platform fine-tuned model for continued training. */
   inputModel: string;
-  /** Server training_type: sft | efficient_sft | dpo_full | dpo_lora | cpt. */
+  /** Server training_type: sft | efficient_sft | dpo_full | dpo_lora | cpt | pg_opd | pg_opd_lora. */
   trainingType: string;
   /**
    * Base-model training config version. Omit for the latest applicable one; for

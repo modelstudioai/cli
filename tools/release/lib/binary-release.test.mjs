@@ -150,14 +150,12 @@ export function createDraftRelease(options) {
     options.assets.map((path) => basename(path)),
   ]);
 }
-export function publishDraft(tag) {
-  globalThis.__releaseCalls.push(["publishDraft", tag]);
+export function verifyVersionRelease(plan,repo,opts) {
+  globalThis.__releaseCalls.push([opts.publish ? "publishDraft" : "verify", plan.tag]);
+  return 1;
 }
 export function deleteDraftRelease(tag) {
   globalThis.__releaseCalls.push(["deleteDraft", tag]);
-}
-export function verifyReleaseAssets(tag) {
-  globalThis.__releaseCalls.push(["verify", tag]);
 }
 `,
   );

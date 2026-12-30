@@ -42,9 +42,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        'Fields you omit keep their current values (server-side OVERLAY merge). Clear all custom limits with the "quota delete" command instead.',
+        'Fields you omit keep their current values (server-side OVERLAY merge). Clear all custom limits with the "monitor quota delete" command instead.',
       "zh-CN":
-        "未指定的字段将保留当前值（服务端 OVERLAY 合并）。清除全部自定义限流配置请改用 “quota delete” 命令。",
+        "未指定的字段将保留当前值（服务端 OVERLAY 合并）。清除全部自定义限流配置请改用 “monitor quota delete” 命令。",
     },
     {
       "en-US":

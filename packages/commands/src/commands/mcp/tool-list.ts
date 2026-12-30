@@ -1,10 +1,12 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { defineCommand } from "bailian-cli-core";
 import { validateServer } from "./server-management.ts";
 import { listServerTools, toolServerFlag } from "./tool-response.ts";
 
 export default defineCommand({
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   description: {
     "en-US": "List a Bailian MCP server's tools and input schemas via OpenAPI",
     "zh-CN": "通过百炼 OpenAPI 列出指定 MCP 服务的工具及入参定义",

@@ -14,6 +14,7 @@ catalog:
   csv-stringify: ^6.9.0
   json5: ^2.2.3
   marked: ^15.0.12
+  parse5: ^7.3.0
   smol-toml: ^1.4.2
   tar-stream: ^3.2.0
   tsx: ^4.23.0

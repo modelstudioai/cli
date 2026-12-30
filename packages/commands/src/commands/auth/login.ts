@@ -21,11 +21,7 @@ import {
   runConsoleLogin,
   runConsoleTokenLogin,
 } from "./login-console.ts";
-import {
-  openApiPasteCommand,
-  resolveAkskGuideUrl,
-  runOpenApiGuide,
-} from "./login-openapi-guide.ts";
+import { runOpenApiGuide } from "./login-openapi-guide.ts";
 
 const LOGIN_MODE_HINT =
   "Choose exactly one login mode: --api-key, --console, --open-api, or --oauth. / 请恰好选择一种登录方式：--api-key、--console、--open-api 或 --oauth。";
@@ -463,75 +459,11 @@ export default defineCommand({
             ExitCode.USAGE,
           );
         }
-        const guideUrl = resolveAkskGuideUrl(site);
-        // Global `--config` lives in settings, not command flags; recoveryConfigName
-        // is set for an explicit flag or an active named profile.
-        const pasteConfig = settings.recoveryConfigName?.trim() || undefined;
-        const paste = openApiPasteCommand(ctx.identity, { site, config: pasteConfig });
-        if (settings.dryRun) {
-          ctx.output.result(
-            {
-              action: "auth.login",
-              method: "open-api-guide",
-              url: guideUrl,
-              paste_command: paste,
-              no_browser: !!flags.noBrowser,
-              config_file: store.path,
-            },
-            {
-              text: ctx.localize(
-                flags.noBrowser
-                  ? {
-                      "en-US": `Would print the AccessKey setup URL and follow-up command without opening a browser:\n${guideUrl}\n${paste}`,
-                      "zh-CN": `将打印 AccessKey 配置地址与后续命令，不自动打开浏览器：\n${guideUrl}\n${paste}`,
-                    }
-                  : {
-                      "en-US": `Would open the AccessKey setup URL in your browser and print the follow-up command:\n${guideUrl}\n${paste}`,
-                      "zh-CN": `将在浏览器中打开 AccessKey 配置地址并打印后续命令：\n${guideUrl}\n${paste}`,
-                    },
-              ),
-            },
-          );
-          return;
-        }
-        const { url, browserOpened } = await runOpenApiGuide(deps, {
+        await runOpenApiGuide(deps, {
           site,
-          config: pasteConfig,
+          config: settings.recoveryConfigName,
           noBrowser: flags.noBrowser,
         });
-        ctx.output.result(
-          {
-            action: "auth.login",
-            method: "open-api-guide",
-            url,
-            no_browser: !!flags.noBrowser,
-            browser_opened: browserOpened,
-            config: settings.configName ?? "default",
-            config_file: store.path,
-          },
-          {
-            text: ctx.localize(
-              flags.noBrowser
-                ? {
-                    "en-US": "Browser not opened automatically. Open the URL above manually.",
-                    "zh-CN": "未自动打开浏览器，请手动打开上方地址。",
-                  }
-                : browserOpened
-                  ? {
-                      "en-US": "Opened the setup page in your default browser.",
-                      "zh-CN": "已在默认浏览器打开引导页面。",
-                    }
-                  : {
-                      // The warning above already carries the errno reason and the
-                      // manual-open instruction, so the status line reports what is
-                      // still usable instead of repeating that the browser did not open.
-                      "en-US":
-                        "Guide URL and follow-up command printed above; paste your AccessKey after finishing the guide.",
-                      "zh-CN": "已打印引导地址与后续命令，完成引导后粘贴 AccessKey 即可。",
-                    },
-            ),
-          },
-        );
         return;
       }
 
@@ -572,7 +504,7 @@ export default defineCommand({
       const accountUid = await validateConsoleAccessToken(
         { ...target, ...(gateway ? { gateway } : {}), token: accessToken },
         effectiveSettings,
-        { debug: deps.debug },
+        { identity, debug: deps.debug },
       );
       await store.login({
         access_key_id: flags.accessKeyId,

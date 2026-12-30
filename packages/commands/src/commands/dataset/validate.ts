@@ -1,8 +1,6 @@
 import {
   defineCommand,
-  validateDataset,
   validateEvalDataset,
-  parseDatasetSchemaFlag,
   resolveDatasetMaxBytesForFile,
   isEvalDatasetSchema,
   EVAL_DATASET_SCHEMA_NAMES,
@@ -10,6 +8,7 @@ import {
   ExitCode,
   type FlagsDef,
 } from "bailian-cli-core";
+import { preValidateDataset } from "./shared.ts";
 
 const EVAL_SCHEMA_CHOICES = EVAL_DATASET_SCHEMA_NAMES.join("|");
 
@@ -32,10 +31,18 @@ const VALIDATE_FLAGS = {
   },
   schema: {
     type: "string",
-    valueHint: "<s>",
+    valueHint: "<name|numCode|alias>",
     description: {
-      "en-US": `Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "tts-eval" (qwen-audio-tts evaluation set), "image" (image generation), "video" (video generation), or an evaluation set format: ${EVAL_SCHEMA_CHOICES}. Default auto-detects per record (training formats only).`,
-      "zh-CN": `记录 Schema："chatml"（SFT）、"dpo"（chosen/rejected）、"cpt"（原始文本）、"decision"（state/questions 决策数据）、"tts"（音频）、"tts-eval"（qwen-audio-tts 评测集）、"image"（图片生成）、"video"（视频生成），或评测集格式：${EVAL_SCHEMA_CHOICES}。默认逐条自动识别（仅训练格式）。`,
+      "en-US": `Dataset type: a type name from the dataset type configuration (e.g. train_sft), its number (e.g. 0), a legacy alias (chatml, dpo, cpt, decision, tts, tts-eval, image, video), or an evaluation set format: ${EVAL_SCHEMA_CHOICES}. Omit to recognize the type from the first record.`,
+      "zh-CN": `数据集类型：类型配置中的名称（如 train_sft）、编号（如 0）、旧版别名（chatml、dpo、cpt、decision、tts、tts-eval、image、video），或评测集格式：${EVAL_SCHEMA_CHOICES}。省略时按首条记录自动判型。`,
+    },
+  },
+  refreshTypeConfig: {
+    type: "switch",
+    description: {
+      "en-US":
+        "Refresh the dataset type configuration from the console before validating (needs a console login); otherwise the cached snapshot is reused",
+      "zh-CN": "校验前从控制台刷新数据集类型配置（需已登录控制台）；否则复用本地缓存的快照",
     },
   },
 } satisfies FlagsDef;
@@ -48,7 +55,7 @@ export default defineCommand({
   },
   // 纯本地校验，不触网、不需 API key（与 `pipeline validate` 一致）。
   auth: "none",
-  usageArgs: `--file <path> [--full-validate] [--schema <chatml|dpo|cpt|decision|tts|tts-eval|image|video|${EVAL_SCHEMA_CHOICES}>]`,
+  usageArgs: `--file <path> [--full-validate] [--schema <name|numCode|alias|${EVAL_SCHEMA_CHOICES}>] [--refresh-type-config]`,
   flags: VALIDATE_FLAGS,
   exampleArgs: [
     "--file train.jsonl",
@@ -62,8 +69,22 @@ export default defineCommand({
     "--file train.jsonl --output json",
     "--file evaluation.jsonl --schema eval-chatml --full-validate",
     "--file vision-evaluation.zip --schema eval-vision",
+    "--file train.jsonl --schema train_sft",
+    "--file audio.zip --schema 10 --refresh-type-config",
   ],
   notes: [
+    {
+      "en-US":
+        "Without --schema the dataset type is recognized from the first record of the main file (data.jsonl inside ZIPs) using the dataset type configuration's detection rules (higher priority first; several matches at one level are an ambiguity error, no match is unrecognized — pass --schema in both cases). The configuration is cached locally and refreshed through the console when stale; without any configuration the legacy per-record detection is used with a warning.",
+      "zh-CN":
+        "省略 --schema 时按主文件（ZIP 内为 data.jsonl）首条记录、依据数据集类型配置的识别规则判型（优先级高者先查；同级多个命中报歧义，全部未命中报无法识别——两者均需显式 --schema）。配置缓存在本地、过期时经控制台刷新；完全没有配置时回退旧版逐条识别并给出警告。",
+    },
+    {
+      "en-US":
+        "Recognition only checks field presence; values are checked afterwards by the type's public JSON Schema and its registered specialized checks. The CLI does not decide training/validation formats or produce isValid — a local pass does not guarantee the formal import succeeds.",
+      "zh-CN":
+        "判型只看字段是否存在，取值由该类型的公共 JSON Schema 与已登记的专用检查负责。CLI 不判断训练/验证格式，也不产出 isValid——本地通过不等于正式导入一定成功。",
+    },
     {
       "en-US":
         "Default scan: every line gets a structural check, then ~160 lines (front 50, evenly spaced 100, last 10) are JSON.parsed against the active schema.",
@@ -103,13 +124,13 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const filePath = flags.file;
     const evalSchema = isEvalDatasetSchema(flags.schema) ? flags.schema : undefined;
-    const schema = evalSchema ? undefined : parseDatasetSchemaFlag(flags.schema);
     if (settings.dryRun) {
       const resultData1 = {
         action: "dataset.validate",
         file: filePath,
         full: flags.fullValidate,
-        schema: schema ?? evalSchema ?? "auto",
+        schema: flags.schema ?? evalSchema ?? "auto",
+        refresh_type_config: flags.refreshTypeConfig === true,
       };
       ctx.output.result(
         resultData1,
@@ -118,27 +139,32 @@ export default defineCommand({
       return;
     }
 
-    const result = evalSchema
+    const report = evalSchema
       ? await validateEvalDataset(filePath, {
           fullValidate: flags.fullValidate,
           schema: evalSchema,
         })
-      : await validateDataset(filePath, {
-          fullValidate: flags.fullValidate,
-          schema,
-          // Shares the limit resolution with dataset upload so both commands agree on the same file.
-          maxBytes: await resolveDatasetMaxBytesForFile(schema, filePath),
-        });
+      : (
+          await preValidateDataset(ctx, {
+            file: filePath,
+            schemaFlag: flags.schema,
+            fullValidate: flags.fullValidate,
+            refreshTypeConfig: flags.refreshTypeConfig === true,
+            // Legacy caps only apply when the configuration path is not used;
+            // shares the limit resolution with dataset upload.
+            resolveLegacyMaxBytes: (schema) => resolveDatasetMaxBytesForFile(schema, filePath),
+          })
+        ).result;
 
     ctx.output.result(
-      result,
-      ctx.settings.output === "text" ? { text: JSON.stringify(result, null, 2) } : undefined,
+      report,
+      ctx.settings.output === "text" ? { text: JSON.stringify(report, null, 2) } : undefined,
     );
 
-    if (!result.valid) {
+    if (!report.valid) {
       // Match the upload command's exit-code convention; details already printed.
       throw new BailianError(
-        `Dataset validation failed: ${result.errors.length} error(s).`,
+        `Dataset validation failed: ${report.errors.length} error(s).`,
         ExitCode.GENERAL,
       );
     }

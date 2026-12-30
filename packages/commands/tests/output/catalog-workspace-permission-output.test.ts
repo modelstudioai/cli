@@ -1,5 +1,8 @@
 import baseline from "./fixtures/catalog-workspace-permission.json" with { type: "json" };
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { enterIsolatedHome } from "e2e/isolation";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   buildSettings,
@@ -10,10 +13,17 @@ import {
   type LocalizedText,
   type ModelGroup,
 } from "bailian-cli-core";
-import { createOutputReporter } from "bailian-cli-runtime";
+import { runInProcess } from "e2e/in-process";
+import { E2E_HARNESS_IDENTITY } from "../e2e/harness/identity.ts";
+import { withHarnessUpdateFixture } from "../e2e/harness/update-fixture.ts";
+import { createCli, createOutputReporter } from "bailian-cli-runtime";
 import * as commands from "../../src/index.ts";
 
 const identity = { binName: "bl", version: "test", clientName: "test", npmPackage: "test" };
+const expectedCli = {
+  channel: "bailian-cli",
+  tags: { t1: "public", t2: identity.binName, t3: identity.version },
+};
 const modelApi = "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels";
 const schemaApi = "zeldaEasy.bmp.modelPredictRpcService.getPredictParamConfig";
 const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
@@ -128,11 +138,7 @@ const cases: Scenario[] = [
   {
     name: "workspace init",
     command: commands.workspaceInit,
-    flags: {
-      accessKeyId: "fixture-access-key",
-      accessKeySecret: "fixture-access-secret",
-      securityToken: "fixture-security-token",
-    },
+    flags: {},
     chinese: "status: ready",
   },
   {
@@ -173,7 +179,9 @@ let failing: string | undefined;
 let catalogTotal: number;
 let modelFamily: ModelGroup;
 let permissionResponse: unknown;
+let isolated: ReturnType<typeof enterIsolatedHome>;
 beforeEach(() => {
+  isolated = enterIsolatedHome();
   calls = [];
   missing = false;
   overdue = false;
@@ -287,6 +295,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.useRealTimers();
+  isolated.restore();
 });
 interface Display {
   format: "text" | "json";
@@ -317,7 +326,7 @@ async function invoke(scenario: Scenario, display: Display, flags = scenario.fla
     },
     file: { language: display.language ?? "en-US" },
     env: {},
-    configPath: "/tmp/catalog-output-no-config/config.json",
+    configPath: join(isolated.configDir, "config.json"),
   });
   const localize = (text: LocalizedText) =>
     typeof text === "string" ? text : text[display.language ?? "en-US"];
@@ -335,17 +344,31 @@ async function invoke(scenario: Scenario, display: Display, flags = scenario.fla
       },
     },
   });
+  const signer = {
+    accessKeyId: "fixture-access-key",
+    accessKeySecret: "fixture-access-secret",
+    securityToken: "fixture-security-token",
+    source: "flag" as const,
+  };
   const client = new Client({
     identity,
     settings,
     baseUrl: "https://fixture.invalid",
     apiCred: { token: "fixture-api-token", source: "flag", baseUrl: "https://fixture.invalid" },
-    consoleCred: {
-      token: "fixture-console-token",
-      region: "cn-beijing",
-      site: "domestic",
-      source: "flag",
-    },
+    ...(scenario.command.auth === "openapi"
+      ? {
+          settings: { ...settings, consoleRegion: "cn-beijing" },
+          openApiCred: signer,
+          resolveConsoleOpenApiCredential: () => signer,
+        }
+      : {
+          consoleCred: {
+            token: "fixture-console-token",
+            region: "cn-beijing",
+            site: "domestic",
+            source: "flag" as const,
+          },
+        }),
     debug: (record) => reporter.output.debug(record),
   });
   let exitCode = 0;
@@ -368,7 +391,6 @@ async function invoke(scenario: Scenario, display: Display, flags = scenario.fla
       strayOut,
       strayErr,
       exitCode,
-      accountUid: client.accountUid("console"),
     };
   } finally {
     outSpy.mockRestore();
@@ -515,6 +537,9 @@ test.each(modes)("empty workspace list keeps full result: %j", async (display) =
 test("model enrichment still requests only the trunk schema", async () => {
   const result = await invoke(cases[2]!, { format: "json", quiet: true });
   expect(result.exitCode, result.stderr).toBe(0);
+  for (const call of calls.filter((call) => call.api)) {
+    expect(call.body).toHaveProperty("cornerstoneParam.cli", expectedCli);
+  }
   expect(
     calls
       .filter((call) => call.api === schemaApi)
@@ -547,7 +572,120 @@ test.each([8, 9])("permission all switch %s keeps the server patch and result", 
     [index === 8 ? "granted" : "revoked"]: true,
   });
 });
+function runWorkspaceInit(...flags: string[]) {
+  const args = ["workspace", "init", "--output", "json", "--quiet", ...flags];
+  return runInProcess(
+    () =>
+      withHarnessUpdateFixture(() =>
+        createCli({ "workspace init": commands.workspaceInit }, E2E_HARNESS_IDENTITY).run(args),
+      ),
+    args,
+    { env: { HOME: isolated.home, BAILIAN_CONFIG_DIR: isolated.configDir, DO_NOT_TRACK: "1" } },
+  );
+}
+
+const explicitKeys = ["--access-key-id", "explicit-id", "--access-key-secret", "explicit-secret"];
+
+test.each([{ flags: [] }, { flags: explicitKeys }])(
+  "workspace init requires confirmation before any request with $flags",
+  async ({ flags }) => {
+    const result = await runWorkspaceInit(...flags);
+    expect(result.exitCode, result.stderr).toBe(7);
+    expect(JSON.parse(result.stderr).error.type).toBe("requires_confirmation");
+    expect(result.stderr).toContain("--yes");
+    expect(calls).toEqual([]);
+  },
+);
+
+test("workspace init previews without credentials or confirmation", async () => {
+  const result = await runWorkspaceInit("--dry-run");
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).apis).toContainEqual(expect.objectContaining({ api: buyApi }));
+  expect(calls).toEqual([]);
+});
+
+test("workspace init never falls back to a saved signer for an unpaired STS flag", async () => {
+  writeFileSync(
+    join(isolated.configDir, "config.json"),
+    JSON.stringify({
+      access_key_id: "saved-id",
+      access_key_secret: "saved-secret",
+    }),
+  );
+  const result = await runWorkspaceInit("--yes", "--security-token", "unpaired-sts");
+  expect(result.exitCode, result.stderr).toBe(2);
+  expect(result.stderr).toContain("--access-key-id");
+  expect(result.stderr).not.toContain("unpaired-sts");
+  expect(calls).toEqual([]);
+});
+
+test.each([
+  { flags: [], signer: "saved-id" },
+  { flags: explicitKeys, signer: "explicit-id" },
+])("workspace init binds Console and OpenAPI to $signer", async ({ flags, signer }) => {
+  const path = join(isolated.configDir, "config.json");
+  const saved = JSON.stringify({
+    access_key_id: "saved-id",
+    access_key_secret: "saved-secret",
+    access_token: "other-session",
+  });
+  writeFileSync(path, saved);
+  const result = await runWorkspaceInit("--yes", ...flags);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ status: "ready", activeServices: ["svc-one"] });
+  const sent = vi.mocked(httpTransport.fetch).mock.calls;
+  expect(calls[0]?.action).toBe("GenerateCLIAccessToken");
+  expect(calls.at(-1)?.api).toBe(commodityApi);
+  for (const [index, call] of calls.entries()) {
+    const authorization = new Headers(sent[index]![1]?.headers).get("authorization");
+    if (call.api) expect(authorization).toBe("Bearer fixture-generated-token");
+    else expect(authorization).toContain(signer);
+  }
+  expect(readFileSync(path, "utf8")).toBe(saved);
+});
+
+test("workspace init keeps the independent Console login after a failed request", async () => {
+  const path = join(isolated.configDir, "config.json");
+  const saved = JSON.stringify({
+    access_key_id: "saved-id",
+    access_key_secret: "saved-secret",
+    access_token: "other-session",
+  });
+  writeFileSync(path, saved);
+  failing = loginApi;
+  const result = await runWorkspaceInit("--yes");
+  expect(result.exitCode, result.stderr).toBe(1);
+  expect(result.stderr).toContain("original service failure");
+  expect(readFileSync(path, "utf8")).toBe(saved);
+});
+
+test("workspace init checks the OAuth BailianControl route before any exchange or write", async () => {
+  const saved = JSON.stringify({
+    aliyun_oauth: {
+      client_id: "fixture-client",
+      scope: "openid /internal/bailian/cli",
+      authorization_url: "https://authorize.example.test/authorize",
+      oauth_base_url: "https://oauth.example.test",
+      modelstudio_host: "modelstudio.example.test",
+      console_gateway: "https://console.example.test",
+      console_region: "cn-beijing",
+      session_ref: "11111111-1111-4111-8111-111111111111",
+      console_enabled: true,
+      openapi_enabled: true,
+    },
+  });
+  const path = join(isolated.configDir, "config.json");
+  writeFileSync(path, saved);
+  const preview = await runWorkspaceInit("--dry-run");
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  const result = await runWorkspaceInit("--yes");
+  expect(result.exitCode, result.stderr).toBe(2);
+  expect(result.stderr).toContain("--bailiancontrol-host");
+  expect(calls).toEqual([]);
+  expect(readFileSync(path, "utf8")).toBe(saved);
+});
 test("workspace signed steps retain order and default workspace agent", async () => {
+  const sessionCall = vi.spyOn(Client.prototype, "console");
   const result = await invoke(cases[6]!, { format: "json", quiet: true });
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual({ status: "ready", activeServices: ["svc-one"] });
@@ -560,6 +698,25 @@ test("workspace signed steps retain order and default workspace agent", async ()
     buyResultApi,
     commodityApi,
   ]);
+  for (const call of calls.filter((call) => call.api)) {
+    expect(call.body).toHaveProperty("cornerstoneParam.cli", expectedCli);
+  }
+  expect(sessionCall.mock.calls.map(([api]) => api)).toEqual([
+    loginApi,
+    buyResultApi,
+    commodityApi,
+  ]);
+  const sent = vi
+    .mocked(httpTransport.fetch)
+    .mock.calls.map(([, init]) => new Headers(init?.headers));
+  for (const [index, call] of calls.entries()) {
+    if (call.api) {
+      expect(sent[index]!.get("authorization")).toBe("Bearer fixture-generated-token");
+    } else {
+      expect(sent[index]!.get("authorization")).toContain("fixture-access-key");
+      expect(sent[index]!.get("x-acs-security-token")).toBe("fixture-security-token");
+    }
+  }
   const request = calls.find((call) => call.action === "ChangeUserPermissions")!.body as {
     data: string;
   };
@@ -585,21 +742,16 @@ test.each([false, true])("workspace overdue warning remains JSONL with quiet=%s"
     },
   ]);
 });
-test.each([
-  [{ uid: "12345", parentUid: "67890" }, "67890"],
-  [{ uid: "12345" }, "12345"],
-  [{ uid: "unknown" }, undefined],
-] as const)(
-  "workspace init attributes only its own loginInfo for %j",
-  async (account, expected) => {
-    loginIdentity = account;
-    const result = await invoke(cases[6]!, { format: "json", quiet: true });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.accountUid).toBe(expected);
-    expect(calls.filter((call) => call.api === loginApi)).toHaveLength(1);
-    expect(commands.workspaceInit.telemetryAccountSource).toBe("console");
-  },
-);
+test("workspace init authorizes the actual user even when a parent account exists", async () => {
+  loginIdentity = { uid: "12345", parentUid: "67890" };
+  const result = await invoke(cases[6]!, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls.filter((call) => call.api === loginApi)).toHaveLength(1);
+  const request = calls.find((call) => call.action === "ChangeUserPermissions")!.body as {
+    data: string;
+  };
+  expect(JSON.parse(request.data).outerKey).toBe("12345");
+});
 
 test("workspace init preserves idempotent existing-user continuation", async () => {
   existingUser = true;
@@ -613,6 +765,7 @@ test("workspace init polls activation and keeps one final result", async () => {
   vi.useFakeTimers();
   pending = true;
   const response = invoke(cases[6]!, { format: "json", quiet: true });
+  await vi.waitFor(() => expect(calls.some((call) => call.api === buyResultApi)).toBe(true));
   await vi.runAllTimersAsync();
   const result = await response;
   expect(result.exitCode, result.stderr).toBe(0);
@@ -623,6 +776,7 @@ test("workspace activation timeout preserves TIMEOUT and no success result", asy
   vi.useFakeTimers();
   neverReady = true;
   const response = invoke(cases[6]!, { format: "json", quiet: true });
+  await vi.waitFor(() => expect(calls.some((call) => call.api === buyApi)).toBe(true));
   await vi.runAllTimersAsync();
   const result = await response;
   expect(result.exitCode).toBe(5);

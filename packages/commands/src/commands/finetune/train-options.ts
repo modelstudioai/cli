@@ -2,13 +2,12 @@ import {
   defineCommand,
   BailianError,
   ExitCode,
-  fetchModelCapability,
+  findModelCapability,
   fetchModelTrainOptions,
   MODEL_TRAIN_OPTIONS_API,
   TRAINING_TYPE_MAP,
   type CommandContext,
   type FlagsDef,
-  type HttpDeps,
 } from "bailian-cli-core";
 import { resolveTrainingTypeCli, trainingTypeFlag } from "./train-options-shared.ts";
 
@@ -82,17 +81,10 @@ export default defineCommand({
       return;
     }
 
-    const diagnostics: Pick<HttpDeps, "debug"> = {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    };
-    const options = await fetchModelTrainOptions(
-      ctx.client.console.bind(ctx.client),
-      flags.baseModel,
-      trainingType,
-    );
+    const options = await fetchModelTrainOptions(ctx.client.console, flags.baseModel, trainingType);
     const status: TrainOptionsStatus = options
       ? "configured"
-      : await resolveNullStatus(ctx, flags.baseModel, diagnostics);
+      : await resolveNullStatus(ctx, flags.baseModel);
     const result = {
       model: flags.baseModel,
       training_type: trainingType,
@@ -158,11 +150,10 @@ export default defineCommand({
 async function resolveNullStatus(
   ctx: CommandContext,
   model: string,
-  diagnostics: Pick<HttpDeps, "debug">,
 ): Promise<Exclude<TrainOptionsStatus, "configured">> {
-  let capability: Awaited<ReturnType<typeof fetchModelCapability>> | undefined;
+  let capability: Awaited<ReturnType<typeof findModelCapability>> | undefined;
   try {
-    capability = await fetchModelCapability(ctx.settings, model, diagnostics);
+    capability = await findModelCapability(ctx.client.consoleAnonymous, model);
   } catch (error) {
     ctx.output.warning({
       code: "TRAINING_CAPABILITY_LOOKUP_FAILED",

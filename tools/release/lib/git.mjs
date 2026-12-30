@@ -1,9 +1,5 @@
 import { runCapture, tryRun, run } from "./proc.mjs";
 
-export function headSha7() {
-  return runCapture("git", ["rev-parse", "--short=7", "HEAD"]);
-}
-
 export function currentBranch() {
   // GitHub Actions checks out a detached HEAD; `git rev-parse --abbrev-ref HEAD`
   // returns "HEAD" there, so prefer GITHUB_REF_NAME when running in CI.
@@ -32,9 +28,4 @@ export function createTag(tag) {
 
 export function pushTag(tag, remote = "origin") {
   run("git", ["push", remote, tag]);
-}
-
-/** UTC stamp for channel beta versions: `YYYYMMDDHHMM` (minute resolution). */
-export function utcDateStamp() {
-  return runCapture("date", ["-u", "+%Y%m%d%H%M"]);
 }

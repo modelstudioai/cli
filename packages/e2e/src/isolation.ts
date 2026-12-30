@@ -27,7 +27,8 @@ export { ISO_ROOT_ENV, ISO_ROOT_KEY };
 
 /**
  * Console fields copied into isolated config when seedCredentials is on.
- * DashScope / OpenAPI credentials stay in `.env` / process env.
+ * DashScope keys and static AK/SK stay in `.env` / process env; the OAuth
+ * OpenAPI STS is seeded separately by readOpenApiSeed.
  */
 const SEED_KEYS = [
   "access_token",
@@ -188,17 +189,77 @@ export function hasConsoleSeedCredential(): boolean {
   return typeof seed.access_token === "string" && seed.access_token.length > 0;
 }
 
+/**
+ * Read the host OAuth OpenAPI STS credential (read-only, sync). Only an
+ * unexpired cached STS is seeded and the refresh token is never copied, so an
+ * isolated run can never rotate the host login.
+ */
+function readOpenApiSeed():
+  | { profile: AliyunOAuthProfile; session: AliyunOAuthSession }
+  | undefined {
+  try {
+    const sources = buildSources({});
+    const profile = sources.file.aliyun_oauth;
+    if (!profile?.openapi_enabled) return undefined;
+    const sessionPath = join(
+      dirname(sources.configPath ?? getConfigPath(sources.preControlPlane)),
+      "oauth",
+      `${profile.session_ref}.json`,
+    );
+    const envelope = JSON.parse(readFileSync(sessionPath, "utf8")) as {
+      session?: AliyunOAuthSession;
+    };
+    const session = envelope.session;
+    if (!session?.sts || session.refreshPending) return undefined;
+    if (session.sts.expiresAt <= Date.now() + 60_000) return undefined;
+    return { profile, session };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether seedCredentials yields a usable OAuth OpenAPI STS credential. */
+export function hasOpenApiSeedCredential(): boolean {
+  return readOpenApiSeed() !== undefined;
+}
+
+function writeOpenApiSeed(
+  configDir: string,
+  seed: { profile: AliyunOAuthProfile; session: AliyunOAuthSession },
+): void {
+  const directory = join(configDir, "oauth");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const reference = seed.profile.session_ref.toLowerCase();
+  writeFileSync(
+    join(directory, `${reference}.json`),
+    JSON.stringify({
+      reference,
+      session: {
+        accessToken: "",
+        refreshToken: "",
+        accessTokenExpiresAt: seed.session.accessTokenExpiresAt,
+        configurationFingerprint: seed.session.configurationFingerprint,
+        sts: seed.session.sts,
+      },
+    }),
+    { encoding: "utf8", mode: 0o600 },
+  );
+}
+
 /** Write isolated config: force en-US, no output preference; optionally seed console fields. */
 function writeIsolatedConfig(configDir: string, seedCredentials: boolean): void {
   mkdirSync(configDir, { recursive: true });
+  const openApiSeed = seedCredentials ? readOpenApiSeed() : undefined;
   const body: ConfigFile = {
     language: "en-US",
     ...(seedCredentials ? readConsoleSeed() : {}),
+    ...(openApiSeed ? { aliyun_oauth: openApiSeed.profile } : {}),
   };
   writeFileSync(join(configDir, "config.json"), `${JSON.stringify(body, null, 2)}\n`, {
     encoding: "utf8",
     mode: 0o600,
   });
+  if (openApiSeed) writeOpenApiSeed(configDir, openApiSeed);
 }
 
 function nonEmptyEnv(value: string | undefined): string | undefined {

@@ -54,6 +54,7 @@ export const VALID_KEYS = [
   "default_omni_model",
   "api_key_capabilities",
   "workspace_id",
+  "skill_fanout",
 ] as const;
 
 // Keys whose values are secrets. `config set` / `config show` mask these; the
@@ -88,7 +89,7 @@ export const UI_ENUM_KEYS: Record<string, string[]> = {
 };
 
 // Keys the UI renders as a true/false dropdown and stores as a boolean.
-export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark"]);
+export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark", "skill_fanout"]);
 
 // Default model each `default_*_model` key falls back to when left unset. These
 // mirror the inline `|| "<model>"` fallbacks in the generation commands
@@ -184,6 +185,7 @@ export const KEY_ALIASES: Record<string, string> = {
   "default-omni-model": "default_omni_model",
   "api-key-capabilities": "api_key_capabilities",
   "workspace-id": "workspace_id",
+  "skill-fanout": "skill_fanout",
 };
 
 /** Resolve a hyphen alias to its underscore config key. */
@@ -236,6 +238,7 @@ export function validateAndCoerce(
   if (resolvedKey === "base_url") return normalizeModelBaseUrl(value);
 
   if (resolvedKey === "watermark") return parseBooleanValue(value, "watermark");
+  if (resolvedKey === "skill_fanout") return parseBooleanValue(value, "skill_fanout");
 
   if (resolvedKey === "api_key_capabilities") {
     let rawCapabilities: unknown;

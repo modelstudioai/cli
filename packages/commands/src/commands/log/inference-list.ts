@@ -21,8 +21,9 @@ const STATUS_CODE_TYPES = ["SUCCESS", "CLIENT_ERROR", "SERVER_ERROR", "CANCEL"] 
 export default defineTelemetryCommand({
   description: {
     "en-US":
-      "Query model inference logs (requires inference log delivery; use `log inference get` for request/response content)",
-    "zh-CN": "查询模型推理日志（需已开启推理日志投递；请求/响应内容请用 `log inference get` 查看）",
+      "Query model inference logs (requires inference log delivery; use `monitor log inference get` for request/response content)",
+    "zh-CN":
+      "查询模型推理日志（需已开启推理日志投递；请求/响应内容请用 `monitor log inference get` 查看）",
   },
   auth: "console",
   usageArgs: "[--model <model>] [--hours <n>] [flags]",
@@ -96,9 +97,9 @@ export default defineTelemetryCommand({
   notes: [
     {
       "en-US":
-        "Requires inference log delivery (`log inference enable`), which itself requires the audit log. Entries here mirror the audit trail; full request/response content is fetched per request via `log inference get`.",
+        "Requires inference log delivery (`monitor log inference enable`), which itself requires the audit log. Entries here mirror the audit trail; full request/response content is fetched per request via `monitor log inference get`.",
       "zh-CN":
-        "需先开启推理日志投递（`log inference enable`），且推理日志依赖审计日志。列表与审计口径同构；完整请求/响应内容按请求 ID 通过 `log inference get` 回捞。",
+        "需先开启推理日志投递（`monitor log inference enable`），且推理日志依赖审计日志。列表与审计口径同构；完整请求/响应内容按请求 ID 通过 `monitor log inference get` 回捞。",
     },
   ],
   validate: (flags) => {
