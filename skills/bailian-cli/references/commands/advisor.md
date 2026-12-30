@@ -51,5 +51,5 @@ bl advisor recommend --message "qwen-max vs deepseek-v3, which is better"
 ```
 
 ```bash
-bl advisor recommend --message "Anything cheaper than qwen-plus" --output json
+bl advisor recommend --message "Anything cheaper than qwen-plus" --no-agent --output json
 ```

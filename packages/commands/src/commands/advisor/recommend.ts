@@ -171,8 +171,8 @@ export default defineCommand({
       "zh-CN": '--message "qwen-max 和 deepseek-v3 哪个好"',
     },
     {
-      "en-US": '--message "Anything cheaper than qwen-plus" --output json',
-      "zh-CN": '--message "有没有比 qwen-plus 更便宜的" --output json',
+      "en-US": '--message "Anything cheaper than qwen-plus" --no-agent --output json',
+      "zh-CN": '--message "有没有比 qwen-plus 更便宜的" --no-agent --output json',
     },
   ],
   async run(ctx) {
@@ -181,6 +181,16 @@ export default defineCommand({
     const top = runtimeFlags.top ?? 3;
     const model = runtimeFlags.model ?? DEFAULT_LLM_MODEL;
     const useAgent = !runtimeFlags.noAgent && process.stdin.isTTY === true;
+    if (useAgent && settings.output === "json")
+      throw new BailianError(
+        ctx.localize({
+          "en-US":
+            "Interactive advisor clarification requires --output text. Use --no-agent for JSON output.",
+          "zh-CN": "交互式模型推荐澄清需要 --output text。请使用 --no-agent 获取 JSON 输出。",
+        }),
+        ExitCode.USAGE,
+      );
+
     if (settings.dryRun) {
       ctx.output.result({
         action: "advisor.recommend",
@@ -191,15 +201,6 @@ export default defineCommand({
       });
       return;
     }
-    if (useAgent && settings.output === "json")
-      throw new BailianError(
-        ctx.localize({
-          "en-US":
-            "Interactive advisor clarification requires --output text. Use --no-agent for JSON output.",
-          "zh-CN": "交互式模型推荐澄清需要 --output text。请使用 --no-agent 获取 JSON 输出。",
-        }),
-        ExitCode.USAGE,
-      );
 
     // Keep the local wiki catalog fresh: throttled (12h) version check against
     // the remote manifest, silently replaces data when a newer version exists.

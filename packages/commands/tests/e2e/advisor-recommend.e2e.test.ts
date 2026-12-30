@@ -1,3 +1,8 @@
+import { buildIsolatedCliEnv } from "e2e/isolation";
+import { runInProcess } from "e2e/in-process";
+import { createCli } from "bailian-cli-runtime";
+import recommend from "../../src/commands/advisor/recommend.ts";
+import { withHarnessUpdateFixture } from "./harness/update-fixture.ts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import * as core from "bailian-cli-core";
 import {
@@ -32,6 +37,37 @@ describe("e2e: advisor recommend 传输（离线）", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  test("interactive JSON requires --no-agent for both preview and execution", async () => {
+    const isolated = buildIsolatedCliEnv({
+      overrides: {
+        DASHSCOPE_API_KEY: "sk-advisor-fixture",
+        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        DO_NOT_TRACK: "1",
+      },
+    });
+    try {
+      for (const extra of [["--dry-run"], []]) {
+        const args = ["advisor", "recommend", "--message", "demo", "--output", "json", ...extra];
+        const result = await runInProcess(
+          () => {
+            process.stdin.isTTY = true;
+            return withHarnessUpdateFixture(() =>
+              createCli({ "advisor recommend": recommend }, E2E_HARNESS_IDENTITY).run(args),
+            );
+          },
+          args,
+          { env: isolated.env },
+        );
+        expect(result.exitCode).toBe(2);
+        expect(result.stdout + result.stderr).toContain("--no-agent");
+      }
+      expect(core.maybeSyncWikiData).not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    } finally {
+      isolated.dispose();
+    }
   });
 
   test.each([true, false])(
