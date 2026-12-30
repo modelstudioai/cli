@@ -29,6 +29,7 @@ import {
   UsageError,
   credentialFlagDefs,
   buildSources,
+  configEnvironment,
   buildSettings,
   buildOutputSettings,
   getConfigPath,
@@ -545,7 +546,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                 // A broken pre-release file must not cause a second read from production.
                 sources = {
                   flags,
-                  env: {},
+                  env: configEnvironment(preControlPlane),
                   file: {},
                   preControlPlane,
                   configPath: getConfigPath(preControlPlane),
@@ -554,6 +555,20 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                 // profile. Preserve an explicit --config so doctor reports the
                 // profile the user actually asked to inspect.
                 sources.configName = normalizeConfigName(flags.config);
+                if (
+                  preControlPlane &&
+                  resolution.kind === "run" &&
+                  resolution.command.auth === "apiKey"
+                ) {
+                  warnings.push({
+                    code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
+                    message: {
+                      "en-US":
+                        "Cannot read the pre-release Profile. This check uses only explicitly supplied credentials.",
+                      "zh-CN": "无法读取预发 Profile，本次诊断只使用显式提供的凭证。",
+                    },
+                  });
+                }
               }
               if (!recoverable) throw error;
             }

@@ -29,6 +29,7 @@ export {
 } from "./loader.ts";
 export {
   buildSources,
+  configEnvironment,
   buildSettings,
   buildOutputSettings,
   resolveRecoveryConfigName,

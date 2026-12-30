@@ -29,6 +29,7 @@ import {
   type ResolvedWindow,
 } from "bailian-cli-core";
 import { ERROR_CODE_DOC_URL, SUPPORT_TICKET_URL, createDoctorToolHost } from "bailian-cli-runtime";
+import { doctorRuntimeSources } from "./runtime-sources.ts";
 import { DOCTOR_TOOL_COMMANDS } from "./tools.ts";
 import { createThinkingStream } from "./thinking-stream.ts";
 import { createPlanBoard } from "./plan-board.ts";
@@ -49,30 +50,34 @@ export function doctorApiKeyResolved(ctx: DoctorContext): boolean {
   return Boolean(ctx.client.exportApiCredential()?.token.trim());
 }
 
-/**
- * Rebuild resolution sources for in-process tool calls: the parent's resolved
- * credential/connection surface is overlaid on a fresh config read, so tool
- * calls inherit exactly the account/profile the doctor command runs under.
- */
-function buildToolSources(ctx: DoctorContext): ResolutionSources {
+/** Keep the selected control Profile while forwarding the effective model pair. */
+export function buildToolSources(ctx: DoctorContext): ResolutionSources {
   const credential = ctx.client.exportApiCredential();
-  const sources = buildSources(
-    { config: ctx.settings.configName, output: "json", quiet: true, verbose: false },
-    (warning) => ctx.output.warning(warning),
-  );
-  sources.flags = {
-    ...sources.flags,
-    // A forwarded key is a flag credential, so even a derived trial URL must travel with it.
-    ...(credential?.token ? { apiKey: credential.token, baseUrl: credential.baseUrl } : {}),
-    ...(ctx.settings.workspaceId ? { workspaceId: ctx.settings.workspaceId } : {}),
-    ...(ctx.settings.consoleRegion ? { consoleRegion: ctx.settings.consoleRegion } : {}),
-    ...(ctx.settings.consoleSite ? { consoleSite: ctx.settings.consoleSite } : {}),
-    ...(ctx.settings.consoleSwitchAgent !== undefined
-      ? { consoleSwitchAgent: ctx.settings.consoleSwitchAgent }
-      : {}),
-    timeout: ctx.settings.timeout,
+  const sources =
+    doctorRuntimeSources(ctx).sources ??
+    buildSources(
+      { config: ctx.settings.recoveryConfigName ?? ctx.settings.configName },
+      (warning) => ctx.output.warning(warning),
+      ctx.settings.preControlPlane,
+    );
+  return {
+    ...sources,
+    flags: {
+      ...sources.flags,
+      output: "json",
+      quiet: true,
+      verbose: false,
+      // A forwarded key is a flag credential, so even a derived trial URL must travel with it.
+      ...(credential?.token ? { apiKey: credential.token, baseUrl: credential.baseUrl } : {}),
+      ...(ctx.settings.workspaceId ? { workspaceId: ctx.settings.workspaceId } : {}),
+      ...(ctx.settings.consoleRegion ? { consoleRegion: ctx.settings.consoleRegion } : {}),
+      ...(ctx.settings.consoleSite ? { consoleSite: ctx.settings.consoleSite } : {}),
+      ...(ctx.settings.consoleSwitchAgent !== undefined
+        ? { consoleSwitchAgent: ctx.settings.consoleSwitchAgent }
+        : {}),
+      timeout: ctx.settings.timeout,
+    },
   };
-  return sources;
 }
 
 interface DoctorBase {

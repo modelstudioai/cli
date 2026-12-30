@@ -5,11 +5,11 @@ import {
   localizedHeadline,
   localizedSuggestion,
   type LocalizedText,
+  buildSources,
   getConfigPath,
   getInstallMethod,
   isModelConnectionSourceMismatch,
   profileSite,
-  readConfigFile,
   resolveModelConnectionProvenance,
   type AuthState,
   type CredentialState,
@@ -51,7 +51,7 @@ export interface DoctorLocalContext {
 }
 
 export interface DoctorLocalContextOptions {
-  /** Model-domain sources already resolved by the runtime (flags + selected profile). */
+  /** Selected Profile for Console and OpenAPI, before any model fallback. */
   sources?: ResolutionSources;
   /**
    * Model-domain sources after Profile capability fallback / key provisioning.
@@ -59,8 +59,6 @@ export interface DoctorLocalContextOptions {
    * reported key and the probed key cannot drift apart.
    */
   modelSources?: ResolutionSources;
-  /** Pre-release control-plane sources when Console/OpenAPI come from another profile. */
-  controlSources?: ResolutionSources;
 }
 
 export function modelConnectionFinding(
@@ -92,15 +90,11 @@ export function doctorCredentialState(
   };
 }
 
-/**
- * Did this run sign with a credential that only exists for the duration of the
- * command? A key passed as a flag or read from the environment is not in the Profile,
- * and the printed re-run command names only the Profile, so copying it would silently
- * switch credentials.
- */
+/** Even rejected temporary overrides must be supplied again during diagnosis. */
 function outsideProfile(context: DoctorLocalContext): boolean {
   const used = [
-    context.auth.apiKey?.source,
+    context.provenance.apiKeySource,
+    context.provenance.baseUrlSource,
     context.auth.console?.source,
     context.auth.openapi?.source,
   ];
@@ -115,9 +109,12 @@ function outsideProfile(context: DoctorLocalContext): boolean {
 export function credentialReplayFields(context: DoctorLocalContext): {
   credential_source: "temporary" | "profile";
   requires_reentry: boolean;
+  model_profile?: string;
 } {
   const temporary = outsideProfile(context);
+  const modelProfile = context.sources.configName ?? "default";
   return {
+    ...(modelProfile !== context.profileName ? { model_profile: modelProfile } : {}),
     credential_source: temporary ? "temporary" : "profile",
     requires_reentry: temporary,
   };
@@ -135,17 +132,6 @@ export function inspectConfigFileState(path: string): DoctorLocalContext["config
     if (error instanceof SyntaxError) return "corrupted";
     return "unreadable";
   }
-}
-
-function fallbackSources(settings: Settings): ResolutionSources {
-  const configPath = settings.configPath ?? getConfigPath();
-  return {
-    flags: {},
-    file: readConfigFile(settings.configName, configPath),
-    env: process.env,
-    configName: settings.configName,
-    configPath,
-  };
 }
 
 /** Combine the model API key with credentials from the selected control plane. */
@@ -168,26 +154,21 @@ export function buildDoctorLocalContext(
   // The model domain is described by the sources the Client was built from; the
   // control plane keeps its own reading. `sources` alone is the *selected*
   // Profile, which is not the same thing when a capability fallback replaced it.
-  const modelSources = options.modelSources ?? options.sources ?? fallbackSources(settings);
-  const sources = options.sources ?? modelSources;
-  // A separate control plane is a genuinely different source set; the common
-  // single-environment case must keep sharing one reading of the same profile.
-  // A pre flag whose model sources are *not* the pre plane means the pre Profile
-  // could not be read: middleware.ts then injects no Console client at all
-  // (`command.optionalConsole && controlSources`). The report must describe that
-  // same empty plane, because crediting the model Profile here would claim a
-  // production session for a run that demonstrably holds none, which is the exact
-  // fallback this isolation exists to prevent. When the whole run is pre (its
-  // model sources already carry the plane) sharing one reading is correct.
-  const preRequested = settings.preControlPlane !== undefined;
-  const controlPlaneMissing = preRequested && sources.preControlPlane === undefined;
-  const controlSources = options.controlSources ?? (controlPlaneMissing ? undefined : sources);
-  const configPath = sources.configPath ?? settings.configPath ?? getConfigPath();
+  const sources =
+    options.sources ??
+    buildSources(
+      { config: settings.recoveryConfigName ?? settings.configName },
+      undefined,
+      settings.preControlPlane,
+    );
+  const modelSources = options.modelSources ?? sources;
+  const configPath =
+    sources.configPath ?? settings.configPath ?? getConfigPath(settings.preControlPlane);
   const provenance = resolveModelConnectionProvenance(modelSources);
   const modelAuth = describeAuthState(modelSources);
-  const controlAuth = controlSources ? describeAuthState(controlSources) : {};
-  const auth = mergeAuthState(modelAuth, controlAuth);
-  const aliyun = controlSources?.file.aliyun_oauth;
+  const auth =
+    modelSources === sources ? modelAuth : mergeAuthState(modelAuth, describeAuthState(sources));
+  const aliyun = sources.file.aliyun_oauth;
   return {
     sources: modelSources,
     auth,

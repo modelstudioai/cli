@@ -1360,8 +1360,7 @@ test("a temporary credential is marked as unreplayable and never enters the repo
       ALIBABA_CLOUD_ACCESS_KEY_SECRET: accessSecret,
     },
   );
-  // The printed re-run command names the Profile, not these values, so the copy would
-  // silently sign as whatever the Profile holds. The report has to say so.
+  // The user must supply the same temporary credentials when repeating the check.
   expect(envelope.target).toMatchObject({
     credential_source: "temporary",
     requires_reentry: true,
@@ -1425,7 +1424,7 @@ test("a temporary credential adds a re-entry note to the text report only when i
       env,
     );
     expect(saved.exitCode, saved.stderr).toBe(0);
-    expect(saved.stdout).not.toMatch(/not saved in the Profile/);
+    expect(saved.stdout).not.toMatch(/same temporary credentials/);
 
     const temporary = await runCommandInProcess(
       DOCTOR_ROUTES,
@@ -1442,7 +1441,9 @@ test("a temporary credential adds a re-entry note to the text report only when i
       env,
     );
     expect(temporary.exitCode, temporary.stderr).toBe(0);
-    expect(temporary.stdout).toMatch(/not saved in the Profile/);
+    expect(temporary.stdout).toMatch(/same temporary credentials/);
+    expect(temporary.stdout).toContain("--output json");
+    expect(temporary.stdout).not.toMatch(/bl doctor account --output json|--base-url https:/);
     expect(temporary.stdout).not.toContain("sk-doctor-temp-key-value");
   });
 });

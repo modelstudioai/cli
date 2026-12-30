@@ -1,3 +1,4 @@
+import { buildToolSources } from "../src/commands/doctor/shared.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import {
 import { withIsolatedHomeSync } from "e2e/isolation";
 import {
   buildDoctorLocalContext,
+  credentialReplayFields,
   doctorCredentialState,
   inspectConfigFileState,
 } from "../src/commands/doctor/local-context.ts";
@@ -85,10 +87,34 @@ function hostScan(
 }
 
 describe("pre-release credential isolation", () => {
-  test("a separate control plane never borrows the model profile session", () => {
-    const model = sourcesOf({ api_key: "sk-model", access_token: "prod-token" }, MODEL_PATH);
-    // The pre profile is OAuth-managed and holds no static Console token: exactly
-    // the state in which a fallback would send a production session to pre.
+  test("doctor tools inherit the selected pre-release account and the effective model pair", () => {
+    const selected = {
+      ...sourcesOf({ access_token: "pre-session" }, PRE_PATH),
+      configName: "selected",
+      preControlPlane: {},
+    };
+    const tools = buildToolSources({
+      sources: selected,
+      settings: { configName: "selected", preControlPlane: {} },
+      client: {
+        exportApiCredential: () => ({ token: "sk-temp", baseUrl: "https://model.example" }),
+      },
+    } as never);
+    expect(tools.file).toBe(selected.file);
+    expect(tools.configPath).toBe(PRE_PATH);
+    expect(tools.preControlPlane).toEqual({});
+    expect(tools.flags).toMatchObject({ apiKey: "sk-temp", baseUrl: "https://model.example" });
+    expect(selected.flags.apiKey).toBeUndefined();
+  });
+  test("an unpaired temporary key and an overridden gateway both require reentry", () => {
+    for (const flags of [{ apiKey: "sk-fixture" }, { baseUrl: "https://example.invalid" }]) {
+      const sources = { ...sourcesOf({ api_key: "sk-saved" }, MODEL_PATH), flags };
+      const context = buildDoctorLocalContext(IDENTITY, SETTINGS, { sources });
+      expect(credentialReplayFields(context).requires_reentry).toBe(true);
+    }
+  });
+  test("model fallback never replaces the selected Console session", () => {
+    const model = sourcesOf({ api_key: "sk-model", access_token: "default-token" }, PRE_PATH);
     const control = sourcesOf(
       {
         aliyun_oauth: {
@@ -100,8 +126,8 @@ describe("pre-release credential isolation", () => {
       PRE_PATH,
     );
     const context = buildDoctorLocalContext(IDENTITY, SETTINGS, {
-      sources: model,
-      controlSources: control,
+      sources: control,
+      modelSources: model,
     });
     expect(context.auth.console).toBeUndefined();
     expect(context.auth.openapi).toBeUndefined();
@@ -142,40 +168,7 @@ describe("pre-release credential isolation", () => {
     expect(doctorCredentialState(context).console).toBe("missing");
   });
 
-  test("an unreadable pre-release profile is reported as an empty control plane", () => {
-    // create-cli.ts drops `controlSources` when the pre Profile cannot be read, so
-    // the run holds no Console credential at all. Falling back to the model Profile
-    // here reported a live production AccessKey / session for a pre-release checkup.
-    const model = sourcesOf(
-      {
-        api_key: "sk-model",
-        access_token: "prod-token",
-        access_key_id: "LTAI-prod",
-        access_key_secret: "prod-secret",
-      },
-      MODEL_PATH,
-    );
-    const context = buildDoctorLocalContext(
-      IDENTITY,
-      {
-        configName: "default",
-        preControlPlane: { consoleGateway: "https://pre-bailian.console.aliyun.com" },
-      } as Settings,
-      { sources: model },
-    );
-    expect(context.auth.console).toBeUndefined();
-    expect(context.auth.openapi).toBeUndefined();
-    expect(context.auth.aliyunOAuth).toBeUndefined();
-    expect(doctorCredentialState(context).console).toBe("missing");
-    // The model domain is untouched: this is a control-plane isolation, not a
-    // reason to forget the API key the run legitimately holds.
-    expect(context.auth.apiKey?.token).toBe("sk-model");
-  });
-
   test("a run that is entirely pre-release keeps sharing its one control plane", () => {
-    // When the whole run is pre-release, the model sources already carry the plane
-    // and settings.preControlPlane stays unset, so the runtime hands over no separate
-    // controlSources. Blankening that would report a pre session as missing.
     const pre = sourcesOf({ access_token: "pre-token" }, PRE_PATH);
     (pre as { preControlPlane?: unknown }).preControlPlane = {
       consoleGateway: "https://pre-bailian.console.aliyun.com",

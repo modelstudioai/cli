@@ -339,18 +339,18 @@ export interface ApiKeyResolutionSourceSelection {
 /**
  * Select the file-backed API-key source for a command capability. Only a
  * persisted active Profile capability list enables fallback. An explicit --config or
- * environment API connection override bypasses it entirely.
+ * API connection override bypasses it. Ignore unrelated URLs for independent endpoints.
  */
 export function selectApiKeyResolutionSources(
   sources: ResolutionSources,
   capability: string,
+  keyOnly = false,
 ): ApiKeyResolutionSourceSelection {
   if (
     sources.flags.config !== undefined ||
-    sources.flags.apiKey ||
-    sources.flags.baseUrl ||
+    sources.flags.apiKey !== undefined ||
     sources.env.DASHSCOPE_API_KEY?.trim() ||
-    sources.env.DASHSCOPE_BASE_URL
+    (!keyOnly && (sources.flags.baseUrl !== undefined || sources.env.DASHSCOPE_BASE_URL?.trim()))
   ) {
     return { sources };
   }
@@ -382,6 +382,15 @@ function isInheritedControlEnvKey(name: string): boolean {
   );
 }
 
+/** Doctor uses the same environment filter even when the file cannot be read. */
+export function configEnvironment(preControlPlane?: PreControlPlane): NodeJS.ProcessEnv {
+  return preControlPlane
+    ? Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !isInheritedControlEnvKey(name)),
+      )
+    : process.env;
+}
+
 export function buildSources(
   flags: Partial<SourceFlags>,
   onWarning?: (warning: OutputDiagnostic) => void,
@@ -396,11 +405,7 @@ export function buildSources(
   return {
     flags,
     file: parseConfigFile(readRawConfigBlock(raw, configName)),
-    env: preControlPlane
-      ? Object.fromEntries(
-          Object.entries(process.env).filter(([name]) => !isInheritedControlEnvKey(name)),
-        )
-      : process.env,
+    env: configEnvironment(preControlPlane),
     configName,
     configPath,
     ...(preControlPlane ? { preControlPlane } : {}),

@@ -11,6 +11,9 @@
 
 ## 报告契约
 
+- 诊断和内部工具沿用本次选定的环境及 Profile。只有模型凭证可按能力回退，`target.profile` 保留控制面选择，发生回退时另记 `target.model_profile`。
+- `doctor auth` 和 `doctor account` 提示在原命令指定 `--output json`，不重拼命令。临时 Key 或地址即使校验失败也标记 `requires_reentry`，不回显原值。
+
 - 固定 `findings[].id`；机器消费方使用 `id`、`status`、`reasonCode`、`structured`，不要解析译文。
 - `pass` / `warn` / `fail` 的 `reasonCode` 为 `null`；`unknown` 必须说明未判断原因。
 - 仅顶层 `fail` 令命令退出码为 1；退出码 0 不代表每项已验证。

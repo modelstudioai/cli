@@ -447,7 +447,7 @@ test.each([false, true])(
       );
       expect(run.exitCode, run.stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(run.stdout);
-      expect(report.target?.profile).toBe("plan");
+      expect(report.target).toMatchObject({ profile: "plan", model_profile: "default" });
       expect(report.credentials).toEqual({
         apiKey: "resolved",
         console: hasOwnConsole ? "resolved" : "missing",

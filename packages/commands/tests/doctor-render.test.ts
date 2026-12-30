@@ -191,17 +191,19 @@ test("re-run hints repeat the model origin and never a credential", () => {
   }
 });
 
-test("online doctor replay keeps a credential-domain base URL from resolved sources", () => {
-  const context = {
-    identity: { binName: "bl" },
-    flags: { type: "api-key" },
-    sources: { flags: { baseUrl: "https://example.invalid" } },
-    settings: {},
-  } as never;
-  expect(structuredOutputCommand(context, "doctor auth", "linux")).toBe(
-    "bl doctor auth --output json --type api-key --base-url https://example.invalid",
-  );
-});
+test.each(["doctor auth", "doctor account"])(
+  "online %s keeps the original command and credentials private",
+  (commandPath) => {
+    const context = {
+      identity: { binName: "bl" },
+      flags: { type: "api-key" },
+      sources: { flags: { baseUrl: "https://example.invalid" } },
+      settings: { configName: "team" },
+      localize: (message: { "en-US": string }) => message["en-US"],
+    } as never;
+    expect(structuredOutputCommand(context, commandPath, "linux")).toBe("--output json");
+  },
+);
 
 test("rendering follows the requested locale for bilingual report sources", () => {
   const report = buildDoctorReport({
