@@ -36,7 +36,7 @@ function command(id, cmd, status = "in_progress") {
   };
 }
 test("keeps only safe categories and numeric metrics, separates model headers and streaming", () => {
-  const trace = createTrace(base);
+  const trace = createTrace(() => base);
   trace.line(JSON.stringify({ type: "turn.started" }), 1);
   trace.line(
     JSON.stringify({ type: "item.started", item: command(secret, "git diff -- CHANGELOG.zh.md") }),
@@ -103,7 +103,7 @@ test("keeps only safe categories and numeric metrics, separates model headers an
   expect(result.events.at(-1)).toMatchObject({ type: "exit", ok: true, at: 800 });
 });
 test("partial, invalid and unknown events never become data or fabricated timings", () => {
-  const trace = createTrace(base);
+  const trace = createTrace(() => base);
   trace.line(secret, 12);
   trace.line(JSON.stringify({ type: "item.started", item: command("one", secret) }), 13);
   trace.line(
@@ -217,7 +217,7 @@ if (args.includes("--fail"))process.exit(9);
 });
 
 function detailTrace() {
-  return createTrace(base, {
+  return createTrace(() => base, {
     prompt: "核对发版说明\n" + secret,
     paths: ["CHANGELOG.md", "tools/check.mjs"],
     lines: ["export const example = true;", "核对发版说明"],
@@ -419,7 +419,7 @@ test("records pipeline steps and CLI telemetry only when observed, with bounded 
 });
 
 test("Codex 0.162.1 sends usage on a second completion, not on the timing event", () => {
-  const trace = createTrace(base);
+  const trace = createTrace(() => base);
   trace.batch(
     packet(
       record("api_request", 100, { duration_ms: 10, attempt: 0, "http.response.status_code": 200 }),
@@ -488,4 +488,31 @@ test("credential phrases are filtered before public vocabulary matching", () => 
   const messages = trace.report(20, true).events.filter((event) => event.type === "message");
   for (const event of messages.slice(0, -1)) expect(event.text.trim()).toBe("[redacted]");
   expect(messages.at(-1).text).toContain("支持状态查询");
+});
+
+test("starts the request clock after indexing, alongside the CLI tool clock", () => {
+  let now = base;
+  const trace = createTrace(() => now, {
+    get lines() {
+      now += 2000;
+      return [];
+    },
+    paths: [],
+    refs: [],
+    secrets: [],
+    prompt: "生成说明",
+  });
+  trace.line(JSON.stringify({ type: "item.started", item: command("one", "git status") }), 100);
+  trace.batch(
+    packet(
+      record("api_request", 2050, {
+        duration_ms: 20,
+        attempt: 0,
+        "http.response.status_code": 200,
+      }),
+    ),
+  );
+  const events = trace.report(120, true).events;
+  expect(events[1]).toMatchObject({ type: "model", at: 30, request: 1 });
+  expect(events[2]).toMatchObject({ type: "tool", at: 100, request: 1 });
 });

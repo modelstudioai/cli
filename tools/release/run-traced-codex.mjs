@@ -99,14 +99,13 @@ export async function runTracedCodex(args, prompt, env = process.env, executable
     delete childEnv[key];
   try {
     const context = publicContext(prompt, env);
-    trace = createTrace(Date.now(), context);
+    trace = createTrace(Date.now, context);
   } catch {
     warn();
-    trace = createTrace(Date.now());
+    trace = createTrace(Date.now);
     trace.markIncomplete();
   }
-  const started = performance.now();
-  const elapsed = () => Math.round(performance.now() - started);
+  const { elapsed } = trace;
   let success = false;
   let failure;
   try {

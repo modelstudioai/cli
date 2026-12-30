@@ -33,8 +33,11 @@ function commandLabel(command) {
   return [label, ...mentions].join(" · ");
 }
 
-export function createTrace(start, context) {
+export function createTrace(now, context) {
   const details = context && createDetails(context);
+  // Indexing can take longer than a model request. Start both clocks after it.
+  const start = now();
+  const started = performance.now();
   let toolIndex = 0;
   const events = [{ type: "start", at: 0 }];
   if (details) Object.assign(events[0], { prompt: details.prompt, refs: details.refs });
@@ -160,6 +163,7 @@ export function createTrace(start, context) {
         }
   }
   return {
+    elapsed: () => Math.round(performance.now() - started),
     line,
     batch,
     markIncomplete() {
