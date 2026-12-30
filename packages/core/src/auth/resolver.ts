@@ -69,10 +69,7 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
 /**
  * Preserve whether the shared base URL chain selected a configured origin or its default.
  *
- * apiKey commands under BAILIAN_PRE keep `sources.preControlPlane` unset (online
- * Profile) and rely on Client `settings.preControlPlane` + applyPreHost /
- * exportApiCredential for outbound host rewrite. This rewrite only runs when
- * sources themselves carry the pre plane (non-apiKey control-plane loads).
+ * Resolve the effective model origin for the selected environment without changing the stored URL.
  */
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,

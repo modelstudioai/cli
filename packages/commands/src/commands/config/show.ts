@@ -39,6 +39,7 @@ export default defineCommand({
       env: process.env,
       configName: settings.configName,
       configPath: store.path,
+      preControlPlane: settings.preControlPlane,
     };
     const provenance = resolveModelConnectionProvenance(sources);
 

@@ -5,6 +5,7 @@ import {
   KNOWN_MODEL_BASE_URLS,
   normalizeModelBaseUrl,
   requestJson,
+  rewriteUrlForPre,
   type ApiKeyLoginKind,
   type AuthPersistPatch,
   type AuthStore,
@@ -53,7 +54,7 @@ export interface ApiKeyValidationResult {
 
 function usesCompatibleModelsApi(baseUrl: string, kind: ApiKeyEndpointKind): boolean {
   const hostname = new URL(normalizeModelBaseUrl(baseUrl)).hostname;
-  return kind === "token-plan" || hostname.endsWith(".maas.aliyuncs.com");
+  return kind === "token-plan" || /\.(?:pre-)?maas\.aliyuncs\.com$/.test(hostname);
 }
 
 function modelsUrl(baseUrl: string, kind: ApiKeyEndpointKind): string {
@@ -123,7 +124,9 @@ export async function validateApiKey(
     candidates.map(async (candidate) => {
       try {
         await requestJson<unknown>(deps, {
-          url: candidate.modelsUrl,
+          url: deps.settings.preControlPlane
+            ? rewriteUrlForPre(candidate.modelsUrl)
+            : candidate.modelsUrl,
           headers: { Authorization: `Bearer ${key}` },
           timeout: deps.settings.timeout,
         });

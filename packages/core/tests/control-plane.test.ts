@@ -234,7 +234,7 @@ test("apiKey+pre: exportApiCredential and connectBailianMcp rewrite online baseU
     dryRun: false,
     telemetry: false,
   };
-  // Mimic apiKey under BAILIAN_PRE: online Profile baseUrl, settings.preControlPlane set.
+  // A saved production-form URL is rewritten only for the pre-release request.
   const pre = new Client({
     identity,
     settings: { ...settingsBase, preControlPlane: {} },

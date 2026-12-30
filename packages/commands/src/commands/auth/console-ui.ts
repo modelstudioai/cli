@@ -45,7 +45,7 @@ export interface AuthUiBridge {
    * {@link startOAuthLogin}.
    */
   startConsoleLogin(): Promise<void>;
-  /** Log out of the bound profile; pre-release leaves model credentials intact. */
+  /** Log out of the bound Profile in the selected environment. */
   logout(): Promise<boolean>;
 }
 

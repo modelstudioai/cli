@@ -180,9 +180,9 @@ test("missing pre-release Console routing never reuses an online token or interr
         run: async () => {},
       }),
       settings: { ...original.settings, preControlPlane: {} },
-      controlSources: {
+      sources: {
         flags: {},
-        file: {},
+        file: { api_key: "fixture-model-key" },
         env: {},
         preControlPlane: {},
         configPath: getConfigPath({}),

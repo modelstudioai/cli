@@ -95,14 +95,12 @@ export interface RunContext {
   settings: Settings;
   /** 解析源:provider/访问器用;业务命令不可见(窄视图类型不含此字段)。 */
   sources: ResolutionSources;
-  /** Optional pre-release Console sources for a model command. Missing means no Console auth. */
-  controlSources?: ResolutionSources;
   provisionModelKey?: boolean;
   /**
    * Model-domain sources after the capability fallback and any automatic key
    * provisioning, i.e. the credential the injected client actually signs with.
    * Set by `authStage`; missing for non-model commands. The Console / OpenAPI
-   * planes never fall back, so they keep reading `sources` / `controlSources`.
+   * planes never fall back, so they keep reading `sources`.
    */
   modelSources?: ResolutionSources;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
@@ -385,31 +383,22 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     requestSignals: createRequestSignals(),
     onAuthExchange,
     consoleRetryHint,
-    consoleRecoveryHint:
-      settings.preControlPlane && command.auth === "apiKey"
-        ? undefined
-        : controlRecoveryHint(sources),
+    consoleRecoveryHint: controlRecoveryHint(sources),
     debug,
     ...optionalModelBaseUrlState(sources),
   };
   // Required and optional Console calls use the same target and provider.
   // The model credential and its Profile remain independent of this selection.
   const consoleDependencies = (
-    control: ResolutionSources,
     /** Read-only diagnostics may mint nothing: no lazy Console credential, no exchange. */
     options: { readOnly?: boolean } = {},
   ) => {
-    const oauth = activeConsoleOAuth(control.file, control.preControlPlane?.consoleGateway);
+    const oauth = activeConsoleOAuth(sources.file, sources.preControlPlane?.consoleGateway);
     const consoleSettings = {
       ...settings,
-      ...(control !== sources && {
-        configPath: control.configPath,
-        configName: control.configName,
-        recoveryConfigName: controlRecoveryConfigName(control),
-      }),
       ...(oauth?.console_enabled && {
-        consoleRegion: control.flags.consoleRegion || oauth.console_region,
-        consoleSite: control.flags.consoleSite
+        consoleRegion: sources.flags.consoleRegion || oauth.console_region,
+        consoleSite: sources.flags.consoleSite
           ? settings.consoleSite
           : (oauth.console_site ?? "domestic"),
       }),
@@ -421,10 +410,10 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         site: consoleSettings.consoleSite,
       });
     }
-    const provider = createProvider(control, { cachedOnly: options.readOnly === true });
+    const provider = createProvider(sources, { cachedOnly: options.readOnly === true });
     let consoleCred: ConsoleCredential | undefined;
     try {
-      consoleCred = resolveConsole(control, { includeLegacyToken: true });
+      consoleCred = resolveConsole(sources, { includeLegacyToken: true });
     } catch (error) {
       try {
         provider.assertAvailable("console");
@@ -439,14 +428,13 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     }
     return {
       settings: consoleSettings,
-      consoleRecoveryHint: controlRecoveryHint(control),
       consoleCred,
       openApiProvider: provider,
       // Account attribution is a telemetry convenience that resolves the uid by
       // validating the Console token and caching the answer back into the Profile.
       // A read-only diagnostic must not pay either cost, so it gets no sources to
       // attribute with (docs/agents/doctor-change.md §D).
-      ...(options.readOnly ? {} : { consoleAccountSources: control }),
+      ...(options.readOnly ? {} : { consoleAccountSources: sources }),
       // A read-only diagnostic reports the missing session instead of exchanging a
       // Console token behind the user's back (docs/agents/doctor-change.md §D).
       ...(options.readOnly
@@ -459,13 +447,12 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     const { capability, selection, apiKeyRequirement } = apiTarget;
     const needsOpenApi = command.requiresOpenApi?.(ctx.flags);
     if (needsOpenApi && !settings.dryRun) {
-      const control = ctx.controlSources ?? sources;
-      const provider = createProvider(control);
+      const provider = createProvider(sources);
       provider.assertAvailable();
       ctx.openApiClient = new Client({
         ...base,
         openApiProvider: bindOpenApiConsoleCredentials(provider),
-        openApiAccountSources: control,
+        openApiAccountSources: sources,
       });
     }
     // MCP validates --url before auth and passes the full URL to its transport.
@@ -554,21 +541,15 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         "The workspace ID conflicts with the model endpoint. Select a matching --config. / 工作空间 ID 和模型地址不一致，请用 --config 选择匹配的配置。",
       );
     }
-    // In pre-release mode never fall back from an unavailable Console source to
-    // the model Profile, even when that Profile has valid Console credentials.
-    const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
     // A diagnostic must never pay for a credential it is only probing: under
     // `readOnlyCredentials` the signing provider may use static AK/SK or an
     // already-cached OAuth STS, but must not refresh tokens, exchange STS, or
     // write configuration (docs/agents/doctor-change.md §D). Business commands
     // keep the ordinary provider.
     const readOnlySigning = command.readOnlyCredentials === true;
-    const signingProvider =
-      command.optionalOpenApi && controlSources
-        ? bindOpenApiConsoleCredentials(
-            createProvider(controlSources, { cachedOnly: readOnlySigning }),
-          )
-        : undefined;
+    const signingProvider = command.optionalOpenApi
+      ? bindOpenApiConsoleCredentials(createProvider(sources, { cachedOnly: readOnlySigning }))
+      : undefined;
     const apiClientDeps = {
       ...base,
       ...modelEndpoint,
@@ -581,16 +562,16 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
             openApiProvider: signingProvider,
             // Same rule as the Console plane: an STS `GetCallerIdentity` ask plus a
             // Profile write is not something a probe may spend.
-            ...(readOnlySigning ? {} : { openApiAccountSources: controlSources }),
+            ...(readOnlySigning ? {} : { openApiAccountSources: sources }),
           }
         : {}),
     };
     ctx.client = new Client(apiClientDeps);
-    if (command.optionalConsole && controlSources) {
+    if (command.optionalConsole) {
       try {
         ctx.client = new Client({
           ...apiClientDeps,
-          ...consoleDependencies(controlSources, { readOnly: readOnlySigning }),
+          ...consoleDependencies({ readOnly: readOnlySigning }),
           ...(signingProvider ? { openApiProvider: signingProvider } : {}),
         });
       } catch {
@@ -609,7 +590,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
   } else if (command.auth === "console") {
     ctx.client = new Client({
       ...base,
-      ...consoleDependencies(sources, { readOnly: command.readOnlyCredentials === true }),
+      ...consoleDependencies({ readOnly: command.readOnlyCredentials === true }),
     });
   } else if (command.auth === "openapi") {
     // A token alone would otherwise be ignored and could select a different account.

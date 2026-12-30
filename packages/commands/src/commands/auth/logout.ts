@@ -10,9 +10,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Full logout or --aliyun revokes the OAuth refresh token. Partial Console/OpenAPI logout disables only that domain. Pre-release logout leaves model and production credentials intact.",
+        "Full logout or --aliyun revokes the OAuth refresh token. Partial Console/OpenAPI logout disables only that domain. Logout affects only the selected Profile in the current environment.",
       "zh-CN":
-        "完整退出或 --aliyun 会撤销 OAuth 刷新令牌；仅退出 Console/OpenAPI 时只停用对应鉴权域。预发退出不会清除模型或线上凭证。",
+        "完整退出或 --aliyun 会撤销 OAuth 刷新令牌；仅退出 Console/OpenAPI 时只停用对应鉴权域。退出只影响当前环境中选定的 Profile。",
     },
   ],
   flags: {
@@ -74,7 +74,8 @@ export default defineCommand({
                 stored.console ||
                 stored.openapi ||
                 stored.aliyunOAuth ||
-                (!pre && (stored.apiKey || stored.baseUrl))
+                stored.apiKey ||
+                stored.baseUrl
               );
     const credentialFields =
       "access_token / access_key_id / access_key_secret / security_token / aliyun_oauth";
@@ -88,9 +89,7 @@ export default defineCommand({
                 "en-US": "aliyun_oauth / local OAuth session",
                 "zh-CN": "aliyun_oauth / 本地 OAuth 会话",
               })
-            : pre
-              ? credentialFields
-              : `api_key / base_url / ${credentialFields}`;
+            : `api_key / base_url / ${credentialFields}`;
     const empty =
       scope === "console"
         ? {
@@ -107,15 +106,10 @@ export default defineCommand({
                 "en-US": "No Aliyun OAuth session to clear.",
                 "zh-CN": "没有可清除的阿里云 OAuth 会话。",
               }
-            : pre
-              ? {
-                  "en-US": "No pre-release control-plane credentials to clear.",
-                  "zh-CN": "没有可清除的预发控制面凭证。",
-                }
-              : {
-                  "en-US": "No credentials or model Base URL to clear.",
-                  "zh-CN": "没有可清除的凭证或模型 Base URL。",
-                };
+            : {
+                "en-US": "No credentials or model Base URL to clear.",
+                "zh-CN": "没有可清除的凭证或模型 Base URL。",
+              };
     if (settings.dryRun) {
       ctx.output.result(
         {

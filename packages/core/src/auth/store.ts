@@ -339,10 +339,7 @@ export function makeAuthStore(
       const validProfile = strictOAuthProfile(profile);
       const reference = validProfile?.session_ref;
       const removeOAuth = scope === "all" || scope === "aliyun";
-      const keys =
-        pre && scope === "all"
-          ? [...LOGOUT_KEYS.console, ...LOGOUT_KEYS.openapi]
-          : LOGOUT_KEYS[scope];
+      const keys = LOGOUT_KEYS[scope];
       const changedSession = () =>
         new CredentialError(
           "changed-openapi-identity",

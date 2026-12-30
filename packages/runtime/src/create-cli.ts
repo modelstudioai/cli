@@ -134,23 +134,6 @@ function isConfigReadFailure(error: unknown): boolean {
   return code === "EACCES" || code === "EPERM" || code === "EISDIR";
 }
 
-function usesModelConfig(resolution: Resolution, registry: CommandRegistry): boolean {
-  if (resolution.kind === "usageError") return resolution.command?.auth === "apiKey";
-  if (resolution.kind !== "run" && resolution.kind !== "help") return false;
-  const target = resolution.kind === "run" ? resolution : registry.locate(resolution.path);
-  if (target.kind !== "run" && target.kind !== "leaf") return false;
-  const { apiKey, console, openApi } = resolution.parsedFlags;
-  return (
-    target.command.auth === "apiKey" ||
-    // Login itself is auth-free, so only the model login mode uses the model file.
-    (resolution.path.join(" ") === "auth login" &&
-      typeof apiKey === "string" &&
-      Boolean(apiKey.trim()) &&
-      !console &&
-      !openApi)
-  );
-}
-
 interface ProcessOutputContext {
   getReporter: () => OutputReporter;
   localize: (text: LocalizedText) => string;
@@ -404,57 +387,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           // 校验通过 → 建源、解析 settings、组 ctx,进中间件执行命令。
           const sources = { ...initialSources, flags: globalFlags };
           const settings = { ...buildSettings(sources), ...outputSettings };
-          let controlSources: ResolutionSources | undefined;
-          if (preControlPlane && !sources.preControlPlane) {
-            // Keep model options (including workspace and output), but never use
-            // a production Profile's Console scope on the pre-release gateway.
-            settings.preControlPlane = preControlPlane;
-            settings.consoleRegion = globalFlags.consoleRegion || undefined;
-            settings.consoleSite =
-              (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
-            settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.requiresOpenApi?.(ownFlags)) {
-              controlSources = buildSources(
-                globalFlags,
-                (warning) => reporter.output.warning(warning),
-                preControlPlane,
-              );
-            } else if (res.command.optionalConsole || res.command.optionalOpenApi) {
-              try {
-                const selected = buildSources(
-                  globalFlags,
-                  (warning) => reporter.output.warning(warning),
-                  preControlPlane,
-                );
-                const controlSettings = buildSettings(selected);
-                Object.assign(settings, {
-                  consoleRegion: controlSettings.consoleRegion,
-                  consoleSite: controlSettings.consoleSite,
-                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
-                });
-                // Only optionalOpenApi (doctor account) adopts the pre Profile
-                // workspace. optionalConsole-only business commands (finetune /
-                // cmodel) keep the model Profile workspace unless --workspace-id
-                // is explicit — production workspace must not be silently swapped.
-                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
-                  settings.workspaceId = controlSettings.workspaceId;
-                }
-                controlSources = selected;
-              } catch {
-                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
-                  settings.workspaceId = undefined;
-                }
-                reporter.output.warning({
-                  code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
-                  message: {
-                    "en-US":
-                      "Pre-release Console configuration is unavailable; continuing without its credentials.",
-                    "zh-CN": "预发控制台配置不可用；将不使用控制台凭据继续执行。",
-                  },
-                });
-              }
-            }
-          }
           const modelEndpoint = optionalModelBaseUrlState(sources);
           const openApiRegion =
             res.command.flags?.regionId && !preControlPlane
@@ -494,7 +426,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             localize,
             settings,
             sources,
-            controlSources,
             configStore: makeConfigStore(sources.configName, sources.configPath),
             authStore: makeAuthStore(sources, {
               onAuthExchange: authExchangeReporter(reporter.output),
@@ -575,10 +506,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
         let registry: CommandRegistry | undefined;
         let resolution: Resolution | undefined;
-        let sourcePlane = preControlPlane;
-        if (preControlPlane || controlPlaneError) {
-          // Only the pre-release switch needs to identify the command before
-          // loading preferences. The registry localizes lazily after selection.
+        if (controlPlaneError) {
           registry = await getRegistry({
             get language() {
               return translator.language;
@@ -586,22 +514,21 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             localize,
           });
           resolution = resolve(argv, registry, localize);
-          if (controlPlaneError && !isPresentationOnly(resolution)) throw controlPlaneError;
-          if (usesModelConfig(resolution, registry)) sourcePlane = undefined;
+          if (!isPresentationOnly(resolution)) throw controlPlaneError;
         }
 
         let sources: ResolutionSources = { flags, env: process.env, file: {} };
         if (!controlPlaneError) {
           try {
-            sources = buildSources(flags, (warning) => warnings.push(warning), sourcePlane);
+            sources = buildSources(flags, (warning) => warnings.push(warning), preControlPlane);
           } catch (error) {
             // Help/version must remain usable to recover from bad pre-release
             // configuration. Doctor also diagnoses unreadable config files, but
             // no other command may silently continue without its configuration.
+            registry ??= await getRegistry(translator);
+            resolution ??= resolve(argv, registry, localize);
             let recoverable = Boolean(preControlPlane && isPresentationOnly(resolution));
             if (!recoverable) {
-              registry ??= await getRegistry(translator);
-              resolution ??= resolve(argv, registry, localize);
               const commandPath = resolution.kind === "run" ? resolution.path.join(" ") : "";
               const doctorRun =
                 commandPath === "doctor" ||
@@ -615,7 +542,14 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                   (error instanceof ConfigEnvironmentMismatchError &&
                     (bareDoctor || preControlPlane !== undefined)));
               if (recoverable) {
-                sources.configPath = getConfigPath(sourcePlane);
+                // A broken pre-release file must not cause a second read from production.
+                sources = {
+                  flags,
+                  env: {},
+                  file: {},
+                  preControlPlane,
+                  configPath: getConfigPath(preControlPlane),
+                };
                 // buildSources failed before it could populate the selected
                 // profile. Preserve an explicit --config so doctor reports the
                 // profile the user actually asked to inspect.

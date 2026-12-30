@@ -158,7 +158,7 @@ bl auth login --open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx --c
 
 #### Notes
 
-- Full logout or --aliyun revokes the OAuth refresh token. Partial Console/OpenAPI logout disables only that domain. Pre-release logout leaves model and production credentials intact.
+- Full logout or --aliyun revokes the OAuth refresh token. Partial Console/OpenAPI logout disables only that domain. Logout affects only the selected Profile in the current environment.
 
 #### Examples
 
