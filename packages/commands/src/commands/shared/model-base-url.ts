@@ -1,4 +1,4 @@
-import type { AuthState, LocalizedText } from "bailian-cli-core";
+import type { ModelConnectionIssue, LocalizedText } from "bailian-cli-core";
 
 export const unpairedEnvKeyHint: LocalizedText = {
   "en-US":
@@ -8,10 +8,14 @@ export const unpairedEnvKeyHint: LocalizedText = {
 };
 
 /** Name the input to fix, never the potentially sensitive address. */
-export function modelConnectionHint({
-  issue,
-  source,
-}: NonNullable<AuthState["modelConnectionIssue"]>): LocalizedText {
+export function modelConnectionHint(problem: ModelConnectionIssue): LocalizedText {
+  if (problem.issue === "unsupported_model_region") {
+    return {
+      "en-US": "Cannot derive a model Base URL for this region. Set the Base URL for your API key.",
+      "zh-CN": "无法推导当前地域的模型 Base URL，请配置与 API Key 对应的地址。",
+    };
+  }
+  const { issue, source } = problem;
   if (issue === "missing_model_base_url") {
     return source === "env"
       ? unpairedEnvKeyHint

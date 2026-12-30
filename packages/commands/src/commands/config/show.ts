@@ -12,6 +12,7 @@ import {
 } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
 import { SECRET_KEYS, visibleConfig } from "./shared.ts";
+import { modelConnectionHint } from "../shared/model-base-url.ts";
 
 function markActive(value: string, isActive: boolean, suffix: string): string {
   return isActive ? `${value}${suffix}` : value;
@@ -65,23 +66,13 @@ export default defineCommand({
     }
 
     // Keep the saved value separate from the locally resolved credential shown by auth status.
-    const connection = describeAuthState(sources).apiKey;
+    const { apiKey: connection, modelConnectionIssue } = describeAuthState(sources);
     result.effective_base_url = connection?.baseUrl ?? null;
-    if (!connection && envApiKey && !envBaseUrl) {
-      result.model_connection_error = localize({
-        "en-US": "Set DASHSCOPE_BASE_URL together with DASHSCOPE_API_KEY.",
-        "zh-CN": "请同时设置 DASHSCOPE_BASE_URL 和 DASHSCOPE_API_KEY。",
-      });
-    }
+    if (modelConnectionIssue)
+      result.model_connection_error = localize(modelConnectionHint(modelConnectionIssue));
 
     const envOrigin = parseModelBaseUrl(envBaseUrl);
     if (envOrigin) result.DASHSCOPE_BASE_URL = envOrigin;
-    if ((envBaseUrl && !envOrigin) || (provenance.baseUrlSource === "config" && !file.base_url)) {
-      result.model_connection_error = localize({
-        "en-US": "Invalid model base URL. Use an absolute HTTP(S) URL.",
-        "zh-CN": "模型 Base URL 无效，请提供完整的 HTTP(S) 地址。",
-      });
-    }
 
     for (const key of SECRET_KEYS) {
       if (key === "api_key") continue;

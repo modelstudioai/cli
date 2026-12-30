@@ -1,12 +1,17 @@
 import { getApiKeyLoginKind, getModelProfilePreset } from "../config/profile-presets.ts";
 import { activeConsoleOAuth, defaultConsoleRegion } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
-import { modelGateway, resolveGatewayOrigin } from "../config/model-gateway.ts";
+import {
+  modelGateway,
+  resolveGatewayOrigin,
+  UnsupportedModelRegionError,
+} from "../config/model-gateway.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import type {
   ApiKeyCredential,
   ConsoleCredential,
   CredentialSource,
+  ModelConnectionIssue,
   ModelConnectionProvenance,
   OpenApiCredential,
   AuthState,
@@ -284,6 +289,22 @@ function openApiPairHint(source: OpenApiCredential["source"], envPrefix: string)
   return "Save a complete AccessKey ID and secret pair in the selected configuration.";
 }
 
+/** Optional consumers can proceed only for known local model connection failures. */
+export function describeModelConnectionIssue(
+  sources: ResolutionSources,
+  error: unknown,
+): ModelConnectionIssue | undefined {
+  if (error instanceof UnsupportedModelRegionError) return { issue: "unsupported_model_region" };
+  if (error instanceof InvalidModelBaseUrlError) {
+    const source = resolveModelBaseUrlSource(sources);
+    if (source) return { issue: "invalid_model_base_url", source };
+  }
+  if (error instanceof CredentialError && error.reason === "missing-model-url") {
+    const source = resolveApiKeySource(sources);
+    if (source) return { issue: "missing_model_base_url", source };
+  }
+}
+
 /** Full auth snapshot from sources — what would resolve per domain (or undefined). */
 export function describeAuthState(s: ResolutionSources): AuthState {
   const state: AuthState = {};
@@ -291,13 +312,8 @@ export function describeAuthState(s: ResolutionSources): AuthState {
   try {
     state.apiKey = resolveApiKey(s);
   } catch (error) {
-    if (error instanceof InvalidModelBaseUrlError) {
-      const source = resolveModelBaseUrlSource(s);
-      if (source) state.modelConnectionIssue = { issue: "invalid_model_base_url", source };
-    } else if (error instanceof CredentialError && error.reason === "missing-model-url") {
-      const source = resolveApiKeySource(s);
-      if (source) state.modelConnectionIssue = { issue: "missing_model_base_url", source };
-    }
+    const issue = describeModelConnectionIssue(s, error);
+    if (issue) state.modelConnectionIssue = issue;
   }
   try {
     state.console = resolveConsole(s);

@@ -15,6 +15,7 @@ import {
 } from "../config/control-plane.ts";
 import type {
   ApiKeyCredential,
+  ModelConnectionIssue,
   ConsoleCredential,
   ConsoleCredentialPeek,
   OpenApiCredential,
@@ -76,6 +77,8 @@ export interface ClientDeps {
   /** Workspace and Profile selected by the model credential resolver. */
   modelWorkspaceId?: string;
   modelConfigName?: string;
+  /** Why an optional model connection was unavailable. */
+  modelConnectionIssue?: ModelConnectionIssue;
   /**
    * Per-run record of the origins and service planes this command actually
    * touched. Shared by reference with derived Clients, so a request made
@@ -318,6 +321,10 @@ export class Client {
 
   get modelWorkspaceId(): string | undefined {
     return this.deps.modelWorkspaceId;
+  }
+
+  get modelConnectionIssue(): ModelConnectionIssue | undefined {
+    return this.deps.modelConnectionIssue;
   }
 
   get modelApiKeySource(): ApiKeyCredential["source"] | undefined {

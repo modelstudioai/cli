@@ -5,6 +5,7 @@ export {
   resolveConsole,
   resolveOpenApi,
   describeAuthState,
+  describeModelConnectionIssue,
   resolveModelBaseUrl,
   resolveModelBaseUrlSource,
   resolveModelBaseUrlState,
@@ -55,6 +56,7 @@ export type {
   ConsoleCredential,
   OpenApiCredential,
   AuthState,
+  ModelConnectionIssue,
   CredentialSource,
   ModelConnectionProvenance,
 } from "./types.ts";

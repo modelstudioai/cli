@@ -220,17 +220,32 @@ test.each(["auth", "account"])(
   },
 );
 
-test.each(["auth", "account"])(
-  "doctor %s isolates an invalid model URL from Console probes",
-  async (topic) => {
+test.each(
+  ["auth", "account"].flatMap((topic) => [
+    {
+      topic,
+      region: "cn-beijing",
+      baseUrl: "broken?token=invalid-secret",
+      issue: { issue: "invalid_model_base_url", source: "config" },
+    },
+    {
+      topic,
+      region: "cn-shanghai",
+      baseUrl: undefined,
+      issue: { issue: "unsupported_model_region" },
+    },
+  ]),
+)(
+  "doctor $topic isolates a model connection error in $region from Console probes",
+  async ({ topic, region, baseUrl, issue }) => {
     const directory = mkdtempSync(join(tmpdir(), "bl-doctor-bad-model-url-"));
     const path = join(directory, "config.json");
     const file = JSON.stringify({
       language: "en-US",
       api_key: "sk-doctor-fixture",
-      base_url: "broken?token=invalid-secret",
+      base_url: baseUrl,
       access_token: "console-probe-fixture",
-      console_region: "cn-beijing",
+      console_region: region,
       console_site: "domestic",
     });
     writeFileSync(path, file);
@@ -256,7 +271,7 @@ test.each(["auth", "account"])(
       expect(model).toMatchObject({
         status: "fail",
         reasonCode: null,
-        structured: { issue: "invalid_model_base_url", source: "config" },
+        structured: issue,
       });
       expect(model?.headline).toMatch(/Base URL/i);
       expect(report.credentials.console).toBe("resolved");

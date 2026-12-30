@@ -52,13 +52,17 @@ export interface OpenApiCredential {
   source: CredentialSource;
 }
 
+/** Only report the cause and input source. Rejected addresses can contain secrets. */
+export type ModelConnectionIssue =
+  | { issue: "unsupported_model_region" }
+  | {
+      issue: "invalid_model_base_url" | "missing_model_base_url";
+      source: CredentialSource;
+    };
+
 /** Full auth snapshot for display (`bl auth status`) — what would resolve per domain. */
 export interface AuthState {
-  /** The rejected address is deliberately excluded from diagnostics. */
-  modelConnectionIssue?: {
-    issue: "invalid_model_base_url" | "missing_model_base_url";
-    source: CredentialSource;
-  };
+  modelConnectionIssue?: ModelConnectionIssue;
   aliyunOAuth?: AliyunOAuthProfile;
   apiKey?: ApiKeyCredential;
   console?: ConsoleCredential;

@@ -11,6 +11,43 @@ import { AUTH_ROUTES, CONFIG_ROUTES, TEXT_CHAT_ROUTES, USAGE_ROUTES } from "./to
  */
 
 describe("e2e: config", () => {
+  test("存量地域没有默认地址时 auth status 和 config show 都提示补 Base URL", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-legacy-region-"));
+    const path = join(directory, "config.json");
+    const file = JSON.stringify({
+      language: "zh-CN",
+      api_key: "sk-legacy-example",
+      console_region: "cn-shanghai",
+    });
+    const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
+    try {
+      writeFileSync(path, file);
+      const status = await runCommandInProcess(
+        AUTH_ROUTES,
+        ["auth", "status", "--output", "json"],
+        env,
+      );
+      const show = await runCommandInProcess(
+        CONFIG_ROUTES,
+        ["config", "show", "--output", "json"],
+        env,
+      );
+      expect(status.exitCode, status.stderr).toBe(0);
+      expect(show.exitCode, show.stderr).toBe(0);
+      expect(JSON.parse(status.stdout).hint).toContain("无法推导");
+      expect(JSON.parse(show.stdout)).toMatchObject({
+        effective_base_url: null,
+        model_connection_error: expect.stringContaining("无法推导"),
+      });
+      expect(status.stdout + show.stdout).not.toMatch(
+        /尚未配置模型 API Key|sk-legacy-example|trial\./,
+      );
+      expect(readFileSync(path, "utf8")).toBe(file);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test("config show --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(CONFIG_ROUTES, ["config", "show", "--help"]);
     expect(exitCode, stderr).toBe(0);

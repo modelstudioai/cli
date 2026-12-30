@@ -1162,6 +1162,43 @@ test.each([["--name", "reader"], ["--all"]])(
   },
 );
 
+test.each([false, true])(
+  "OSS installs with a legacy region (MCP dependencies: %s)",
+  async (dependencies) => {
+    const { home, run, requests, state } = fixture();
+    if (dependencies)
+      state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+    mkdirSync(join(home, "config"), { recursive: true });
+    writeFileSync(
+      join(home, "config", "config.json"),
+      JSON.stringify({
+        api_key: "sk-oss-legacy-example",
+        console_region: "cn-shanghai",
+      }),
+    );
+    const env = { DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
+    const args = ["add", "--name", "reader"];
+    const installed = await run(args, env);
+    expect(installed.exitCode, installed.stderr).toBe(0);
+    expect(existsSync(join(home, "config", "skills", "reader", "SKILL.md"))).toBe(true);
+    expect(requests).toEqual(["/index.json", "/reader/skill.tar.br"]);
+    if (dependencies) {
+      expect(JSON.parse(installed.stdout)).toMatchObject({
+        mcp_dependency_status: "skipped",
+        mcp_dep_results: [{ reason: "unsupported_model_region" }],
+      });
+      expect(installed.stderr).toContain("Base URL");
+      const enabled = await run([...args, "--with-mcp", "true"], env);
+      expect(enabled.exitCode).toBe(3);
+      expect(enabled.stderr).toContain("Base URL");
+    } else expect(installed.stderr).not.toContain("MCP_");
+    const cloud = await run(["add", "--code", id], env);
+    expect(cloud.exitCode).toBe(2);
+    expect(cloud.stderr).toContain("Unsupported model region");
+    expect(requests.every((path) => !path.startsWith("/api/"))).toBe(true);
+  },
+);
+
 test("OSS skips optional MCP with an invalid Base URL but explicit activation and cloud fail", async () => {
   const { run, requests, state, home } = fixture();
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });

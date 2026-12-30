@@ -60,6 +60,8 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 [缺省地址](../../packages/core/src/config/model-gateway.ts) 的地域依次取 Key 绑定、命令 `modelRegion`、OAuth 或 Profile 的地域与站点，最终默认北京。trial 格式为 `https://trial.{region}.maas.aliyuncs.com`。**地址无效时禁止回退 trial**，也不要阻断配置修复、离线操作或独立的控制面请求。
 
+存量地域无法推导默认地址时，提示补充 Base URL，不自动切换地域。诊断和公开 Skill 仍可执行，正式模型请求保持严格校验。可选鉴权只放行已识别的模型连接问题和缺 Key，不能吞掉其他参数错误。
+
 配置页面只提交改动字段。换普通 Key 时须填写或确认地址。无效地址在表单中标为异常，保存其他字段要保留原值，只有主动清空时才能删除。
 
 在配置页或 `config set` 更换订阅 Key，显式地址优先。未指定时仅沿用同一 Profile 的官方 Token Plan 地址，其他情况使用套餐默认地址，避免意外切换地域或继承旧代理。

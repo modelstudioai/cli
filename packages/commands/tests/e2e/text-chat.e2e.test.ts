@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { httpTransport } from "bailian-cli-core";
 import {
   isDashScopeE2EReady,
   parseStdoutJson,
@@ -210,6 +211,48 @@ describe("e2e: text chat", () => {
       expect(data.request?.thinking_budget).toBe(expectedBudget);
     },
   );
+
+  test("存量地域没有默认地址时不发请求，显式地址只请求一次", async () => {
+    writeFileSync(
+      join(isolatedDirectory, "config.json"),
+      JSON.stringify({
+        api_key: "sk-saved-fixture",
+        console_region: "cn-shanghai",
+      }),
+    );
+    const env = { ...EMPTY_MODEL_ENV, BAILIAN_CONFIG_DIR: isolatedDirectory };
+    const args = [
+      "text",
+      "chat",
+      "--message",
+      "hi",
+      "--model",
+      "fixture-model",
+      "--output",
+      "json",
+    ];
+    const origin = "https://ws-demo.cn-beijing.maas.aliyuncs.com";
+    const calls: string[] = [];
+    const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      calls.push(new URL(input instanceof Request ? input.url : String(input)).origin);
+      return Response.json({ choices: [{ message: { content: "ok" } }] });
+    });
+    try {
+      const blocked = await runCommandInProcess(TEXT_CHAT_ROUTES, args, env);
+      expect(blocked.exitCode, blocked.stderr).toBe(2);
+      expect(blocked.stderr).toContain("Unsupported model region");
+      expect(calls).toEqual([]);
+      const explicit = await runCommandInProcess(
+        TEXT_CHAT_ROUTES,
+        [...args, "--base-url", origin],
+        env,
+      );
+      expect(explicit.exitCode, explicit.stderr).toBe(0);
+      expect(calls).toEqual([origin]);
+    } finally {
+      transport.mockRestore();
+    }
+  });
 
   test("text chat actual local request preserves thinking tri-state", async () => {
     const requestBodies: Array<Record<string, unknown>> = [];

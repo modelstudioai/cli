@@ -15,6 +15,7 @@ import {
   type Identity,
   type InstallMethod,
   type ModelConnectionProvenance,
+  type ModelConnectionIssue,
   type ResolutionSources,
   type Settings,
 } from "bailian-cli-core";
@@ -62,7 +63,7 @@ export interface DoctorLocalContextOptions {
 }
 
 export function modelConnectionFinding(
-  problem: NonNullable<AuthState["modelConnectionIssue"]>,
+  problem: ModelConnectionIssue,
   localize: (text: LocalizedText) => string,
 ) {
   return {

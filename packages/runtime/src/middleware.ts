@@ -5,6 +5,7 @@ import type {
   CommandOutput,
   OutputDiagnostic,
   ApiKeyCredential,
+  ModelConnectionIssue,
   AuthStore,
   ConfigStore,
   CommandPackManager,
@@ -19,7 +20,7 @@ import type {
 } from "bailian-cli-core";
 import {
   CredentialError,
-  InvalidModelBaseUrlError,
+  describeModelConnectionIssue,
   UsageError,
   activeConsoleOAuth,
   formatCommand,
@@ -484,6 +485,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
     };
     let cred: ApiKeyCredential | undefined;
     let missingKey: CredentialError | undefined;
+    let modelConnectionIssue: ModelConnectionIssue | undefined;
     const optional = apiKeyRequirement === "optional";
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
@@ -498,13 +500,10 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         !externalMcp
       ) {
         missingKey = err;
-      } else if (requireCredential) {
-        const unavailable =
-          missing ||
-          err instanceof InvalidModelBaseUrlError ||
-          (err instanceof CredentialError && err.reason === "missing-model-url");
-        if (!optional || !unavailable) throw err;
-      }
+      } else if (optional) {
+        modelConnectionIssue = describeModelConnectionIssue(apiSources, err);
+        if (!missing && !modelConnectionIssue) throw err;
+      } else if (requireCredential) throw err;
     }
     if (
       cred &&
@@ -558,6 +557,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
       ...base,
       ...modelEndpoint,
       apiCred: cred,
+      modelConnectionIssue,
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",
       ...(signingProvider

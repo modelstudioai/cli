@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { BailianError, ExitCode, fetchSkillsIndex, type CommandContext } from "bailian-cli-core";
 import { prepareLifecycle, writeServer, type LifecyclePlan } from "../mcp/server-lifecycle.ts";
 import type { McpRequestContext } from "../mcp/server-response.ts";
+import { modelConnectionHint } from "../shared/model-base-url.ts";
 import type { Revision, unpackRevision } from "./packages.ts";
 
 /** Package values may include credentials. Only explicit serverCode fields leave this reader. */
@@ -130,54 +131,49 @@ export class SkillAddPackages {
     const owners = this.owners(skills);
     if (owners.size && !ctx.client.hasApiKey) {
       const status = required ? "failed" : "skipped";
-      const invalidUrl = ctx.client.baseUrl === "";
-      const warning = invalidUrl
-        ? {
-            code: "MCP_INVALID_BASE_URL",
-            message: {
-              "en-US":
-                "Skipping MCP activation. Correct the invalid model Base URL to activate dependencies.",
-              "zh-CN": "模型 Base URL 无效，已跳过 MCP 开通。如需开通依赖，请先修正地址。",
+      const problem = ctx.client.modelConnectionIssue;
+      const reason =
+        problem?.issue === "unsupported_model_region"
+          ? "unsupported_model_region"
+          : problem?.issue === "invalid_model_base_url"
+            ? "invalid_base_url"
+            : "missing_credentials";
+      const codes = {
+        unsupported_model_region: "MCP_UNSUPPORTED_MODEL_REGION",
+        invalid_base_url: "MCP_INVALID_BASE_URL",
+        missing_credentials: "MCP_CREDENTIALS_MISSING",
+      };
+      const hint = this.localize(
+        problem
+          ? modelConnectionHint(problem)
+          : {
+              "en-US": "Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
+              "zh-CN": "请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
             },
-          }
-        : {
-            code: "MCP_CREDENTIALS_MISSING",
-            message: {
-              "en-US":
-                "Skipping MCP activation. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together to activate dependencies.",
-              "zh-CN":
-                "已跳过 MCP 开通。如需开通依赖，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+      );
+      const message = this.localize(
+        required
+          ? {
+              "en-US": `Cannot activate MCP dependencies. ${hint}`,
+              "zh-CN": `无法开通 MCP 依赖。${hint}`,
+            }
+          : {
+              "en-US": `Skipping MCP activation. ${hint}`,
+              "zh-CN": `已跳过 MCP 开通。${hint}`,
             },
-          };
+      );
       return {
-        warning: required ? undefined : warning,
+        warning: required ? undefined : { code: codes[reason], message },
         fields: {
           mcp_dependency_status: status,
           mcp_dep_results: [...owners].map(([code, names]) => ({
             code,
             skills: names,
             status,
-            reason: invalidUrl ? "invalid_base_url" : "missing_credentials",
+            reason,
           })),
         },
-        firstError: required
-          ? new BailianError(
-              this.localize(
-                invalidUrl
-                  ? {
-                      "en-US": "MCP activation requires a valid model Base URL.",
-                      "zh-CN": "开通 MCP 需要有效的模型 Base URL。",
-                    }
-                  : {
-                      "en-US":
-                        "MCP activation requires credentials. Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL together.",
-                      "zh-CN":
-                        "开通 MCP 需要鉴权，请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
-                    },
-              ),
-              ExitCode.AUTH,
-            )
-          : undefined,
+        firstError: required ? new BailianError(message, ExitCode.AUTH) : undefined,
       };
     }
     const results = [];
