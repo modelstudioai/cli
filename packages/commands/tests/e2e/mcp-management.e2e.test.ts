@@ -1688,6 +1688,41 @@ describe("custom MCP management", () => {
     expectRequests(["GET", item]);
   });
 
+  test.each([
+    ["delete", "--server", code],
+    ["delete", "--server", code, "--dry-run"],
+    ["delete", "--server", code, "--yes"],
+    ["list"],
+  ])(
+    "MCP authentication failure keeps both warnings exactly once for %s (case %#)",
+    async (...args) => {
+      writeFileSync(
+        join(directory, "config.json"),
+        JSON.stringify({
+          active_config: "plan",
+          plan: { api_key_capabilities: ["text.chat"] },
+        }),
+      );
+      const result = await run([...args, "--workspace-id", "ws-ignored"], {
+        BAILIAN_CONFIG_DIR: directory,
+        DASHSCOPE_API_KEY: "",
+        DASHSCOPE_BASE_URL: "",
+      });
+      expect(result.exitCode, result.stderr).toBe(3);
+      expect(result.stdout).toBe("");
+      const diagnostics = result.stderr
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(diagnostics).toHaveLength(3);
+      expect(diagnostics.slice(0, 2).map((item) => item.warning.code)).toEqual(
+        expect.arrayContaining(["MODEL_WORKSPACE_ID_DEPRECATED", "PROFILE_API_KEY_FALLBACK"]),
+      );
+      expect(diagnostics[2]).toMatchObject({ error: { code: 3, message: "No API key found." } });
+      expectRequests();
+    },
+  );
+
   test("failed delete preview reports ignored flags and Profile fallback before the server error", async () => {
     writeFileSync(
       join(directory, "config.json"),

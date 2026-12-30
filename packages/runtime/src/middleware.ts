@@ -56,7 +56,11 @@ import {
   readPinnedVersion,
 } from "./utils/update-checker.ts";
 import { ConfirmationRequiredError, confirmationHint, confirmationTarget } from "./confirm.ts";
-import { runPreparedCommand } from "./preparation.ts";
+import {
+  deferWarningsForConfirmation,
+  emitPendingWarnings,
+  runPreparedCommand,
+} from "./preparation.ts";
 
 /**
  * What each middleware stage gets for the invocation in flight: the matched
@@ -78,7 +82,7 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
-  /** Keep early failures (especially confirmation requests) as a single diagnostic. */
+  /** Hold warnings for the confirmation envelope until auth and preparation succeed. */
   flagWarnings?: readonly OutputDiagnostic[];
   /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
   positionals?: Record<string, string>;
@@ -144,7 +148,7 @@ function apiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): OutputDiag
 }
 
 function connectionWarning(ctx: RunContext, warning: OutputDiagnostic): void {
-  if (ctx.command.prepare && ctx.command.risk && !ctx.confirmed && !ctx.settings.dryRun) {
+  if (deferWarningsForConfirmation(ctx)) {
     ctx.flagWarnings = [...(ctx.flagWarnings ?? []), warning];
   } else ctx.output.warning(warning);
 }
@@ -305,6 +309,17 @@ function selectApiKeyTarget(ctx: RunContext) {
  * `auth: "none"` commands keep a credential-less client.
  */
 export const authStage: Middleware = async (ctx, next) => {
+  try {
+    await resolveCommandAuth(ctx);
+  } catch (error) {
+    emitPendingWarnings(ctx);
+    throw error;
+  }
+  // Preparation and confirmation own these warnings once auth succeeds.
+  await next();
+};
+
+async function resolveCommandAuth(ctx: RunContext): Promise<void> {
   const { command, settings, sources } = ctx;
   const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
   const onAuthExchange = authExchangeReporter(ctx.output);
@@ -634,8 +649,7 @@ export const authStage: Middleware = async (ctx, next) => {
         : { resolveConsoleOpenApiCredential: () => boundProvider.getCredential() }),
     });
   }
-  await next();
-};
+}
 
 /** Record command execution (start / success / failure) around the command. */
 export const telemetryStage: Middleware = (ctx, next) => {

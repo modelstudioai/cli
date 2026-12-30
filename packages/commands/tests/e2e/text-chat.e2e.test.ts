@@ -411,6 +411,18 @@ describe("e2e: text chat", () => {
     expect(stderr).toMatch(/--prime.*--api chat/i);
   });
 
+  test("缺少 Key 时在原始报错前输出一次 --workspace-id 废弃提示", async () => {
+    const result = await runIsolatedTextChat(
+      ["text", "chat", "--message", "hello", "--workspace-id", "ws-ignored", "--output", "text"],
+      EMPTY_MODEL_ENV,
+    );
+    expect(result.exitCode).toBe(3);
+    expect(result.stdout).toBe("");
+    expect(result.stderr.match(/--workspace-id/g)).toHaveLength(1);
+    expect(result.stderr).toMatch(/--workspace-id[\s\S]*No API key found/);
+    expect(result.stderr).not.toContain("ws-ignored");
+  });
+
   test("未启用 Prime 时也忽略旧 --workspace-id", async () => {
     const endpoint = "https://ws-target.cn-beijing.maas.aliyuncs.com";
     const { stdout, stderr, exitCode } = await runIsolatedTextChat(

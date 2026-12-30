@@ -1,25 +1,31 @@
 import type { RunContext } from "./middleware.ts";
 import { ConfirmationRequiredError, confirmationHint, confirmationTarget } from "./confirm.ts";
 
-/** Keep resources acquired for planning scoped to this invocation. */
-export async function runPreparedCommand(context: RunContext): Promise<void> {
-  const warnings = context.flagWarnings ?? [];
-  const deferWarnings =
+export function deferWarningsForConfirmation(context: RunContext): boolean {
+  return Boolean(
     context.command.prepare &&
     context.command.risk &&
     !context.confirmed &&
-    !context.settings.dryRun;
-  const emitWarnings = () => {
-    for (const warning of warnings) context.output.warning(warning);
-  };
-  if (!deferWarnings) emitWarnings();
+    !context.settings.dryRun,
+  );
+}
+
+export function emitPendingWarnings(context: RunContext): void {
+  for (const warning of context.flagWarnings ?? []) context.output.warning(warning);
+}
+
+/** Keep resources acquired for planning scoped to this invocation. */
+export async function runPreparedCommand(context: RunContext): Promise<void> {
+  const warnings = context.flagWarnings ?? [];
+  const deferWarnings = deferWarningsForConfirmation(context);
+  if (!deferWarnings) emitPendingWarnings(context);
   if (!context.command.prepare) return context.command.run(context);
   let preparation;
   try {
     preparation = await context.command.prepare({ ...context, prepared: undefined });
   } catch (error) {
     // A failed preview has no confirmation envelope to carry the pending notices.
-    if (deferWarnings) emitWarnings();
+    if (deferWarnings) emitPendingWarnings(context);
     throw error;
   }
   try {
@@ -44,7 +50,7 @@ export async function runPreparedCommand(context: RunContext): Promise<void> {
         ],
       });
     }
-    if (deferWarnings) emitWarnings();
+    if (deferWarnings) emitPendingWarnings(context);
     for (const notice of notices) {
       context.output.warning({
         code: notice.code,

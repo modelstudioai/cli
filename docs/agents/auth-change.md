@@ -66,6 +66,8 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 模型域的高风险确认展示实际 Profile、网关和废弃参数提示。静态确认只读本地配置，不换票或创建 Key，地址无法确定时返回 `target.base_url: null`。有 `prepare` 的命令沿用只读计划和已解析的客户端。只用 `confirmationResourceId` 声明可公开的资源 ID，禁止回显整组参数。
 
+runtime 负责输出废弃参数和 Profile 回退提示。需要确认时合并到 `notices`，鉴权或预查失败时先输出尚未展示的提示，再透传原错误。业务命令不要重复输出。
+
 #### 空间 ID 的三种用途
 
 同一 Profile 的模型 Key、OAuth、AK/SK 可能属于不同账号。控制台选 B、模型地址指向 A 时，对话仍发往 A。
