@@ -87,6 +87,7 @@ function setup(
   return { ctx, result, openApiQueryJson, call, execute, prepare };
 }
 const secret = "sk-sp-fixture-private";
+const derivedSecret = "sk-spd-fixture-private";
 const derivedPath = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/api-keys/42/derived-keys";
 const derivedKey = {
   parentKeyId: "42",
@@ -147,7 +148,9 @@ test.each(["create", "reset"])(
       (api) => {
         if (api === loginInfo) return login();
         if (api.endsWith("getKeyByUid")) return { keyId: 42 };
-        return api.endsWith("/list") ? { items: [derivedKey] } : { ...derivedKey, apikey: secret };
+        return api.endsWith("/list")
+          ? { items: [derivedKey] }
+          : { ...derivedKey, apikey: derivedSecret };
       },
     );
     if (!create) await reviewReset(fixture);
@@ -168,9 +171,11 @@ test.each(["create", "reset"])(
     expect(text).toContain(derivedKey.childKeyId);
     expect(text).toContain("/apps/anthropic");
     expect(text).not.toContain(secret);
+    expect(text).not.toContain(derivedSecret);
     if (!create) expect(text).toContain("old key is invalid");
     expect(JSON.stringify(result)).not.toContain("sk-sp-");
-    expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
+    expect(JSON.stringify(result)).not.toContain(derivedSecret);
+    expect(readFileSync(secretFile, "utf8").trim()).toBe(derivedSecret);
   },
 );
 test.each(["account", "user", "site", "key", "file", "lookup failure"])(
@@ -242,10 +247,10 @@ test("unrelated child list cannot confirm delivery or authorize connect", async 
   const fixture = setup({ secretFile, parentKeyId: "42" }, undefined, (api) => {
     if (api.endsWith("getKeyByUid")) return { keyId: 42, maskApikey: "sk-sp-****else" };
     if (api.endsWith("/list")) return { items: [{ ...derivedKey, parentKeyId: "43" }] };
-    return { ...derivedKey, apikey: secret };
+    return { ...derivedKey, apikey: derivedSecret };
   });
   await expect(fixture.execute(commands.tokenPlanKeyCreate)).rejects.toThrow("Keep");
-  expect(readFileSync(secretFile, "utf8").trim()).toBe(secret);
+  expect(readFileSync(secretFile, "utf8").trim()).toBe(derivedSecret);
   expect(await comparePersonalKey(fixture.ctx.client as unknown as Client, secret)).toBe(
     "unverified",
   );
