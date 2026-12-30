@@ -317,6 +317,12 @@ export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefi
   readonly confirmed?: boolean;
   /** Check whether the current product exposes a recovery command. */
   hasCommand?: (path: string) => boolean;
+  /**
+   * The running product's command map (`"billing trend"` → command). Read-only
+   * planners such as `doctor` derive their tool surface from it instead of a
+   * hand-maintained list. Absent in narrow contexts and unit tests.
+   */
+  siblingCommands?: Readonly<Record<string, AnyCommand>>;
   /** Resolve a unique registered product path; older hosts may omit this capability. */
   commandPath?: (command: AnyCommand) => string[] | undefined;
   /** Read-only preparation result, supplied only after the runtime confirmation gate. */

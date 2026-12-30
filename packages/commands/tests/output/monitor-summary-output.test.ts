@@ -32,7 +32,6 @@ const auditLogsApi = "zeldaEasy.bailian-telemetry.platform-model.listModelLogs";
 const inferenceLogsApi = "zeldaEasy.bailian-telemetry.model.listModelLogs";
 const originLogApi = "zeldaEasy.bailian-telemetry.model.getModelOriginLog";
 const quotaCatalogApi = "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels";
-const quotaMonitorApi = "zeldaEasy.bailian-telemetry.monitor.getMonitorData";
 const quotaHistoryApi = "zeldaEasy.broadscope-platform.modelInstance.listModelLimitApplications";
 const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
 
@@ -158,9 +157,28 @@ function payloadFor(api: string, data: Record<string, unknown>): unknown {
       // The async-task polling path is covered by one dedicated controlled-timer test.
       if (pollTaskId && !reqDTO.asyncTaskId) return { taskId: "task-fixture" };
       const step = reqDTO.step as number;
-      const names = ((reqDTO.metricFilters ?? []) as Array<{ metricName: string }>).map(
-        (filter) => filter.metricName,
-      );
+      const filters = (reqDTO.metricFilters ?? []) as Array<{
+        metricName: string;
+        aggMethod: string;
+      }>;
+      const names = filters.map((filter) => filter.metricName);
+      if (filters.some((filter) => filter.aggMethod === "sum_pm")) {
+        return {
+          originData: [
+            {
+              aggMethod: "sum_pm",
+              metricName: "model_call_count",
+              points: [{ value: 10, timestamp: 1 }],
+            },
+            {
+              aggMethod: "sum_pm",
+              metricName: "model_usage",
+              labels: { usage_type: "total_tokens", unit: "tokens" },
+              points: [{ value: 2000, timestamp: 1 }],
+            },
+          ],
+        };
+      }
       // The WithOss API wraps small payloads in originData.
       if (step === 3600) return { originData: hourlySeries };
       if (names.includes("model_call_failed_count")) return { originData: dailySeries };
@@ -216,19 +234,6 @@ function payloadFor(api: string, data: Record<string, unknown>): unknown {
         ],
         total: 2,
       };
-    case quotaMonitorApi:
-      return [
-        {
-          aggMethod: "sum_pm",
-          metricName: "model_call_count",
-          points: [{ value: 10, timestamp: 1 }],
-        },
-        {
-          aggMethod: "sum_pm",
-          metricName: "model_total_amount",
-          points: [{ value: 2000, timestamp: 1 }],
-        },
-      ];
     case quotaHistoryApi:
       return {
         records: [
@@ -536,8 +541,15 @@ test("standard depth fans out the documented reads and reports a grounded classi
   expect(calls.some((call) => call.api === auditLogsApi)).toBe(false);
   expect(calls.some((call) => call.api === originLogApi)).toBe(false);
   // Quota pressure is restricted to the drilled models.
-  const quotaCalls = calls.filter((call) => call.api === quotaMonitorApi);
-  expect(quotaCalls).toHaveLength(2);
+  const quotaCalls = calls.filter((call) => call.api === metricsApi && call.reqDTO.step === 60);
+  expect(quotaCalls.map((call) => call.reqDTO.models)).toEqual([["model-a"], ["model-b"]]);
+  for (const { reqDTO } of quotaCalls) {
+    expect(reqDTO.metricFilters).toEqual([
+      { metricName: "model_call_count", aggMethod: "sum_pm" },
+      { metricName: "model_usage", aggMethod: "sum_pm" },
+    ]);
+    expect(Number(reqDTO.endTime) - Number(reqDTO.startTime)).toBe(5 * 60_000);
+  }
 });
 
 test("quick depth only runs the first layer and declares the evidence gap", async () => {
@@ -648,8 +660,9 @@ test("--workspace-id reaches every inner read that accepts it", async () => {
   expect(audit.reqDTO.filterWorkspaceId).toBe("ws-fixture");
   const inference = calls.find((call) => call.api === inferenceLogsApi)!;
   expect(inference.reqDTO.filterWorkspaceId).toBe("ws-fixture");
-  const quotaMonitor = calls.find((call) => call.api === quotaMonitorApi)!;
-  expect(quotaMonitor.reqDTO.filterWorkspaceId).toBe("ws-fixture");
+  const quotaMonitor = calls.find((call) => call.api === metricsApi && call.reqDTO.step === 60)!;
+  expect(quotaMonitor.reqDTO.workspaceId).toBe("ws-fixture");
+  expect(quotaMonitor.reqDTO).not.toHaveProperty("filterWorkspaceId");
   const origin = calls.find((call) => call.api === originLogApi);
   if (origin) expect(origin.reqDTO.filterWorkspaceId).toBe("ws-fixture");
 });

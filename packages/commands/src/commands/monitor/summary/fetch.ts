@@ -47,13 +47,13 @@ import {
   getTelemetryGroupSwitch,
   getTelemetryServiceStatus,
   getTelemetrySlrAuthorized,
+  METRICS_API,
   pollTelemetryData,
   resolveOssPayload,
 } from "../../shared/telemetry.ts";
 import { STATISTIC_API } from "../overview.ts";
 import { LIST_API as MODEL_STATISTIC_LIST_API } from "../models.ts";
 import { ERROR_CODE_API } from "../errors.ts";
-import { METRICS_API } from "../metrics.ts";
 import {
   LIST_AUDIT_LOGS_API,
   LIST_INFERENCE_LOGS_API,
@@ -634,7 +634,7 @@ function emptyCross(notRun: string[]): CrossEvidence {
     alertTemplates: skip("S4.alertTemplates", LIST_TEMPLATES_API),
     logStatus: skip("S3.logStatus", "getTelemetryServiceStatus"),
     delivery: skip("S3.delivery", "getTelemetryGroupStatus"),
-    quotaPressure: skip("S3.quotaPressure", "monitor.getMonitorData"),
+    quotaPressure: skip("S3.quotaPressure", METRICS_API),
     quotaHistory: skip("S4.quotaHistory", HISTORY_API),
     catalog: skip("S4.catalog", "listFoundationModels"),
   };
@@ -817,7 +817,7 @@ export async function fetchSummaryEvidence(
           () => false,
         ),
       quotaPressure: () =>
-        runSource<QuotaPressureRow[]>(context, "S3.quotaPressure", "monitor.getMonitorData", () =>
+        runSource<QuotaPressureRow[]>(context, "S3.quotaPressure", METRICS_API, () =>
           fetchQuotaPressure(context, drilledNames),
         ),
     },

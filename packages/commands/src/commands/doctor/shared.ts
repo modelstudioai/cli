@@ -36,7 +36,7 @@ import { createPlanBoard } from "./plan-board.ts";
 /** Flag-agnostic context surface shared by every doctor command. */
 export type DoctorContext = Pick<
   CommandContext,
-  "settings" | "identity" | "output" | "client" | "localize"
+  "settings" | "identity" | "output" | "client" | "localize" | "siblingCommands"
 >;
 
 /** Detect the resolved output locale through the runtime translator. */
@@ -190,8 +190,10 @@ export async function runDoctorAgent(
     rows: process.stderr.rows ?? 24,
   });
   const planBoard = createPlanBoard({ ...liveTerminal, locale: base.locale });
+  // The running product's map lets the host derive its read-only tool surface;
+  // the curated map is the fallback for hosts that do not expose siblings.
   const toolHost = createDoctorToolHost({
-    commands: DOCTOR_TOOL_COMMANDS,
+    commands: ctx.siblingCommands ?? DOCTOR_TOOL_COMMANDS,
     identity: ctx.identity,
     sources: base.sources,
     localize: ctx.localize,

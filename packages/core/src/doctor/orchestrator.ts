@@ -23,7 +23,7 @@ import { createPlan, defaultStop } from "./planner.ts";
 import { retrieveDocs } from "./docs-loop.ts";
 import { buildReport } from "./report.ts";
 import { mergeFindingConclusions, synthesizeFindings } from "./synthesizer.ts";
-import { findToolManifestEntry } from "./tool-manifest.ts";
+import { indexToolManifest } from "./tool-manifest.ts";
 import { resolveDiagnosticWindow } from "./window.ts";
 import type {
   Citation,
@@ -40,6 +40,7 @@ import type {
   PlanStep,
   ResolvedWindow,
   ToolCallResult,
+  ToolManifestEntry,
   ToolHost,
 } from "./types.ts";
 
@@ -61,15 +62,22 @@ export interface DiagnosticDeps {
 
 const MAX_CITATIONS = 12;
 
+/** Commands outside the tool surface that nextSteps may still suggest. */
+const KNOWN_NEXT_STEP_COMMANDS: readonly string[] = [
+  "auth login",
+  "monitor quota update",
+  "skill init",
+];
+
 /** Human-facing command path for a plan step (product-independent). */
-function stepCommand(step: PlanStep): string {
+function stepCommand(step: PlanStep, manifest: ReadonlyMap<string, ToolManifestEntry>): string {
   if (step.kind === "knowledge") {
     if (step.knowledgeScope === "wiki-search") return "docs wiki search";
     if (step.knowledgeScope === "web-search") return "web search";
     return "error-code wiki";
   }
   if (step.kind === "tool" && step.invocation) {
-    const entry = findToolManifestEntry(step.invocation.tool);
+    const entry = manifest.get(step.invocation.tool);
     return entry ? entry.commandPath.join(" ") : step.invocation.tool;
   }
   return step.label ?? step.kind;
@@ -315,7 +323,16 @@ export async function runDiagnostic(
 
   // Dry-run promises zero network: no LLM planning/synthesis, no tool calls.
   const llm = request.dryRun ? undefined : deps.llm;
-  const planOutcome = await createPlan(request, deps.window, llm, deps.signal);
+  // The host owns the effective tool surface (baseline + derived); plan and
+  // execute against exactly that set so the LLM never sees a phantom tool.
+  const manifest = indexToolManifest(deps.toolHost.list());
+  const planOutcome = await createPlan(
+    request,
+    deps.window,
+    llm,
+    deps.signal,
+    new Set(manifest.keys()),
+  );
   const plan: Plan = planOutcome.plan;
   if (planOutcome.degradation) degradations.push(planOutcome.degradation);
   // The planner owns the look-back window: when it chose days, re-resolve the
@@ -335,7 +352,7 @@ export async function runDiagnostic(
     steps: plan.steps.map((step, index) => ({
       index: index + 1,
       label: step.label,
-      command: stepCommand(step),
+      command: stepCommand(step, manifest),
     })),
     ...(plan.windowDays !== undefined ? { window } : {}),
   });
@@ -373,7 +390,7 @@ export async function runDiagnostic(
             index: index + 1,
             total: totalSteps,
             label: "documentation",
-            command: stepCommand({ ...step, knowledgeScope: outcome.scope }),
+            command: stepCommand({ ...step, knowledgeScope: outcome.scope }, manifest),
             status: outcome.hits > 0 ? "ok" : "no_data",
             records: outcome.hits,
           });
@@ -412,7 +429,7 @@ export async function runDiagnostic(
         break;
       }
       const invocation = step.invocation;
-      const entry = findToolManifestEntry(invocation.tool);
+      const entry = manifest.get(invocation.tool);
       if (!entry) continue;
       const command = entry.commandPath.join(" ");
       deps.onProgress?.({
@@ -481,13 +498,16 @@ export async function runDiagnostic(
     event.kind === "tool_result"
       ? [
           {
-            command: findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool,
+            command: manifest.get(event.tool)?.commandPath.join(" ") ?? event.tool,
             status: event.status,
           },
         ]
       : [],
   );
   const synthesis = await synthesizeFindings({
+    knownCommands: KNOWN_NEXT_STEP_COMMANDS.concat(
+      ...[...manifest.values()].map((entry) => entry.commandPath.join(" ")),
+    ),
     evidence: store.all(),
     citations,
     labels,

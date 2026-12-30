@@ -10,12 +10,11 @@ import {
   buildTelemetryFilters,
   ensureTelemetryRegionSupported,
   METRIC_STEPS,
+  METRICS_API,
   pollTelemetryData,
   resolveOssPayload,
   resolveTimeRange,
 } from "../shared/telemetry.ts";
-
-export const METRICS_API = "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss";
 
 /** Metrics exposed by the platform model monitor. */
 const METRIC_NAMES = [
