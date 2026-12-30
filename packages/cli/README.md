@@ -146,10 +146,10 @@ Query the same task in the same workspace until it finishes. Resubmitting create
 
 ### Try a knowledge base
 
-With a valid API key and workspace, preview initialization first:
+After signing in with a workspace API key and its endpoint, preview initialization.
 
 ```bash
-bl knowledge init --workspace-id <workspace-id> --dry-run
+bl knowledge init --base-url <workspace-endpoint> --dry-run
 ```
 
 Knowledge bases accrue running-time charges from creation, even without queries. The one-time Standard Edition 720-hour allowance is shared across knowledge bases and expires 30 days after activation for new users. Model calls cost extra; your remaining allowance is unknown. Review the plan and [billing rules](https://help.aliyun.com/zh/model-studio/billing-for-knowledge-base), then add `--yes` to the same command **after confirming the operation**, removing `--dry-run` to execute.
@@ -238,10 +238,10 @@ The command never writes: quota increases, alert rules and log/delivery switches
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:
 
 ```bash
-bl parsex parse submit --workspace-id <workspace-id> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
-bl parsex parse result --workspace-id <workspace-id> --biz-id <parse-biz-id> --follow --output json
-bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
-bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
+bl parsex parse submit --base-url <workspace-endpoint> --file-url "https://example.com/document.pdf" --file-name document.pdf --output-file-format markdown --output json
+bl parsex parse result --base-url <workspace-endpoint> --biz-id <parse-biz-id> --follow --output json
+bl parsex extract submit --base-url <workspace-endpoint> --parsed-file-biz-id <parse-biz-id> --schema-file schema.json --output json
+bl parsex extract result --base-url <workspace-endpoint> --biz-id <extract-biz-id> --follow --output json
 ```
 
 Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. `--file-url` accepts HTTP(S) URLs and local paths. Local uploads use Console OSS and require Console access (`bl auth login --oauth`). Extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
@@ -262,13 +262,13 @@ bl text chat --batch --model qwen-plus --message "Hello" --timeout 3600
 
 `text chat --batch` sends one synchronous request and waits for its response; it does not create an asynchronous task ID. Use `--message` or `--messages-file`, which contains one request's conversation context, not independent file requests. The total request timeout defaults to 300 seconds (`--timeout`: 60–3600 seconds). Timeout/Ctrl-C/disconnection do not guarantee server cancellation.
 
-Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL` and the Profile URL. Use `--base-url` for a Batch endpoint or proxy. Realtime `--base-url`, international endpoints and Token Plan are unsupported. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
+Synchronous Batch Chat is non-streaming. `--batch` overrides `DASHSCOPE_BASE_URL` and the Profile URL. Use `--base-url` for a Batch endpoint or proxy. International and Token Plan connections retain their endpoint. Supply an ordinary API key and its URL together from the same source. Batch availability and limits depend on the service/model. Dry-run avoids business requests and output/directory writes; framework update checks/telemetry follow their settings.
 
 ## Authentication
 
 ### Aliyun OAuth (Recommended)
 
-`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
+`bl auth login --oauth` uses an authorization code and PKCE. Online AccessKey login verifies the caller identity. The CLI obtains temporary STS credentials and Console tokens on demand and reports which credential it used. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
 
 ```bash
 bl auth login --oauth --config aliyun
@@ -307,7 +307,7 @@ Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<sessi
 
 A Profile can hold an API key, a Console login and OAuth together. Signing in with OAuth preserves a usable Console token. Console requests reuse that token first. If it is missing or known to be invalid, the CLI tries OAuth and then a saved AccessKey pair.
 
-Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first built-in command that requires an ordinary API key creates and saves an ordinary API key through the Console gateway when the selected Profile lacks a key and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
+Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first built-in command that requires an ordinary API key creates and saves an ordinary API key through the Console gateway when the selected Profile has neither a key nor a base URL and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -333,11 +333,13 @@ Input must be one raw token (up to 64 KiB), not JSON or `Bearer ...`; interactiv
 
 ### API Key
 
-Built-in commands use an existing API key first. If a required ordinary API key is missing, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key to that Profile and reports the change. Switching workspaces keeps the existing key, so check that it can access the target workspace.
+Built-in commands use an existing API key first. If neither an API key nor a base URL is configured, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key and workspace endpoint together in that Profile. If only a base URL is configured, supply its matching key. Switching workspaces keeps the existing key, so check that it can access the target workspace.
 
-For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI uses the current Console workspace unless the command requires a dedicated endpoint, in which case it prompts for a workspace first. A dry run never creates a key.
+Use `--base-url` to select the model endpoint. Commands that mark `--workspace-id` as deprecated warn and ignore its value, including during automatic key creation. Console and OpenAPI workspace filters remain available.
 
-**China (Beijing).** Cloud Skill commands, MCP server management (including `bl mcp connect`) and all `bl mcp tool` subcommands use a Beijing workspace endpoint. The CLI checks `--workspace-id`, then `BAILIAN_WORKSPACE_ID`, then the effective Profile’s `workspace_id`. Set it once with `bl config set workspace_id <id>`. The selected ID takes precedence over official China model URLs. Without an ID, configure a dedicated Beijing workspace URL. A public DashScope URL alone is insufficient. Custom proxy URLs are preserved.
+For automatic creation, the CLI checks `--workspace-id` (where supported as a resource ID), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. The CLI verifies the selected workspace’s endpoint before creating a key. A missing or invalid endpoint stops creation. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
+
+**Cloud Skills and MCP.** Use your workspace endpoint for these services. The CLI sends requests to the configured host and returns service errors directly.
 
 Search the cloud Skill catalog with a Bailian API key, for example `bl skill search --keyword pdf --type official`. Pass a returned `skill_code` to `bl skill get --code <skill_code>` to see the latest version and local installation paths. Omit `--type` to include private skills in your workspace. `skill get` also reads MCP server codes from the latest package’s `mcp-config.json` by default. Use `--with-mcp false` to skip the package download.
 
@@ -345,11 +347,11 @@ Install a search result with `bl skill add --code <skill_code> --agent cursor --
 
 In China, `bl skill list` combines results from the Skill OpenAPI (`store`) and the public OSS registry (`oss`) by default. `bl skill search` defaults to the cloud.
 
-`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key for the Beijing workspace. If only OSS skills are installed in that scope, no key is needed.
+`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key. If only OSS skills are installed in that scope, no key is needed.
 
 To limit `list` or `update` to one source, use `--source store` or `--code <skill_code>` for the cloud, and `--source oss` or `--name <name>` for OSS. `bl skill update --name all` updates only installed OSS skills.
 
-**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search`, `bl skill update` and `bl skill update --all` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
+**International sites.** Skill commands use the public OSS registry by default. Explicit `--source store`, `--type private` or a cloud `--code` sends requests to the configured service. You can run `bl skill remove --code <skill_code>` offline.
 
 `bl skill list` shows separate rows for same-name skills from different sources and tracks installation status by agent. The default JSON output identifies each catalog row by `source` (`store` or `oss`). The combined list reports each untracked directory once as `local`. It keeps `registry` for the cloud URL and adds `registries.store` and `registries.oss` for both URLs. When present, `updatedAt` is the OSS index timestamp. Use `bl skill list --status installed,outdated --output text` for a table with a `SOURCE` column.
 
@@ -357,13 +359,13 @@ On any site, browse OSS with `bl skill list --source oss` or `bl skill search --
 
 Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
 
-In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
+Installing a Skill configures its declared MCP dependencies by default. With missing credentials, public OSS packages still install and report skipped dependencies unless you explicitly request activation. International profiles skip this step for public OSS packages unless you pass `--with-mcp true`. Activation may incur charges. Preview the plan with `--dry-run` or skip setup with `--with-mcp false`.
 
 By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
 
 QwenWork uses `~/.qwenworkcn/skills`. Run `bl skill add --name bailian-protocol,bailian-gen --agent qwenwork` to install only in QwenWork. Automatic distribution preserves independently installed QwenWork skills with the same name and prints a warning.
 
-**MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
+**MCP routing.** MCP requests use the current model base URL. Override the session endpoint for `bl mcp tools` and `bl mcp call` with `--url <endpoint>`. Use only a trusted endpoint because it receives your API key.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.
 
@@ -375,13 +377,16 @@ Use `bl mcp activate --server <code,...>` or `bl mcp deactivate --server <code,.
 
 Use `bl mcp connect --server <code> --transport streamable-http --agent cursor` to register the workspace endpoint. Connecting activates an inactive service by default. Use `--and-activate=false` to connect only to active services. Add `--scope project` from the project root for project-level registration. Agent config files and backups can contain your API key. `bl mcp disconnect --server <code> --agent cursor` removes the matching local registration offline. Use the same scope for both commands.
 
-To use an existing ordinary API key or a Token Plan subscription key, run the same command:
+For an ordinary API key, copy the key and API Host from the same workspace in the Bailian Console. A Token Plan key (`sk-sp-`) can select its subscription endpoint automatically.
 
 ```bash
-bl auth login --api-key <API_KEY>
+bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.<region>.maas.aliyuncs.com"
+bl auth login --api-key "sk-sp-..."
 ```
 
-Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
+Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. In `bl config show`, `base_url` is the stored URL and `effective_base_url` is the resolved model credential URL, or `null` for incomplete credentials. A legacy Profile with a key but no URL or binding uses the regional trial endpoint. `BAILIAN_WORKSPACE_ID` and the saved `workspace_id` apply to Console, OpenAPI and automatic key creation only. They never select a gateway or supply workspace metadata for an existing key. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
+
+Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` to see a Session's lifetime totals. Omit `--base-url` to use the endpoint saved with your key. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 
 Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key), or a Token Plan key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview).
 

@@ -288,7 +288,9 @@ bl auth login --oauth --config aliyun --no-browser
 
 The example works for a first login too; `--client-id` and `--authorization-url` are optional overrides of the built-in defaults.
 
-#### Domestic pre-release control plane
+#### Pre-release environment
+
+Pre-release login, configuration and model requests use `pre/control-pre.json`. Each environment keeps its own credentials, active Profile and defaults. If you previously relied on a key saved in production, sign in once in pre-release mode. A full logout clears credentials only for the selected Profile in the current environment. Both environments honor `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. Command-line options and environment variables still take precedence over stored values.
 
 Set `BAILIAN_PRE=1` (or `true`) to select the pre-release control plane: domestic `cn-beijing`, or international `ap-southeast-1` with `--console-site international`. Unset, empty, `0` or `false` selects the online environment. Pre-release Profiles live under a separate `pre/` config directory and do not inherit online Console credentials or general AK/SK environment variables. Under pre-release the CLI rewrites known hosts (`dashscope` / `dashscope-intl` / `dashscope-us` → `pre-dashscope`, `batch.dashscope` → `pre-batch.dashscope`, `{workspace}.{region}.maas` → `{workspace}.{region}.pre-maas`) and does not block commands at the entry; missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` pass only the API key into a sandbox SDK that uses its own default online management gateway, so those flows still hit online under `BAILIAN_PRE`.
 
