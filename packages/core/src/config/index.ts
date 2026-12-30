@@ -22,6 +22,7 @@ export {
 } from "./loader.ts";
 export {
   activateConfigProfile,
+  readActiveConfigName,
   validateConfigProfileActivation,
   readConfigProfiles,
   deleteConfigProfile,

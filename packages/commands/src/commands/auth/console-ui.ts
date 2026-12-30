@@ -33,7 +33,7 @@ export interface AuthUiStatus {
  * touches `authStore` directly.
  */
 export interface AuthUiBridge {
-  readonly initialProfile: string;
+  readonly explicitProfile?: string;
   status(profile?: string): AuthUiStatus;
   /**
    * Start Aliyun OAuth login. Resolves once the local callback port is listening
@@ -122,7 +122,7 @@ export function makeAuthUiBridge(ctx: {
   }
 
   return {
-    initialProfile,
+    explicitProfile: ctx.authStore.explicitProfile,
     status(profile = initialProfile) {
       const a = ctx.authStore.bindProfile(profile).authStore.describe();
       const methods = {

@@ -86,6 +86,8 @@ type AuthLoginResult = { configName: string } & (
  * 登录产生的全部落盘走 login,不放宽 configStore 的边界。
  */
 export interface AuthStore {
+  /** Only an explicit --config pins a long-running session independently of active_config. */
+  readonly explicitProfile?: string;
   /** Pin a UI operation to an existing Profile without activating it on callback. */
   bindProfile(profile: string): { authStore: AuthStore; settings: Settings };
   /** Result of the last login committed by this store instance. */
@@ -146,6 +148,7 @@ export function makeAuthStore(
   const getSecretStore = () => (secretStore ??= createOAuthSecretStore(directory));
   let lastLogin: AuthLoginResult | undefined;
   return {
+    explicitProfile: explicitProfile ? (configName ?? "default") : undefined,
     bindProfile(profile) {
       const name = normalizeConfigName(profile);
       const scoped = {

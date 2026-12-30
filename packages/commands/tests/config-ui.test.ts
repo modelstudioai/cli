@@ -182,6 +182,43 @@ for (const pre of [false, true]) {
   });
 }
 
+test.each([false, true])(
+  "UI (pre=%s) follows config use in another process and rejects a stale logout",
+  async (pre) => {
+    await withServer(
+      async (port) => {
+        const path = getConfigPath(pre ? {} : undefined);
+        await writeConfigFile(
+          { api_key: defaultKey, base_url: modelUrl, language: "en-US" },
+          undefined,
+          { path },
+        );
+        await writeConfigFile({ api_key: teamKey, base_url: modelUrl, language: "zh-CN" }, "team", {
+          path,
+        });
+        const status = () => httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        expect((await status()).json.profile).toBe("default");
+        await makeConfigStore(undefined, path).activate("team");
+        expect((await status()).json).toMatchObject({
+          profile: "team",
+          masked: maskToken(teamKey),
+        });
+        expect((await httpJson(port, "GET", `/?token=${TOKEN}`)).text).toContain(
+          '<html lang="zh-CN">',
+        );
+        const stale = await httpJson(port, "POST", `/api/auth/logout?token=${TOKEN}`, {
+          body: { profile: "default" },
+        });
+        expect(stale.status).toBe(409);
+        expect(readConfigFile(undefined, path).api_key).toBe(defaultKey);
+        expect(readConfigFile("team", path).api_key).toBe(teamKey);
+      },
+      undefined,
+      { pre },
+    );
+  },
+);
+
 test("UI login uses the selected Profile and site, including after an explicit --config", async () => {
   const oauth = vi.spyOn(aliyunLogin, "runAliyunOAuthLogin").mockResolvedValue(undefined);
   const consoleFlow = vi.spyOn(consoleLogin, "runConsoleLogin").mockResolvedValue(undefined);
@@ -203,6 +240,9 @@ test("UI login uses the selected Profile and site, including after an explicit -
         expect(deps.settings.configName).toBe("other");
         expect(deps.authStore.stored().apiKey).toBe(false);
         expect(oauth.mock.calls[0]?.[0].authStore.describe().apiKey?.token).toBe(teamKey);
+        await activateConfigProfile("default");
+        const current = await httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        expect(current.json.profile).toBe("default");
       },
       "team",
       {},
@@ -496,7 +536,7 @@ test("POST /api/auth/login: 启动预检失败时返回 400 而非 started:true"
   const dir = mkdtempSync(join(tmpdir(), "bl-ui-login-fail-"));
   process.env.BAILIAN_CONFIG_DIR = dir;
   const authBridge = {
-    initialProfile: "default",
+    explicitProfile: "default",
     status: () => ({
       authenticated: false,
       methods: { apiKey: false, console: false, openapi: false },

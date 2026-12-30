@@ -2781,8 +2781,15 @@ const PAGE_HTML = `<!doctype html>
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: loginMethod, profile: profile })
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); }).then(function (result) {
+    }).then(function (response) {
+      return response.json().then(function (body) { return { ok: response.ok, status: response.status, body: body }; });
+    }).then(function (result) {
       if (profile !== AUTH.profile) return;
+      if (result.status === 409) {
+        setLoginUi(false, 'Log in');
+        notify('Profile changed', 'Refresh the page and check the selected profile before signing in.');
+        return;
+      }
       if (result.ok && result.body && result.body.started) {
         setLoginUi(true, 'Waiting for login…');
         pollAuth(loginMethod, profile);

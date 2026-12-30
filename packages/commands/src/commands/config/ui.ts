@@ -9,6 +9,7 @@ import {
   BailianError,
   ExitCode,
   normalizeConfigName,
+  readActiveConfigName,
   readConfigFile,
   reconcileModelConnection,
   mutateConfigFile,
@@ -193,10 +194,12 @@ export function createConfigUiServer(
   onError?: (error: unknown) => void,
   invocation = "bl",
 ): http.Server {
-  let selectedProfile = authBridge?.initialProfile;
+  // Re-read active_config for each operation, including changes made by another CLI.
+  let pinnedProfile = authBridge?.explicitProfile;
+  const accountProfile = () => pinnedProfile ?? readActiveConfigName(configStore.path);
   const uiLanguage = (): Language => {
-    if (selectedProfile === undefined) return configUiLanguage(configStore);
-    const configName = selectedProfile === "default" ? undefined : selectedProfile;
+    if (!authBridge && pinnedProfile === undefined) return configUiLanguage(configStore);
+    const configName = normalizeConfigName(accountProfile());
     return readConfigFile(configName, configStore.path).language ?? DEFAULT_LANGUAGE;
   };
 
@@ -220,6 +223,7 @@ export function createConfigUiServer(
       const path = u.pathname;
 
       if (path === "/" && method === "GET") {
+        const html = renderConfigUiHtml(uiLanguage(), invocation);
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           // The page URL carries the session token, so never cache it.
@@ -230,7 +234,7 @@ export function createConfigUiServer(
             "img-src 'self' data: https://img.alicdn.com https://oss.aliyuncs.com; " +
             "media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         });
-        res.end(renderConfigUiHtml(uiLanguage(), invocation));
+        res.end(html);
         return;
       }
 
@@ -425,11 +429,12 @@ export function createConfigUiServer(
       }
 
       if (path === "/api/auth/status" && method === "GET") {
+        const profile = accountProfile();
         sendJson(
           res,
           200,
           authBridge
-            ? { ...authBridge.status(selectedProfile), profile: selectedProfile }
+            ? { ...authBridge.status(profile), profile }
             : {
                 authenticated: false,
                 methods: { apiKey: false, console: false, openapi: false },
@@ -452,13 +457,13 @@ export function createConfigUiServer(
             profile?: string;
           };
           // A stale tab must not log the user in or out of a different Profile.
-          if (body.profile !== undefined && body.profile !== selectedProfile) {
+          const profile = accountProfile();
+          if (body.profile !== undefined && body.profile !== profile) {
             sendJson(res, 409, {
               error: "Profile changed. Refresh the page. / Profile 已切换，请刷新页面。",
             });
             return;
           }
-          const profile = selectedProfile;
           if (logout) {
             const loggedOut = await authBridge.logout(profile);
             sendJson(res, 200, { loggedOut });
@@ -642,7 +647,7 @@ export function createConfigUiServer(
         const body = parsed as { name?: unknown };
         try {
           const activeProfile = await configStore.activate(body.name);
-          selectedProfile = activeProfile;
+          pinnedProfile = authBridge ? undefined : activeProfile;
           sendJson(res, 200, { activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
@@ -688,8 +693,8 @@ export function createConfigUiServer(
         try {
           const name = normalizeConfigName(u.searchParams.get("name") ?? undefined);
           const deleted = await deleteConfigProfile(name, configStore.path);
-          const activeProfile = configStore.profiles().active;
-          if (deleted && name === selectedProfile) selectedProfile = activeProfile;
+          const activeProfile = readActiveConfigName(configStore.path);
+          if (deleted && name === pinnedProfile) pinnedProfile = undefined;
           sendJson(res, 200, { deleted, activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });

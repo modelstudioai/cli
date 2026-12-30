@@ -124,6 +124,11 @@ function readStoredActiveConfigName(
   return activeConfigName;
 }
 
+/** Read only the selector, without validating credentials in unrelated Profiles. */
+export function readActiveConfigName(path = getConfigPath()): string {
+  return readStoredActiveConfigName(readRawConfigObject(path), true) ?? "default";
+}
+
 function readRawConfigBlock(raw: Record<string, unknown>, configName?: string): unknown {
   if (!configName) return raw;
   const block = raw[configName];
