@@ -468,3 +468,24 @@ test("classifies failures without persisting raw errors and handles untrusted it
   expect(JSON.stringify(report)).not.toContain(secret);
   expect(report.events[2].command).not.toContain(".env");
 });
+
+test("credential phrases are filtered before public vocabulary matching", () => {
+  const trace = detailTrace();
+  for (const text of [
+    "密码为「示例中文口令」",
+    "访问口令是模拟私有口令",
+    "password is example",
+    "API Key is example",
+    "access token 为 example",
+    "密钥：\n\n模拟内容",
+    "Token Plan 支持状态查询",
+  ]) {
+    trace.line(
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }),
+      10,
+    );
+  }
+  const messages = trace.report(20, true).events.filter((event) => event.type === "message");
+  for (const event of messages.slice(0, -1)) expect(event.text.trim()).toBe("[redacted]");
+  expect(messages.at(-1).text).toContain("支持状态查询");
+});

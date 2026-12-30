@@ -60,10 +60,15 @@ export function failureReason(message) {
   return "unknown";
 }
 
+// A credential can be an ordinary dictionary word. Check its context before
+// accepting words found in public source, including natural-language labels.
+const credential =
+  /(?:api[-_ ]?key|access[-_ ]?key|password|token|secret|signature|credential|passwd|passphrase|密钥|密码|口令|令牌|身份证|手机号)["'\x60]?[^\S\r\n]*(?:[:=：]|is\b|为|是)/i;
 const sensitive = [
+  credential,
   /(?:^|[\s/"'])\.(?:env|npmrc|ssh|netrc|aws|git-credentials)\b|\b(?:id_rsa|id_ed25519)\b/i,
   /https?:|@[\w.-]+\.|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:^|[\s"'=\x60:(])(?:~?\/(?!\/)|[a-z]:\\)/i,
-  /authorization|bearer\s|cookie|(?:api[-_]?key|access[-_]?key|password|token|secret|signature|credential|passwd|密钥|密码|令牌|身份证|手机号)["']?\s*[:=：]|--(?:password|secret|api-key|token)\s/i,
+  /authorization|bearer\s|cookie|--(?:password|secret|api-key|token)\s/i,
   /\b(?:gh[pousr]_|github_pat_|sk-|AKIA|LTAI|eyJ)[\w-]{6,}|\b\d{10,}\b/i,
   /[\p{Cc}\p{Cf}]/u,
 ];
@@ -158,6 +163,9 @@ export function createDetails({ prompt, paths, lines, refs, secrets }) {
     if (typeof value !== "string" || !value) return;
     if (remaining <= 0) return "[truncated]";
     if (privateBlock.test(value)) return hidden;
+    // The value may follow a label on another line. Suppress the whole
+    // free-form message rather than guessing where its value ends.
+    if (kind === "message" && credential.test(value)) return hidden;
     const size = Math.min(limit, remaining);
     const result = [];
     let length = 0;
