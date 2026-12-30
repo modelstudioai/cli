@@ -101,6 +101,9 @@ const PAGE_HTML = `<!doctype html>
   .account { position: fixed; top: 18px; right: 22px; z-index: 40; }
   .acct-login-actions { display: inline-flex; align-items: center; gap: 8px; }
   .acct-login-actions[hidden] { display: none; }
+  .acct-model-issue { display: block; margin: 6px 0 0 auto; padding: 3px 9px; background: #fffbeb;
+    color: #92400e; font-size: 12px; border: 1px solid #fde68a; border-radius: 8px; cursor: pointer; }
+  .acct-model-issue[hidden] { display: none; }
   .acct-login { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font: inherit; font-size: 14px; font-weight: 700;
     padding: 9px 22px; border-radius: var(--r-pill); border: none; background: var(--ink); color: #fff;
     cursor: pointer; box-shadow: var(--shadow-lift); transition: transform var(--t-fast), box-shadow var(--t-fast), background var(--t-fast); }
@@ -267,6 +270,7 @@ const PAGE_HTML = `<!doctype html>
   .qs-desc { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.55; word-break: break-word;
     display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .qs-desc code { font-family: var(--mono); font-size: 12px; background: var(--chip); padding: 1px 6px; border-radius: 5px; color: #242933; }
+  .qs-desc.model-issue { display: block; overflow-wrap: anywhere; color: #92400e; }
   .qs-act { margin: 0; margin-top: auto; padding-top: 4px; }
   .pg-warn { margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; font-size: 13px;
     color: #92400e; background: #fffbeb; border: 1px solid #fde68a; }
@@ -484,6 +488,7 @@ const PAGE_HTML = `<!doctype html>
       <button id="loginBtn" class="acct-login" type="button"><span>Log in</span></button>
       <button id="consoleLoginBtn" class="acct-login acct-login-secondary" type="button"><span>Console login (compatible)</span></button>
     </div>
+    <button id="acctModelIssue" class="acct-model-issue" type="button" hidden>Check Base URL</button>
     <button id="avatarBtn" class="avatar" type="button" hidden aria-haspopup="true" aria-expanded="false"></button>
     <div id="acctMenu" class="acct-menu" hidden>
       <div class="acct-menu-head">
@@ -880,6 +885,10 @@ const PAGE_HTML = `<!doctype html>
     if (actNode && !done) { var wrap = el('div', 'qs-act'); wrap.appendChild(actNode); step.appendChild(wrap); }
     return step;
   }
+  function modelKeyHint(auth) {
+    var hint = auth && auth.modelApiKey && auth.modelApiKey.hint;
+    return typeof hint === 'string' ? hint : (hint && hint[UI_LANGUAGE]) || '';
+  }
   function renderQuickStart(health, auth, agents) {
     var body = document.getElementById('qsBody');
     body.innerHTML = '';
@@ -890,8 +899,11 @@ const PAGE_HTML = `<!doctype html>
       : qsDesc('Could not read runtime environment info.');
     steps.appendChild(qsStep(1, envOk, false, 'Environment check', envDesc, null));
     var authed = !!(auth && auth.authenticated);
+    var hint = modelKeyHint(auth);
     var loginDesc;
-    if (authed) {
+    if (hint) {
+      loginDesc = el('p', 'qs-desc model-issue', hint);
+    } else if (authed) {
       var meta = [];
       if (auth.primary) meta.push(authMethodLabel(auth.primary));
       if (auth.region) meta.push(auth.region);
@@ -900,8 +912,8 @@ const PAGE_HTML = `<!doctype html>
     } else {
       loginDesc = qsDesc('Sign in with Aliyun OAuth (recommended), or use Console login (compatible) from the top-right.');
     }
-    QS_LOGIN_BTN = qsBtn('Log in', function () { startLogin('oauth'); }, true);
-    steps.appendChild(qsStep(2, authed, false, 'Sign in to Bailian', loginDesc, QS_LOGIN_BTN));
+    QS_LOGIN_BTN = hint ? null : qsBtn('Log in', function () { startLogin('oauth'); }, true);
+    steps.appendChild(qsStep(2, authed && !hint, false, hint ? 'Model API key' : 'Sign in to Bailian', loginDesc, QS_LOGIN_BTN));
     var connectedAgents = agents.filter(function (a) { return a.installed && a.configured; });
     var installedAgents = agents.filter(function (a) { return a.installed; });
     var connected = connectedAgents.length > 0;
@@ -2646,6 +2658,7 @@ const PAGE_HTML = `<!doctype html>
     return 'linear-gradient(135deg, hsl(' + h + ' 68% 56%), hsl(' + ((h + 40) % 360) + ' 68% 46%))';
   }
   function initAccount() {
+    document.getElementById('acctModelIssue').onclick = function () { showView('start'); };
     document.getElementById('loginBtn').onclick = function () { startLogin('oauth'); };
     document.getElementById('consoleLoginBtn').onclick = function () { startLogin('console'); };
     document.getElementById('logoutBtn').onclick = doLogout;
@@ -2683,6 +2696,10 @@ const PAGE_HTML = `<!doctype html>
     var loginBtn = document.getElementById('loginBtn');
     var consoleLoginBtn = document.getElementById('consoleLoginBtn');
     var avatar = document.getElementById('avatarBtn');
+    var hint = modelKeyHint(st);
+    var issue = document.getElementById('acctModelIssue');
+    issue.hidden = !hint || st.authenticated;
+    issue.title = hint;
     wrap.hidden = false;
     if (st && st.authenticated) {
       loginActions.hidden = true;
@@ -2704,7 +2721,7 @@ const PAGE_HTML = `<!doctype html>
       if (modelKey) {
         var modelState = st.modelApiKey && st.modelApiKey.configured
           ? (translateUiText('configured') + (st.modelApiKey.masked ? ' · ' + st.modelApiKey.masked : ''))
-          : translateUiText('not configured');
+          : hint || translateUiText('not configured');
         modelKey.textContent = translateUiText('Model API key') + ': ' + modelState;
         modelKey.hidden = false;
       }

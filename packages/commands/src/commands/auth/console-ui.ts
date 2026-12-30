@@ -9,6 +9,7 @@ import {
 } from "bailian-cli-core";
 import { runAliyunOAuthLogin } from "./aliyun.ts";
 import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
+import { modelConnectionHint } from "../shared/model-base-url.ts";
 
 /** Read-only auth snapshot the config UI account widget renders. bl stores no
  * user profile (name/avatar), so this exposes only which credential domains
@@ -17,7 +18,7 @@ export interface AuthUiStatus {
   authenticated: boolean;
   methods: { apiKey: boolean; console: boolean; openapi: boolean };
   /** Model API key state, shown separately from console / OAuth login. */
-  modelApiKey: { configured: boolean; masked?: string };
+  modelApiKey: { configured: boolean; masked?: string; hint?: LocalizedText };
   primary: "console" | "apiKey" | "openapi" | null;
   environment?: "pre";
   region?: string;
@@ -145,6 +146,7 @@ export function makeAuthUiBridge(ctx: {
         methods,
         modelApiKey: {
           configured: methods.apiKey,
+          ...(a.modelConnectionIssue ? { hint: modelConnectionHint(a.modelConnectionIssue) } : {}),
           ...(a.apiKey ? { masked: maskToken(a.apiKey.token) } : {}),
         },
         primary,

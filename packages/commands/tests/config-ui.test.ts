@@ -213,6 +213,103 @@ test("UI login uses the selected Profile and site, including after an explicit -
   }
 });
 
+test.each([false, true])(
+  "UI (pre=%s) reports an unpaired environment Key even over saved credentials",
+  async (pre) => {
+    const env = { DASHSCOPE_API_KEY: "sk-private-env" };
+    await withServer(
+      async (port) => {
+        const path = getConfigPath(pre ? {} : undefined);
+        await writeConfigFile({ api_key: defaultKey, base_url: modelUrl }, undefined, { path });
+        const status = await httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        expect(status.json.authenticated).toBe(false);
+        expect(status.json.modelApiKey.configured).toBe(false);
+        expect(status.json.modelApiKey.hint?.["zh-CN"]).toContain("DASHSCOPE_BASE_URL");
+        expect(status.json.modelApiKey.hint?.["en-US"]).toContain("DASHSCOPE_BASE_URL");
+        expect(status.text).not.toContain(env.DASHSCOPE_API_KEY);
+        expect(status.text).not.toContain(defaultKey);
+      },
+      undefined,
+      { pre, env },
+    );
+  },
+);
+
+test("UI reports invalid addresses and unsupported regions independently of Console and OpenAPI", async () => {
+  await withServer(
+    async (port) => {
+      const status = () => httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+      const file = {
+        api_key: defaultKey,
+        access_token: "fixture-token",
+        access_key_id: "fixture-id",
+        access_key_secret: "fixture-secret",
+      };
+      writeFileSync(
+        getConfigPath(),
+        JSON.stringify({ ...file, base_url: "invalid-private-address" }),
+      );
+      const invalid = await status();
+      expect(invalid.json.methods).toEqual({ apiKey: false, console: true, openapi: true });
+      expect(invalid.json.modelApiKey.hint?.["en-US"]).toContain("base_url");
+      expect(invalid.text).not.toContain("invalid-private-address");
+      await writeConfigFile({ ...file, console_region: "cn-shanghai" });
+      expect((await status()).json.modelApiKey.hint?.["zh-CN"]).toContain("地域");
+      await writeConfigFile({ ...file, base_url: modelUrl });
+      const fixed = (await status()).json.modelApiKey;
+      expect(fixed.configured).toBe(true);
+      expect(fixed.hint).toBeUndefined();
+    },
+    undefined,
+    {},
+  );
+});
+
+test("Quick Start and the account menu show the localized model fix even when Console is signed in", () => {
+  const html = renderConfigUiHtml("en-US");
+  const quickStart = html.slice(
+    html.indexOf("function modelKeyHint("),
+    html.indexOf("function profileData("),
+  );
+  const account = html.slice(
+    html.indexOf("function renderAccount("),
+    html.indexOf("function toggleAcctMenu("),
+  );
+  const render = new Script(
+    `${quickStart}\n${account}\nrenderAccount(auth); renderQuickStart(null, auth, []);`,
+  );
+  const hint = { "zh-CN": "请补齐 DASHSCOPE_BASE_URL", "en-US": "Set DASHSCOPE_BASE_URL" };
+  for (const language of ["zh-CN", "en-US"] as const) {
+    for (const authenticated of [true, false]) {
+      const modelKey = { textContent: "" };
+      const issue = { hidden: true, title: "" };
+      const steps: unknown[] = [];
+      const node = { appendChild: () => {}, querySelector: () => ({}) };
+      render.runInNewContext({
+        UI_LANGUAGE: language,
+        auth: { authenticated, profile: "team", modelApiKey: { configured: false, hint } },
+        document: {
+          getElementById: (id: string) =>
+            ({ acctModelKey: modelKey, acctModelIssue: issue })[id] ?? node,
+        },
+        el: (_tag: string, _className: string, text: string) => text ?? node,
+        authMethodLabel: String,
+        translateUiText: String,
+        setAvatar: () => {},
+        closeAcctMenu: () => {},
+        authPoll: null,
+        firstRunDone: () => false,
+        qsDesc: String,
+        qsBtn: () => ({}),
+        qsStep: (...args: unknown[]) => steps.push(args),
+      });
+      expect(steps[1]).toEqual([2, false, false, "Model API key", hint[language], null]);
+      if (authenticated) expect(modelKey.textContent).toContain(hint[language]);
+      else expect(issue).toMatchObject({ hidden: false, title: hint[language] });
+    }
+  }
+});
+
 test("GET / follows the launch Profile language", async () => {
   await withServer(async (port) => {
     await writeConfigFile({ language: "zh-CN" });

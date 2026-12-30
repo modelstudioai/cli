@@ -256,6 +256,7 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
     "推荐使用阿里云 OAuth 登录；也可点击右上角“控制台浏览器登录（兼容）”。",
   ],
   ["Model API key", "模型 API Key"],
+  ["Check Base URL", "检查模型 Base URL"],
   ["Console login (compatible)", "控制台浏览器登录（兼容）"],
   ["OAuth login failed", "OAuth 登录失败"],
   ["Logout failed", "退出登录失败"],
