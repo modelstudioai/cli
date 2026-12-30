@@ -10,6 +10,7 @@ import {
   type Command,
   type FlagsDef,
   type LocalizedText,
+  type MonitorSeries,
   type Settings,
 } from "bailian-cli-core";
 import { MODEL_TELEMETRY_DOC } from "bailian-cli-runtime";
@@ -48,6 +49,8 @@ export const telemetryGatewayPreview = consoleReadTargetPreview;
 // ---------------------------------------------------------------------------
 // Async task polling for the console gateway
 // ---------------------------------------------------------------------------
+
+export const METRICS_API = "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss";
 
 const POLL_INTERVAL_MS = 500;
 const DEFAULT_MAX_POLLS = 30;
@@ -258,6 +261,40 @@ export async function resolveOssPayload<T>(resp: Record<string, unknown>): Promi
     return (await res.json()) as T;
   }
   return undefined;
+}
+
+export async function readModelMinuteSeries(
+  client: Client,
+  model: string,
+  range: TelemetryTimeRange,
+  workspaceId?: string,
+): Promise<MonitorSeries[] | undefined> {
+  const raw = await pollTelemetryApi(client, METRICS_API, {
+    models: [model],
+    ...(workspaceId ? { workspaceId } : {}),
+    ...range,
+    step: 60,
+    metricFilters: [
+      { metricName: "model_call_count", aggMethod: "sum_pm" },
+      { metricName: "model_usage", aggMethod: "sum_pm" },
+    ],
+  });
+  if (!raw) return undefined;
+  const response = unwrapResponse(raw as Record<string, unknown>);
+  if (response.success === false) {
+    const apiCode = typeof response.code === "string" ? response.code : undefined;
+    const requestId = typeof response.requestId === "string" ? response.requestId : undefined;
+    throw new BailianError(
+      typeof response.message === "string"
+        ? response.message
+        : (apiCode ?? "Telemetry request failed."),
+      ExitCode.GENERAL,
+      undefined,
+      { api: { apiCode, requestId } },
+    );
+  }
+  const payload = await resolveOssPayload<MonitorSeries[]>(response);
+  return Array.isArray(payload) ? payload : [];
 }
 
 // ---------------------------------------------------------------------------

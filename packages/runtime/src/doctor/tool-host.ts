@@ -6,10 +6,11 @@
  * (auth / timeout) is mapped to tool statuses.
  */
 import {
-  DOCTOR_TOOL_MANIFEST,
   credentialFlagDefs,
+  deriveDoctorToolManifest,
   evidenceQuery,
-  findToolManifestEntry,
+  indexToolManifest,
+  isDoctorTool,
   type AnyCommand,
   type FlagsDef,
   type Identity,
@@ -25,8 +26,12 @@ import { parseFlags } from "../args.ts";
 import { invokeCommandInProcess, serializeToolArgs } from "./invoke.ts";
 
 export interface DoctorToolHostOptions {
-  /** Read-only command implementations keyed by commandPath.join(" "). */
-  commands: Record<string, AnyCommand>;
+  /**
+   * Command implementations keyed by commandPath.join(" "). When this is the
+   * running product's full map, the host derives the agent surface from it
+   * (see deriveDoctorToolManifest); a hand-picked map yields only the baseline.
+   */
+  commands: Readonly<Record<string, AnyCommand>>;
   identity: Identity;
   /** Parent invocation sources (credentials / profile / env inherited). */
   sources: ResolutionSources;
@@ -34,10 +39,21 @@ export interface DoctorToolHostOptions {
 }
 
 export function createDoctorToolHost(options: DoctorToolHostOptions): ToolHost {
+  // Derived once per host: the baseline plus the product's read-only commands
+  // that are actually registered under `commands`.
+  // Baseline entries stay listed even when a narrow host omits their
+  // implementation (the call then reports "tool not registered"); derived
+  // entries only exist for commands the host actually registered.
+  const manifest = deriveDoctorToolManifest(options.commands).filter(
+    (entry) =>
+      isDoctorTool(entry.tool) || options.commands[entry.commandPath.join(" ")] !== undefined,
+  );
+  const manifestByTool = indexToolManifest(manifest);
+
   function resolveCommand(
     tool: string,
   ): { entry: ToolManifestEntry; command: AnyCommand } | undefined {
-    const entry = findToolManifestEntry(tool);
+    const entry = manifestByTool.get(tool);
     if (!entry) return undefined;
     const command = options.commands[entry.commandPath.join(" ")];
     return command ? { entry, command } : undefined;
@@ -66,7 +82,7 @@ export function createDoctorToolHost(options: DoctorToolHostOptions): ToolHost {
 
   return {
     list(): readonly ToolManifestEntry[] {
-      return DOCTOR_TOOL_MANIFEST;
+      return manifest;
     },
     async validate(tool, args) {
       return validateArgs(tool, args);

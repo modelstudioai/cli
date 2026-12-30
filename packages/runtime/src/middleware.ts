@@ -69,6 +69,8 @@ export interface RunContext {
     refresh: (signal: AbortSignal) => Promise<Result>,
   ) => Promise<Result>;
   commandPath?: (command: AnyCommand) => string[] | undefined;
+  /** Product command map for read-only planners (doctor); see CommandContext. */
+  siblingCommands?: Readonly<Record<string, AnyCommand>>;
   prepared?: unknown;
   /** 静态产品身份(binName/version/npmPackage/clientName)。 */
   readonly identity: Identity;

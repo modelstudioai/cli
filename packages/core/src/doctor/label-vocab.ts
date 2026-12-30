@@ -57,6 +57,10 @@ export const DOCTOR_LABELS = {
     "en-US": "Credentials",
     "zh-CN": "凭证状态",
   },
+  cost: {
+    "en-US": "Cost and spend",
+    "zh-CN": "费用与消费",
+  },
 } satisfies Record<string, LocalizedText>;
 
 export type DoctorLabel = keyof typeof DOCTOR_LABELS;

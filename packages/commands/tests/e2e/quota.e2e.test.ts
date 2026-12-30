@@ -307,7 +307,9 @@ describe("e2e: quota", () => {
     expect(data.apis).toContain(
       "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels",
     );
-    expect(data.apis).toContain("zeldaEasy.bailian-telemetry.monitor.getMonitorData");
+    expect(data.apis).toContain(
+      "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss",
+    );
     expect(data.consoleRegion).toBe("cn-beijing");
   });
 

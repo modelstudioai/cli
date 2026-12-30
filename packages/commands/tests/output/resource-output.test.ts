@@ -371,9 +371,9 @@ async function invoke(
           : [{ deployedModel: "qwen-test", usageLimit: 1000, gmtCreate: "2026-01-02T03:04:00" }],
         items: consoleEmpty ? 0 : 9,
       };
-    if (api.includes("getMonitorData"))
+    if (api === "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss")
       return {
-        data: [
+        originData: [
           {
             aggMethod: "sum_pm",
             metricName: "model_call_count",
@@ -381,8 +381,15 @@ async function invoke(
           },
           {
             aggMethod: "sum_pm",
-            metricName: "model_total_amount",
+            metricName: "model_usage",
+            labels: { usage_type: "total_tokens", unit: "tokens" },
             points: [{ value: 100, timestamp: 1 }],
+          },
+          {
+            aggMethod: "sum_pm",
+            metricName: "model_usage",
+            labels: { usage_type: "input_tokens", unit: "tokens" },
+            points: [{ value: 80, timestamp: 1 }],
           },
         ],
       };
