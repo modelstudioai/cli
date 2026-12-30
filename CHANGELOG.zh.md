@@ -6,6 +6,22 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.32.0] - 2026-12-30
+
+### 用量与账单
+
+- [变更] **`usage stats`／`usage summary` 停用（不兼容变更）**：已弃用的两命令不再查询，仅输出迁移指引并以退出码 2 结束。合计改用 `bl usage overview --workspace-id <id>`，模型明细用 `bl usage models`（均需 OpenAPI 凭证）；免费额度用 `bl benefit free-tier` 查询。
+
+### 免费额度
+
+- [修复] **用完即停开关防误伤**：`usage freetier --off` 未指定 `--model` 时，先核验额度列表完整再批量关闭；无法核验即报错且不做任何修改。指定 `--model` 时即使服务端返回全账户，也只操作指定模型。
+- [修复] **已用尽／已过期额度展示**：`benefit free-tier` 按服务端 EXHAUST／EXPIRED 状态判定；已用尽额度显示用量进度，不再留空。
+
+### 诊断
+
+- [变更] **doctor account 用量改走 OpenAPI（不兼容变更）**：不带 `--model` 时按 OpenAPI 签名身份查近 7 个自然日（含今天）在线调用，需 OpenAPI 凭证。JSON `structured` 移除 `success`／`models`／`contradictory`，改读 `total_calls`。
+- [修复] **免费额度体检状态**：`doctor account` 按服务端状态判定已用尽／已过期，用完即停状态随额度一并返回，减少「未知」结果。
+
 ## [2.31.0] - 2026-12-30
 
 ### Token Plan

@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.32.0] - 2026-12-30
+
+### Usage & billing
+
+- [Changed] **`usage stats` / `usage summary` retirement (Breaking change)**: The deprecated commands no longer query; they print migration guidance and exit with code 2. Use `bl usage overview --workspace-id <id>` for totals and `bl usage models` for model rows (both need OpenAPI credentials); query free quota with `bl benefit free-tier`.
+
+### Free tier
+
+- [Fixed] **Auto-stop switch safety**: `usage freetier --off` without `--model` verifies the quota list is complete before bulk disabling; if completeness cannot be verified it fails with no changes. `--model` runs affect only the named models even when the server returns the whole account.
+- [Fixed] **Exhausted and expired quota display**: `benefit free-tier` recognizes server `EXHAUST`/`EXPIRED` statuses; exhausted quotas now show usage instead of a blank gauge.
+
+### Diagnostics
+
+- [Changed] **doctor account usage via OpenAPI (Breaking change)**: Without `--model`, recent usage reads online calls for the last 7 calendar days (including today) under the OpenAPI signing identity and requires OpenAPI credentials. JSON `structured` drops `success`/`models`/`contradictory`; read `total_calls` instead.
+- [Fixed] **Free-tier check states**: `doctor account` classifies exhausted/expired quotas from server status and reads auto-stop status inline, reducing unknown results.
+
 ## [2.31.0] - 2026-12-30
 
 ### Token Plan
