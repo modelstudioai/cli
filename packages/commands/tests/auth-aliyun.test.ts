@@ -889,13 +889,165 @@ test("回调只接受 /oauth/callback GET，拒绝 POST/OPTIONS 与其它路径�
   await finish(probe);
 });
 
+test("国内站 OAuth 成功页展示脱敏账号、身份类型与 Profile，默认中文且不提供语言切换", async () => {
+  returnAccount = true;
+  const probe = launch({}, { language: "en-US" });
+  const { result } = await finish(probe);
+  expect(result.status).toBe(200);
+  expect(result.headers["content-type"]).toContain("text/html");
+  const csp = String(result.headers["content-security-policy"]);
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("img-src data:");
+  // The visual loops as a control-free video, so media-src opens one host and no other directive moves.
+  expect(csp).toMatch(
+    /media-src https:\/\/cloud\.video\.taobao\.com https:\/\/tbexpand\.alicdn\.com/,
+  );
+  const video = /<video[^>]*>/.exec(result.body)?.[0] ?? "";
+  expect(video).toContain("autoplay muted loop playsinline");
+  expect(video).toContain('src="https://cloud.video.taobao.com/');
+  expect(video).not.toMatch(/controls|on[a-z]+=/);
+  expect(result.body).toContain("百炼 CLI 登录成功");
+  expect(result.body).toContain("登录成功");
+  expect(result.body).toContain('<html lang="zh-CN"');
+  // Domestic OAuth success is fixed Chinese: no dropdown and no client-side locale switch.
+  expect(result.body).not.toContain('id="language-trigger"');
+  expect(result.body).not.toContain('role="listbox"');
+  expect(result.body).not.toContain('data-language="');
+  // Only the masked owning account is shown; both raw UIDs stay out of the page.
+  expect(result.body).toContain("1234****5678");
+  expect(result.body).toContain("RAM 用户");
+  expect(result.body).toContain("profile oauth-test");
+  expect(result.body).toContain("cn-beijing");
+  expect(result.body).toContain("默认业务空间");
+  expect(result.body).toContain("快速开始");
+  // The two cards use the two distinct Figma backgrounds and the design's crop positions.
+  const caseThumbnail = /<span class="thumb thumb-case"><img src="([^"]+)"/.exec(result.body)?.[1];
+  const docThumbnail = /<span class="thumb thumb-doc"><img src="([^"]+)"/.exec(result.body)?.[1];
+  expect(caseThumbnail).toBeTruthy();
+  expect(docThumbnail).toBeTruthy();
+  expect(caseThumbnail).not.toBe(docThumbnail);
+  expect(result.body).toContain("grid-template-columns:repeat(2,minmax(0,1fr))");
+  expect(result.body).toContain(
+    ".thumb-case img{inset:auto;left:-7.34%;top:-26.95%;width:107.34%;height:auto}",
+  );
+  expect(result.body).toContain(
+    ".thumb-doc img{inset:auto;left:-238.34%;top:-272.9%;width:338.34%;height:auto}",
+  );
+  expect(result.body).not.toContain("193456789012345678");
+  expect(result.body).not.toContain("123456789012345678");
+  // The copy button ships exactly one inline script, gated by a per-response CSP nonce.
+  const script = /<script nonce="([^"]+)">/.exec(result.body)?.[0];
+  expect(script).toBeTruthy();
+  expect(result.body.match(/<script/g) ?? []).toHaveLength(1);
+  expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+'; style-src 'unsafe-inline'/);
+  expect(result.body).toContain('class="tip"');
+  expect(result.body).toContain("帮我拉出百炼cli的能力清单");
+  expect(result.body).toContain('class="copy-btn"');
+  // The page is opened on anything from a phone to a 5K display, so it ships a fluid layout.
+  expect(result.body).toContain('name="viewport" content="width=device-width');
+  expect(result.body).toMatch(/@media \(max-width:\d+px\),\(max-height:\d+px\)/);
+  for (const secret of Object.values(SECRETS)) expect(result.body).not.toContain(secret);
+});
+
+test("国内站 OAuth 成功页始终中文，不受 CLI 语言影响", async () => {
+  returnAccount = true;
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const { result } = await finish(launch({}, { language }));
+    expect(result.body).toContain('<html lang="zh-CN"');
+    expect(result.body).toContain("登录成功");
+    expect(result.body).toContain("RAM 用户");
+    expect(result.body).toContain("默认业务空间");
+    expect(result.body).toContain("快速开始");
+    expect(result.body).not.toContain('id="language-trigger"');
+    expect(result.body).not.toContain('role="listbox"');
+    // Only the Console flow offers a site switch: an OAuth session belongs to one Aliyun account.
+    expect(result.body).not.toContain("切换到");
+  }
+});
+
+test("结果页内嵌中英文品牌行，国内站中文、国际站英文，且标语底锚不溢出卡片", async () => {
+  returnAccount = true;
+  const en = (await finish(launch({ consoleSite: "international" }))).result.body;
+  expect(en).toContain('<html lang="en-US"');
+  // The English lockup is a PNG that already carries "/ CLI"; the Chinese row uses the SVG + text.
+  expect(en).toMatch(
+    /<img class="i18n visual-brand-en" data-lang="en-US" src="data:image\/png;base64,[^"]+" alt="">/,
+  );
+  expect(en).toMatch(
+    /<img class="i18n" data-lang="zh-CN" src="data:image\/svg\+xml;base64,[^"]+" alt=""><span class="i18n" data-lang="zh-CN">\/ CLI<\/span>/,
+  );
+  // Each English line has to stay inside the 596px text column at the design size, otherwise the
+  // slogan wraps to four lines and is clipped by the card edge.
+  expect(en).toContain("The command line entry for agents");
+  expect(en).toContain("One command for all of Model Studio");
+
+  const zh = (await finish(launch({}, { language: "en-US" }))).result.body;
+  expect(zh).toContain('<html lang="zh-CN"');
+  expect(zh).toMatch(
+    /<img class="i18n" data-lang="zh-CN" src="data:image\/svg\+xml;base64,[^"]+" alt=""><span class="i18n" data-lang="zh-CN">\/ CLI<\/span>/,
+  );
+  expect(zh).toContain("面向 Agent 的命令行入口");
+  expect(zh).toContain("阿里云百炼");
+  expect(zh).toMatch(
+    /<img class="i18n visual-brand-en" data-lang="en-US" src="data:image\/png;base64,/,
+  );
+  // Bottom anchoring keeps the two-line Chinese slogan at the design y=800/840 while any longer
+  // locale grows upward instead of overflowing.
+  expect(zh).toMatch(/\.visual-headline\{[^}]*bottom:clamp\(/);
+  expect(zh).not.toMatch(/\.visual-headline\{[^}]*translateY/);
+});
+
+test("国际站 OAuth 成功页默认英文，右上角提供中英文下拉切换和按语言切换的文档链接", async () => {
+  returnAccount = true;
+  const probe = launch({ consoleSite: "international" }, { language: "zh-CN" });
+  const { result } = await finish(probe);
+  expect(result.body).toContain('<html lang="en-US"');
+  expect(result.body).toContain('id="language-menu"');
+  expect(result.body).toContain('id="language-trigger"');
+  expect(result.body).toContain('aria-haspopup="listbox"');
+  expect(result.body).toContain('aria-controls="language-options"');
+  expect(result.body).toContain('role="listbox"');
+  expect(result.body).toContain('data-language="en-US" aria-selected="true">English</button>');
+  expect(result.body).toContain('data-language="zh-CN" aria-selected="false">中文</button>');
+  expect(result.body.match(/class="language-option"/g) ?? []).toHaveLength(2);
+  expect(result.body).not.toContain("Japanese");
+  expect(result.body).not.toContain("French");
+  expect(result.body).toContain(
+    '<span class="i18n" data-lang="zh-CN">中文</span><span class="i18n" data-lang="en-US">English</span>',
+  );
+  expect(result.body).toContain("width:clamp(160px,calc(200 * var(--u)),400px)");
+  expect(result.body).toContain("backdrop-filter:blur(50px)");
+  expect(result.body).toContain('.language-option:hover,.language-option[aria-selected="true"]');
+  // The navigation overlays the content like the design instead of reserving another row above it.
+  expect(result.body).toContain(".topbar{position:absolute;z-index:2;");
+  expect(result.body).toContain("--card-w:min(45.833vw,calc((100vh - 2 * var(--pad-y)) * 0.7857))");
+  expect(result.body).not.toContain("has-topbar");
+  // International pages expose only the DOC card, but keep the two-column grid so it stays half-width.
+  expect(result.body).toContain("grid-template-columns:repeat(2,minmax(0,1fr))");
+  expect(result.body).toContain('<span class="thumb thumb-doc"><img src="data:image/webp;base64,');
+  expect(result.body).not.toContain('<span class="thumb thumb-case"');
+  expect(result.body).toContain(
+    'href="https://docs.modelstudio.console.alibabacloud.com/en/model-studio/cli/overview"',
+  );
+  expect(result.body).toContain(
+    'data-href-zh="https://docs.modelstudio.console.alibabacloud.com/zh/model-studio/cli/overview"',
+  );
+  expect(result.body).toContain("root.lang = language");
+});
+
 test("有效 state 的 OAuth 拒绝结束失败，error_description 不回显且不请求或保存", async () => {
   const probe = launch();
   const callback = callbackUrl(await probe.authUrl, {
     error: "access_denied",
     error_description: SECRETS.refreshToken,
   });
-  expect((await localRequest(callback)).status).toBe(400);
+  const rejection = await localRequest(callback);
+  expect(rejection.status).toBe(400);
+  expect(rejection.headers["content-type"]).toContain("text/html");
+  // The page states the outcome without echoing the query, which can carry secrets.
+  expect(rejection.body).toContain("登录未完成");
+  expect(rejection.body).not.toContain('id="language-trigger"');
+  expect(rejection.body).not.toContain(SECRETS.refreshToken);
   const error = await probe.outcome;
   expect(error).toBeInstanceOf(BailianError);
   expect(error).toMatchObject({ exitCode: ExitCode.GENERAL });
@@ -1012,7 +1164,9 @@ test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得�
   };
   const probe = launch();
   try {
-    expect((await localRequest(callbackUrl(await probe.authUrl))).status).toBe(200);
+    // The result page is held until the chain settles, so read it after cancelling, not before.
+    const callbackResponse = localRequest(callbackUrl(await probe.authUrl));
+    void callbackResponse.catch(() => undefined);
     const requestSignal = await Promise.race([
       started.promise,
       probe.outcome.then(() => {
@@ -1030,6 +1184,13 @@ test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得�
     expect(probe.reporter.error(error)).toBe(130);
     expect(probe.save).not.toHaveBeenCalled();
     expect(probe.stdout).toEqual([]);
+    // The waiting tab learns the login was cancelled instead of hanging on an empty response.
+    const page = await callbackResponse;
+    expect(page.status).toBe(500);
+    expect(page.headers["content-type"]).toContain("text/html");
+    expect(page.body).toContain("登录未完成");
+    expect(page.body).not.toContain('id="language-trigger"');
+    expect(page.body).not.toContain(SECRETS.accessToken);
     const expectedPaths = STAGES.slice(0, STAGES.indexOf(stage) + 1).map(
       (requestStage) => STAGE_PATHS[requestStage],
     );
@@ -1054,10 +1215,15 @@ test.each(STAGES)("%s 请求在途时 Ctrl+C 中止换票，仅撤销已获得�
 test.each(STAGES)("%s下游失败不保存 Profile；已获得 RT 时尽力撤销且不泄漏凭据", async (stage) => {
   failStage = stage;
   const probe = launch();
-  expect((await localRequest(callbackUrl(await probe.authUrl))).status).toBe(200);
+  const page = await localRequest(callbackUrl(await probe.authUrl));
+  // A failed chain never renders the success page, even though the callback was accepted.
+  expect(page.status).toBe(500);
   const error = await probe.outcome;
   expect(error).toBeInstanceOf(BailianError);
   expect(error).toMatchObject({ exitCode: ExitCode.GENERAL });
+  expect(page.body).toContain("登录未完成");
+  expect(page.body).not.toContain('id="language-trigger"');
+  expect(page.body).not.toContain(SECRETS.cliAccessToken);
   expect(probe.save).not.toHaveBeenCalled();
   expect(probe.stdout).toEqual([]);
   const revocations = requests.filter((request) => request.url.pathname === "/v1/revoke");

@@ -16,6 +16,8 @@ vi.mock("../src/commands/shared/local-server.ts", async (importOriginal) => {
 
 import { createOutputReporter } from "bailian-cli-runtime";
 
+import { renderLoginPage } from "../src/commands/auth/login-page.ts";
+
 import {
   runConsoleLogin,
   runConsoleTokenLogin,
@@ -101,6 +103,8 @@ test.each([false, true])(
         if (!loginUrl) throw new Error("waiting for login URL");
       });
       expect(loginUrl).not.toContain("needapikey");
+      // 结果卡需要 CLI 的 config 名；state 仍嵌在 notice 值内，profile 是独立参数。
+      expect(new URL(loginUrl).searchParams.get("profile")).toBe("default");
       const target = callbackTarget(loginUrl);
       const status = await postCallback(target.port, target.state, {
         access_token: "console-token",
@@ -235,13 +239,111 @@ test.each(["disabled", "lookup-failed", "verified"] as const)(
       );
       const patch = probe.save.mock.calls[0]?.[0] as { accountUid?: string } | undefined;
       expect(patch?.accountUid).toBe(mode === "verified" ? uid : undefined);
-      expect(transport).toHaveBeenCalledTimes(mode === "disabled" ? 0 : 1);
+      // Telemetry decides persistence only: the result page always asks for the signed-in UID.
+      expect(transport).toHaveBeenCalledTimes(1);
     } finally {
       await probe.cleanup();
       transport.mockRestore();
     }
   },
 );
+
+test("控制台成功页展示脱敏账号、业务空间与 profile，脚本仅 nonce 白名单且不复述令牌", async () => {
+  const uid = "123456789012345678";
+  const transport = vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    Response.json({
+      data: {
+        success: true,
+        DataV2: {
+          data: { success: true, data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid } } },
+        },
+      },
+    }),
+  );
+  const probe = await startLoginProbe();
+  try {
+    const response = await fetch(`${probe.callbackUrl}&workspace_id=ws_demo_1234`, {
+      method: "POST",
+      body: JSON.stringify({ access_token: "page-token" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await probe.pending).toBeUndefined();
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const body = await response.text();
+    expect(body).toContain("百炼 CLI 登录成功");
+    expect(body).toContain("1234****5678");
+    expect(body).toContain("ws_d****1234");
+    expect(body).not.toContain("ws_demo_1234");
+    // The Console page also offers the other site, which the OAuth page must not.
+    expect(body).toContain("中国站");
+    expect(body).toContain("profile default");
+    expect(body).toContain("https://modelstudio.console.alibabacloud.com");
+    expect(body).not.toContain("page-token");
+    expect(body.match(/<script/g) ?? []).toHaveLength(1);
+    expect(body).toMatch(/<script nonce="[A-Za-z0-9_-]+">/);
+  } finally {
+    await probe.cleanup();
+    transport.mockRestore();
+  }
+});
+
+test("无效 state 失败页按国际站展示且不带凭证，不结束正在等待的登录", async () => {
+  const transport = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("lookup down"));
+  const probe = await startLoginProbe();
+  try {
+    const foreignState = probe.callbackUrl.replace(/state=[^&]+/, "state=other-session");
+    const response = await fetch(foreignState, {
+      method: "POST",
+      body: JSON.stringify({ access_token: "bad-state-token" }),
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const body = await response.text();
+    expect(body).toContain("百炼 CLI 登录未完成");
+    expect(body).toContain("无效的 state");
+    expect(body).not.toContain("bad-state-token");
+    // Early failures still know their console origin: international here, switch back to domestic.
+    expect(body).toContain("当前在 国际站");
+    expect(body).toContain('href="https://bailian.console.aliyun.com"');
+    expect(body).toContain(
+      "https://docs.modelstudio.console.alibabacloud.com/zh/model-studio/cli/overview",
+    );
+    expect(body).not.toContain(
+      "docs.bailian.console.aliyun.com/zh/model-studio/cli/best-practices",
+    );
+    // A forged callback must not consume the pending login or reach the network.
+    expect(probe.save).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    await probe.cleanup();
+    transport.mockRestore();
+  }
+});
+
+test("保存失败页回显脱敏后的终端错误并截断长文案，不泄漏凭据", async () => {
+  const probe = await startLoginProbe();
+  const secretToken = "token-for-page";
+  const secretKey = "key-for-page";
+  const failure = new Error(`disk unavailable: ${secretToken} ${secretKey} ${"x".repeat(600)}`);
+  probe.save.mockRejectedValue(failure);
+  try {
+    const response = await fetch(probe.callbackUrl, {
+      method: "POST",
+      body: JSON.stringify({ access_token: secretToken, api_key: secretKey }),
+    });
+    expect(response.status).toBe(500);
+    expect(await probe.pending).toBe(failure);
+    const body = await response.text();
+    expect(body).toContain("百炼 CLI 登录未完成");
+    expect(body).toContain("disk unavailable: [REDACTED] [REDACTED]");
+    expect(body).not.toContain(secretToken);
+    expect(body).not.toContain(secretKey);
+    expect(body).not.toContain("x".repeat(401));
+  } finally {
+    await probe.cleanup();
+  }
+});
 
 test("onListening 在本机回调端口 bind 成功后触发，早于浏览器回调完成", async () => {
   let listening = false;
@@ -465,3 +567,46 @@ test.each(["tty", "json", "bearer", "multiple"])(
     }
   },
 );
+
+test("OAuth 结果页按站点选择文档语言，国内固定中文、国际默认英文并内嵌另一语言 href", () => {
+  const localize =
+    (language: "en-US" | "zh-CN") =>
+    (text: string | { readonly "en-US": string; readonly "zh-CN": string }) =>
+      typeof text === "string" ? text : text[language];
+  const render = (site: "domestic" | "international", language: "en-US" | "zh-CN" = "en-US") =>
+    renderLoginPage(
+      {
+        kind: "oauth",
+        status: "success",
+        identity: { profileName: "p", site, accountUid: "12345678", userId: "12345678" },
+      },
+      localize(language),
+    ).body;
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const domestic = render("domestic", language);
+    expect(domestic).toContain('<html lang="zh-CN"');
+    expect(domestic).toContain(
+      'href="https://docs.bailian.console.aliyun.com/zh/model-studio/cli/best-practices"',
+    );
+    expect(domestic).toContain(
+      'href="https://docs.bailian.console.aliyun.com/zh/model-studio/cli/overview"',
+    );
+    expect(domestic).toContain(
+      'data-href-en="https://docs.bailian.console.aliyun.com/en/model-studio/cli/overview"',
+    );
+    expect(domestic).not.toContain('id="language-trigger"');
+  }
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const international = render("international", language);
+    expect(international).toContain('<html lang="en-US"');
+    expect(international).toContain('id="language-trigger"');
+    expect(international).toContain(
+      'href="https://docs.modelstudio.console.alibabacloud.com/en/model-studio/cli/overview"',
+    );
+    expect(international).toContain(
+      'data-href-zh="https://docs.modelstudio.console.alibabacloud.com/zh/model-studio/cli/overview"',
+    );
+    expect(international).not.toContain("best-practices");
+    expect(international).not.toContain("docs.bailian.console.aliyun.com");
+  }
+});

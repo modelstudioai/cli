@@ -83,6 +83,9 @@ type LoginValidationOptions = Partial<Pick<HttpDeps, "identity" | "debug">> & {
   signal?: AbortSignal;
 };
 
+/** Both UIDs: a RAM identity signs in with a UID that differs from its owning main account. */
+export type ConsoleLoginCaller = { userId: string; accountId: string };
+
 /** Check only the supplied token. Session resolution could substitute an existing account. */
 export async function validateConsoleAccessToken(
   target: ConsoleGatewayTarget,
@@ -93,11 +96,20 @@ export async function validateConsoleAccessToken(
   return caller?.accountId;
 }
 
+/** Same validation gate as `validateConsoleAccessToken`, keeping the signed-in UID for display. */
+export function validateConsoleLoginCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: LoginValidationOptions = {},
+): Promise<ConsoleLoginCaller | undefined> {
+  return readConsoleCaller(target, settings, options);
+}
+
 async function readConsoleCaller(
   target: ConsoleGatewayTarget,
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: LoginValidationOptions = {},
-): Promise<{ userId: string; accountId: string } | undefined> {
+): Promise<ConsoleLoginCaller | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
@@ -151,7 +163,16 @@ export async function identifyConsoleAccount(
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: LoginValidationOptions = {},
 ): Promise<string | undefined> {
-  return validateConsoleAccessToken(
+  return (await identifyConsoleLoginCaller(target, settings, options))?.accountId;
+}
+
+/** Same best-effort lookup for display surfaces that also need the signed-in UID. */
+export function identifyConsoleLoginCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: LoginValidationOptions = {},
+): Promise<ConsoleLoginCaller | undefined> {
+  return validateConsoleLoginCaller(
     target,
     { ...settings, timeout: Math.min(settings.timeout, 1) },
     options,
