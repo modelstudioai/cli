@@ -258,6 +258,7 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ["Model API key", "模型 API Key"],
   ["Console login (compatible)", "控制台浏览器登录（兼容）"],
   ["OAuth login failed", "OAuth 登录失败"],
+  ["Logout failed", "退出登录失败"],
   ["Console login failed", "控制台登录失败"],
   ["configured", "已配置"],
   ["not configured", "未配置"],

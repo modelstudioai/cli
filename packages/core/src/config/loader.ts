@@ -156,6 +156,8 @@ export async function mutateConfigFile(
     path?: string;
     tolerateInvalidOAuth?: boolean;
     lockTimeoutMs?: number;
+    /** A delayed login callback must not recreate a deleted Profile. */
+    requireExisting?: boolean;
   } = {},
 ): Promise<boolean> {
   const path = options.path ?? getConfigPath();
@@ -165,6 +167,7 @@ export async function mutateConfigFile(
     `${path}.lock`,
     async () => {
       const raw = readRawConfigObject(path);
+      if (options.requireExisting) resolveConfigProfileActivation(raw, configName);
       const original = readRawConfigBlock(raw, configName);
       const updated = update(
         parseConfigFile(original, {

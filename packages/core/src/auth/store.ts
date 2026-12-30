@@ -1,6 +1,11 @@
-import type { ConfigFile } from "../config/schema.ts";
+import type { ConfigFile, Settings } from "../config/schema.ts";
 import type { ResolutionSources } from "../config/loader.ts";
-import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
+import {
+  buildSettings,
+  normalizeConfigName,
+  readConfigFile,
+  mutateConfigFile,
+} from "../config/loader.ts";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { withFileLock } from "../utils/file-lock.ts";
@@ -81,6 +86,8 @@ type AuthLoginResult = { configName: string } & (
  * 登录产生的全部落盘走 login,不放宽 configStore 的边界。
  */
 export interface AuthStore {
+  /** Pin a UI operation to an existing Profile without activating it on callback. */
+  bindProfile(profile: string): { authStore: AuthStore; settings: Settings };
   /** Result of the last login committed by this store instance. */
   readonly lastLogin?: AuthLoginResult;
   /** 各域"将会解析出"的凭证快照(auth status 用)。 */
@@ -112,12 +119,13 @@ export interface AuthStore {
 export function makeAuthStore(
   sources: ResolutionSources,
   oauthDeps?: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter },
-  options: { store?: OAuthSecretStore; directory?: string } = {},
+  options: { store?: OAuthSecretStore; directory?: string; pinProfile?: boolean } = {},
 ): AuthStore {
   const configName = sources.configName;
-  const activateAfterLogin = sources.flags.config !== undefined;
+  const explicitProfile = sources.flags.config !== undefined;
+  const activateAfterLogin = explicitProfile && !options.pinProfile;
   const keyProfile = (key: string) =>
-    resolveApiKeyLoginConfigName(key, configName, activateAfterLogin);
+    resolveApiKeyLoginConfigName(key, configName, explicitProfile);
   const pre = sources.preControlPlane;
   const configurationPath = sources.configPath ?? getConfigPath(pre);
   const directory = options.directory ?? dirname(configurationPath);
@@ -138,6 +146,20 @@ export function makeAuthStore(
   const getSecretStore = () => (secretStore ??= createOAuthSecretStore(directory));
   let lastLogin: AuthLoginResult | undefined;
   return {
+    bindProfile(profile) {
+      const name = normalizeConfigName(profile);
+      const scoped = {
+        ...sources,
+        flags: { ...sources.flags, config: profile },
+        configName: name,
+        configPath: configurationPath,
+        file: readConfigFile(name, configurationPath, { tolerateInvalidOAuth: true }),
+      };
+      return {
+        authStore: makeAuthStore(scoped, oauthDeps, { ...options, pinProfile: true }),
+        settings: buildSettings(scoped),
+      };
+    },
     get lastLogin() {
       return lastLogin;
     },
@@ -221,7 +243,12 @@ export function makeAuthStore(
           return next;
         },
         targetConfigName,
-        { activate: shouldActivate, path: configurationPath, tolerateInvalidOAuth: true },
+        {
+          activate: shouldActivate,
+          path: configurationPath,
+          tolerateInvalidOAuth: true,
+          requireExisting: options.pinProfile,
+        },
       );
       lastLogin = result;
     },
@@ -274,7 +301,12 @@ export function makeAuthStore(
               return next;
             },
             configName,
-            { activate: activateAfterLogin, path: configurationPath, tolerateInvalidOAuth: true },
+            {
+              activate: activateAfterLogin,
+              path: configurationPath,
+              tolerateInvalidOAuth: true,
+              requireExisting: options.pinProfile,
+            },
           );
         } catch (error) {
           await getSecretStore()

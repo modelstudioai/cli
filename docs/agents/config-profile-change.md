@@ -51,7 +51,7 @@
 - `config show`、`auth status` 只输出本次最终选择的 `config` 和 `config_file`，不重复携带激活状态。
 - `config show` 分开展示已存 `base_url`、环境变量及 `effective_base_url`。生效地址为 `null` 时检查 `model_connection_error`。Key 须脱敏，JSON 用 `active` 标明来源。
 - Key 与显式地址来自不同来源且通过校验时，`authStage` 向 stderr 输出一次 `API_KEY_BASE_URL_SOURCE_MISMATCH`。
-- `config ui` 从持久化元数据读取激活项，提供显式激活操作，并在删除激活项后刷新为 `default`。
+- `config ui` 账户和语言初始跟随启动时选中的 Profile。只编辑不切换，激活后切换，删除所选项后跟随文件中的激活项。旧标签页不能对新选择执行登录或退出。已发起的登录回调只写原 Profile，不切回、不重建已删除项。
 - `config ui` 展示并可编辑完整 `ConfigFile`（含 `console_*`、`telemetry`），保存时按类型（数字/布尔/枚举）归一化写回；`config set` 仍只暴露较窄的 `VALID_KEYS`。UI 未管理的顶层元数据（如 `active_config`）不进入 Profile block，仍由写盘逻辑单独保留。
 - `config ui` 使用占位文字展示内置默认值。保存时只提交用户填写或选择的值，防止把默认模型和公共 `base_url` 写成显式配置。
 - `config ui` 只读展示本地 agent 生态：Skills 跨全部 agent skill 目录（`~/.agents/skills` 及各 agent 的 `skills/`，含软链接）按 id 聚合并标注安装来源；MCP、Agents 从各 agent 本地配置读取。

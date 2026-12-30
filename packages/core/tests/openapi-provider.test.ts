@@ -335,6 +335,37 @@ describe("pre-release control-plane isolation", () => {
   });
 });
 
+test("UI login callbacks keep the initiating Profile without reactivating it", async () => {
+  const instance = await setup({ file: {}, configName: "start", flags: { config: "start" } });
+  const originalDefault = readConfigFile();
+  await writeConfigFile({ console_site: "international" }, "team", { activate: true });
+  const pendingOAuth = instance.auth.bindProfile("start");
+  const pendingConsole = instance.auth.bindProfile("team");
+  expect(pendingConsole.settings).toMatchObject({
+    configName: "team",
+    consoleSite: "international",
+  });
+  await activateConfigProfile("default");
+  await pendingOAuth.authStore.loginAliyun(profile(), session());
+  await pendingConsole.authStore.login({ access_token: "fixture-console" });
+  expect(readConfigFile("start").aliyun_oauth?.session_ref).toBeDefined();
+  expect(readConfigFile("team").access_token).toBe("fixture-console");
+  expect(readConfigProfiles().active).toBe("default");
+  expect(readConfigFile()).toEqual(originalDefault);
+});
+
+test("delayed UI login cannot recreate a deleted Profile or leave orphaned OAuth secrets", async () => {
+  const instance = await setup({ file: {}, configName: "team" });
+  const pending = instance.auth.bindProfile("team").authStore;
+  await deleteConfigProfile("team");
+  await expect(pending.loginAliyun(profile(), session())).rejects.toThrow("does not exist");
+  await expect(pending.login({ access_token: "fixture-console" })).rejects.toThrow(
+    "does not exist",
+  );
+  expect(instance.values.size).toBe(0);
+  expect(readConfigProfiles().named).not.toHaveProperty("team");
+});
+
 describe("pre-release site-aware OpenAPI routing", () => {
   const intlProfile = () =>
     profile({

@@ -193,10 +193,10 @@ export function createConfigUiServer(
   onError?: (error: unknown) => void,
   invocation = "bl",
 ): http.Server {
-  let activatedUiProfile: string | null = null;
+  let selectedProfile = authBridge?.initialProfile;
   const uiLanguage = (): Language => {
-    if (activatedUiProfile === null) return configUiLanguage(configStore);
-    const configName = activatedUiProfile === "default" ? undefined : activatedUiProfile;
+    if (selectedProfile === undefined) return configUiLanguage(configStore);
+    const configName = selectedProfile === "default" ? undefined : selectedProfile;
     return readConfigFile(configName, configStore.path).language ?? DEFAULT_LANGUAGE;
   };
 
@@ -429,7 +429,7 @@ export function createConfigUiServer(
           res,
           200,
           authBridge
-            ? authBridge.status()
+            ? { ...authBridge.status(selectedProfile), profile: selectedProfile }
             : {
                 authenticated: false,
                 methods: { apiKey: false, console: false, openapi: false },
@@ -440,31 +440,34 @@ export function createConfigUiServer(
         return;
       }
 
-      if (path === "/api/auth/login" && method === "POST") {
+      if ((path === "/api/auth/login" || path === "/api/auth/logout") && method === "POST") {
+        const logout = path === "/api/auth/logout";
         if (!authBridge) {
-          sendJson(res, 400, { error: "login unavailable" });
+          sendJson(res, 400, { error: logout ? "logout unavailable" : "login unavailable" });
           return;
         }
         try {
-          const body = JSON.parse((await readBody(req)) || "{}") as { method?: string };
+          const body = JSON.parse((await readBody(req)) || "{}") as {
+            method?: string;
+            profile?: string;
+          };
+          // A stale tab must not log the user in or out of a different Profile.
+          if (body.profile !== undefined && body.profile !== selectedProfile) {
+            sendJson(res, 409, {
+              error: "Profile changed. Refresh the page. / Profile 已切换，请刷新页面。",
+            });
+            return;
+          }
+          const profile = selectedProfile;
+          if (logout) {
+            const loggedOut = await authBridge.logout(profile);
+            sendJson(res, 200, { loggedOut });
+            return;
+          }
           const loginMethod = body.method === "console" ? "console" : "oauth";
-          if (loginMethod === "console") await authBridge.startConsoleLogin();
-          else await authBridge.startOAuthLogin();
-          sendJson(res, 200, { started: true, method: loginMethod });
-        } catch (err) {
-          sendJson(res, 400, { error: errMessage(err) });
-        }
-        return;
-      }
-
-      if (path === "/api/auth/logout" && method === "POST") {
-        if (!authBridge) {
-          sendJson(res, 400, { error: "logout unavailable" });
-          return;
-        }
-        try {
-          const loggedOut = await authBridge.logout();
-          sendJson(res, 200, { loggedOut });
+          if (loginMethod === "console") await authBridge.startConsoleLogin(profile);
+          else await authBridge.startOAuthLogin(profile);
+          sendJson(res, 200, { started: true, method: loginMethod, profile });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
         }
@@ -639,7 +642,7 @@ export function createConfigUiServer(
         const body = parsed as { name?: unknown };
         try {
           const activeProfile = await configStore.activate(body.name);
-          activatedUiProfile = activeProfile;
+          selectedProfile = activeProfile;
           sendJson(res, 200, { activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
@@ -683,11 +686,11 @@ export function createConfigUiServer(
 
       if (path === "/api/profile" && method === "DELETE") {
         try {
-          const deleted = await deleteConfigProfile(
-            u.searchParams.get("name") ?? undefined,
-            configStore.path,
-          );
-          sendJson(res, 200, { deleted, activeProfile: configStore.profiles().active });
+          const name = normalizeConfigName(u.searchParams.get("name") ?? undefined);
+          const deleted = await deleteConfigProfile(name, configStore.path);
+          const activeProfile = configStore.profiles().active;
+          if (deleted && name === selectedProfile) selectedProfile = activeProfile;
+          sendJson(res, 200, { deleted, activeProfile, uiLanguage: uiLanguage() });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
         }

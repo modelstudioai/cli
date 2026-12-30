@@ -121,7 +121,7 @@ const PAGE_HTML = `<!doctype html>
   .avatar-lg svg { width: 22px; height: 22px; }
   .acct-id { min-width: 0; }
   .acct-method { font-size: 14px; font-weight: 600; color: var(--ink); }
-  .acct-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .acct-meta { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
   .acct-token { font-family: var(--mono); font-size: 11.5px; color: var(--muted-2); background: var(--surface-soft);
     border: 1px solid var(--line-soft); border-radius: 8px; padding: 7px 10px; word-break: break-all; margin-bottom: 12px; }
   .acct-logout { width: 100%; font: inherit; font-size: 13px; font-weight: 600; padding: 8px; border-radius: var(--r-btn);
@@ -724,7 +724,7 @@ const PAGE_HTML = `<!doctype html>
     return 20;
   }
   function setPageSize(view, n) { try { localStorage.setItem(PAGE_SIZE_KEY + view, String(n)); } catch (e) { /* ignore */ } }
-  var AUTH = null, authPoll = null, HEALTH = null, AUTO_START_CHECKED = false, QS_LOGIN_BTN = null;
+  var AUTH = null, authRequest = 0, authPoll = null, HEALTH = null, AUTO_START_CHECKED = false, QS_LOGIN_BTN = null;
     var FIRST_RUN_KEY = 'bl.firstRunDone';
   var SIDEBAR_KEY = 'bl.sidebarCollapsed';
   var PERSON_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5Z"/></svg>';
@@ -855,12 +855,11 @@ const PAGE_HTML = `<!doctype html>
     var body = document.getElementById('qsBody');
     Promise.all([
       api('/api/health').then(function (r) { return r.json(); }).catch(function () { return null; }),
-      api('/api/auth/status').then(function (r) { return r.json(); }).catch(function () { return null; }),
+      loadAuthStatus(),
       api('/api/agents').then(function (r) { return r.json(); }).catch(function () { return null; })
     ]).then(function (res) {
       HEALTH = res[0];
-      var auth = res[1] || AUTH || { authenticated: false };
-      AUTH = auth;
+      var auth = AUTH || { authenticated: false };
       var agents = (res[2] && res[2].agents) || [];
       renderQuickStart(HEALTH, auth, agents);
     }).catch(function (e) { renderError(body, e); });
@@ -1361,6 +1360,7 @@ const PAGE_HTML = `<!doctype html>
       if (!result.ok) throw new Error((result.json && result.json.error) || 'error');
       var saved = result.json.saved || {};
       if (name === '') DATA.default = saved; else DATA.named[name] = saved;
+      if (AUTH && AUTH.profile === (name || 'default')) refreshAccount();
       if (result.json.uiLanguage && result.json.uiLanguage !== UI_LANGUAGE) {
         applyUiLanguage(result.json.uiLanguage);
       }
@@ -1451,6 +1451,7 @@ const PAGE_HTML = `<!doctype html>
     }).then(function (result) {
       if (!result.ok) throw new Error('Saved, but activation failed: ' + ((result.json && result.json.error) || 'error'));
       ACTIVE = result.json.activeProfile || 'default';
+      refreshAccount();
       if (result.json.uiLanguage && result.json.uiLanguage !== UI_LANGUAGE) {
         applyUiLanguage(result.json.uiLanguage);
       }
@@ -1465,12 +1466,15 @@ const PAGE_HTML = `<!doctype html>
       message: 'Delete profile "' + CURRENT + '"? This permanently removes its credentials and default models.',
       okLabel: 'Delete profile',
       onConfirm: function () {
-        api('/api/profile?name=' + encodeURIComponent(CURRENT), { method: 'DELETE' }).then(function (r) {
+        var name = CURRENT;
+        api('/api/profile?name=' + encodeURIComponent(name), { method: 'DELETE' }).then(function (r) {
           if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || 'error'); });
           return r.json();
         }).then(function (result) {
-          delete DATA.named[CURRENT];
+          delete DATA.named[name];
           ACTIVE = result.activeProfile || 'default'; CURRENT = '';
+          if (result.uiLanguage && result.uiLanguage !== UI_LANGUAGE) applyUiLanguage(result.uiLanguage);
+          refreshAccount();
           setCount('profiles', 1 + Object.keys(DATA.named).length);
           renderProfiles(); renderForm(); closeDrawer();
         }).catch(function (e) { setStatus('Delete failed: ' + e, true); });
@@ -2654,8 +2658,22 @@ const PAGE_HTML = `<!doctype html>
       if (st && !st.authenticated) showView('start');
     });
   }
+  function refreshAccount() {
+    if (loaded.start) loadQuickStart();
+    else loadAuthStatus();
+  }
   function loadAuthStatus() {
-    return api('/api/auth/status').then(function (r) { return r.json(); }).then(function (st) {
+    var request = ++authRequest;
+    return api('/api/auth/status').then(function (response) {
+      if (!response.ok) throw new Error(response.statusText);
+      return response.json();
+    }).then(function (st) {
+      if (request !== authRequest) return null;
+      if (AUTH && AUTH.profile !== st.profile) {
+        closeAcctMenu();
+        clearInterval(authPoll); authPoll = null;
+        setLoginUi(false, 'Log in');
+      }
       AUTH = st; renderAccount(st); return st;
     }).catch(function () { return null; });
   }
@@ -2675,7 +2693,7 @@ const PAGE_HTML = `<!doctype html>
       var lg = document.getElementById('acctAvatarLg');
       setAvatar(lg, seed);
       document.getElementById('acctMethod').textContent = authMethodLabel(st.primary);
-      var meta = [];
+      var meta = st.profile ? ['Profile · ' + st.profile] : [];
       if (st.region) meta.push(st.region);
       if (st.site) meta.push(st.site);
       document.getElementById('acctMeta').textContent = meta.join(' · ') || translateUiText('Authenticated');
@@ -2696,6 +2714,7 @@ const PAGE_HTML = `<!doctype html>
       avatar.hidden = true;
       closeAcctMenu();
       loginActions.hidden = false;
+      if (authPoll) return;
       loginBtn.disabled = false;
       consoleLoginBtn.disabled = false;
       loginBtn.querySelector('span').textContent = translateUiText('Log in');
@@ -2737,16 +2756,19 @@ const PAGE_HTML = `<!doctype html>
     }
   }
   function startLogin(method) {
+    if (!AUTH) return;
+    var profile = AUTH.profile;
     var loginMethod = method === 'console' ? 'console' : 'oauth';
     setLoginUi(true, 'Opening browser…');
     api('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ method: loginMethod })
+      body: JSON.stringify({ method: loginMethod, profile: profile })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); }).then(function (result) {
+      if (profile !== AUTH.profile) return;
       if (result.ok && result.body && result.body.started) {
         setLoginUi(true, 'Waiting for login…');
-        pollAuth(loginMethod);
+        pollAuth(loginMethod, profile);
         return;
       }
       setLoginUi(false, 'Log in');
@@ -2766,12 +2788,13 @@ const PAGE_HTML = `<!doctype html>
       }
     });
   }
-  function pollAuth(loginMethod) {
+  function pollAuth(loginMethod, profile) {
     if (authPoll) clearInterval(authPoll);
     var tries = 0;
     authPoll = setInterval(function () {
       tries++;
       loadAuthStatus().then(function (st) {
+        if (profile !== AUTH.profile) return;
         if (st && st.authenticated) {
           clearInterval(authPoll); authPoll = null;
           // Reload so every view reflects the freshly stored credentials
@@ -2794,7 +2817,16 @@ const PAGE_HTML = `<!doctype html>
     closeAcctMenu();
     // Reload after logout so every view reflects the cleared credentials
     // (Profiles, base_url, console fields), keeping the session token in the URL.
-    api('/api/auth/logout', { method: 'POST' }).then(function () { location.reload(); }).catch(function () { loadAuthStatus(); });
+    api('/api/auth/logout', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: AUTH.profile })
+    }).then(function (response) {
+      if (response.ok) { location.reload(); return; }
+      return response.json().then(function (result) { throw new Error(result.error); });
+    }).catch(function (error) {
+      refreshAccount();
+      notify('Logout failed', error.message);
+    });
   }
 </script>
 </body>

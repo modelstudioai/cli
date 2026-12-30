@@ -32,21 +32,22 @@ export interface AuthUiStatus {
  * touches `authStore` directly.
  */
 export interface AuthUiBridge {
-  status(): AuthUiStatus;
+  readonly initialProfile: string;
+  status(profile?: string): AuthUiStatus;
   /**
    * Start Aliyun OAuth login. Resolves once the local callback port is listening
    * (or the --no-browser paste prompt is ready); rejects on startup / bind
    * failure so the UI must not show "waiting for login". Later callback
    * failures are warned only.
    */
-  startOAuthLogin(): Promise<void>;
+  startOAuthLogin(profile?: string): Promise<void>;
   /**
    * Start console browser login (compatible fallback). Same startup contract as
    * {@link startOAuthLogin}.
    */
-  startConsoleLogin(): Promise<void>;
+  startConsoleLogin(profile?: string): Promise<void>;
   /** Log out of the bound Profile in the selected environment. */
-  logout(): Promise<boolean>;
+  logout(profile?: string): Promise<boolean>;
 }
 
 /** Build the bridge from a command context (identity/settings/authStore). */
@@ -57,8 +58,9 @@ export function makeAuthUiBridge(ctx: {
   output: Pick<CommandOutput, "info" | "warning" | "debug" | "result">;
   localize?: (text: LocalizedText) => string;
 }): AuthUiBridge {
-  const { identity, settings, authStore, localize, output } = ctx;
-  const pre = settings.preControlPlane !== undefined;
+  const { identity, localize, output } = ctx;
+  const initialProfile = ctx.settings.configName ?? "default";
+  const pre = ctx.settings.preControlPlane !== undefined;
   const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     if (kind === "oauth") {
@@ -119,8 +121,9 @@ export function makeAuthUiBridge(ctx: {
   }
 
   return {
-    status() {
-      const a = authStore.describe();
+    initialProfile,
+    status(profile = initialProfile) {
+      const a = ctx.authStore.bindProfile(profile).authStore.describe();
       const methods = {
         apiKey: !!a.apiKey,
         console: !!(a.console || a.aliyunOAuth?.console_enabled),
@@ -155,8 +158,8 @@ export function makeAuthUiBridge(ctx: {
         masked,
       };
     },
-    startOAuthLogin() {
-      // Keep launch Profile and environment bound for the entire callback.
+    startOAuthLogin(profile = initialProfile) {
+      const { settings, authStore } = ctx.authStore.bindProfile(profile);
       return launchLogin("oauth", (notifyListening) =>
         runAliyunOAuthLogin({
           identity,
@@ -168,9 +171,11 @@ export function makeAuthUiBridge(ctx: {
         }),
       );
     },
-    startConsoleLogin() {
-      const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
-      // Keep launch Profile and environment bound for the entire callback.
+    startConsoleLogin(profile = initialProfile) {
+      const { settings, authStore } = ctx.authStore.bindProfile(profile);
+      const origin = pre
+        ? undefined
+        : resolveConsoleOrigin(authStore.describe().console?.site ?? settings.consoleSite);
       return launchLogin("console", (notifyListening) =>
         runConsoleLogin(
           origin,
@@ -182,8 +187,8 @@ export function makeAuthUiBridge(ctx: {
         ),
       );
     },
-    logout() {
-      return authStore.logout("all");
+    logout(profile = initialProfile) {
+      return ctx.authStore.bindProfile(profile).authStore.logout("all");
     },
   };
 }

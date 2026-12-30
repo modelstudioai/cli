@@ -4,15 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Script } from "node:vm";
 import { createHash } from "node:crypto";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   activateConfigProfile,
+  buildSettings,
   getConfigPath,
+  makeAuthStore,
   makeConfigStore,
+  maskToken,
   writeConfigFile,
   readConfigFile,
   readConfigProfiles,
 } from "bailian-cli-core";
+import { createOutputReporter } from "bailian-cli-runtime";
+import { makeAuthUiBridge } from "../src/commands/auth/console-ui.ts";
+import * as aliyunLogin from "../src/commands/auth/aliyun.ts";
+import * as consoleLogin from "../src/commands/auth/login-console.ts";
 import { createConfigUiServer } from "../src/commands/config/ui.ts";
 import { renderConfigUiHtml } from "../src/commands/config/ui-html.ts";
 
@@ -54,11 +61,44 @@ function httpJson(
 }
 
 /** 隔离临时配置目录 + 启动 UI server，跑完清理。 */
-async function withServer(fn: (port: number) => Promise<void>, configName?: string): Promise<void> {
+async function withServer(
+  fn: (port: number) => Promise<void>,
+  configName?: string,
+  auth?: { pre?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<void> {
   const saved = process.env.BAILIAN_CONFIG_DIR;
   const dir = mkdtempSync(join(tmpdir(), "bl-ui-"));
   process.env.BAILIAN_CONFIG_DIR = dir;
-  const server = createConfigUiServer(TOKEN, makeConfigStore(configName));
+  const preControlPlane = auth?.pre ? {} : undefined;
+  const configPath = getConfigPath(preControlPlane);
+  const sources = {
+    configName,
+    configPath,
+    preControlPlane,
+    flags: { config: configName },
+    file: {},
+    env: auth?.env ?? {},
+  };
+  const settings = buildSettings(sources);
+  const bridge =
+    auth &&
+    makeAuthUiBridge({
+      identity: {
+        binName: "bl",
+        npmPackage: "bailian-cli",
+        version: "0.0.0",
+        clientName: "fixture",
+      },
+      settings,
+      authStore: makeAuthStore(sources),
+      output: createOutputReporter({ settings }).output,
+    });
+  const server = createConfigUiServer(
+    TOKEN,
+    makeConfigStore(configName, configPath),
+    undefined,
+    bridge,
+  );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const addr = server.address();
   const port = addr && typeof addr === "object" ? addr.port : 0;
@@ -71,6 +111,107 @@ async function withServer(fn: (port: number) => Promise<void>, configName?: stri
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const defaultKey = "sk-local-only-default";
+const teamKey = "sk-local-only-team";
+const modelUrl = "https://ws-test.cn-beijing.maas.aliyuncs.com";
+
+for (const pre of [false, true]) {
+  test(`config UI (pre=${pre}): activation changes the account and logout target, editing does not`, async () => {
+    await withServer(
+      async (port) => {
+        const path = getConfigPath(pre ? {} : undefined);
+        const oppositePath = getConfigPath(pre ? undefined : {});
+        await writeConfigFile({ api_key: defaultKey, base_url: modelUrl }, undefined, { path });
+        await writeConfigFile({ api_key: "sk-do-not-touch" }, "team", { path: oppositePath });
+        const status = () => httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        const save = await httpJson(port, "POST", `/api/profile?token=${TOKEN}`, {
+          body: { name: "team", data: { api_key: teamKey, base_url: modelUrl } },
+        });
+        expect(save.status).toBe(200);
+        expect((await status()).json.masked).toBe(maskToken(defaultKey));
+        const activate = await httpJson(port, "POST", `/api/active?token=${TOKEN}`, {
+          body: { name: "team" },
+        });
+        expect(activate.status).toBe(200);
+        expect((await status()).json).toMatchObject({
+          masked: maskToken(teamKey),
+          profile: "team",
+        });
+        const stale = await httpJson(port, "POST", `/api/auth/logout?token=${TOKEN}`, {
+          body: { profile: "default" },
+        });
+        expect(stale.status).toBe(409);
+        expect(readConfigFile("team", path).api_key).toBe(teamKey);
+        const logout = await httpJson(port, "POST", `/api/auth/logout?token=${TOKEN}`, {
+          body: { profile: "team" },
+        });
+        expect(logout.json.loggedOut).toBe(true);
+        expect(readConfigFile("team", path).api_key).toBeUndefined();
+        expect(readConfigFile(undefined, path).api_key).toBe(defaultKey);
+        expect(readConfigFile("team", oppositePath).api_key).toBe("sk-do-not-touch");
+        expect((await status()).json.authenticated).toBe(false);
+      },
+      undefined,
+      { pre },
+    );
+  });
+
+  test(`config UI (pre=${pre}): deleting the selected Profile follows the surviving active Profile`, async () => {
+    await withServer(
+      async (port) => {
+        const path = getConfigPath(pre ? {} : undefined);
+        await writeConfigFile(
+          { api_key: defaultKey, base_url: modelUrl, language: "en-US" },
+          undefined,
+          { path },
+        );
+        await writeConfigFile({ api_key: teamKey, base_url: modelUrl, language: "zh-CN" }, "team", {
+          path,
+          activate: true,
+        });
+        const remove = await httpJson(port, "DELETE", `/api/profile?name=team&token=${TOKEN}`);
+        expect(remove.json.activeProfile).toBe("default");
+        const status = await httpJson(port, "GET", `/api/auth/status?token=${TOKEN}`);
+        expect(status.json).toMatchObject({ masked: maskToken(defaultKey), profile: "default" });
+        expect(remove.json.uiLanguage).toBe("en-US");
+      },
+      "team",
+      { pre },
+    );
+  });
+}
+
+test("UI login uses the selected Profile and site, including after an explicit --config", async () => {
+  const oauth = vi.spyOn(aliyunLogin, "runAliyunOAuthLogin").mockResolvedValue(undefined);
+  const consoleFlow = vi.spyOn(consoleLogin, "runConsoleLogin").mockResolvedValue(undefined);
+  try {
+    await withServer(
+      async (port) => {
+        await writeConfigFile({ api_key: teamKey, base_url: modelUrl }, "team");
+        await writeConfigFile({ console_site: "international" }, "other");
+        const login = (profile: string, method: string) =>
+          httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, { body: { profile, method } });
+        expect((await login("team", "oauth")).status).toBe(200);
+        expect(oauth.mock.calls[0]?.[0].settings.configName).toBe("team");
+        await httpJson(port, "POST", `/api/active?token=${TOKEN}`, { body: { name: "other" } });
+        expect((await login("team", "oauth")).status).toBe(409);
+        expect(oauth).toHaveBeenCalledTimes(1);
+        expect((await login("other", "console")).status).toBe(200);
+        const [origin, deps] = consoleFlow.mock.calls[0]!;
+        expect(origin).toBe(consoleLogin.resolveConsoleOrigin("international"));
+        expect(deps.settings.configName).toBe("other");
+        expect(deps.authStore.stored().apiKey).toBe(false);
+        expect(oauth.mock.calls[0]?.[0].authStore.describe().apiKey?.token).toBe(teamKey);
+      },
+      "team",
+      {},
+    );
+  } finally {
+    oauth.mockRestore();
+    consoleFlow.mockRestore();
+  }
+});
 
 test("GET / follows the launch Profile language", async () => {
   await withServer(async (port) => {
@@ -258,6 +399,7 @@ test("POST /api/auth/login: 启动预检失败时返回 400 而非 started:true"
   const dir = mkdtempSync(join(tmpdir(), "bl-ui-login-fail-"));
   process.env.BAILIAN_CONFIG_DIR = dir;
   const authBridge = {
+    initialProfile: "default",
     status: () => ({
       authenticated: false,
       methods: { apiKey: false, console: false, openapi: false },
