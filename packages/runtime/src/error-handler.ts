@@ -320,6 +320,11 @@ export function errorHint(
           "zh-CN":
             "命令行请同时传入 --api-key 和 --base-url，环境变量请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
         });
+      case "missing-target-api-key":
+        return localize({
+          "en-US": "Pass --api-key or set DASHSCOPE_API_KEY for the trusted endpoint.",
+          "zh-CN": "请为指定的可信端点传入 --api-key 或设置 DASHSCOPE_API_KEY。",
+        });
       case "missing-api-key":
         return [
           credentialGuidance("apiKey", commandPrefix, localize, options),

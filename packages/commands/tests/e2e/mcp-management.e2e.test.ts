@@ -350,10 +350,38 @@ test("an explicit MCP endpoint still requires a trusted URL and a key, default M
     modelKeyProvisioning: true,
   });
   expect(missing.stderr).toContain("No API key found");
+  expect(missing.exitCode).toBe(3);
+  const hint = JSON.parse(missing.stderr).error.hint;
+  expect(hint).toContain("--api-key");
+  expect(hint).toContain("DASHSCOPE_API_KEY");
+  expect(hint).not.toMatch(/--base-url|DASHSCOPE_BASE_URL/);
   const implicit = await run(args, { ...env, DASHSCOPE_API_KEY: "env-key" });
   expect(implicit.exitCode).not.toBe(0);
   expect(implicit.stderr).toMatch(/base.url/i);
   expect(requests).toEqual([]);
+});
+
+test("explicit MCP fallback reports just the Key and keeps the original endpoint", async () => {
+  const config = {
+    active_config: "plan",
+    plan: { api_key_capabilities: ["text.chat"] },
+    api_key: "default-key",
+    base_url: "broken",
+  };
+  writeFileSync(join(directory, "config.json"), JSON.stringify(config));
+  const url = `${origin}/protocol`;
+  replies.push(initialize, { status: 200, body: { tools: [] } });
+  const result = await run(["tools", ...target, "--url", url], {
+    BAILIAN_CONFIG_DIR: directory,
+    DASHSCOPE_API_KEY: "",
+    DASHSCOPE_BASE_URL: "",
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stderr).warning).toMatchObject({
+    code: "PROFILE_API_KEY_FALLBACK",
+    details: { fallback_profile: "default", credential_fields: ["api_key"] },
+  });
+  expect(requests[0]).toMatchObject({ path: "/protocol", auth: "Bearer default-key" });
 });
 
 describe("MCP tool discovery", () => {

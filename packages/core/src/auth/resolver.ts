@@ -160,7 +160,7 @@ export function resolveApiKey(s: ResolutionSources, fixedOrigin?: string): ApiKe
   if (envKey) return { token: envKey, baseUrl, source: "env" };
   if (s.file.api_key) return { token: s.file.api_key, baseUrl, source: "config" };
   throw new CredentialError(
-    "missing-api-key",
+    fixedOrigin ? "missing-target-api-key" : "missing-api-key",
     "No API key found.",
     "Set DASHSCOPE_API_KEY or pass --api-key.",
   );

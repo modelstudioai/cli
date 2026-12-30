@@ -133,7 +133,11 @@ function formatApiKeyFallbackNotice(
   });
 }
 
-function apiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): OutputDiagnostic {
+function apiKeyFallbackNotice(
+  ctx: RunContext,
+  fallbackFrom: string,
+  keyOnly = false,
+): OutputDiagnostic {
   const commandPath = ctx.path.join(" ");
   const message = formatApiKeyFallbackNotice(ctx, fallbackFrom, commandPath);
   return {
@@ -143,7 +147,7 @@ function apiKeyFallbackNotice(ctx: RunContext, fallbackFrom: string): OutputDiag
       profile: fallbackFrom,
       command_path: ctx.path,
       fallback_profile: "default",
-      credential_fields: ["api_key", "base_url"],
+      credential_fields: keyOnly ? ["api_key"] : ["api_key", "base_url"],
     },
   };
 }
@@ -476,7 +480,10 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
         : undefined;
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
-      connectionWarning(ctx, apiKeyFallbackNotice(ctx, selection.fallbackFrom));
+      connectionWarning(
+        ctx,
+        apiKeyFallbackNotice(ctx, selection.fallbackFrom, Boolean(externalMcp)),
+      );
       // API Key now comes from default; recovery commands must pin default, not
       // the profile that was selected and then bypassed.
       ctx.setRecoveryConfigName?.("default", apiSources);
