@@ -208,7 +208,7 @@ bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 
 用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
 
-兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
+`usage stats` 和 `usage summary` 已停用，执行时仅提示迁移并以退出码 2 结束。查合计用 `usage overview`，查模型明细用 `usage models`。两者均需 OpenAPI 凭证，请显式传入 `--workspace-id` 保持原空间范围。原综合摘要中的免费额度请另用 `benefit free-tier` 查询。`usage free` 和 `usage freetier` 仍可用，建议迁移到 `benefit free-tier`。
 
 ## 稳定性全局研判
 

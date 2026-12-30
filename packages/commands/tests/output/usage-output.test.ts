@@ -23,7 +23,6 @@ const quota = {
   quotaValidityPeriod: 0,
   quotaStatus: "VALID",
 };
-const stat = { modelCount: 1, callSuccessCount: 3, usages: [] };
 const seat = {
   SeatId: "seat-test",
   SpecType: "pro",
@@ -57,7 +56,6 @@ interface Scenario {
   pageResponse?: (token?: string) => unknown;
   effectiveHost?: string;
   catalogRead?: (name: string) => Promise<unknown>;
-  quotaByType?: (modelType: string) => unknown;
 }
 const cases: Scenario[] = [
   {
@@ -104,38 +102,6 @@ const cases: Scenario[] = [
       ],
     },
     text: "Successful Calls",
-  },
-  {
-    name: "usage stats",
-    command: commands.usageStats,
-    flags: { days: "7" },
-    want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      modelsCalled: 1,
-      successfulCalls: 3,
-      usages: [],
-    },
-    text: "Successful Calls",
-  },
-  {
-    name: "usage summary",
-    command: commands.usageSummary,
-    flags: { days: "7" },
-    want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      freeTier: [
-        {
-          model: "qwen-test",
-          type: "Text",
-          remaining: 750,
-          total: 1000,
-          remainingPercent: 75,
-          expires: null,
-        },
-      ],
-      usage: { modelsCalled: 1, successfulCalls: 3, usages: [] },
-    },
-    text: "Usage Summary",
   },
   {
     name: "usage token-plan",
@@ -362,33 +328,26 @@ async function invoke(
           : modelList
             ? { list: modelList, total: modelList.length }
             : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
-      const request = (data.queryFreeTierQuotaRequest ?? data.queryFreeTierOnlyStatusRequest) as
-        | { models?: string[]; modelType?: string }
-        | undefined;
-      if (scenario.quotaByType && request?.modelType)
-        return scenario.quotaByType(request.modelType);
-      if (quotaRead && request?.models) return quotaRead(api, request.models);
-      if (api.includes("queryFreeTierQuota") && scenario.response !== undefined)
-        return structuredClone(scenario.response);
-      if (api.includes("queryFreeTierQuota"))
+      if (api.endsWith(".queryFreeTierQuotaAsynV2")) {
+        const request = data.queryFreeTierQuotaRequestV2 as { models?: string[] };
+        if (quotaRead && request.models) return quotaRead(api, request.models);
+        if (scenario.response !== undefined) return structuredClone(scenario.response);
+        const models = emptyModelList
+          ? []
+          : (request.models ?? ["qwen-test"]).filter((model) => model !== "qwen-paid");
         return {
           data: {
             data: {
-              freeTierQuotas: emptyModelList ? [] : [{ ...quota, freeTierOnly: !alreadyOff }],
-            },
-          },
-        };
-      if (api.includes("queryFreeTierOnlyStatus"))
-        return {
-          data: {
-            data: {
-              freeTierOnlyStatuses: request?.models?.map((model) => ({
+              freeTierQuotas: models.map((model) => ({
+                ...quota,
                 model,
+                modelTypes: ["Text"],
                 freeTierOnly: model !== "qwen-test" || !alreadyOff,
               })),
             },
           },
         };
+      }
       if (
         api.includes("batchActivateFreeTierOnly") ||
         api.includes("batchDeactivateFreeTierOnly")
@@ -396,9 +355,6 @@ async function invoke(
         if (batchHandler) return batchHandler(api, data);
         return structuredClone(batchResult);
       }
-      if (api.includes("getModelUsageStatistic")) return structuredClone(stat);
-      if (api.includes("listModelUsageStatisticData"))
-        return { list: structuredClone(modelRows), totalCount: modelRows.length };
       if (api.endsWith("/usage"))
         return scenario.response === undefined
           ? { per1MonthPercentage: 0.25, per1MonthResetTime: now + 3600000 }
@@ -639,12 +595,12 @@ test.each(["text", "json"] as const)(
     expect(result.strayOut + result.strayErr).toBe("");
     expect(calls).toEqual([]);
     const preview = {
-      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsyn",
+      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2",
       scope: "all",
       models_resolved: false,
       data: {
-        queryFreeTierQuotaRequest: {
-          modelTypes: ["Text", "Vision", "Multimodal", "Audio", "Embedding"],
+        queryFreeTierQuotaRequestV2: {
+          needOverviewInfo: false,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         },
@@ -1147,31 +1103,19 @@ test.each([
   ["enable", commands.benefitFreeQuotaOnly, { all: true, on: true }],
   ["disable", commands.benefitFreeQuotaOnly, { all: true, off: true }],
 ] as const)(
-  "missing Vision quota list stops %s before partial output or writes",
+  "missing V2 quota list stops %s before partial output or writes",
   async (_name, command, flags) => {
     const result = await invoke(
       {
         ...cases[1]!,
         command,
         flags,
-        quotaByType: (modelType) =>
-          modelType === "Vision"
-            ? { data: { data: {} } }
-            : {
-                data: {
-                  data: {
-                    freeTierQuotas: [
-                      { ...quota, model: "enabled", freeTierOnly: true },
-                      { ...quota, model: "pending", freeTierOnly: false },
-                    ],
-                  },
-                },
-              },
+        response: { data: { data: {} } },
       },
       { format: "json", quiet: true },
     );
     expect(result.exitCode).toBe(ExitCode.GENERAL);
-    expect(result.stderr).toContain("Vision");
+    expect(result.stderr).toMatch(/quota|额度/i);
     expect(result.stdout).toBe("");
     expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
   },
@@ -1188,38 +1132,22 @@ test.each([
       ...cases[1]!,
       command: commands.benefitFreeQuotaOnly,
       flags: { all: true, off: true },
-      quotaByType: (modelType) => ({
-        data: {
-          data: {
-            freeTierQuotas: modelType === "Vision" ? [row] : [{ ...quota, freeTierOnly: true }],
-          },
-        },
-      }),
+      response: { freeTierQuotas: [{ ...quota, freeTierOnly: true }, row] },
     },
     { format: "json", quiet: true },
   );
   expect(result.exitCode).toBe(ExitCode.GENERAL);
-  expect(result.stderr).toContain("Vision");
+  expect(result.stderr).toMatch(/quota|额度/i);
   expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
 });
 
-test("empty categories are valid and no changes are made if all switches are already enabled", async () => {
+test("no changes are made if all switches are already enabled", async () => {
   const result = await invoke(
     {
       ...cases[1]!,
       command: commands.benefitFreeQuotaOnly,
       flags: { all: true, on: true },
-      quotaByType: (modelType) => ({
-        data: {
-          DataV2: {
-            data: {
-              data: {
-                freeTierQuotas: modelType === "Text" ? [{ ...quota, freeTierOnly: true }] : [],
-              },
-            },
-          },
-        },
-      }),
+      response: { freeTierQuotas: [{ ...quota, freeTierOnly: true }] },
     },
     { format: "json", quiet: true },
   );
@@ -1231,7 +1159,7 @@ test("empty categories are valid and no changes are made if all switches are alr
 test("benefit reports each model and stops after the first rejection", async () => {
   quotaRead = (_api, models) => ({
     data: {
-      data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: false })) },
+      data: { freeTierQuotas: models.map((model) => ({ ...quota, model, freeTierOnly: false })) },
     },
   });
   batchHandler = (_api, data) => {
@@ -1270,12 +1198,12 @@ function quotaResponse(models: string[]) {
   };
 }
 
-test.each([commands.benefitFreeTier, commands.usageFree, commands.usageSummary])(
+test.each([commands.benefitFreeTier, commands.usageFree])(
   "quota reads cap model arrays at 100, keep order and never run more than two batches (case %#)",
   async (command) => {
     const names = mockCatalog(405);
     const sizes: number[] = [];
-    const statusSizes: number[] = [];
+
     let active = 0;
     let peak = 0;
     quotaRead = async (api, models) => {
@@ -1283,23 +1211,16 @@ test.each([commands.benefitFreeTier, commands.usageFree, commands.usageSummary])
       peak = Math.max(peak, active);
       await Promise.resolve();
       active -= 1;
-      if (api.endsWith("OnlyStatus")) {
-        statusSizes.push(models.length);
-        return {
-          data: {
-            data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: true })) },
-          },
-        };
-      }
+      expect(api).toMatch(/queryFreeTierQuotaAsynV2$/);
       sizes.push(models.length);
       return quotaResponse(models);
     };
-    const flags = command === commands.benefitFreeTier ? { model: names.join(","), all: true } : {};
+    const flags = { model: names.join(","), all: true };
     const result = await invoke({ ...cases[0]!, command, flags }, { format: "json" });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(sizes).toEqual([100, 100, 100, 100, 5]);
     expect(peak).toBe(2);
-    expect(statusSizes).toEqual(command === commands.usageFree ? [100, 100, 100, 100, 5] : []);
+
     const payload = JSON.parse(result.stdout);
     expect(
       (payload.freeTier ?? payload.items ?? payload).map((row: { model: string }) => row.model),
@@ -1390,22 +1311,6 @@ test.each([
   expect(requests).toEqual([names]);
 });
 
-test("usage summary fetches switch status for only its ten displayed rows", async () => {
-  const names = mockCatalog(106);
-  const queried: string[][] = [];
-  quotaRead = (api, models) => {
-    if (!api.endsWith("OnlyStatus")) return quotaResponse(models);
-    queried.push(models);
-    return { data: { data: { freeTierOnlyStatuses: [] } } };
-  };
-  const result = await invoke(
-    { ...cases[0]!, command: commands.usageSummary, flags: {} },
-    { format: "text" },
-  );
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(queried).toEqual([names.slice(0, 10)]);
-});
-
 test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
   "a failed status batch prevents any switch changes (case %#)",
   async (command) => {
@@ -1416,7 +1321,9 @@ test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
       if (models.length === 1) throw new BailianError("Status unavailable");
       return {
         data: {
-          data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: true })) },
+          data: {
+            freeTierQuotas: models.map((model) => ({ ...quota, model, freeTierOnly: true })),
+          },
         },
       };
     };
@@ -1431,7 +1338,7 @@ test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
   },
 );
 
-test("usage free --all queries status only for models returned with a valid quota", async () => {
+test("usage free --all reads quota and switch state together", async () => {
   modelList = [
     { model: "qwen-paid", capabilities: ["TG"] },
     { model: "qwen-test", capabilities: ["TG"] },
@@ -1443,12 +1350,14 @@ test("usage free --all queries status only for models returned with a valid quot
   expect(result.exitCode, result.stderr).toBe(0);
   expect(calls.slice(1)).toEqual([
     {
-      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota",
-      data: { queryFreeTierQuotaRequest: { models: ["qwen-paid", "qwen-test"] } },
-    },
-    {
-      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierOnlyStatus",
-      data: { queryFreeTierOnlyStatusRequest: { models: ["qwen-test"] } },
+      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2",
+      data: {
+        queryFreeTierQuotaRequestV2: {
+          needOverviewInfo: false,
+          needFreeTierOnlyStatus: true,
+          returnUnissuedModels: false,
+        },
+      },
     },
   ]);
   expect(JSON.parse(result.stdout)).toEqual(cases[0]!.want);
@@ -1476,14 +1385,14 @@ test("usage freetier --off --all preserves the released skipped list for repeate
   expect(calls.some((call) => call.api.includes("batchDeactivate"))).toBe(false);
 });
 
-test("usage free retains its released dry-run payload", async () => {
+test("usage free previews the V2 payload", async () => {
   const result = await invoke(
     { ...cases[0]!, flags: { model: "qwen-test" } },
     { format: "json", quiet: true, dryRun: true },
   );
   expect(JSON.parse(result.stdout)).toMatchObject({
-    api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota",
-    data: { queryFreeTierQuotaRequest: { models: ["qwen-test"] } },
+    api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2",
+    data: { queryFreeTierQuotaRequestV2: { models: ["qwen-test"] } },
   });
 });
 test.each([
@@ -1522,7 +1431,13 @@ const queryQuota = async (
     ...cases[0]!,
     command: commands.benefitFreeTier,
     flags,
-    response: { data: { data: { freeTierQuotas: records } } },
+    response: {
+      data: {
+        data: {
+          freeTierQuotas: records.map((record) => ({ modelTypes: ["Vision", "Voice"], ...record })),
+        },
+      },
+    },
   };
   const result = await invoke(scenario, { format, quiet: true });
   expect(result.exitCode, result.stderr).toBe(0);
@@ -2237,7 +2152,7 @@ test.each([
   });
   expect(JSON.parse(result.stdout).metricCode).toBe(expected);
 });
-test.each([{}, { freeTierQuotas: {} }, { freeTierQuotas: [{ model: "only-name" }] }])(
+test.each([{}, { freeTierQuotas: {} }, { freeTierQuotas: [{ model: "named" }] }])(
   "named quota rejects malformed %j",
   async (data) => {
     const result = await invoke(
@@ -2293,12 +2208,12 @@ test("disable all skips unsupported models but disables an exhausted model still
 });
 test.each([
   {},
-  { freeTierOnlyStatuses: [] },
-  { freeTierOnlyStatuses: [{ model: "first", freeTierOnly: true }] },
+  { freeTierQuotas: [] },
+  { freeTierQuotas: [{ ...quota, model: "first", freeTierOnly: true }] },
   {
-    freeTierOnlyStatuses: [
-      { model: "first", freeTierOnly: true },
-      { model: "second", freeTierOnly: "false" },
+    freeTierQuotas: [
+      { ...quota, model: "first", freeTierOnly: true },
+      { ...quota, model: "second", freeTierOnly: "false" },
     ],
   },
 ])("partial switch preflight %j blocks every write", async (data) => {
@@ -2315,7 +2230,7 @@ test.each([
   expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
 });
 test("all-model operation must resolve missing state before submitting the first eligible model", async () => {
-  quotaRead = () => ({ data: { data: { freeTierOnlyStatuses: [] } } });
+  quotaRead = () => ({ data: { data: { freeTierQuotas: [] } } });
   const result = await invoke(
     {
       ...cases[1]!,
@@ -2340,7 +2255,7 @@ test("all-model operation must resolve missing state before submitting the first
 
 test("legacy disable also stops before writes if the status list omits a model", async () => {
   quotaRead = () => ({
-    data: { data: { freeTierOnlyStatuses: [{ model: "first", freeTierOnly: true }] } },
+    data: { data: { freeTierQuotas: [{ ...quota, model: "first", freeTierOnly: true }] } },
   });
   const result = await invoke(
     { ...cases[1]!, flags: { model: "first,second", off: true } },
@@ -2354,7 +2269,9 @@ test("recover a missing status before changing any switches", async () => {
   const requests: string[][] = [];
   quotaRead = (_api, models) => {
     requests.push(models);
-    return { data: { data: { freeTierOnlyStatuses: [{ model: "probe", freeTierOnly: true }] } } };
+    return {
+      data: { data: { freeTierQuotas: [{ ...quota, model: "probe", freeTierOnly: true }] } },
+    };
   };
   const result = await invoke(
     {
@@ -2382,35 +2299,32 @@ test("recover a missing status before changing any switches", async () => {
   ]);
 });
 
-test("a conflicting duplicate status in two categories prevents all writes", async () => {
+test("a conflicting duplicate status in a V2 response prevents all writes", async () => {
   const result = await invoke(
     {
       ...cases[1]!,
       command: commands.benefitFreeQuotaOnly,
       flags: { all: true, off: true },
-      quotaByType: (modelType) => ({
-        data: { data: { freeTierQuotas: [{ ...quota, freeTierOnly: modelType === "Text" }] } },
-      }),
+      response: {
+        freeTierQuotas: [
+          { ...quota, freeTierOnly: true },
+          { ...quota, freeTierOnly: false },
+        ],
+      },
     },
     { format: "json", quiet: true },
   );
   expect(result.exitCode).toBe(ExitCode.GENERAL);
-  expect(result.stderr).toContain("Vision");
+  expect(result.stderr).toMatch(/quota|额度/i);
   expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
 });
-test("a known switch state from another category supersedes an omitted state", async () => {
+test("a known switch state from a duplicate V2 row supersedes an omitted state", async () => {
   const result = await invoke(
     {
       ...cases[1]!,
       command: commands.benefitFreeTier,
       flags: { all: true },
-      quotaByType: (modelType) => ({
-        data: {
-          data: {
-            freeTierQuotas: [modelType === "Text" ? quota : { ...quota, freeTierOnly: true }],
-          },
-        },
-      }),
+      response: { freeTierQuotas: [quota, { ...quota, freeTierOnly: true }] },
     },
     { format: "json", quiet: true },
   );
@@ -2420,7 +2334,7 @@ test("a known switch state from another category supersedes an omitted state", a
   ).toEqual([true]);
   expect(quota).not.toHaveProperty("freeTierOnly");
 });
-test("a named request cannot silently return a different model", async () => {
+test("an account-wide V2 response without the requested model produces no matching rows", async () => {
   const result = await invoke(
     {
       ...cases[0]!,
@@ -2430,8 +2344,8 @@ test("a named request cannot silently return a different model", async () => {
     },
     { format: "json", quiet: true },
   );
-  expect(result.exitCode).toBe(ExitCode.GENERAL);
-  expect(result.stdout).toBe("");
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([]);
 });
 test.each([commands.usageModels, commands.billingDetails])(
   "missing first or subsequent list fails for %#",
@@ -2533,6 +2447,7 @@ test.each([
 });
 
 test("quota lookup resolves omitted switch values before filtering and paging", async () => {
+  quotaRead = (_api, models) => quotaResponse(models);
   const records = [
     { ...quota, model: "enabled" },
     { ...quota, model: "empty", quotaTotal: 0 },
@@ -2545,11 +2460,15 @@ test("quota lookup resolves omitted switch values before filtering and paging", 
   expect(result.pagination.total).toBe(2);
   expect(result.items[0]).toMatchObject({ model: "empty", autoStop: true });
   expect(
-    calls.filter((call) => call.api.includes("queryFreeTierOnlyStatus")).map((call) => call.data),
-  ).toEqual([{ queryFreeTierOnlyStatusRequest: { models: ["enabled", "empty"] } }]);
+    calls.map((call) => (call.data.queryFreeTierQuotaRequestV2 as { models?: string[] }).models),
+  ).toEqual([undefined, ["enabled", "empty"]]);
 });
 
 test("a named quota never reports a missing switch as off", async () => {
+  let reads = 0;
+  quotaRead = () => ({
+    freeTierQuotas: [{ ...quota, model: "first", freeTierOnly: reads++ === 0 ? undefined : true }],
+  });
   const result = await invoke(
     {
       ...cases[0]!,
@@ -2561,7 +2480,7 @@ test("a named quota never reports a missing switch as off", async () => {
   );
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout).items).toEqual([]);
-  expect(calls.some((call) => call.api.includes("queryFreeTierOnlyStatus"))).toBe(true);
+  expect(calls.filter((call) => call.api.endsWith("AsynV2"))).toHaveLength(2);
 });
 
 test.each(["empty", "conflict"])(
@@ -2570,12 +2489,12 @@ test.each(["empty", "conflict"])(
     quotaRead = () => ({
       data: {
         data: {
-          freeTierOnlyStatuses:
+          freeTierQuotas:
             mode === "empty"
               ? []
               : [
-                  { model: "first", freeTierOnly: true },
-                  { model: "first", freeTierOnly: false },
+                  { ...quota, model: "first", freeTierOnly: true },
+                  { ...quota, model: "first", freeTierOnly: false },
                 ],
         },
       },
@@ -2601,8 +2520,8 @@ test.each([true, false, undefined])(
     quotaRead = () => ({
       data: {
         data: {
-          freeTierOnlyStatuses:
-            enabled === undefined ? [] : [{ model: "empty", freeTierOnly: enabled }],
+          freeTierQuotas:
+            enabled === undefined ? [] : [{ ...quota, model: "empty", freeTierOnly: enabled }],
         },
       },
     });
@@ -2624,7 +2543,7 @@ test.each([true, false, undefined])(
       },
       { format: "json", quiet: true },
     );
-    expect(calls.filter((call) => call.api.includes("queryFreeTierOnlyStatus"))).toHaveLength(1);
+    expect(calls.filter((call) => call.api.endsWith("AsynV2"))).toHaveLength(2);
     expect(result.exitCode).toBe(enabled === undefined ? ExitCode.GENERAL : 0);
     const writes = calls.filter((call) => call.api.includes("batchDeactivate"));
     expect(writes).toHaveLength(enabled === undefined ? 0 : enabled ? 2 : 1);
@@ -3075,4 +2994,259 @@ test("billing breakdown JSON does not run display logic on unknown nested data",
   );
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout).usageMetrics).toEqual([null]);
+});
+
+test("V2 account reads filter categories locally in one request", async () => {
+  const result = await invoke(
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { modelType: "audio,embedding", all: true },
+      response: {
+        freeTierQuotas: ["Voice", "Vector", "Text", "Realtime"].map((model) => ({
+          ...quota,
+          model,
+          freeTierOnly: true,
+          modelTypes: [model],
+        })),
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(
+    JSON.parse(result.stdout)
+      .items.map((row: { type: string }) => row.type)
+      .sort(),
+  ).toEqual(["Audio", "Audio", "Embedding"]);
+});
+test("named switch writes stay scoped when V2 returns the entire account", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "wanted", off: true },
+      response: quotaResponse(["other", "wanted"]),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    calls.filter((call) => call.api.includes("batchDeactivate")).map((call) => call.data),
+  ).toEqual([{ BatchDeactivateFreeTierOnlyRequest: { models: ["wanted"] } }]);
+});
+
+test("V2 exhausted, expired and realtime rows preserve CLI bands and categories", async () => {
+  const result = await invoke(
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { quotaStatus: "all", all: true },
+      response: {
+        freeTierQuotas: [
+          {
+            ...quota,
+            model: "qwen-omni-realtime",
+            modelTypes: ["Realtime"],
+            quotaStatus: "EXHAUST",
+            quotaTotal: 0,
+            freeTierOnly: true,
+          },
+          {
+            ...quota,
+            model: "expired",
+            modelTypes: ["Voice", "Realtime"],
+            quotaStatus: "EXPIRED",
+            freeTierOnly: false,
+          },
+        ],
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        model: "qwen-omni-realtime",
+        type: "Multimodal",
+        usageBand: "exhausted",
+        autoStop: true,
+      }),
+      expect.objectContaining({
+        model: "expired",
+        type: "Audio",
+        usageBand: null,
+        remainingPercent: null,
+      }),
+    ]),
+  );
+});
+
+test("legacy full query reads V2 once and only returns catalog matches", async () => {
+  const names = mockCatalog(405);
+  const result = await invoke(
+    { ...cases[0]!, flags: { all: true }, response: quotaResponse(["outside", ...names]) },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls.filter((call) => call.api.endsWith("AsynV2"))).toHaveLength(1);
+  expect(JSON.parse(result.stdout).map((item: { model: string }) => item.model)).toEqual(names);
+});
+test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
+  "a named disable rejects unrelated V2 rows before any write (%#)",
+  async (command) => {
+    const result = await invoke(
+      {
+        ...cases[1]!,
+        command,
+        flags: { model: "absent", off: true },
+        response: quotaResponse(["other"]),
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  },
+);
+
+test.each([
+  { returned: [], overview: undefined },
+  { returned: ["first"], overview: undefined },
+  {
+    returned: ["first", "first"],
+    overview: { availableQuotaModelCount: 2, exhaustedOrExpiredModelCount: 0 },
+  },
+  {
+    returned: ["first"],
+    overview: { availableQuotaModelCount: 0, exhaustedOrExpiredModelCount: 1 },
+  },
+  { returned: ["first"], overview: { availableQuotaModelCount: 1 } },
+])(
+  "legacy disable-all blocks writes on unverifiable V2 coverage %#",
+  async ({ returned, overview }) => {
+    modelList = [{ model: "first" }, { model: "second" }];
+    const result = await invoke(
+      {
+        ...cases[1]!,
+        flags: { all: true, off: true },
+        response: {
+          ...quotaResponse(returned).data.data,
+          freeTierQuotaOverview: overview,
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stderr).toContain("second");
+    expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  },
+);
+
+test("an unrecognized quota status cannot silently pass disable-all reconciliation", async () => {
+  modelList = [{ model: "first" }, { model: "second" }];
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      flags: { all: true, off: true },
+      response: {
+        freeTierQuotas: [
+          { ...quota, model: "first", quotaStatus: "SUSPENDED", freeTierOnly: true },
+        ],
+        freeTierQuotaOverview: { availableQuotaModelCount: 0, exhaustedOrExpiredModelCount: 0 },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
+test("legacy disable-all reconciles issued quotas before excluding catalog-only models", async () => {
+  modelList = [{ model: "first" }, { model: "no-grant" }];
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      flags: { all: true, off: true },
+      response: {
+        freeTierQuotas: [
+          { ...quota, model: "first", freeTierOnly: true },
+          { ...quota, model: "outside", quotaStatus: "EXPIRED", quotaTotal: 0, freeTierOnly: true },
+        ],
+        freeTierQuotaOverview: { availableQuotaModelCount: 1, exhaustedOrExpiredModelCount: 1 },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls[1]?.data).toMatchObject({ queryFreeTierQuotaRequestV2: { needOverviewInfo: true } });
+  expect(calls.filter((call) => call.api.includes("batch")).map((call) => call.data)).toEqual([
+    { BatchDeactivateFreeTierOnlyRequest: { models: ["first"] } },
+  ]);
+});
+
+test.each([{}, { modelType: "text" }])(
+  "named quota reads ignore malformed unrelated rows %#",
+  async (filters) => {
+    const result = await invoke(
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { model: "qwen-test", ...filters },
+        response: {
+          freeTierQuotas: [
+            { model: "other", quotaTotal: null },
+            { ...quota, modelTypes: ["Text"], freeTierOnly: true },
+          ],
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).items).toMatchObject([{ model: "qwen-test", autoStop: true }]);
+  },
+);
+
+test("legacy disable-all keeps exhausted models already off in skipped", async () => {
+  modelList = [{ model: "qwen-test" }];
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      flags: { all: true, off: true },
+      response: {
+        freeTierQuotas: [{ ...quota, quotaStatus: "EXHAUST", quotaTotal: 0, freeTierOnly: false }],
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ processed: [], skipped: ["qwen-test"] });
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
+test("a failed Console envelope with quota data cannot authorize a switch change", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "target", off: true },
+      response: {
+        data: {
+          DataV2: {
+            data: {
+              success: false,
+              errorCode: "Forbidden",
+              errorMsg: "quota read denied",
+              data: { freeTierQuotas: [{ ...quota, model: "target", freeTierOnly: true }] },
+            },
+          },
+        },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(result.stderr).toContain("quota read denied");
 });

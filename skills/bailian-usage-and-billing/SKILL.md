@@ -87,7 +87,7 @@ bl benefit free-tier --output json
 ## 路由与兼容
 
 - RPM/TPM 限流交给 `bailian-ops`，Token Plan 或 Coding Plan 套餐额度交给 `bailian-cli`。托管 Agent 或 Session 用量交给 `bailian-managed-agent`。按名称读取已安装的 Skill，缺失时遵循[按需安装与跳过规则](../bailian-protocol/SKILL.md#family-routing--hand-offs)。
-- 迁移旧脚本时，`usage stats` 按合计或列表分别选 `usage overview` 或 `usage models`。把 `usage summary` 拆成用量与免费额度两项查询，保留原用量查询的 `--workspace-id`。
+- `usage stats` 和 `usage summary` 已停用，仅返回迁移提示和退出码 2。迁移旧脚本时，`usage stats` 按合计或列表分别选 `usage overview` 或 `usage models`。把 `usage summary` 拆成用量与免费额度两项查询，保留原用量查询的 `--workspace-id`。
 - 旧 `usage free` 迁到 `benefit free-tier`。旧 `usage freetier` 是写操作，迁到 `benefit free-tier free-quota-only` 前须确认方向和范围。用户只问余额时不修改设置。
 
 ## 查询结果怎么答

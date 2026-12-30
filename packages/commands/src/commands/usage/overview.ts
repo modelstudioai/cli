@@ -20,6 +20,7 @@ import {
 import {
   USAGE_COMMON_QUERY_FLAGS,
   USAGE_WORKSPACE_FLAG,
+  readUsageOverview,
   resolveUsageQuery,
   usageOverviewBody,
   usageActionPath,
@@ -176,10 +177,9 @@ export const usageOverview = defineCommand({
       flags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
-    const body = usageOverviewBody(query);
-
     if (settings.dryRun) {
+      const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+      const body = usageOverviewBody(query);
       const prepared = prepareModelStudioRequest({
         target,
         path: usageActionPath("GetModelUsageOverview"),
@@ -195,14 +195,7 @@ export const usageOverview = defineCommand({
       return;
     }
 
-    const data = await callModelStudioOpenApi<ModelUsageOverviewData>({
-      client: ctx.client,
-      target,
-      action: "GetModelUsageOverview",
-      path: usageActionPath("GetModelUsageOverview"),
-      method: "GET",
-      body,
-    });
+    const { data } = await readUsageOverview(ctx.client, query);
 
     const payload = {
       period: query.timePeriod,

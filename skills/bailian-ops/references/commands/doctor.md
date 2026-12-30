@@ -75,8 +75,8 @@ bl doctor --output json
 
 - Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo.
 - Console fields require an already-held session (static token or OAuth cache). Doctor never exchanges or refreshes Console tokens; missing sessions report not_run.
-- Without --model, free-tier reads a capped catalog sample rather than every model.
-- Telemetry-backed fields (recent usage, log/metrics delivery) only exist in the supported console regions; elsewhere they are not applicable.
+- Without --model, the free-tier check evaluates a sample of up to 20 models from the catalog.
+- Without --model, online usage covers seven calendar days including today for the OpenAPI signing identity. Model samples and log/metrics delivery require a supported Console region.
 
 #### Examples
 

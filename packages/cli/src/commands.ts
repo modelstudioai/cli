@@ -720,18 +720,8 @@ export const commands: Record<string, AnyCommand> = {
     "en-US": "Deprecated. Use bl benefit free-tier free-quota-only with --on or --off.",
     "zh-CN": "已弃用，请改用 bl benefit free-tier free-quota-only，显式指定 --on 或 --off。",
   }),
-  "usage stats": deprecatedCommand(usageStats, {
-    "en-US":
-      "Deprecated. Use bl usage overview for totals or bl usage models for rows. Pass --workspace-id to retain scope.",
-    "zh-CN":
-      "已弃用，合计请用 bl usage overview，模型列表请用 bl usage models。显式传 --workspace-id 保持原空间范围。",
-  }),
-  "usage summary": deprecatedCommand(usageSummary, {
-    "en-US":
-      "Deprecated. Use bl benefit free-tier for quota and bl usage overview --workspace-id <id> for usage.",
-    "zh-CN":
-      "已弃用，查额度请用 bl benefit free-tier，查用量请用 bl usage overview --workspace-id <id>。",
-  }),
+  "usage stats": usageStats,
+  "usage summary": usageSummary,
   "usage trend": usageTrend,
   "usage dimensions": usageDimensions,
   "usage breakdown": usageBreakdown,

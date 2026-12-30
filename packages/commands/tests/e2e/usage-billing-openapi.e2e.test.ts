@@ -368,7 +368,7 @@ describe("usage and billing request contracts", () => {
     const previewData = await preview(
       "benefit free-tier --quota-status all --model-type text,Audio,text --free-quota-only off",
     );
-    expect(previewData.data.queryFreeTierQuotaRequest.modelTypes).toEqual(["Text", "Audio"]);
+    expect(previewData.filters.modelTypes).toEqual(["Text", "Audio"]);
     expect(previewData.filters).toMatchObject({ quotaStatus: "all", freeQuotaOnly: "off" });
     const current = await runCommandHelp(USAGE_ROUTES, ["benefit", "free-tier", "--help"]);
     const legacy = await runCommandHelp(USAGE_ROUTES, ["usage", "free", "--help"]);
@@ -559,15 +559,12 @@ test("account-scoped introspection excludes the workspace across both commands",
     "account",
   ]);
 });
-test("quota preview exposes category requests and local date and sort filters", async () => {
+test("quota preview exposes local category filters and local date and sort filters", async () => {
   const plan = await preview(
     "benefit free-tier --model-type text,audio --sort expires --expiring 3",
   );
-  expect(
-    plan.requests.map(
-      (request: { queryFreeTierQuotaRequest: { modelType: string } }) =>
-        request.queryFreeTierQuotaRequest.modelType,
-    ),
-  ).toEqual(["Text", "Audio"]);
+  expect(plan.filters.modelTypes).toEqual(["Text", "Audio"]);
+  expect(plan.requests).toEqual([plan.data]);
+  expect(plan.data.queryFreeTierQuotaRequestV2).not.toHaveProperty("modelType");
   expect(plan.filters).toMatchObject({ sort: "expires", expiring: 3 });
 });
