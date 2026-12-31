@@ -94,6 +94,7 @@ runtime 负责输出废弃参数和 Profile 回退提示。需要确认时合并
 #### 接入新业务时检查
 
 - [ ] 上传策略、提交、轮询和回读沿用同一连接。Managed Agent SDK 直接接收 CLI 解析的 Key 和地址，项目 YAML 不得覆盖。
+- [ ] 语音识别由 `Client.resolveAsrInput` 处理本地文件。Token Plan 同步识别内嵌音频，普通网关及异步转写沿用上传流程。预览不上传、不输出音频内容。`auto` 仅接收公网链接。
 - [ ] 同步 Batch 由 [Client.batchChatUrl()](../../packages/core/src/client/client.ts) 选址。显式传入 `--base-url`、识别为国际网关或 Token Plan 时沿用当前地址。其余走 Batch 专用地址，优先于环境变量和 Profile 地址。
 - [ ] Prime 沿用当前网关。自定义模型导入只在 [endpoints.ts](../../packages/core/src/client/endpoints.ts) 区分接口路径。
 - [ ] 不从模型地址或控制台空间自动添加 `X-DashScope-WorkSpace`。文本微调建单忽略旧选址参数。`finetune list`、`finetune params`、预置数据集查询及 OPD 等仅在显式指定资源空间时发送该请求头。

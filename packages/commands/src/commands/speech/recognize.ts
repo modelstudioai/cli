@@ -277,7 +277,7 @@ export default defineCommand({
       flags.vocabulary !== undefined ? parseInstantVocabulary(flags.vocabulary) : undefined;
 
     const resolvedUrls = await Promise.all(
-      rawUrls.map((url) => ctx.client.resolveAsrInput(url, model)),
+      rawUrls.map((url) => ctx.client.resolveAsrInput(url, model, route.kind)),
     );
 
     if (route.kind === "sync-flash") {

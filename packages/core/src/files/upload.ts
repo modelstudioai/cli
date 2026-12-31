@@ -215,7 +215,7 @@ export function imageFileToDataUri(filePath: string): string {
   return fileToDataUri(filePath, IMAGE_MIME_TYPES, "image");
 }
 
-/** Encode a local audio file as a Data URI (used by ASR `auto`/MCP input). */
+/** Encode a local audio file as a Data URI for inline audio inputs. */
 export function audioFileToDataUri(filePath: string): string {
   return fileToDataUri(filePath, AUDIO_MIME_TYPES, "audio");
 }

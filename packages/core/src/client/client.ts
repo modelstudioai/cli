@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { authRetryAfter, type AuthExchangeReporter } from "../auth/exchange.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
@@ -32,8 +33,15 @@ import { readSigningProbe } from "../auth/openapi-provider.ts";
 import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
-import { basename } from "node:path";
-import { imageFileToDataUri, isLocalFile, redactDataUri, resolveFileUrl } from "../files/upload.ts";
+import type { AsrApiKind } from "./asr-routes.ts";
+import {
+  audioFileToDataUri,
+  audioMimeForPath,
+  imageFileToDataUri,
+  isLocalFile,
+  redactDataUri,
+  resolveFileUrl,
+} from "../files/upload.ts";
 import {
   bailianMcpPath,
   bailianMcpSsePath,
@@ -492,14 +500,16 @@ export class Client {
     return this.uploadFile(source, model, opts);
   }
 
-  /** Preview the request shape without fetching upload credentials or reading audio bytes. */
-  async resolveAsrInput(source: string, model: string): Promise<string> {
-    if (this.deps.settings.dryRun) {
-      return isLocalFile(source)
-        ? `oss://<pending-upload>/${basename(source)}`
-        : redactDataUri(source);
+  /** Token Plan Flash accepts inline audio. Async transcription needs file URLs. */
+  async resolveAsrInput(source: string, model: string, kind: AsrApiKind): Promise<string> {
+    const { dryRun } = this.deps.settings;
+    if (!isLocalFile(source)) return dryRun ? redactDataUri(source) : source;
+    if (kind === "sync-flash" && this.usesTokenPlanEndpoint()) {
+      if (!dryRun) return audioFileToDataUri(source);
+      const mime = audioMimeForPath(source);
+      return mime ? `data:${mime};base64,<omitted>` : "<local-audio:pending-encode>";
     }
-    return this.uploadFile(source, model);
+    return dryRun ? `oss://<pending-upload>/${basename(source)}` : this.uploadFile(source, model);
   }
 
   usesTokenPlanEndpoint(): boolean {
