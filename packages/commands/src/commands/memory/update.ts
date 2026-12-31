@@ -1,6 +1,5 @@
 import {
   defineCommand,
-  memoryEndpoint,
   memoryNodePath,
   type FlagsDef,
   type MemoryNodeUpdateRequest,
@@ -14,7 +13,7 @@ import {
   checkMemoryScopeLengths,
   checkSkillMetadataFlags,
   parseJsonObjectFlag,
-  resolveWorkspaceId,
+  resolveMemoryEndpoint,
 } from "./shared.ts";
 
 const UPDATE_FLAGS = {
@@ -111,7 +110,7 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), memoryNodePath(nodeId));
+    const url = resolveMemoryEndpoint(ctx, memoryNodePath(nodeId));
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "PATCH", request: body });

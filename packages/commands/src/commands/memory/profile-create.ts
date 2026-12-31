@@ -1,7 +1,6 @@
 import {
   defineCommand,
   UsageError,
-  memoryEndpoint,
   profileSchemaPath,
   type FlagsDef,
   type MemoryPlanVersion,
@@ -19,7 +18,7 @@ import {
   checkMemoryScopeLengths,
   checkProfileSchemaTextLengths,
   parseJsonArrayFlag,
-  resolveWorkspaceId,
+  resolveMemoryEndpoint,
 } from "./shared.ts";
 
 const PROFILE_CREATE_FLAGS = {
@@ -107,7 +106,7 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), profileSchemaPath());
+    const url = resolveMemoryEndpoint(ctx, profileSchemaPath());
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "POST", request: body });

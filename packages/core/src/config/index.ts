@@ -54,6 +54,7 @@ export {
   classifyModelHost,
   classifyWorkspaceRegion,
   hostnameOf,
+  inferWorkspaceRegion,
   isNonBeijingDashScopeEndpoint,
   isBeijingWorkspaceEndpoint,
   isSingaporeModelEndpoint,

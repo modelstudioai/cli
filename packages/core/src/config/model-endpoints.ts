@@ -137,3 +137,32 @@ export function isSingaporeModelEndpoint(hostOrUrl: string | undefined): boolean
   const regionalDashscope = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
   return regionalDashscope?.[1] === "ap-southeast-1";
 }
+
+/**
+ * Infer the MaaS workspace region (e.g. `cn-beijing`, `ap-southeast-1`, `us-east-1`)
+ * from a configured model/workspace host or URL. Returns `undefined` for unknown
+ * or custom proxy hosts.
+ */
+export function inferWorkspaceRegion(hostOrUrl: string | undefined): string | undefined {
+  const hostname = hostnameOf(hostOrUrl);
+  if (!hostname) return undefined;
+
+  const workspaceMaasMatch = hostname.match(workspaceHost);
+  if (workspaceMaasMatch) return workspaceMaasMatch[2]!.toLowerCase();
+
+  const regionalDashscopeMatch = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
+  if (regionalDashscopeMatch) return regionalDashscopeMatch[1]!.toLowerCase();
+
+  if (hostname === "dashscope-intl.aliyuncs.com") return "ap-southeast-1";
+  if (hostname === "dashscope-us.aliyuncs.com") return "us-east-1";
+  if (
+    DOMESTIC_HOSTS.has(hostname) ||
+    hostname === PRE_DASHSCOPE_HOST ||
+    hostname === ONLINE_BATCH_DASHSCOPE_HOST ||
+    hostname === PRE_BATCH_DASHSCOPE_HOST
+  ) {
+    return "cn-beijing";
+  }
+
+  return undefined;
+}
