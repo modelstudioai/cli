@@ -37,7 +37,7 @@ import {
   resolveModelStudioHost,
   revokeAliyunTokens,
   unconfirmedIntlPreError,
-  validateConsoleAccessToken,
+  validateConsoleLoginCaller,
   validatePreConsoleRegion,
   type AliyunOAuthProfile,
   type AliyunOAuthSession,
@@ -50,6 +50,7 @@ import {
 } from "bailian-cli-core";
 import { registerInterruptHandler } from "bailian-cli-runtime";
 import { listenLocalServer, openInBrowser } from "../shared/local-server.ts";
+import { renderLoginPage, type LoginHttpResponse, type LoginIdentity } from "./login-page.ts";
 
 export interface AliyunOAuthLoginDeps {
   identity: Identity;
@@ -274,13 +275,34 @@ function loginPromptWriter(deps: AliyunOAuthLoginDeps): (text: string) => void {
   return deps.writeStderr ?? ((text) => process.stderr.write(text));
 }
 
+/**
+ * The loopback callback response is held open while the CLI swaps the code for
+ * credentials, so the browser page can show the account it actually signed in to.
+ */
+type LoginHandoff = {
+  code: string;
+  redirectUri: string;
+  /** Writes the result page into the still-open callback response, then releases the server. */
+  close?: (page?: LoginHttpResponse) => Promise<void>;
+};
+
+/** What the page can state before the credential chain resolves the identity. */
+function localLoginIdentity(deps: AliyunOAuthLoginDeps, profile: LoginProfile): LoginIdentity {
+  return {
+    profileName: deps.settings.configName ?? "default",
+    region: profile.console_region,
+    site: profileSite(profile),
+    workspaceId: deps.settings.workspaceId,
+  };
+}
+
 async function receiveManualCode(
   deps: AliyunOAuthLoginDeps,
   profile: LoginProfile,
   proof: ReturnType<typeof createOAuthProofKey>,
   options: AliyunOAuthLoginOptions,
   signal: AbortSignal,
-): Promise<{ code: string; redirectUri: string }> {
+): Promise<LoginHandoff> {
   const input = deps.stdin ?? process.stdin;
   const closedInput = () =>
     new BailianError(
@@ -438,7 +460,9 @@ async function receiveManualCode(
         .then(() => deps.onAuthUrl!(authUrl))
         .catch(onClose);
     if (deps.onListening) await deps.onListening();
-    return { code: await completion, redirectUri };
+    // No loopback page exists in paste mode: the redirect never reaches this process.
+    const pastedCode = await completion;
+    return { code: pastedCode, redirectUri };
   } finally {
     finished = true;
     clearTimeout(timer);
@@ -462,10 +486,11 @@ async function receiveCode(
   proof: ReturnType<typeof createOAuthProofKey>,
   options: AliyunOAuthLoginOptions,
   signal: AbortSignal,
-): Promise<{ code: string; redirectUri: string }> {
+): Promise<LoginHandoff> {
   assertActive(signal, deps);
   if (options.noBrowser) return receiveManualCode(deps, profile, proof, options, signal);
   let finished = false;
+  let processing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resolveCode!: (code: string) => void;
   let rejectCode!: (error: unknown) => void;
@@ -475,6 +500,8 @@ async function receiveCode(
   });
   // Binding and announcing the URL are asynchronous; rejection must already be observed.
   void completion.catch(() => {});
+  /** The callback response kept open until the credential chain can fill the page. */
+  let held: http.ServerResponse | undefined;
   const settle = (code?: string, error?: unknown) => {
     if (finished) return;
     finished = true;
@@ -482,7 +509,66 @@ async function receiveCode(
     if (error !== undefined) rejectCode(error);
     else resolveCode(code!);
   };
+  const loginPage = (
+    status: "processing" | "unavailable" = "unavailable",
+    detail?: string,
+  ): LoginHttpResponse =>
+    renderLoginPage(
+      {
+        kind: "oauth",
+        status,
+        identity: localLoginIdentity(deps, profile),
+        ...(detail ? { detail } : {}),
+      },
+      (text) => localize(deps, text),
+    );
+  const sendPage = (page: LoginHttpResponse, target: http.ServerResponse) => {
+    try {
+      target.writeHead(page.statusCode, page.headers);
+      target.end(page.body);
+    } catch {
+      // The tab can close mid-write; that says nothing about the login result.
+    }
+  };
+  const sendFailurePage = (
+    statusCode: number,
+    detail: LocalizedText,
+    target: http.ServerResponse,
+  ) => sendPage({ ...loginPage("unavailable", localize(deps, detail)), statusCode }, target);
+  /** Every response must flush before the server force-closes connections after a large HTML page. */
+  const pendingResponses = new Set<Promise<void>>();
+  const trackResponse = (response: http.ServerResponse) => {
+    if (response.destroyed || response.writableFinished) return;
+    let resolveSettled!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+    pendingResponses.add(settled);
+    const done = () => {
+      pendingResponses.delete(settled);
+      resolveSettled();
+    };
+    response.once("finish", done);
+    response.once("close", done);
+  };
+  const waitForResponseFlush = async () => {
+    const deadline = Date.now() + 2000;
+    while (pendingResponses.size > 0) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return;
+      let flushTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(pendingResponses),
+        new Promise<void>((resolve) => {
+          flushTimer = setTimeout(resolve, remaining);
+          flushTimer.unref?.();
+        }),
+      ]);
+      if (flushTimer) clearTimeout(flushTimer);
+    }
+  };
   const server = http.createServer((request, response) => {
+    trackResponse(response);
     response.setHeader("Content-Type", "text/plain; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -508,45 +594,81 @@ async function receiveCode(
       return;
     }
     if (finished) {
-      response.writeHead(409);
-      response.end(
-        localize(deps, { "en-US": "Login is no longer waiting.\n", "zh-CN": "登录已结束等待。\n" }),
-      );
+      if (processing) {
+        sendPage(loginPage("processing"), response);
+      } else {
+        sendFailurePage(
+          409,
+          {
+            "en-US": "This login is no longer waiting for a callback. Return to the terminal.",
+            "zh-CN": "本次登录已结束等待回调，请返回终端查看结果。",
+          },
+          response,
+        );
+      }
       return;
     }
     let code: string;
     try {
       code = parseAliyunCallback(callback, proof.state);
     } catch (error) {
-      response.writeHead(400);
       // Invalid state/code must not consume the pending login; a valid-state denial does.
       const denied =
         callback.searchParams.getAll("state").length === 1 &&
         callback.searchParams.get("state") === proof.state &&
         callback.searchParams.has("error");
       if (denied) {
-        response.once("finish", () => settle(undefined, error));
-        response.once("close", () => settle(undefined, error));
+        sendFailurePage(
+          400,
+          {
+            "en-US": "The browser declined this authorization request. No credentials were saved.",
+            "zh-CN": "浏览器中拒绝了本次授权请求，凭证未保存。",
+          },
+          response,
+        );
+        settle(undefined, error);
+      } else {
+        response.writeHead(400);
+        response.end(
+          localize(deps, {
+            "en-US": "OAuth callback rejected.\n",
+            "zh-CN": "OAuth 回调被拒绝。\n",
+          }),
+        );
       }
-      response.end(
-        localize(deps, { "en-US": "OAuth callback rejected.\n", "zh-CN": "OAuth 回调被拒绝。\n" }),
-      );
       return;
     }
-    // Flush the browser response before cleanup; a disconnected browser must not lose the code.
-    response.once("finish", () => settle(code));
-    response.once("close", () => settle(code));
-    response.end(
-      localize(deps, {
-        "en-US": "Authorization received. You can close this page and return to the terminal.\n",
-        "zh-CN": "已收到授权，请关闭本页并返回终端查看登录结果。\n",
-      }),
-    );
+    // The response stays open so the page can show the account and Profile the exchange yields.
+    // A browser that disconnects here must not lose the code, so the handoff tolerates a dead tab.
+    held = response;
+    response.once("close", () => {
+      if (held === response) held = undefined;
+    });
+    processing = true;
+    settle(code);
   });
   const onError = (error: Error) => settle(undefined, error);
   const onAbort = () => settle(undefined, interrupted(deps));
   server.on("error", onError);
   signal.addEventListener("abort", onAbort, { once: true });
+  const shutdown = async () => {
+    finished = true;
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+    server.off("error", onError);
+    await waitForResponseFlush();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  };
+  const close = async (page?: LoginHttpResponse) => {
+    const response = held;
+    held = undefined;
+    if (response && !response.writableEnded && !response.destroyed)
+      sendPage(page ?? loginPage(), response);
+    await shutdown();
+  };
   const writeStderr = loginPromptWriter(deps);
   try {
     const port = await listenLocalServer(server, 0);
@@ -594,16 +716,12 @@ async function receiveCode(
       });
     // Port is bound; config UI may report started. Still awaiting the callback below.
     if (deps.onListening) await deps.onListening();
-    return { code: await completion, redirectUri };
-  } finally {
-    finished = true;
-    clearTimeout(timer);
-    signal.removeEventListener("abort", onAbort);
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections();
-    });
-    server.off("error", onError);
+    const code = await completion;
+    return { code, redirectUri, close };
+  } catch (error) {
+    // Nothing was received, or the wait ended: release the port instead of holding it open.
+    await close();
+    throw error;
   }
 }
 
@@ -738,11 +856,18 @@ export async function runAliyunOAuthLogin(
   const secrets: string[] = [];
   let session: AliyunOAuthSession | undefined;
   let saved = false;
+  let handoff: LoginHandoff | undefined;
+  let pageStatus: "success" | "unavailable" = "unavailable";
+  let pageDetail: string | undefined;
+  let pageIdentity: LoginIdentity = { profileName: config };
   try {
     assertActive(signal, deps);
     const proof = createOAuthProofKey();
     secrets.push(proof.verifier);
-    const { code, redirectUri } = await receiveCode(deps, profile, proof, options, signal);
+    const received = await receiveCode(deps, profile, proof, options, signal);
+    handoff = received;
+    pageIdentity = localLoginIdentity(deps, profile);
+    const { code, redirectUri } = received;
     secrets.push(code);
     assertActive(signal, deps);
     session = await exchangeAliyunCode(profile, code, proof.verifier, redirectUri, oauthDeps);
@@ -774,11 +899,18 @@ export async function runAliyunOAuthLogin(
       site: profileSite(profile),
       gateway: profile.console_gateway,
     };
-    const accountUid = await validateConsoleAccessToken(
+    const caller = await validateConsoleLoginCaller(
       { ...target, token: cliAccessToken },
       settings,
       { identity: deps.identity, signal },
     );
+    pageIdentity = {
+      ...pageIdentity,
+      accountUid: caller?.accountId,
+      userId: caller?.userId,
+      parentUidVerified: caller?.parentUidVerified,
+    };
+    const accountUid = caller?.accountId;
     assertActive(signal, deps);
     // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
     session.consoleTokens = { [consoleCredentialKey(target)]: { token: cliAccessToken } };
@@ -786,6 +918,7 @@ export async function runAliyunOAuthLogin(
     profile.sts_expires_at = session.sts.expiresAt;
     await deps.authStore.loginAliyun(profile, session, settings.telemetry ? accountUid : undefined);
     saved = true;
+    pageStatus = "success";
     deps.output.result(
       { authenticated: true, method: "aliyun", config, console: true, openapi: true },
       {
@@ -797,6 +930,20 @@ export async function runAliyunOAuthLogin(
     );
   } catch (error) {
     const cancelled = !saved && signal.aborted;
+    // Keep detailed diagnostics in the terminal; the browser only shows a safe summary.
+    const safeError = cancelled ? interrupted(deps) : safeLoginError(error, secrets);
+    pageDetail = localize(
+      deps,
+      cancelled
+        ? {
+            "en-US": "Sign-in was cancelled. Check the terminal for details.",
+            "zh-CN": "登录已取消，请返回终端查看详情。",
+          }
+        : {
+            "en-US": "Sign-in failed. Check the terminal for details.",
+            "zh-CN": "登录失败，请返回终端查看详情。",
+          },
+    );
     if (!saved && session?.refreshToken) {
       // Revoke only a known RT, with its own deadline. Never replay an uncertain code exchange.
       await revokeAliyunTokens(profile, session.refreshToken, {
@@ -805,9 +952,23 @@ export async function runAliyunOAuthLogin(
       }).catch(() => {});
     }
     // Cleanup must not replace the primary failure or expose the abort reason.
-    throw cancelled ? interrupted(deps) : safeLoginError(error, secrets);
+    throw safeError;
   } finally {
     releaseInterrupt();
     process.off("SIGTERM", onSignal);
+    // Release the held callback response last: the browser waits for the real result.
+    if (handoff?.close) {
+      await handoff.close(
+        renderLoginPage(
+          {
+            kind: "oauth",
+            status: pageStatus,
+            identity: pageIdentity,
+            ...(pageDetail ? { detail: pageDetail } : {}),
+          },
+          (text) => localize(deps, text),
+        ),
+      );
+    }
   }
 }

@@ -64,7 +64,10 @@ export {
   resolveModelStudioHost,
   identifyConsoleAccount,
   consoleCallerFromLoginInfo,
+  identifyConsoleLoginCaller,
   validateConsoleAccessToken,
+  validateConsoleLoginCaller,
+  type ConsoleLoginCaller,
 } from "./refresh-token.ts";
 
 export {

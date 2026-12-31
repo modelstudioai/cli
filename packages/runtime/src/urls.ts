@@ -7,6 +7,7 @@
 import {
   DOCS_HOSTS,
   type DocLinkKey,
+  type Language,
   classifyWorkspaceRegion,
   defaultConsoleRegion,
   hostnameOf,
@@ -27,6 +28,29 @@ export const MODEL_SERVICE_PAGE = `${BAILIAN_CONSOLE}/settings/model-service-man
 
 /** Direct deep link to API key management page. */
 export const API_KEY_PAGE = `${BAILIAN_CONSOLE}/?tab=app#/api-key`;
+
+/** Model Studio CLI docs sites: China and international consoles host mirrored doc trees. */
+export const CLI_DOCS_CN = "https://docs.bailian.console.aliyun.com";
+export const CLI_DOCS_INTL = "https://docs.modelstudio.console.alibabacloud.com";
+
+function cliDocsLanguagePath(language: Language): "zh" | "en" {
+  return language === "zh-CN" ? "zh" : "en";
+}
+
+/** CLI overview doc for the selected console site and UI language. */
+export function cliOverviewDocPage(site: "domestic" | "international", language: Language): string {
+  const host = site === "international" ? CLI_DOCS_INTL : CLI_DOCS_CN;
+  return `${host}/${cliDocsLanguagePath(language)}/model-studio/cli/overview`;
+}
+
+/** Best-practice showcase doc (China site only). */
+export function cliBestPracticesDocPage(language: Language): string {
+  return `${CLI_DOCS_CN}/${cliDocsLanguagePath(language)}/model-studio/cli/best-practices`;
+}
+
+/** Looping visual for the sign-in result page, served by the CDN the design asset lives on. */
+export const CLI_LOGIN_VISUAL_VIDEO =
+  "https://cloud.video.taobao.com/vod/ZDumD_RRElpFgUpSx2B9uiwE5GV4THQUvOuWqKVMD1c.mp4";
 
 /** OpenAPI AK/SK browser guide path on the Bailian / Model Studio console. */
 export const AKSK_GUIDE_PATH = "/aksk-guide";

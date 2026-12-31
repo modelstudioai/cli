@@ -83,6 +83,13 @@ type LoginValidationOptions = Partial<Pick<HttpDeps, "identity" | "debug">> & {
   signal?: AbortSignal;
 };
 
+/** Both UIDs plus whether the gateway verified the owning-account relation. */
+export type ConsoleLoginCaller = {
+  userId: string;
+  accountId: string;
+  parentUidVerified: boolean;
+};
+
 /** Check only the supplied token. Session resolution could substitute an existing account. */
 export async function validateConsoleAccessToken(
   target: ConsoleGatewayTarget,
@@ -93,11 +100,20 @@ export async function validateConsoleAccessToken(
   return caller?.accountId;
 }
 
+/** Same validation gate as `validateConsoleAccessToken`, keeping the signed-in UID for display. */
+export function validateConsoleLoginCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: LoginValidationOptions = {},
+): Promise<ConsoleLoginCaller | undefined> {
+  return readConsoleCaller(target, settings, options);
+}
+
 async function readConsoleCaller(
   target: ConsoleGatewayTarget,
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: LoginValidationOptions = {},
-): Promise<{ userId: string; accountId: string } | undefined> {
+): Promise<ConsoleLoginCaller | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
@@ -133,16 +149,20 @@ type ConsoleLoginResponse = {
 } | null;
 
 /** Reuse the existing loginInfo response without another UID request or Profile write. */
-export function consoleCallerFromLoginInfo(raw: unknown) {
+export function consoleCallerFromLoginInfo(raw: unknown): ConsoleLoginCaller | undefined {
   const response = raw as ConsoleLoginResponse;
   if (response?.data?.success === false) return undefined;
   const result = response?.data?.DataV2?.data;
   const account = result?.data;
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
-  return uid
-    ? { userId: uid, accountId: normalizeAccountUid(account.aliyun?.parentUid) ?? uid }
-    : undefined;
+  if (!uid) return undefined;
+  const parentUid = normalizeAccountUid(account.aliyun?.parentUid);
+  return {
+    userId: uid,
+    accountId: parentUid ?? uid,
+    parentUidVerified: parentUid !== undefined,
+  };
 }
 
 /** Best-effort account lookup must not turn a working business credential into an auth failure. */
@@ -151,7 +171,16 @@ export async function identifyConsoleAccount(
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: LoginValidationOptions = {},
 ): Promise<string | undefined> {
-  return validateConsoleAccessToken(
+  return (await identifyConsoleLoginCaller(target, settings, options))?.accountId;
+}
+
+/** Same best-effort lookup for display surfaces that also need the signed-in UID. */
+export function identifyConsoleLoginCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: LoginValidationOptions = {},
+): Promise<ConsoleLoginCaller | undefined> {
+  return validateConsoleLoginCaller(
     target,
     { ...settings, timeout: Math.min(settings.timeout, 1) },
     options,
