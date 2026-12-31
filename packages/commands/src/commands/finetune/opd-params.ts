@@ -1,4 +1,5 @@
 import { defineCommand, getFineTuneParams, type FlagsDef } from "bailian-cli-core";
+import { OPD_TRAINING_TYPE_FLAG, resolveOpdTrainingType } from "./opd-training-type.ts";
 
 const OPD_PARAMS_FLAGS = {
   baseModel: {
@@ -20,6 +21,7 @@ const OPD_PARAMS_FLAGS = {
     },
     choices: ["hyper", "resource"] as const,
   },
+  trainingType: OPD_TRAINING_TYPE_FLAG,
   mtuSpecCode: {
     type: "string",
     valueHint: "<code>",
@@ -42,25 +44,28 @@ const OPD_PARAMS_FLAGS = {
 export default defineCommand({
   defaultOutput: "json",
   description: {
-    "en-US": "Query OPD (pg_opd) training / resource parameter configuration for a student model",
-    "zh-CN": "查询学生模型的 OPD（pg_opd）训练 / 资源参数配置",
+    "en-US":
+      "Query OPD (pg_opd or pg_opd_lora) training / resource parameter configuration for a student model",
+    "zh-CN": "查询学生模型的 OPD（pg_opd 或 pg_opd_lora）训练 / 资源参数配置",
   },
   auth: "apiKey",
   usageArgs:
-    "--base-model <model> [--param-type <hyper|resource>] [--mtu-spec-code <code>] [--workspace-id <id>]",
+    "--base-model <model> [--training-type <pg-opd|pg-opd-lora>] [--param-type <hyper|resource>] [--mtu-spec-code <code>] [--workspace-id <id>]",
   flags: OPD_PARAMS_FLAGS,
   exampleArgs: [
     "--base-model qwen3.5-9b",
     "--base-model qwen3.5-9b --param-type hyper",
     "--base-model qwen3.5-9b --param-type resource --mtu-spec-code MTU4",
+    "--base-model qwen3.5-27b --training-type pg-opd-lora --param-type hyper --mtu-spec-code MTU4",
+    "--base-model qwen3.5-27b --training-type pg-opd-lora --param-type resource --mtu-spec-code MTU4",
     "--base-model qwen3.5-9b --dry-run",
   ],
   notes: [
     {
       "en-US":
-        "Queries GET /api/v1/fine-tunes/fine-tunes-params with training_type=pg_opd. Entries keep server field names verbatim (recommend_value, defaultValue, data_range, ...).",
+        "Queries GET /api/v1/fine-tunes/fine-tunes-params with training_type=pg_opd (default) or pg_opd_lora (--training-type pg-opd-lora) and the same workspace / MTU spec that finetune opd run would send. Entries keep server field names verbatim (recommend_value, defaultValue, data_range, ...).",
       "zh-CN":
-        "以 training_type=pg_opd 调用 GET /api/v1/fine-tunes/fine-tunes-params。每条参数原样保留服务端字段名（recommend_value、defaultValue、data_range 等）。",
+        "以 training_type=pg_opd（默认）或 pg_opd_lora（--training-type pg-opd-lora）调用 GET /api/v1/fine-tunes/fine-tunes-params，工作空间与 MTU 规格与 finetune opd run 一致。每条参数原样保留服务端字段名（recommend_value、defaultValue、data_range 等）。",
     },
     {
       "en-US":
@@ -78,12 +83,13 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const workspaceId = flags.workspaceId ?? settings.workspaceId;
+    const trainingType = resolveOpdTrainingType(flags.trainingType);
 
     if (settings.dryRun) {
       const preview = {
         action: "finetune.opd.params",
         base_model: flags.baseModel,
-        training_type: "pg_opd",
+        training_type: trainingType,
         ...(flags.paramType ? { param_type: flags.paramType } : {}),
         ...(flags.mtuSpecCode ? { mtu_spec_code: flags.mtuSpecCode } : {}),
         ...(workspaceId ? { workspace_id: workspaceId } : {}),
@@ -97,7 +103,7 @@ export default defineCommand({
 
     const response = await getFineTuneParams(ctx.client, {
       inputModel: flags.baseModel,
-      trainingType: "pg_opd",
+      trainingType,
       paramType: flags.paramType || undefined,
       mtuSpecCode: flags.mtuSpecCode || undefined,
       workspaceId,

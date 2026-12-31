@@ -5,12 +5,18 @@ import { ALERT_ROUTES } from "./topic-routes.ts";
 // 只覆盖 help / 参数校验 / dry-run；真实调用依赖 console 凭证与已开通的 CMS 服务。
 describe("e2e: alert", () => {
   test("alert metrics --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, ["alert", "metrics", "--help"]);
+    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
+      "alert",
+      "metrics",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
   });
 
   test("alert template list --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "list",
@@ -22,7 +28,12 @@ describe("e2e: alert", () => {
   });
 
   test("alert list --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, ["alert", "list", "--help"]);
+    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
+      "alert",
+      "list",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--enabled");
     expect(stderr).toContain("--level");
@@ -30,6 +41,7 @@ describe("e2e: alert", () => {
 
   test("alert create 缺少必填参数报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "create",
       "--level",
@@ -41,6 +53,7 @@ describe("e2e: alert", () => {
 
   test("alert create --notify-window 格式非法报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "create",
       "--name",
@@ -58,6 +71,7 @@ describe("e2e: alert", () => {
 
   test("alert create --notify-days 超出 1-7 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "create",
       "--name",
@@ -75,6 +89,7 @@ describe("e2e: alert", () => {
 
   test("alert create --dry-run 输出完整通知配置", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "create",
       "--name",
@@ -132,6 +147,7 @@ describe("e2e: alert", () => {
 
   test("alert update 缺少 --rule-id 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "update",
       "--name",
@@ -147,6 +163,7 @@ describe("e2e: alert", () => {
 
   test("alert delete --dry-run 支持多 ID", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "delete",
       "--rule-id",
@@ -165,7 +182,12 @@ describe("e2e: alert", () => {
   });
 
   test("alert delete --help 展示 --yes", async () => {
-    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, ["alert", "delete", "--help"]);
+    const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
+      "alert",
+      "delete",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/--yes/i);
   });
@@ -173,6 +195,7 @@ describe("e2e: alert", () => {
   test("alert delete 非 TTY 无 --yes 返回确认请求 (7)", async () => {
     // 确认门先于 console 凭证解析与任何网络请求触发
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "delete",
       "--rule-id",
@@ -188,6 +211,7 @@ describe("e2e: alert", () => {
       ["disable", "zeldaEasy.bailian-telemetry.alertRule.disableAlertRule"],
     ] as const) {
       const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+        "monitor",
         "alert",
         verb,
         "--rule-id",
@@ -208,6 +232,7 @@ describe("e2e: alert", () => {
 
   test("alert template create --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "create",
@@ -221,6 +246,7 @@ describe("e2e: alert", () => {
 
   test("alert template create 无条件且无 --from 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "create",
@@ -233,6 +259,7 @@ describe("e2e: alert", () => {
 
   test("alert template create --condition 格式非法报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "create",
@@ -247,6 +274,7 @@ describe("e2e: alert", () => {
 
   test("alert template create --dry-run 输出条件结构", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "create",
@@ -296,6 +324,7 @@ describe("e2e: alert", () => {
 
   test("alert template update --dry-run 输出更新请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "update",
@@ -320,6 +349,7 @@ describe("e2e: alert", () => {
 
   test("alert template delete --dry-run 支持多 ID", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "delete",
@@ -340,6 +370,7 @@ describe("e2e: alert", () => {
 
   test("alert template delete --help 展示 --yes", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "delete",
@@ -351,6 +382,7 @@ describe("e2e: alert", () => {
 
   test("alert template delete 非 TTY 无 --yes 返回确认请求 (7)", async () => {
     const { stderr, exitCode } = await runCommandE2e(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "template",
       "delete",
@@ -363,6 +395,7 @@ describe("e2e: alert", () => {
 
   test("alert history --dry-run 输出时间范围映射", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(ALERT_ROUTES, [
+      "monitor",
       "alert",
       "history",
       "--rule-id",

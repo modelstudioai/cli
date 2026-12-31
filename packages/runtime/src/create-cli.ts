@@ -34,9 +34,13 @@ import {
   buildSources,
   buildSettings,
   buildOutputSettings,
+  getConfigPath,
+  normalizeConfigName,
+  ConfigEnvironmentMismatchError,
   resolveRecoveryConfigName,
   describeAuthState,
   resolveModelBaseUrlState,
+  modelStudioRegionOverride,
   makeConfigStore,
   makeAuthStore,
   flushTelemetry,
@@ -132,6 +136,11 @@ function isPresentationOnly(resolution?: Resolution): boolean {
     resolution?.kind === "version" ||
     resolution?.kind === "introspect"
   );
+}
+
+function isConfigReadFailure(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "EISDIR";
 }
 
 function usesModelConfig(resolution: Resolution, registry: CommandRegistry): boolean {
@@ -405,6 +414,23 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           ) as ParsedFlags<FlagsDef>;
           const invalid = await res.command.validate?.(ownFlags);
           if (invalid) throw new UsageError(localize(invalid));
+          let selectedCommand = res.command;
+          if (res.command.auth === "console" && res.command.useOpenApiWhen) {
+            const auth = res.command.useOpenApiWhen(ownFlags) ? "openapi" : "console";
+            const allowed = credentialFlagDefs({ auth });
+            for (const key of Object.keys(credDefs)) {
+              if (parsedFlags[key] !== undefined && !(key in allowed)) {
+                const flag = "--" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+                throw new UsageError(
+                  localize({
+                    "en-US": `${flag} is not supported in this mode.`,
+                    "zh-CN": `当前模式不支持 ${flag}。`,
+                  }),
+                );
+              }
+            }
+            selectedCommand = { ...res.command, auth };
+          }
 
           // 校验通过 → 建源、解析 settings、组 ctx,进中间件执行命令。
           const sources = { ...initialSources, flags: globalFlags };
@@ -424,17 +450,31 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                 (warning) => reporter.output.warning(warning),
                 preControlPlane,
               );
-            } else if (res.command.optionalConsole) {
+            } else if (res.command.optionalConsole || res.command.optionalOpenApi) {
               try {
                 const selected = buildSources(
                   globalFlags,
                   (warning) => reporter.output.warning(warning),
                   preControlPlane,
                 );
-                const { consoleRegion, consoleSite, consoleSwitchAgent } = buildSettings(selected);
-                Object.assign(settings, { consoleRegion, consoleSite, consoleSwitchAgent });
+                const controlSettings = buildSettings(selected);
+                Object.assign(settings, {
+                  consoleRegion: controlSettings.consoleRegion,
+                  consoleSite: controlSettings.consoleSite,
+                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
+                });
+                // Only optionalOpenApi (doctor account) adopts the pre Profile
+                // workspace. optionalConsole-only business commands (finetune /
+                // cmodel) keep the model Profile workspace unless --workspace-id
+                // is explicit — production workspace must not be silently swapped.
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = controlSettings.workspaceId;
+                }
                 controlSources = selected;
               } catch {
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = undefined;
+                }
                 reporter.output.warning({
                   code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
                   message: {
@@ -446,14 +486,38 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               }
             }
           }
+          const modelEndpoint = resolveModelBaseUrlState(sources);
+          const openApiRegion =
+            res.command.flags?.regionId && !preControlPlane
+              ? modelStudioRegionOverride(
+                  modelEndpoint.baseUrl,
+                  typeof ownFlags.regionId === "string" ? ownFlags.regionId : undefined,
+                )
+              : undefined;
+          const setRecoveryConfigName = (name: string | undefined, selected: ResolutionSources) => {
+            const endpoint =
+              selected === sources ? modelEndpoint : resolveModelBaseUrlState(selected);
+            reporter.setRecoveryConfigName(name, {
+              openApiRegion,
+              consoleRegion:
+                selected === sources ? settings.consoleRegion : selected.file.console_region,
+              consoleSite: selected === sources ? settings.consoleSite : selected.file.console_site,
+              baseUrl:
+                endpoint.baseUrlIsDefault && !selected.file._model_key_origin
+                  ? undefined
+                  : endpoint.baseUrl,
+            });
+          };
+          setRecoveryConfigName(settings.recoveryConfigName, sources);
           const ctx: RunContext = {
             hasCommand,
             withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
+            siblingCommands: commands,
             identity,
             output: reporter.output,
             path: res.path,
-            command: res.command,
+            command: selectedCommand,
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
@@ -472,12 +536,12 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               warning: (diagnostic) => reporter.output.warning(diagnostic),
             }),
             commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
-            setRecoveryConfigName: (name) => reporter.setRecoveryConfigName(name),
+            setRecoveryConfigName,
             client: new Client({
               identity,
               settings,
               debug: (diagnostic) => reporter.output.debug(diagnostic),
-              ...resolveModelBaseUrlState(sources),
+              ...modelEndpoint,
               // `auth: "none"` commands keep this Client, so it needs its own
               // per-run record; the other auth domains get a fresh one from
               // authStage.
@@ -564,8 +628,33 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             sources = buildSources(flags, (warning) => warnings.push(warning), sourcePlane);
           } catch (error) {
             // Help/version must remain usable to recover from bad pre-release
-            // configuration. Never read another environment as a fallback.
-            if (!preControlPlane || !isPresentationOnly(resolution)) throw error;
+            // configuration. Doctor also diagnoses unreadable config files, but
+            // no other command may silently continue without its configuration.
+            let recoverable = Boolean(preControlPlane && isPresentationOnly(resolution));
+            if (!recoverable) {
+              registry ??= await getRegistry(translator);
+              resolution ??= resolve(argv, registry, localize);
+              const commandPath = resolution.kind === "run" ? resolution.path.join(" ") : "";
+              const doctorRun =
+                commandPath === "doctor" ||
+                commandPath === "doctor agent" ||
+                commandPath === "doctor auth" ||
+                commandPath === "doctor account";
+              const bareDoctor = commandPath === "doctor";
+              recoverable =
+                doctorRun &&
+                (isConfigReadFailure(error) ||
+                  (error instanceof ConfigEnvironmentMismatchError &&
+                    (bareDoctor || preControlPlane !== undefined)));
+              if (recoverable) {
+                sources.configPath = getConfigPath(sourcePlane);
+                // buildSources failed before it could populate the selected
+                // profile. Preserve an explicit --config so doctor reports the
+                // profile the user actually asked to inspect.
+                sources.configName = normalizeConfigName(flags.config);
+              }
+              if (!recoverable) throw error;
+            }
           }
         }
         const recoveryConfigName = resolveRecoveryConfigName(sources);

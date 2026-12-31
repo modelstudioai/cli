@@ -34,7 +34,7 @@ async function resolveConditions(
     throw new BailianError(
       `Source template not found: ${flags.from}`,
       ExitCode.GENERAL,
-      "Check the ID with `alert template list`.",
+      "Check the ID with `monitor alert template list`.",
     );
   }
   return (source.conditions ?? []).map((condition) => ({
@@ -69,9 +69,9 @@ export default defineTelemetryCommand({
       valueHint: "<metric:agg:cmp:value:period>",
       description: {
         "en-US":
-          "Alert condition, repeatable (1-10). Example: 'model_call_failed_count:sum:>:10:60' (quote it: > is a shell metacharacter). See `alert metrics` for metric names",
+          "Alert condition, repeatable (1-10). Example: 'model_call_failed_count:sum:>:10:60' (quote it: > is a shell metacharacter). See `monitor alert metrics` for metric names",
         "zh-CN":
-          "告警条件，可重复（1-10 条）。示例：'model_call_failed_count:sum:>:10:60'（含 > 等 shell 特殊字符，需加引号）。指标名见 `alert metrics`",
+          "告警条件，可重复（1-10 条）。示例：'model_call_failed_count:sum:>:10:60'（含 > 等 shell 特殊字符，需加引号）。指标名见 `monitor alert metrics`",
       },
     },
     from: {

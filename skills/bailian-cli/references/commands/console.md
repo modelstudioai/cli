@@ -36,7 +36,7 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl console call --api zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota --data '{"queryFreeTierQuotaRequest":{"models":["qwen3-max"]}}'
+bl console call --api zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsynV2 --data '{"queryFreeTierQuotaRequestV2":{"models":["qwen3-max"]}}'
 ```
 
 ```bash

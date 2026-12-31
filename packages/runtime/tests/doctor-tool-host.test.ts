@@ -10,6 +10,7 @@ import {
   ExitCode,
   buildSources,
   defineCommand,
+  isDoctorTool,
   type AnyCommand,
   type CommandContext,
   type FlagsDef,
@@ -222,8 +223,49 @@ describe("createDoctorToolHost", () => {
     return createDoctorToolHost({ commands, identity, sources, localize });
   }
 
-  test("list exposes the manifest whitelist unchanged", () => {
-    expect(makeHost({}).list()).toBe(DOCTOR_TOOL_MANIFEST);
+  test("list exposes the baseline whitelist when no product commands are registered", () => {
+    expect(makeHost({}).list()).toEqual(DOCTOR_TOOL_MANIFEST);
+  });
+
+  test("list derives read-only product commands and never write or risk commands", () => {
+    const command = (extra: Partial<AnyCommand> = {}) =>
+      ({ description: "x", ...extra }) as AnyCommand;
+    const host = makeHost({
+      "billing trend": command({ auth: "openapi" }),
+      "usage models": command({ auth: "openapi" }),
+      "billing details": command(),
+      "monitor errors": command({ auth: "console" }),
+      "billing export": command(),
+      "auth logout": command(),
+      "token-plan create-key": command(),
+      "deploy delete": command({ risk: { level: "high", message: "x" } }),
+      "text chat": command(),
+    });
+    const tools = host.list().map((entry) => entry.commandPath.join(" "));
+    expect(tools).toEqual(
+      expect.arrayContaining(["billing trend", "usage models", "billing details"]),
+    );
+    expect(tools).not.toEqual(
+      expect.arrayContaining([
+        "billing export",
+        "auth logout",
+        "token-plan create-key",
+        "deploy delete",
+        "text chat",
+      ]),
+    );
+    for (const entry of host.list()) expect(entry.readOnly).toBe(true);
+    const derived = host.list().filter((entry) => !isDoctorTool(entry.tool));
+    expect(derived.map((entry) => [entry.tool, entry.credential])).toEqual([
+      ["billing.trend", "apiKey"],
+      ["usage.models", "apiKey"],
+      ["billing.details", "none"],
+    ]);
+    // "monitor errors" is a baseline path: the baseline entry wins over derivation.
+    expect(
+      host.list().filter((entry) => entry.commandPath.join(" ") === "monitor errors"),
+    ).toHaveLength(1);
+    expect(isDoctorTool("monitor.errors")).toBe(true);
   });
 
   test("unknown tools are rejected by validate and call", async () => {

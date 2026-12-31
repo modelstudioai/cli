@@ -1,6 +1,6 @@
 /**
- * Rate-limit reads shared by `quota check` and the monitor summary drill-down.
- * `quota check` scans the whole catalog; the summary only needs the models it
+ * Rate-limit reads shared by `monitor quota check` and the monitor summary drill-down.
+ * `monitor quota check` scans the whole catalog; the summary only needs the models it
  * drilled into, so the catalog walk can stop as soon as those are found.
  */
 import {
@@ -10,8 +10,7 @@ import {
   unwrapResponse,
   type Client,
 } from "bailian-cli-core";
-
-export const QUOTA_MONITOR_API = "zeldaEasy.bailian-telemetry.monitor.getMonitorData";
+import { readModelMinuteSeries } from "../shared/telemetry.ts";
 
 export interface QpmInfoItem {
   count_limit: number;
@@ -25,17 +24,6 @@ export interface QpmInfoItem {
 export interface ModelWithQpm {
   model: string;
   qpmInfo?: Record<string, QpmInfoItem>;
-}
-
-interface MonitorPoint {
-  value: number;
-  timestamp: number;
-}
-
-interface MonitorMetric {
-  aggMethod: string;
-  metricName: string;
-  points: MonitorPoint[];
 }
 
 export function calculateRPM(item: QpmInfoItem | undefined, fallbackPeriod?: number): number {
@@ -108,26 +96,13 @@ export async function fetchMonitorData(
   const startTime = now - windowMinutes * 60 * 1000;
 
   try {
-    const raw = await client.console(QUOTA_MONITOR_API, {
-      reqDTO: {
-        monitorType: "Advanced",
-        metricFilters: [
-          { aggMethod: "sum_pm", metricName: "model_total_amount" },
-          { aggMethod: "sum_pm", metricName: "model_call_count" },
-        ],
-        labelFilters: {
-          resourceId: modelName,
-          resourceType: "model",
-        },
-        startTime,
-        endTime: now,
-        ...(workspaceId ? { workspaceId, filterWorkspaceId: workspaceId } : {}),
-      },
-    });
-
-    const resp = unwrapResponse(raw as Record<string, unknown>);
-    const metrics = (resp.data ?? resp) as MonitorMetric[] | Record<string, unknown>;
-    if (!Array.isArray(metrics)) return { rpm: 0, tpm: 0 };
+    const metrics = await readModelMinuteSeries(
+      client,
+      modelName,
+      { startTime, endTime: now },
+      workspaceId,
+    );
+    if (!metrics) return { rpm: -1, tpm: -1 };
 
     let rpm = 0;
     let tpm = 0;
@@ -136,7 +111,9 @@ export async function fetchMonitorData(
       if (metric.aggMethod !== "sum_pm" || !metric.points?.length) continue;
       const lastValue = metric.points[metric.points.length - 1].value ?? 0;
       if (metric.metricName === "model_call_count") rpm = Math.round(lastValue);
-      if (metric.metricName === "model_total_amount") tpm = Math.round(lastValue);
+      if (metric.metricName === "model_usage" && metric.labels?.usage_type === "total_tokens") {
+        tpm = Math.round(lastValue);
+      }
     }
 
     return { rpm, tpm };

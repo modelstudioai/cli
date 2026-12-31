@@ -1,11 +1,11 @@
 ---
 name: bailian-opd
 metadata:
-  version: "2.29.0"
+  version: "2.32.0"
   requires:
     bins: ["bl", "node"]
 description: >-
-  Guided end-to-end pure Model OPD distillation (pg_opd) on Alibaba Cloud Bailian:
+  Guided end-to-end pure Model OPD distillation (pg_opd full-parameter or pg_opd_lora LoRA) on Alibaba Cloud Bailian:
   authorize → dataset validate → parameter probes → dry-run consent gate →
   confirmed submit → verified terminal state, driven by deterministic scripts.
   Use when the user wants to distill a student model from a teacher model
@@ -17,11 +17,14 @@ description: >-
 
 # Bailian OPD Distillation Workflow
 
-Create a pure Model OPD training job (`training_type=pg_opd`, top-level
+Create a pure Model OPD training job (`training_type=pg_opd` full-parameter, or
+`pg_opd_lora` LoRA efficient training via `--training-type pg-opd-lora`; top-level
 `teacher_model`, no rollout/reward functions, no Function Compute) with the
 highest possible first-run success rate. Gate logic lives in deterministic
 scripts under `scripts/`; the agent orchestrates, presents findings, and obtains
 consent — it does not re-implement gates or guess flags.
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 > **CRITICAL — shared protocol first.** Before executing anything, Read
 > `../bailian-protocol/SKILL.md` and follow it: mandatory version pre-flight
@@ -120,6 +123,19 @@ pure distillation; `rollout_extra.solution` passes through untouched. Data size:
 `batch-fit` stage computes the step count and blocks zero-step configurations
 (they fail at execution time, after billing starts).
 
+**LoRA efficient training (高效训练).** Only when the user asks for LoRA: add
+`--training-type pg-opd-lora` to BOTH `opd-preflight.mjs` and `opd-submit.mjs`
+(same value; omitting it means full-parameter `pg_opd`). The scripts forward the
+option verbatim to the two parameter queries, the run preview and the create
+call. LoRA hyper-parameters are ordinary `--hp` keys sent as-is (no defaults are
+filled by the CLI): `lora_rank` (8/16/32/64), `lora_alpha` (16/32/64/128),
+`lora_dropout` (0 ≤ value < 0.2; `--hp lora_dropout=0` is kept), and
+`lora_target_modules` (free text, e.g. `all-linear`). Verified Beijing pairs:
+`qwen3.5-27b ← qwen3.8-flash` at MTU4 x 24, `qwen3.5-27b ← qwen3.8-max` at MTU4 x
+80; other pairs — size from the actual resource configuration and say so. If the
+installed `bl` rejects `--training-type`, stop and ask the user to upgrade the
+CLI; never drop the option and retry (that would create a full-parameter job).
+
 ### 3. Preflight report and remediation
 
 Run `opd-preflight.mjs` (read-only; aggregates all stages in one pass). Present
@@ -130,8 +146,9 @@ the report. Blocked stages → follow their `remediation`:
   verbatim; the CLI never creates roles.
 - `business-enabled: MISSING` → **only after explicit user confirmation**, run
   inline: `bl finetune opd authorize --authorize --yes`. The scripts never enable.
-- Empty parameter schema → the student is not registered for pg_opd; pick a
-  published student.
+- Empty parameter schema → the student is not registered for the selected
+  training type (`pg_opd`, or `pg_opd_lora` with `--training-type pg-opd-lora`);
+  pick a published student.
 - Workspace 400/403 → the workspace does not match the API key; fix
   `--workspace-id` / config.
 - `batch-fit` blocked (0 training steps) → add data to at least
@@ -168,7 +185,8 @@ was given after step 4. Local paths are validated and uploaded inside this run.
 On create failure/timeout the script **never retries**; it runs a
 duplicate-creation guard (the server can persist a job and still return 500) and
 reports `duplicate_check`. `possibly_created` → attach to that job, do not
-resubmit. `unknown` → stop and report the uncertainty.
+resubmit. `unknown` → stop and report the uncertainty. The guard only considers
+jobs of the same training type, student and teacher in the given workspace.
 
 ### 6. Monitor to a verified terminal state
 
@@ -188,7 +206,7 @@ includes them). Give the protocol one-line summary. Export / deployment /
 metrics → soft hand-off to skill `bailian-finetune` (`bl finetune checkpoints /
 export / metrics`, then `bl deploy`). Listing jobs: `bl finetune list` (there is
 no `opd list`). Call monitoring / logs / alerts → skill `bailian-ops`
-(`bl monitor` / `bl log` / `bl alert --help`). Follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs) for missing skills.
+(`bl monitor --help`). Follow the [shared hand-off rules](../bailian-protocol/SKILL.md#family-routing--hand-offs) for missing skills.
 
 ## Related capability scope
 

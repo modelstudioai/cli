@@ -17,6 +17,7 @@ export {
   consoleCredentialKey,
   cachedOAuthConsoleToken,
   bindOpenApiConsoleCredentials,
+  oauthConfigurationFingerprint,
 } from "./openapi-provider.ts";
 export { createOAuthSecretStore, type OAuthSecretStore } from "./secure-store.ts";
 export {
@@ -62,6 +63,7 @@ export {
   resolveCLIAccessTokenTarget,
   resolveModelStudioHost,
   identifyConsoleAccount,
+  consoleCallerFromLoginInfo,
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
 

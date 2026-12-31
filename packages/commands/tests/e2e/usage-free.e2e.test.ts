@@ -37,12 +37,12 @@ describe("e2e: usage free", () => {
       api: string;
       scope: string;
       models_resolved: boolean;
-      data: { queryFreeTierQuotaRequest: { models: string[] } };
+      data: { queryFreeTierQuotaRequestV2: { models?: string[] } };
     }>(stdout);
-    expect(data.api).toContain("queryFreeTierQuota");
+    expect(data.api).toContain("queryFreeTierQuotaAsynV2");
     expect(data.scope).toBe("all");
     expect(data.models_resolved).toBe(false);
-    expect(data.data.queryFreeTierQuotaRequest.models).toEqual([]);
+    expect(data.data.queryFreeTierQuotaRequestV2).not.toHaveProperty("models");
   });
 });
 
@@ -60,10 +60,10 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage free（Console）", () => {
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{
       api?: string;
-      data?: { queryFreeTierQuotaRequest?: { models?: string[] } };
+      data?: { queryFreeTierQuotaRequestV2?: { models?: string[] } };
     }>(stdout);
-    expect(data.api).toContain("queryFreeTierQuota");
-    expect(data.data?.queryFreeTierQuotaRequest?.models).toEqual(["qwen3-max"]);
+    expect(data.api).toContain("queryFreeTierQuotaAsynV2");
+    expect(data.data?.queryFreeTierQuotaRequestV2?.models).toEqual(["qwen3-max"]);
   });
 
   test("usage free --dry-run --model 逗号分隔多个模型", async () => {
@@ -78,9 +78,9 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage free（Console）", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{
-      data?: { queryFreeTierQuotaRequest?: { models?: string[] } };
+      data?: { queryFreeTierQuotaRequestV2?: { models?: string[] } };
     }>(stdout);
-    expect(data.data?.queryFreeTierQuotaRequest?.models).toEqual(["qwen3-max", "qwen-turbo"]);
+    expect(data.data?.queryFreeTierQuotaRequestV2?.models).toEqual(["qwen3-max", "qwen-turbo"]);
   });
 
   test("usage free --dry-run --model 重复模型名自动去重", async () => {
@@ -95,9 +95,9 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage free（Console）", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{
-      data?: { queryFreeTierQuotaRequest?: { models?: string[] } };
+      data?: { queryFreeTierQuotaRequestV2?: { models?: string[] } };
     }>(stdout);
-    expect(data.data?.queryFreeTierQuotaRequest?.models).toEqual(["qwen3-max", "qwen-turbo"]);
+    expect(data.data?.queryFreeTierQuotaRequestV2?.models).toEqual(["qwen3-max", "qwen-turbo"]);
   });
 
   test("usage free --dry-run --model 逗号间有空格也能正确解析", async () => {
@@ -112,12 +112,12 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage free（Console）", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{
-      data?: { queryFreeTierQuotaRequest?: { models?: string[] } };
+      data?: { queryFreeTierQuotaRequestV2?: { models?: string[] } };
     }>(stdout);
-    expect(data.data?.queryFreeTierQuotaRequest?.models).toEqual(["qwen3-max", "qwen-turbo"]);
+    expect(data.data?.queryFreeTierQuotaRequestV2?.models).toEqual(["qwen3-max", "qwen-turbo"]);
   });
 
-  test("usage free --dry-run 不指定 --model 传全量模型列表", async () => {
+  test("usage free --dry-run 不指定 --model 预览全量查询", async () => {
     const { stderr, exitCode } = await runConsoleCommandE2e(USAGE_ROUTES, [
       "usage",
       "free",

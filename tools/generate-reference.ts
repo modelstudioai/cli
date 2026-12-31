@@ -47,11 +47,8 @@ const DEFAULT_OWNER_SKILL = "bailian-cli";
 const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
   eval: "bailian-eval",
   monitor: "bailian-ops",
-  log: "bailian-ops",
-  alert: "bailian-ops",
   doctor: "bailian-ops",
   ticket: "bailian-ops",
-  quota: "bailian-ops",
   cmodel: "bailian-finetune",
   usage: "bailian-usage-and-billing",
   billing: "bailian-usage-and-billing",
@@ -92,13 +89,14 @@ const GROUP_AGENT_NOTICE: Readonly<Record<string, string>> = {
   decision: "[Classification and decision models](../guides/structured-output.md)",
   batch: "[File batch or synchronous Chat](../guides/batch-inference.md)",
   "flow-agent": "[Apps and workflow drafts](../guides/workflow-canvas.md)",
+  "token-plan": "[Token Plan offers, usage, seats and agent setup](../guides/token-plan.md)",
   eval: "[Evaluation workflow](../guides/evaluation-workflow.md) · [Graders](../guides/custom-grader.md) · [Reports](../guides/report-comparison.md) · [Annotation](../guides/human-annotation.md)",
-  monitor: "[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md)",
-  log: "[Trace a request](../guides/trace-analysis.md)",
+  monitor:
+    "[Errors](../guides/error-diagnosis.md) · [Latency](../guides/latency-analysis.md) · " +
+    "[Rate limits](../guides/rate-limit-troubleshooting.md) · [Trace a request](../guides/trace-analysis.md) · " +
+    "[Alert management](../guides/alert-management.md)",
   doctor:
     "[Diagnosis](../guides/error-diagnosis.md) · [Support handoff](../guides/ticket-workflow.md)",
-  quota: "[Rate limits](../guides/rate-limit-troubleshooting.md)",
-  alert: "[Alert management](../guides/alert-management.md)",
   ticket: "[Ticket workflow](../guides/ticket-workflow.md)",
   search:
     "> **Agent routing (mandatory):** Before running any `bl search *` command, " +
@@ -119,6 +117,7 @@ const AUTH_LABELS = {
 } satisfies Record<AuthRequirement, string>;
 
 function authLabel(command: AnyCommand): string {
+  if (command.useOpenApiWhen) return "Console or OpenAPI by mode";
   if (command.requiresOpenApi) return "API Key + OpenAPI for live queries";
   return command.requiresApiKey ? "API Key when required by source" : AUTH_LABELS[command.auth];
 }

@@ -6,6 +6,73 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.32.0] - 2026-12-30
+
+### Usage & billing
+
+- [Changed] **`usage stats` / `usage summary` retirement (Breaking change)**: The deprecated commands no longer query; they print migration guidance and exit with code 2. Use `bl usage overview --workspace-id <id>` for totals and `bl usage models` for model rows (both need OpenAPI credentials); query free quota with `bl benefit free-tier`.
+
+### Free tier
+
+- [Fixed] **Auto-stop switch safety**: `usage freetier --off` without `--model` verifies the quota list is complete before bulk disabling; if completeness cannot be verified it fails with no changes. `--model` runs affect only the named models even when the server returns the whole account.
+- [Fixed] **Exhausted and expired quota display**: `benefit free-tier` recognizes server `EXHAUST`/`EXPIRED` statuses; exhausted quotas now show usage instead of a blank gauge.
+
+### Diagnostics
+
+- [Changed] **doctor account usage via OpenAPI (Breaking change)**: Without `--model`, recent usage reads online calls for the last 7 calendar days (including today) under the OpenAPI signing identity and requires OpenAPI credentials. JSON `structured` drops `success`/`models`/`contradictory`; read `total_calls` instead.
+- [Fixed] **Free-tier check states**: `doctor account` classifies exhausted/expired quotas from server status and reads auto-stop status inline, reducing unknown results.
+
+## [2.31.0] - 2026-12-30
+
+### Token Plan
+
+- [Added] **Plan comparison**: `bl token-plan catalog --anonymous` compares tiers, quotes, monthly credits and model coverage without signing in; signed-in runs add estimated purchase eligibility. Confirm final pricing on the Buy page.
+- [Added] **Subscription and usage status**: `bl token-plan status --edition personal` shows subscription, quota windows, promotional Credits and seats; `bl usage token-plan` adds promotional balance fields. Use `--edition team` for team plans.
+- [Added] **Key and invitation management**: New `token-plan key get/create/reset` and `invite link get/create/revoke`. Secrets go only to a new 0600 private file. Reset invalidates the old key immediately and requires `--confirm-target` plus `--yes`.
+- [Added] **Renewal and organization queries**: New `autorenew get/set/periods`, `payment get/unbind`, `account get`, `org get` and `revoke-seats`. Revoking a seat keeps the member in the organization.
+- [Added] **Coding-tool setup**: `bl token-plan connect --edition personal --agent codex --model <model-id> --preview` verifies the subscription before configuring one agent. Writes require a 0600 `--key-file`; no key is created automatically.
+- [Changed] **create-key secret delivery (Breaking change)**: `--secret-file <new-file>` is now required and the plaintext key is no longer printed. Add `--yes` after confirmation. Update existing scripts with both flags.
+- [Changed] **Write confirmation and results (Breaking change)**: Writes such as add-member and assign-seats now require `--yes` and return a report with `state`. `pending` means unverified — check remote state before retrying; do not resubmit blindly.
+- [Changed] **list-seats defaults**: Returns all seats by default (previously page 1, 10 rows); non-admin callers see only their own assigned seats. Pass `--page-no` for a single page.
+
+### Monitoring & logs
+
+- [Changed] **quota/alert/log move under monitor**: Use `bl monitor quota|alert|log …`. Old paths remain as deprecated aliases with a warning and will be removed in a future release. Migrate scripts to the new paths.
+- [Changed] **Empty log detail results**: `monitor log audit/inference/trace get` now exit 0 with `null` when nothing is found (previously exit 1). Scripts should check for null instead of retrying on a non-zero exit.
+
+### Datasets
+
+- [Added] **Type-config recognition**: `dataset validate/upload` recognize the type from the backend type configuration. `--schema` accepts a configuration name, number or legacy alias; `--refresh-type-config` refreshes the local snapshot. Without configuration, legacy per-record detection runs with a warning.
+
+### Fine-tuning OPD
+
+- [Added] **LoRA distillation**: `finetune opd run/params` gain `--training-type pg-opd-lora` (default pg-opd). LoRA hyper-parameters pass through `--hp` unchanged; the CLI fills no defaults.
+- [Added] **finetune list workspace filter**: `--workspace-id` scopes the job list for API keys that access multiple workspaces.
+- [Fixed] **opd run --watch result**: A succeeded job no longer exits 1 with a duplicate-result error. Only the terminal job state is printed; Ctrl-C still returns the last state with job_id.
+
+### Auth
+
+- [Fixed] **Missing-credential guidance**: Missing-credential errors, `auth status` and the AK/SK wizard now share site/region-aware next steps. Token Plan profiles point to the subscription page; wizard JSON includes `paste_command`.
+
+### dsh plugins
+
+- [Fixed] **Bundle path privacy**: kb/memo plugin bundles no longer embed build-machine absolute paths.
+
+## [2.30.0] - 2026-12-28
+
+### Diagnostics
+
+- [Added] **Local checkup**: New `bl doctor` checks PATH, version, compatibility, config and credential presence offline; `bl doctor agent [--host <id>]` checks skill links and managed MCP registrations. No network, no writes.
+- [Added] **Credential verification**: `bl doctor auth [--type api-key|console|openapi]` verifies credentials online with read-only, non-billable probes; it never refreshes tokens or writes config. OpenAPI credentials are reported as not verified.
+- [Added] **Account evidence**: `bl doctor account [--model <model>]` reads identity, workspaces, free-tier quota, plan usage and team seats read-only. Console fields need an existing session; one failed field does not hide the rest.
+- [Added] **Script-readable reports**: JSON `findings[]` carries fixed `id`, `status` and `reasonCode`. Exit 1 only means a top-level `fail`; exit 0 does not mean every check passed — `unknown` is unverified.
+
+### Agent integration
+
+- [Changed] **Codex credential isolation (Breaking change)**: `bl config agent --agent codex` no longer writes the key into Codex's global `~/.codex/auth.json`; it now uses a provider-only credential file. Re-run the command to migrate; existing configs keep working until then.
+- [Changed] **Codex version requirement (Breaking change)**: The default responses protocol now requires Codex >= 0.118.0 and Node.js on PATH; detected older versions are rejected. Legacy Codex <= 0.80.0 can use `--wire-api chat`.
+- [Fixed] **Project-local Codex binaries**: Version detection no longer executes `codex` found inside the project or via relative PATH entries (symlink targets included); such installs are treated as unknown.
+
 ## [2.29.0] - 2026-12-28
 
 ### Skills

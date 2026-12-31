@@ -1596,7 +1596,9 @@ describe("e2e: auth", () => {
     expect(data.api_key).toBeUndefined();
     expect(data.console?.region).toBe("cn-beijing");
     expect(data.hint).toContain("尚未配置模型 API Key");
-    expect(data.hint).toContain("bl auth login --api-key <key>");
+    expect(data.hint).toContain("bl auth login --api-key <your-key>");
+    expect(data.hint).toContain("https://bailian.console.aliyun.com/cn-beijing/?tab=app#/api-key");
+    expect(data.hint).toContain("浏览器");
     expect(data.hint).toContain("OpenAPI（AK/SK）未配置");
     expect(data.hint).toContain("bl auth login --oauth");
     expect(data.hint).toContain("bl auth login --open-api");
@@ -1640,7 +1642,11 @@ describe("e2e: auth", () => {
     expect(english.stdout).toContain("API key (model):  not configured");
     expect(english.stdout).toContain("Console gateway:  config");
     expect(english.stdout).toContain("OpenAPI (AK/SK):  not configured");
-    expect(english.stdout).toContain("Recommended: bl auth login --oauth");
+    expect(english.stdout).toContain("bl auth login --oauth");
+    expect(english.stdout).toContain("browser");
+    expect(english.stdout).toContain(
+      "https://bailian.console.aliyun.com/cn-beijing/?tab=app#/api-key",
+    );
     expect(english.stdout).toContain("bl auth login --open-api");
     expect(english.stdout).not.toContain("认证状态：");
   });

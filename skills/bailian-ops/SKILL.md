@@ -1,7 +1,7 @@
 ---
 name: bailian-ops
 metadata:
-  version: "2.29.0"
+  version: "2.32.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -10,6 +10,8 @@ description: >-
 ---
 
 # 百炼运维与诊断
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 执行前先读[共享协议](../bailian-protocol/SKILL.md)。读不到时停止执行，提示 `bl skill init`。遵循服务选择、版本预检、鉴权和[高风险确认](../bailian-protocol/SKILL.md#high-risk-operation-confirmation-mandatory)。拒绝授权或范围不明确时停止写操作，禁止自动补 `--yes`。保留服务端错误与请求 ID，不输出凭证。
 
@@ -21,9 +23,9 @@ description: >-
 | -------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | 错误码、失败率、诊断或导出支持包 | [doctor](references/commands/doctor.md) · [monitor](references/commands/monitor.md) | [失败排查](references/guides/error-diagnosis.md)            |
 | 首字、响应或生成变慢             | [monitor](references/commands/monitor.md#bl-monitor-metrics)                        | [延迟分析](references/guides/latency-analysis.md)           |
-| 审计日志、推理日志、请求链路     | [log](references/commands/log.md)                                                   | [追踪请求](references/guides/trace-analysis.md)             |
-| 429、QPM / TPM、限流配额         | [quota](references/commands/quota.md)                                               | [限流排查](references/guides/rate-limit-troubleshooting.md) |
-| 模型告警、模板与历史             | [alert](references/commands/alert.md)                                               | [告警管理](references/guides/alert-management.md)           |
+| 审计日志、推理日志、请求链路     | [log](references/commands/monitor.md#bl-monitor-log-status)                         | [追踪请求](references/guides/trace-analysis.md)             |
+| 429、QPM / TPM、限流配额         | [quota](references/commands/monitor.md#bl-monitor-quota-list)                       | [限流排查](references/guides/rate-limit-troubleshooting.md) |
+| 模型告警、模板与历史             | [alert](references/commands/monitor.md#bl-monitor-alert-list)                       | [告警管理](references/guides/alert-management.md)           |
 | 支持工单查询、提交与跟进         | [ticket](references/commands/ticket.md)                                             | [工单流程](references/guides/ticket-workflow.md)            |
 
 ## 边界

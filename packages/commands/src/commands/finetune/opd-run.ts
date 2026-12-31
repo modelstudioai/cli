@@ -21,8 +21,15 @@ import { analyzeDatasetTokens, uploadResolvedLocal } from "./dataset-input.ts";
 import { formatHyperParameterIssue } from "./create.ts";
 import { computeOpdBatchFit, opdMiniBatchLimit } from "./opd-batch-fit.ts";
 import {
+  OPD_LORA_HYPER_KEYS,
+  OPD_TRAINING_TYPE_FLAG,
+  opdMismatchedHyperParameterWarning,
+  resolveOpdTrainingType,
+} from "./opd-training-type.ts";
+import {
   isPublishedOpdPair,
   OPD_MODEL_MATRIX_DOC,
+  opdRecommendedMtuCapacity,
   OPD_RECOMMENDED_MTU_CAPACITY,
 } from "./opd-model-matrix.ts";
 import { emitRlDryRun, emitRlResult, followRlJob } from "./rl-shared.ts";
@@ -46,6 +53,7 @@ const OPD_RUN_FLAGS = {
     },
     required: true,
   },
+  trainingType: OPD_TRAINING_TYPE_FLAG,
   datasets: {
     type: "string",
     valueHint: "<ids|paths>",
@@ -104,8 +112,8 @@ const OPD_RUN_FLAGS = {
     type: "string",
     valueHint: "<value>",
     description: {
-      "en-US": "resource_config.charge_type; pg_opd only supports mtu_postpaid (default)",
-      "zh-CN": "resource_config.charge_type；pg_opd 仅支持 mtu_postpaid（默认值）",
+      "en-US": "resource_config.charge_type; OPD only supports mtu_postpaid (default)",
+      "zh-CN": "resource_config.charge_type；OPD 仅支持 mtu_postpaid（默认值）",
     },
   },
   mtuSpec: {
@@ -197,8 +205,9 @@ function toDatasetDescriptors(
 export default defineCommand({
   defaultOutput: "json",
   description: {
-    "en-US": "Submit a pure Model OPD distillation job (pg_opd) via the fine-tunes OpenAPI",
-    "zh-CN": "通过 fine-tunes OpenAPI 提交纯 Model OPD 蒸馏任务（pg_opd）",
+    "en-US":
+      "Submit a pure Model OPD distillation job (pg_opd or pg_opd_lora) via the fine-tunes OpenAPI",
+    "zh-CN": "通过 fine-tunes OpenAPI 提交纯 Model OPD 蒸馏任务（pg_opd 或 pg_opd_lora）",
   },
   auth: "apiKey",
   risk: {
@@ -213,15 +222,27 @@ export default defineCommand({
   flags: OPD_RUN_FLAGS,
   exampleArgs: [
     "--base-model qwen3.5-9b --teacher-model qwen3.8-flash --datasets file-xxx --validations file-yyy --hyper-parameters-file ./hp.json --resource-config-file ./resource.json --dry-run",
+    {
+      "en-US":
+        "--base-model qwen3.5-27b --teacher-model qwen3.8-flash --training-type pg-opd-lora --datasets file-train --validations file-valid --mtu-spec MTU4 --mtu-count 24 --hp lora_rank=64 --hp lora_alpha=64 --hp lora_dropout=0 --hp lora_target_modules=all-linear --dry-run",
+      "zh-CN":
+        "--base-model qwen3.5-27b --teacher-model qwen3.8-flash --training-type pg-opd-lora --datasets file-train --validations file-valid --mtu-spec MTU4 --mtu-count 24 --hp lora_rank=64 --hp lora_alpha=64 --hp lora_dropout=0 --hp lora_target_modules=all-linear --dry-run",
+    },
     "--base-model qwen3.5-9b --teacher-model qwen3.5-397b-a17b --datasets ./train.jsonl --hp n_epochs=1 --hp batch_size=64 --charge-type mtu_postpaid --mtu-spec MTU4 --mtu-count 24 --watch",
     "--base-model qwen3.5-9b --teacher-model qwen3.8-flash --datasets file-xxx --workspace-id ws-xxx",
   ],
   notes: [
     {
       "en-US":
-        "Forces training_type=pg_opd. Pure Model OPD needs no rollout / reward functions and creates no function-compute resources.",
+        "Sets the request-level training_type: pg_opd (default, full-parameter) or pg_opd_lora (--training-type pg-opd-lora, LoRA efficient training). The same value drives the parameter queries, the --dry-run preview and the create request. Pure Model OPD needs no rollout / reward functions and creates no function-compute resources.",
       "zh-CN":
-        "强制 training_type=pg_opd。纯 Model OPD 无需 rollout / reward 函数，不创建函数计算资源。",
+        "设置请求顶层 training_type：pg_opd（默认，全参）或 pg_opd_lora（--training-type pg-opd-lora，LoRA 高效训练）。参数查询、--dry-run 预览与创建请求使用同一个值。纯 Model OPD 无需 rollout / reward 函数，不创建函数计算资源。",
+    },
+    {
+      "en-US":
+        "LoRA hyper-parameters (lora_rank, lora_alpha, lora_dropout, lora_target_modules) are ordinary --hp / hyper-parameters-file keys passed through verbatim, zero values included; the CLI never fills LoRA defaults. They are only meaningful with --training-type pg-opd-lora.",
+      "zh-CN":
+        "LoRA 超参（lora_rank、lora_alpha、lora_dropout、lora_target_modules）是普通的 --hp / 超参文件键，原样透传（含零值），CLI 不填充 LoRA 默认值。仅在 --training-type pg-opd-lora 下有意义。",
     },
     {
       "en-US":
@@ -241,8 +262,8 @@ export default defineCommand({
       "zh-CN": "教师须为与学生兼容的平台登记模型 ID；兼容性与资源容量由服务端校验，错误原样透传。",
     },
     {
-      "en-US": `mtu_capacity must equal student GPUs + teacher GPUs. The published docs recommend MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY} for the default layout; custom layouts must be computed yourself (the server checks capacity after job creation). Supported pairs and sizing: ${OPD_MODEL_MATRIX_DOC}.`,
-      "zh-CN": `mtu_capacity 必须等于学生 GPU 数 + 教师 GPU 数。官方文档对默认布局推荐 MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY}；自定义布局需自行核算（服务端容量检查在任务创建后执行）。支持组合与规格见 ${OPD_MODEL_MATRIX_DOC}。`,
+      "en-US": `mtu_capacity must equal student GPUs + teacher GPUs. The published docs recommend MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY} for full-parameter default layouts; LoRA pairs have their own sizing (e.g. qwen3.5-27b <- qwen3.8-max needs 80). Custom layouts must be computed yourself (the server checks capacity after job creation). Supported pairs and sizing: ${OPD_MODEL_MATRIX_DOC}.`,
+      "zh-CN": `mtu_capacity 必须等于学生 GPU 数 + 教师 GPU 数。官方文档对全参默认布局推荐 MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY}；LoRA 组合有各自的容量（例如 qwen3.5-27b <- qwen3.8-max 需要 80）。自定义布局需自行核算（服务端容量检查在任务创建后执行）。支持组合与规格见 ${OPD_MODEL_MATRIX_DOC}。`,
     },
     {
       "en-US":
@@ -259,6 +280,9 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const model = flags.baseModel;
     const workspaceId = flags.workspaceId ?? settings.workspaceId;
+    // Resolved once; every downstream stage (preview, parameter queries, create)
+    // reuses this value so they can never disagree on the training type.
+    const trainingType = resolveOpdTrainingType(flags.trainingType);
 
     // Explicit inputs only: file values first, CLI overrides on top. Omitted
     // hyper keys stay omitted for server/teacher resolution; charge_type is the
@@ -277,6 +301,20 @@ export default defineCommand({
     if (typeof hyperParameters.learning_rate === "number") {
       hyperParameters.learning_rate = String(hyperParameters.learning_rate);
     }
+    // Hyper-parameters that do not belong to the chosen training type are
+    // surfaced before any network call; they are still sent as-is so the user
+    // sees exactly what the server would reject (never silently switched).
+    const mismatchedKeys = Object.keys(hyperParameters).filter(
+      (key) =>
+        key === "training_type" ||
+        (trainingType !== "pg_opd_lora" && OPD_LORA_HYPER_KEYS.includes(key)),
+    );
+    if (mismatchedKeys.length > 0) {
+      ctx.output.warning({
+        code: "OPD_HYPER_PARAM_NOT_FOR_TRAINING_TYPE",
+        message: opdMismatchedHyperParameterWarning(trainingType, mismatchedKeys, ctx.localize),
+      });
+    }
 
     const resourceConfig: FineTuneResourceConfig = flags.resourceConfigFile
       ? (readOpdJsonObject(
@@ -292,8 +330,8 @@ export default defineCommand({
     } else if (resourceConfig.charge_type !== "mtu_postpaid") {
       throw new BailianError(
         ctx.localize({
-          "en-US": `pg_opd only supports charge_type "mtu_postpaid" (got "${resourceConfig.charge_type}").`,
-          "zh-CN": `pg_opd 仅支持 charge_type 为 "mtu_postpaid"（当前为 "${resourceConfig.charge_type}"）。`,
+          "en-US": `${trainingType} only supports charge_type "mtu_postpaid" (got "${resourceConfig.charge_type}").`,
+          "zh-CN": `${trainingType} 仅支持 charge_type 为 "mtu_postpaid"（当前为 "${resourceConfig.charge_type}"）。`,
         }),
         ExitCode.USAGE,
       );
@@ -308,8 +346,8 @@ export default defineCommand({
     if (missingResourceFields.length > 0) {
       throw new BailianError(
         ctx.localize({
-          "en-US": `pg_opd requires resource_config.${missingResourceFields.join(" and resource_config.")}; provide them via --resource-config-file or the resource flags.`,
-          "zh-CN": `pg_opd 要求 resource_config.${missingResourceFields.join(" 和 resource_config.")}；请通过 --resource-config-file 或资源 flag 提供。`,
+          "en-US": `${trainingType} requires resource_config.${missingResourceFields.join(" and resource_config.")}; provide them via --resource-config-file or the resource flags.`,
+          "zh-CN": `${trainingType} 要求 resource_config.${missingResourceFields.join(" 和 resource_config.")}；请通过 --resource-config-file 或资源 flag 提供。`,
         }),
         ExitCode.USAGE,
       );
@@ -336,12 +374,12 @@ export default defineCommand({
         ExitCode.USAGE,
       );
     }
-    if (!isPublishedOpdPair(model, flags.teacherModel)) {
+    if (!isPublishedOpdPair(model, flags.teacherModel, trainingType)) {
       ctx.output.warning({
         code: "OPD_PAIR_NOT_PUBLISHED",
         message: {
-          "en-US": `Student/teacher pair "${model}" <- "${flags.teacherModel}" is not in the published OPD support list (invite-only, region-specific); the server may reject it. See ${OPD_MODEL_MATRIX_DOC}.`,
-          "zh-CN": `学生/教师组合"${model}" <- "${flags.teacherModel}"不在官方公布的 OPD 支持列表中（邀测、分地域），服务端可能拒绝。见 ${OPD_MODEL_MATRIX_DOC}。`,
+          "en-US": `Student/teacher pair "${model}" <- "${flags.teacherModel}" is not in the published ${trainingType} support list (invite-only, region-specific); the server may reject it. See ${OPD_MODEL_MATRIX_DOC}.`,
+          "zh-CN": `学生/教师组合"${model}" <- "${flags.teacherModel}"不在官方公布的 ${trainingType} 支持列表中（邀测、分地域），服务端可能拒绝。见 ${OPD_MODEL_MATRIX_DOC}。`,
         },
       });
     }
@@ -351,13 +389,25 @@ export default defineCommand({
       "n_gpus_training",
       "n_gpus_rollout",
     ] as const;
-    if (studentLayoutKeys.some((key) => hyperParameters[key] === undefined)) {
+    const recommendedCapacity = opdRecommendedMtuCapacity(trainingType, model, flags.teacherModel);
+    const matchesPublishedCapacity =
+      recommendedCapacity !== undefined && resourceConfig.mtu_capacity === recommendedCapacity;
+    if (
+      studentLayoutKeys.some((key) => hyperParameters[key] === undefined) &&
+      !matchesPublishedCapacity
+    ) {
       ctx.output.warning({
         code: "OPD_DEFAULT_LAYOUT_CAPACITY",
-        message: {
-          "en-US": `Student GPU layout is not fully specified; the server applies its default layout. The published recommendation is MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY}, and you set mtu_capacity=${resourceConfig.mtu_capacity}. Verify the capacity covers student + teacher GPUs (the capacity check currently runs after job creation).`,
-          "zh-CN": `学生 GPU 布局未完全指定，服务端将按默认布局分配。官方推荐容量为 MTU4 x ${OPD_RECOMMENDED_MTU_CAPACITY}，当前 mtu_capacity=${resourceConfig.mtu_capacity}。请确认容量覆盖学生 + 教师 GPU（容量检查目前在任务创建后才执行）。`,
-        },
+        message:
+          recommendedCapacity === undefined
+            ? {
+                "en-US": `Student GPU layout is not fully specified; the server applies its default layout. No published capacity is recorded for ${trainingType} pair "${model}" <- "${flags.teacherModel}"; you set mtu_capacity=${resourceConfig.mtu_capacity} — verify it covers student + teacher GPUs against the actual resource configuration (the capacity check currently runs after job creation).`,
+                "zh-CN": `学生 GPU 布局未完全指定，服务端将按默认布局分配。${trainingType} 组合"${model}" <- "${flags.teacherModel}"没有已公布的容量记录；当前 mtu_capacity=${resourceConfig.mtu_capacity}，请按实际资源配置核对是否覆盖学生 + 教师 GPU（容量检查目前在任务创建后才执行）。`,
+              }
+            : {
+                "en-US": `Student GPU layout is not fully specified; the server applies its default layout. The published recommendation for this ${trainingType} pair is MTU4 x ${recommendedCapacity}, and you set mtu_capacity=${resourceConfig.mtu_capacity}. Verify the capacity covers student + teacher GPUs (the capacity check currently runs after job creation).`,
+                "zh-CN": `学生 GPU 布局未完全指定，服务端将按默认布局分配。该 ${trainingType} 组合的官方推荐容量为 MTU4 x ${recommendedCapacity}，当前 mtu_capacity=${resourceConfig.mtu_capacity}。请确认容量覆盖学生 + 教师 GPU（容量检查目前在任务创建后才执行）。`,
+              },
       });
     }
     const teacherMaxModelLen = Number(hyperParameters.opd_teacher_max_model_len);
@@ -474,7 +524,7 @@ export default defineCommand({
     const buildBody = (): CreateFineTuneRequest => {
       const body: CreateFineTuneRequest = {
         model,
-        training_type: "pg_opd",
+        training_type: trainingType,
         teacher_model: flags.teacherModel,
         training_datasets: toDatasetDescriptors(training.fileIds, "training"),
       };
@@ -508,13 +558,13 @@ export default defineCommand({
     const [hyperResponse, resourceResponse] = await Promise.all([
       getFineTuneParams(ctx.client, {
         inputModel: model,
-        trainingType: "pg_opd",
+        trainingType,
         paramType: "hyper",
         workspaceId,
       }),
       getFineTuneParams(ctx.client, {
         inputModel: model,
-        trainingType: "pg_opd",
+        trainingType,
         paramType: "resource",
         mtuSpecCode:
           typeof resourceConfig.mtu_spec_code === "string"
@@ -530,8 +580,8 @@ export default defineCommand({
     if (schema.length === 0) {
       throw new BailianError(
         ctx.localize({
-          "en-US": `No authoritative training parameter schema was returned for model "${model}" and training type "pg_opd".`,
-          "zh-CN": `模型“${model}”和训练类型“pg_opd”未返回权威训练参数配置。`,
+          "en-US": `No authoritative training parameter schema was returned for model "${model}" and training type "${trainingType}".`,
+          "zh-CN": `模型“${model}”和训练类型“${trainingType}”未返回权威训练参数配置。`,
         }),
         ExitCode.GENERAL,
         ctx.localize({
@@ -562,11 +612,18 @@ export default defineCommand({
     }
 
     const response = await createFineTune(ctx.client, buildBody(), undefined, workspaceId);
-    emitRlResult(ctx, response);
+    if (flags.watch !== true) {
+      emitRlResult(ctx, response);
+      return;
+    }
 
-    if (flags.watch !== true) return;
+    // The reporter accepts a single final result; with --watch it is the
+    // terminal job state written by followRlJob, not the submit response.
     const jobId = (response.output ?? response.data)?.job_id;
-    if (!jobId) return;
+    if (!jobId) {
+      emitRlResult(ctx, response);
+      return;
+    }
     await followRlJob(ctx, jobId, {
       pollTimeoutSec: flags.waitTimeout,
       jobLabel: "OPD job",

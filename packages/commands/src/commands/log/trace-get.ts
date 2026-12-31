@@ -1,4 +1,3 @@
-import { BailianError, ExitCode } from "bailian-cli-core";
 import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telemetry.ts";
 import { ansi } from "bailian-cli-runtime";
 import { formatNumber, formatDateTime } from "../shared/format.ts";
@@ -58,8 +57,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Trace ID (from `log trace list`)",
-        "zh-CN": "调用链 ID（可由 log trace list 获得）",
+        "en-US": "Trace ID (from `monitor log trace list`)",
+        "zh-CN": "调用链 ID（可由 monitor log trace list 获得）",
       },
     },
     resourceId: {
@@ -75,6 +74,14 @@ export default defineTelemetryCommand({
     "--trace-id 0a1b2c3d4e5f --hours 24",
     "--trace-id 0a1b2c3d4e5f --resource-id qwen3.6-plus",
     "--trace-id 0a1b2c3d4e5f --output json",
+  ],
+  notes: [
+    {
+      "en-US":
+        "When no trace exists for the trace ID in the time range, the command exits 0 with a null result instead of failing; widen the window with --hours/--start-time if the call may be older than 24 hours.",
+      "zh-CN":
+        "所选时间范围内没有该链路时，命令正常退出并返回 null，不视为失败；如调用可能早于 24 小时，可用 --hours/--start-time 扩大时间范围。",
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -102,11 +109,15 @@ export default defineTelemetryCommand({
     const resp = await pollTelemetryData(ctx.client, GET_TRACE_API, reqDTO);
     const trace = await resolveOssPayload<TraceEntry>(resp);
     if (!trace || !trace.traceId) {
-      throw new BailianError(
-        `No trace found for ${flags.traceId} in the selected range.`,
-        ExitCode.GENERAL,
-        "Widen the window with --hours/--start-time, or check the trace ID.",
-      );
+      // An empty answer is a normal result: a non-zero exit made agents retry
+      // the same query, which cannot change the outcome.
+      ctx.output.result(null, {
+        text: ctx.localize({
+          "en-US": `No trace found for ${flags.traceId} between ${formatDateTime(startTime)} and ${formatDateTime(endTime)}.`,
+          "zh-CN": `所选时间范围（${formatDateTime(startTime)} 至 ${formatDateTime(endTime)}）内未查到链路 ${flags.traceId}。`,
+        }),
+      });
+      return;
     }
 
     let text: string | undefined;

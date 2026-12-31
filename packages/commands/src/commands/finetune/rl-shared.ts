@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   BailianError,
+  CredentialError,
   ExitCode,
   RL_DASHSCOPE_VERSION,
   buildTaskYaml,
@@ -88,10 +89,9 @@ export async function executeRl<F extends FlagsDef>(
   }
   const credential = ctx.client.exportApiCredential();
   if (!credential) {
-    throw new BailianError(
+    throw new CredentialError(
+      "missing-api-key",
       "No API key found for the RL command. / RL 命令未找到 API Key。",
-      ExitCode.AUTH,
-      "Configure an API key first (see the auth command).",
     );
   }
   return executeInSandbox({
@@ -581,6 +581,7 @@ export async function followRlJob<F extends FlagsDef>(
   const controller = new AbortController();
   const onSigint = () => controller.abort();
   process.on("SIGINT", onSigint);
+  let lastResponse: Awaited<ReturnType<typeof getFineTune>> | undefined;
 
   try {
     let lastStatus = "";
@@ -589,6 +590,7 @@ export async function followRlJob<F extends FlagsDef>(
     // eslint-disable-next-line no-constant-condition
     while (true) {
       const response = await getFineTune(ctx.client, jobId, controller.signal, options.workspaceId);
+      lastResponse = response;
       const job = response.output ?? response.data;
       const status = String(job?.status ?? "").toUpperCase();
 
@@ -625,6 +627,9 @@ export async function followRlJob<F extends FlagsDef>(
   } catch (error) {
     if (controller.signal.aborted) {
       ctx.output.info({ "en-US": "Interrupted.", "zh-CN": "已中断。" });
+      // Callers emit no result before following, so the last observed job
+      // state (with its job_id) must still reach stdout on Ctrl-C.
+      if (lastResponse) emitRlResult(ctx, lastResponse);
       return;
     }
     throw error;

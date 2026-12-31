@@ -53,6 +53,7 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 | pipeline run `--events jsonl`                                          | 显式 `--output text` 保留既有生命周期 JSONL 流                                                       | 与有效 JSON 格式冲突时，在读取/执行工作流前报用法错误                                                                               |
 | 浏览器登录 / 终端问答 / 本地 UI / Workbench                            | text 原生交互；登录 URL、问题和 Workbench 子进程使用其原生通道；Workbench ready/reuse URL 是最终结果 | 无法满足普通结果契约的原生模式在浏览器、服务器、子进程或远程副作用前拒绝，提示 text 或既有非交互方式；dry-run 保留结构预览          |
 | 阿里云 OAuth 登录（浏览器回调及手动粘贴）                              | 登录链接及交互提示写原生 stderr，不受 quiet 影响                                                     | 登录链接和提示通过 reporter 以 JSONL warning 写 stderr；授权码、PKCE verifier 和令牌不输出；dry-run 不启动登录                      |
+| Codex provider 鉴权脚本                                                | Codex 调用独立脚本，校验凭据后向 stdout 输出原始 API Key；失败时向 stderr 输出错误并退出             | 独立的凭据传输协议，不输出 JSON；错误信息不包含密钥；`config agent` 本身不执行该脚本                                                |
 | help / version / introspect                                            | runtime 负责的产品入口及协议输出                                                                     | 沿用各入口专属协议，不当成普通业务结果                                                                                              |
 | Command Pack API 1                                                     | 兼容已有 result/line/write 表面；按调用缓存并最终提交一次 result                                     | 显式 result 保留数据；只有 raw write 时返回累计字符串；重复 result 报协议错误。用户扩展自行调用 process/console 不属于宿主 API 保证 |
 
@@ -86,7 +87,9 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 - [ ] speech synthesize 的原始音频仅在 text 流式模式下直接写 stdout；JSON 流式需 --out 文件并返回元数据，未指定文件时在请求和文件操作前报用法错误；dry-run 仍允许 JSON 预览。--list-voices 的 JSON 返回音色条目与已有文档链接，内置列表未知时 voices/total 为 null
 - [ ] speech recognize 的同步 JSON 返回完整服务响应；异步完成后返回原始任务响应并附加 transcriptions 数组，保留失败子任务和 request_id。text 保留转写、说话人和批量分隔；--out 仍保存原有转写文件结构，下载及写盘失败不提前输出最终结果；部分子任务失败不改变原有退出码
 - [ ] usage freetier 的启用 JSON 保留原始响应数组（含零模型时的 `[]`）；停用 JSON 返回 `{ processed: [{ model, result }], skipped: [model] }`（含空对象），跳过项仍不发起停用请求。按模型串行修改：业务失败 / 超时 / 未在 successModels（或 successCount）确认成功时 fail-fast，不再请求后续模型；HTTP/网络异常先输出已确认进度并用 warning 记录进度，再原样抛出原始错误（不二次包装，保留 cause.code / ERROR_STACK）。失败与超时先用 warning 提示并保留业务结果，再抛摘要：仅轮询超时 → `TIMEOUT(5)`（文案用「超时未确认」）；服务端拒绝 / 未确认成功 → `GENERAL(1)`；成功文案（Enabled / Disabled）仅在该模型操作成功时输出
-- [ ] Token Plan 创建密钥的完整响应和一次性明文仍属于业务结果，quiet 不裁剪；不得通过 warning/debug 泄露明文。
+- [ ] Token Plan 的密钥与邀请链接仅交付到显式指定的新私有文件（0600），普通结果只含非秘密标识与状态。明文、掩码、令牌和签名链接不得进入文本、JSON 或诊断。
+- [ ] 私密接口的响应结构校验也必须在脱敏边界内。私密 OpenAPI 调用用 `sensitiveResponseFields` 声明秘密字段路径，避免底层先抛出含秘密的错误。密钥交付前拒绝掩码或无效明文；远端可能已变更但交付失败时保留待核验结果，不自动重试。批量席位操作回读后仍须保留原始错误及请求编号。
+- [ ] 商品配置参考额度与实时账户余额分别说明来源；固定配置保留核对日期，不标成实时接口上报。权限隐藏的分页信息不代表查询失败，成员的文本与 JSON 结果必须一致。
 - [ ] 原始流与原生交互仅限上表；Command Pack API 1 由宿主缓存并提交一次结果，不再直接转发 stdout
 - [ ] 每个调用使用独立 reporter，不共享结果状态、不替换全局 stdout/stderr；SDK console 桥接只能读取调用上下文，不缓存上一个 host
 - [ ] 进程共用 SIGINT / stdout error 监听器，调用结束清理输出上下文；并发不触发 MaxListenersExceededWarning，单次中断只输出一条终止错误，EPIPE 保护覆盖 run 返回后的异步写入

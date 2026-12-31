@@ -1,7 +1,7 @@
 ---
 name: bailian-managed-agent
 metadata:
-  version: "2.29.0"
+  version: "2.32.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -17,6 +17,8 @@ description: >-
 ---
 
 # Bailian managed agent IaC (`bl managed-agent`)
+
+本地鉴权失败时，简要说明原因，给出当前任务所需的操作指引。详见共享协议[鉴权失败时的首次回复](../bailian-protocol/SKILL.md#鉴权失败时的首次回复)。
 
 **CRITICAL — Before executing, MUST read the shared protocol in [`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md): High-risk operation confirmation, Version & updates (pre-flight checklist), Call attribution (every Agent `bl` command), and CLI errors: report an issue. Command details are authoritative in [`references/commands/managed-agent.md`](references/commands/managed-agent.md) and `bl managed-agent --help` — do not guess flags. Examples in `references/commands/` stay bare; wrap with Call attribution when running. If that protocol file is missing, stop and run `bl skill init`; do not guess auth/consent.**
 
@@ -264,7 +266,7 @@ Prefer (ids): `sandbox` → `memory` → `knowledge-search` → `knowledge-manag
 - Personal / corpus knowledge workflows → skill `bailian-knowledge` (fallback: `bl knowledge --help`).
 - Call an already published Bailian app/assistant → skill `bailian-cli` (`bl flow-agent list` / `call`; fallback: `bl flow-agent --help`).
 - Choosing the model referenced in agents.yaml → `bailian-cli` (`bl advisor recommend`).
-- Model rate limits → `bailian-ops` (`bl quota --help`). Model billing → `bailian-usage-and-billing` (`bl billing --help`).
+- Model rate limits → `bailian-ops` (`bl monitor quota --help`). Model billing → `bailian-usage-and-billing` (`bl billing --help`).
 
 ## references
 

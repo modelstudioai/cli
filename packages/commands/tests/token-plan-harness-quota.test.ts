@@ -63,7 +63,7 @@ async function runHarnessQuota(
         return Promise.resolve(
           api.endsWith("token-plan.detail")
             ? wrapResponse({ items })
-            : wrapResponse({ userId: "1256099523640572", tokenPlanEquityInfos: equityInfos }),
+            : wrapResponse({ userId: "fixture-user", tokenPlanEquityInfos: equityInfos }),
         );
       }),
     },
@@ -177,11 +177,12 @@ describe("token-plan harness-quota view", () => {
 
     const calls = await runHarnessQuota([], [], { type: "infrastructure" });
 
-    expect(calls[0]).toEqual({
+    expect(calls[0].api).toMatch(/subscription$/);
+    expect(calls[1]).toEqual({
       api: "zeldaEasy.broadscope-bailian.token-plan.detail",
       data: { type: "infrastructure" },
     });
-    expect(calls[1]?.api).toBe("zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo");
+    expect(calls[2]?.api).toBe("zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo");
   });
 });
 

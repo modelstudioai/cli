@@ -76,6 +76,7 @@ packages/commands/src/index.ts
   - 普通业务命令的 `run(ctx)` 只读 `ctx.flags` / `ctx.settings` / `ctx.client`
   - 静态 `risk` 命令在 `run(ctx)` 的任何远端请求或本地写入前处理 `settings.dryRun`。声明 `prepare` 的命令由 runtime 先鉴权、只读规划、预览/确认，再调用 `run`；`run` 通过 `ctx.prepared` 读取同一份计划
   - `prepare` 不得写文件/锁、申请租约、上传或调用模型；可读远端（包括只读 POST），因此 dry-run 仍需要凭证。计划声明实际 risk=null 或 high；静态 risk 保留最大风险用于 help/--yes
+  - 需要离线预览并在正式操作前只读核验时，可声明 `renderLocalDryRun`。它在鉴权和 `prepare` 前返回，只能检查本地输入。高风险计划可通过 `confirmation.matched` 和 `confirmation.hint` 追加目标核对，未匹配时即使有 `--yes` 也会停在确认步骤。覆盖离线零请求、目标变化和写前复核，参见 `token-plan key reset`。
   - 创建持续计费资源声明 `risk.reason: "billing"`，确认前说明费用，不把政策额度当成账户余额
   - `commands/auth/**` 可用 `ctx.authStore`,`commands/config/**` 可用 `ctx.configStore`;不要把这些持久化能力扩散到普通业务命令
   - `commands/plugin/**` 可用 `ctx.commandPacks`;产品 policy 由 runtime 绑定,命令不要自行 import 产品入口

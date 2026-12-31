@@ -148,6 +148,7 @@ const REASON_TEXT: Record<Exclude<DoctorReasonCode, null>, { "en-US": string; "z
   timeout: { "en-US": "timed out", "zh-CN": "超时" },
   no_data: { "en-US": "no data in the requested window", "zh-CN": "请求时间窗内无数据" },
   unverified: { "en-US": "collected but not verified", "zh-CN": "已采集但未验证" },
+  inconclusive: { "en-US": "inconclusive", "zh-CN": "证据不足" },
 };
 
 const STAGE_NAME: Record<string, { "en-US": string; "zh-CN": string }> = {

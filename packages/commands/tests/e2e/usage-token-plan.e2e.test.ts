@@ -27,6 +27,7 @@ describe("e2e: usage token-plan", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("bl usage token-plan --output json");
+    expect(stderr).toContain("promoRemainingCredits");
   });
 });
 
@@ -56,16 +57,22 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage token-plan（Console）", () =
     expect(result.exitCode, result.stderr).toBe(0);
     const data = parseStdoutJson<Record<string, unknown>>(result.stdout);
     expect(data.hasQuotaData).toBeTypeOf("boolean");
+    expect(["reported", "not_reported", "incomplete", "invalid"]).toContain(data.promoStatus);
+    if (data.promoStatus === "reported")
+      expect(data.promoRemainingCredits).toBeGreaterThanOrEqual(0);
+    else expect(data).not.toHaveProperty("promoRemainingCredits");
     for (const [field, value] of Object.entries(data)) {
       if (field.startsWith("per")) expect(value).toBeTypeOf("number");
     }
   });
 
-  test("usage token-plan 默认渲染生成时间与月额度窗口", async () => {
+  test("usage token-plan 默认渲染生成时间与赠送额度", async () => {
     const result = await runConsoleCommandE2e(USAGE_ROUTES, ["usage", "token-plan"]);
     if (isConsoleAuthFailure(result)) return;
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stdout).toContain("Generated at:");
-    expect(result.stdout).toMatch(/(Monthly|\d+-(hour|day|week|month)) quota/);
+    expect(result.stdout).toMatch(/Promotional Credits|赠送额度/);
+    if (/Not reported|未返回/.test(result.stdout))
+      expect(result.stdout).toMatch(/(Monthly|\d+-(hour|day|week|month)) quota/);
   });
 });

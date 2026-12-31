@@ -79,7 +79,7 @@ test("usage and billing own model usage, billing and benefits while plan usage s
     }
     expect(domainIndex).toContain("`bl billing trend`");
     expect(domainIndex).toContain("`bl benefit free-tier free-quota-only`");
-    expect(hubIndex).not.toContain("`bl quota list`");
+    expect(hubIndex).not.toContain("`bl monitor quota list`");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -123,7 +123,7 @@ test("move domain manuals out of the hub and retain only subscription usage ther
     const hub = commandsDir("bailian-cli");
     const owners = {
       "bailian-eval": ["eval"],
-      "bailian-ops": ["monitor", "log", "alert", "doctor", "ticket", "quota"],
+      "bailian-ops": ["monitor", "doctor", "ticket"],
       "bailian-finetune": ["cmodel"],
     };
     await mkdir(hub, { recursive: true });

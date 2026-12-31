@@ -1,12 +1,19 @@
-import { defineCommand, unwrapResponse } from "bailian-cli-core";
+import { contract, check, promoCheck } from "../token-plan/diagnostics.ts";
+import { translator } from "../token-plan/presentation.ts";
+import {
+  readPromoCredits,
+  renderPromoCredits,
+  type PromoCredits,
+} from "../token-plan/promo-credits.ts";
+import { BailianError, defineCommand, unwrapConsoleResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "./quota-box.ts";
 
-const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+export const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
 
 /** Quota window fields look like per5HourPercentage / per1WeekResetTime / per1MonthPercentage. */
 const WINDOW_FIELD_PATTERN = /^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$/;
 
-/** Personal plans are metered monthly; render an empty monthly window when the API returns none. */
+/** Keep the legacy monthly placeholder for an entirely empty response. */
 const DEFAULT_WINDOW_KEY = "per1Month";
 
 const UNIT_HOURS: Record<string, number> = { Hour: 1, Day: 24, Week: 24 * 7, Month: 24 * 30 };
@@ -27,7 +34,7 @@ interface TokenPlanWindow {
 type TokenPlanUsage = Record<string, number | boolean>;
 
 /** Discover windows from the per* fields actually present, so metering changes don't break parsing. */
-function readWindows(response: Record<string, unknown>): TokenPlanWindow[] {
+export function readWindows(response: Record<string, unknown>): TokenPlanWindow[] {
   const windows = new Map<string, TokenPlanWindow>();
   for (const [field, value] of Object.entries(response)) {
     const match = WINDOW_FIELD_PATTERN.exec(field);
@@ -72,20 +79,39 @@ function toSection(window: TokenPlanWindow): QuotaSection {
   };
 }
 
-function renderView(windows: TokenPlanWindow[], generatedAt: number): string {
+function renderView(
+  windows: TokenPlanWindow[],
+  generatedAt: number,
+  promo: PromoCredits,
+  translate: ReturnType<typeof translator>,
+): string {
   const visibleWindows =
-    windows.length > 0 ? windows : [{ key: DEFAULT_WINDOW_KEY, count: 1, unit: "Month" }];
-  return renderQuotaBox("Token Plan Usage", visibleWindows.map(toSection), generatedAt);
+    windows.length > 0 || promo.promoStatus !== "not_reported"
+      ? windows
+      : [{ key: DEFAULT_WINDOW_KEY, count: 1, unit: "Month" }];
+  return (
+    renderQuotaBox("Token Plan Usage", visibleWindows.map(toSection), generatedAt) +
+    "\n" +
+    renderPromoCredits(promo, translate)
+  );
 }
 
 export default defineCommand({
   description: {
-    "en-US": "Show Token Plan quota usage",
-    "zh-CN": "查看 Token Plan 配额使用情况",
+    "en-US": "Show personal Token Plan quota usage and promotional Credits",
+    "zh-CN": "查看个人版 Token Plan 套餐用量和赠送额度",
   },
   auth: "console",
   usageArgs: "[flags]",
   exampleArgs: ["", "--output json"],
+  notes: [
+    {
+      "en-US":
+        "Quota windows use ratios. Promotional balances use Credits. When promoStatus is reported, promoRemainingCredits is the balance. Missing data does not mean zero.",
+      "zh-CN":
+        "周期用量为比例，赠送额度按 Credits 计。promoStatus 为 reported 时读取 promoRemainingCredits。未返回的额度不能按零处理。",
+    },
+  ],
   async run(ctx) {
     const { settings } = ctx;
     const format = settings.output;
@@ -96,11 +122,39 @@ export default defineCommand({
     }
 
     const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {}, { readOnly: true });
-    const windows = readWindows(unwrapResponse(result as Record<string, unknown>));
+    const data = unwrapConsoleResponse(result);
+    if (!data || typeof data !== "object" || Array.isArray(data))
+      throw new BailianError("Invalid Token Plan response. / 套餐响应无效。");
+    const payload = data as Record<string, unknown>;
+    const windows = readWindows(payload);
+    const promo = readPromoCredits(payload);
 
+    const usage = toJson(windows);
+    const partial =
+      !usage.hasQuotaData ||
+      windows.some((row) => row.resetTime === undefined || row.percentage === undefined);
+    const meta = contract(
+      "personal",
+      "self",
+      settings.consoleRegion ??
+        (settings.consoleSite === "international" ? "ap-southeast-1" : "cn-beijing"),
+      [
+        check(
+          TOKEN_PLAN_USAGE_API,
+          usage.hasQuotaData ? "ok" : "no_data",
+          usage.hasQuotaData ? "REPORTED" : "NO_DATA",
+          { windows: windows.length },
+          partial ? "Check status / 查看 status" : "",
+        ),
+        promoCheck(promo, ctx.localize),
+      ],
+      partial,
+    );
     ctx.output.result(
-      toJson(windows),
-      format === "text" ? { text: renderView(windows, Date.now()) } : undefined,
+      { ...usage, ...promo, ...meta, usageUnit: "ratio", source: TOKEN_PLAN_USAGE_API },
+      format === "text"
+        ? { text: renderView(windows, Date.now(), promo, translator(ctx)) }
+        : undefined,
     );
   },
 });

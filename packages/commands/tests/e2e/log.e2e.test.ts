@@ -5,7 +5,9 @@ import auditList from "../../src/commands/log/audit-list.ts";
 import auditGet from "../../src/commands/log/audit-get.ts";
 import auditCount from "../../src/commands/log/audit-count.ts";
 import inferenceCount from "../../src/commands/log/inference-count.ts";
+import inferenceGet from "../../src/commands/log/inference-get.ts";
 import inferenceList from "../../src/commands/log/inference-list.ts";
+import traceGet from "../../src/commands/log/trace-get.ts";
 import workspaceList from "../../src/commands/workspace/list.ts";
 import {
   MAX_WORKSPACE_LIST_PAGES,
@@ -31,6 +33,7 @@ describe("审计与推理日志请求与响应契约", () => {
     usage: '{"input_tokens":23,"output_tokens":7,"total_tokens":30}',
   };
   const rawEntry = { originLog, channel: "default", source: "model" };
+  const missingRequestId = "00000000-0000-0000-0000-000000000404";
   const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
   const mappedAgent = 87654321;
   let stdoutChunks: string[] = [];
@@ -316,6 +319,50 @@ describe("审计与推理日志请求与响应契约", () => {
       startTime: 1793145600000,
       originLog,
     });
+  });
+
+  test("审计详情未查到时正常退出并返回 null", async () => {
+    const result = await runAudit(
+      auditGet,
+      [],
+      { workspaceId: "ws-audit-test" },
+      { requestId: missingRequestId },
+    );
+    expect(result.stdout.trim()).toBe("null");
+  });
+
+  test("审计详情未查到的文本提示写明请求 ID 与时间范围", async () => {
+    const result = await runAudit(
+      auditGet,
+      [],
+      { output: "text", workspaceId: "ws-audit-test" },
+      { requestId: missingRequestId },
+      "zh-CN",
+    );
+    expect(result.stdout).toContain(`未查到请求 ${missingRequestId} 的审计日志`);
+    expect(result.stdout).toMatch(
+      /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 至 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}）内/,
+    );
+  });
+
+  test("推理详情未查到时正常退出并返回 null", async () => {
+    const result = await runAudit(
+      inferenceGet,
+      [],
+      { workspaceId: "ws-audit-test" },
+      { requestId: missingRequestId },
+    );
+    expect(result.stdout.trim()).toBe("null");
+  });
+
+  test("链路详情未查到时正常退出并返回 null", async () => {
+    const result = await runAudit(
+      traceGet,
+      [],
+      { workspaceId: "ws-audit-test" },
+      { traceId: "0a1b2c3d4e5f" },
+    );
+    expect(result.stdout.trim()).toBe("null");
   });
 
   test("144 小时保持为六天，Offline 过滤不被覆盖", async () => {
@@ -964,6 +1011,7 @@ describe("审计与推理日志请求与响应契约", () => {
 describe("e2e: log", () => {
   test("log audit list --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "list",
@@ -977,6 +1025,7 @@ describe("e2e: log", () => {
 
   test("log audit list 非法状态码类型报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "list",
@@ -989,6 +1038,7 @@ describe("e2e: log", () => {
 
   test("log audit list --dry-run 输出审计口径查询参数", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "list",
@@ -1019,6 +1069,7 @@ describe("e2e: log", () => {
 
   test("log audit get 缺少 --request-id 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "get",
@@ -1031,6 +1082,7 @@ describe("e2e: log", () => {
 
   test("log audit get --request-id 长度非法报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "get",
@@ -1043,6 +1095,7 @@ describe("e2e: log", () => {
 
   test("log audit get --dry-run 默认回看 15 天", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "get",
@@ -1065,6 +1118,7 @@ describe("e2e: log", () => {
 
   test("log audit count --dry-run 输出审计列表总数查询", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "count",
@@ -1086,6 +1140,7 @@ describe("e2e: log", () => {
 
   test("log audit enable --dry-run 输出 AuditLog 开通链路", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "enable",
@@ -1108,6 +1163,7 @@ describe("e2e: log", () => {
 
   test("log audit disable --dry-run 输出 AuditLog 关闭请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "audit",
       "disable",
@@ -1126,6 +1182,7 @@ describe("e2e: log", () => {
 
   test("log inference list --dry-run 输出推理口径查询参数", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "list",
@@ -1148,6 +1205,7 @@ describe("e2e: log", () => {
 
   test("log inference get 缺少 --request-id 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "get",
@@ -1160,6 +1218,7 @@ describe("e2e: log", () => {
 
   test("log inference get --dry-run 输出列表 + 回捞两段请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "get",
@@ -1183,6 +1242,7 @@ describe("e2e: log", () => {
 
   test("log inference count --dry-run 输出推理列表总数查询", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "count",
@@ -1204,6 +1264,7 @@ describe("e2e: log", () => {
 
   test.each(["model", "api-key-id"])("推理计数空过滤 --%s 不扩大查询范围", async (flagName) => {
     const result = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "count",
@@ -1219,6 +1280,7 @@ describe("e2e: log", () => {
 
   test("log inference enable --dry-run 输出 InferenceLog 开通链路", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "enable",
@@ -1241,6 +1303,7 @@ describe("e2e: log", () => {
 
   test("log inference disable --dry-run 输出 InferenceLog 关闭请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "inference",
       "disable",
@@ -1259,6 +1322,7 @@ describe("e2e: log", () => {
 
   test("log trace list 缺少 --resource-id 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "trace",
       "list",
@@ -1271,6 +1335,7 @@ describe("e2e: log", () => {
 
   test("log trace list --dry-run 输出 trace 查询", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "trace",
       "list",
@@ -1292,6 +1357,7 @@ describe("e2e: log", () => {
 
   test("log trace get 缺少 --trace-id 报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(LOG_ROUTES, [
+      "monitor",
       "log",
       "trace",
       "get",
@@ -1304,6 +1370,7 @@ describe("e2e: log", () => {
 
   test("log trace stats --dry-run 输出统计 API", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "monitor",
       "log",
       "trace",
       "stats",

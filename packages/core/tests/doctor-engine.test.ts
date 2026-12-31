@@ -740,7 +740,7 @@ describe("doctor synthesizer", () => {
             },
             {
               action: { "en-US": "Inspect current limits", "zh-CN": "查看当前限额" },
-              command: "quota list",
+              command: "monitor quota list",
               risk: "read",
             },
           ],
@@ -760,7 +760,7 @@ describe("doctor synthesizer", () => {
     // Guidance text survives, but the invented command path never reaches users.
     expect(steps[0]).toMatchObject({ action: { "en-US": "Raise the limit" } });
     expect(steps[0]!.command).toBeUndefined();
-    expect(steps[1]).toMatchObject({ command: "quota list", risk: "read" });
+    expect(steps[1]).toMatchObject({ command: "monitor quota list", risk: "read" });
   });
 
   test("LLM failure falls back to facts with llm_unavailable", async () => {
@@ -985,7 +985,7 @@ describe("doctor report", () => {
     };
     const fresh = {
       action: { "en-US": "Raise quota", "zh-CN": "提额" },
-      command: "quota update",
+      command: "monitor quota update",
       risk: "write-user-exec" as const,
     };
     const advice = { action: { "en-US": "Lower concurrency", "zh-CN": "降并发" } };
@@ -1099,7 +1099,7 @@ describe("doctor report", () => {
       nextSteps: [
         {
           action: { "en-US": "Raise the limit", "zh-CN": "提升限额" },
-          command: "quota list",
+          command: "monitor quota list",
           risk: "read",
         },
       ],
@@ -1242,7 +1242,7 @@ describe("doctor report", () => {
         },
         {
           action: { "en-US": "Step 2: check quota", "zh-CN": "第二步：核查额度" },
-          command: "quota check",
+          command: "monitor quota check",
           risk: "read",
         },
         { action: { "en-US": "429 means throttling", "zh-CN": "429 表示限流" } },
@@ -1251,7 +1251,7 @@ describe("doctor report", () => {
     });
     const chinese = renderReport(report, "zh-CN");
     expect(chinese).toContain("1. 确认错误码 → monitor errors");
-    expect(chinese).toContain("2. 核查额度 → quota check");
+    expect(chinese).toContain("2. 核查额度 → monitor quota check");
     // A bare number that is part of the sentence must survive.
     expect(chinese).toContain("3. 429 表示限流");
     expect(chinese).not.toContain("第一步");

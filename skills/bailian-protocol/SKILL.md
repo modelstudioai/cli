@@ -1,7 +1,7 @@
 ---
 name: bailian-protocol
 metadata:
-  version: "2.29.0"
+  version: "2.32.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -21,6 +21,18 @@ description: >-
 > ```
 >
 > 首次安装子集时需包含 `bailian-protocol`。已有协议时遵循[按需安装规则](#family-routing--hand-offs)。Agents wrap with [Call attribution](#call-attribution-mandatory-for-every-agent-bl-command).
+
+## 鉴权失败时的首次回复
+
+本地凭证缺失或无效时，首次回复简要说明哪一步受阻，依据 CLI 的 `error.hint`（文本模式为 `Hint` / `提示`）用自己的话给出下一步。只讲当前任务需要的鉴权方式，不照抄整段提示或 `auth status` 输出。保留相关链接和可直接执行的命令，包括命令前缀、Profile、站点和地域参数。用户要求“失败就停”时，停止执行，仍要给出引导。未经用户同意不要登录。
+
+服务端拒绝访问或业务未开通时，保留原始错误，不推断缺少凭证。预发、无浏览器、地域受限或凭证仅配置了一半时，优先遵循当前命令的提示、业务 Skill 的限制和 [Setup & auth](#setup--auth)。
+
+- 模型 API Key：给出对应站点的官网创建链接和本地配置命令（如 `bl auth login --api-key <key>`）。Token Plan 使用订阅管理页提供的专属 Key。提示未附链接时，查阅[鉴权指南](references/guides/setup.md#authentication)中对应的入口。已有任务 ID 和恢复命令时一并保留。
+- OpenAPI 缺少 AK/SK：简述两种方式。推荐运行 `bl auth login --oauth` 在浏览器中授权。静态 AK/SK 必须说清两步：运行 `bl auth login --open-api` 打开浏览器向导，再按向导给出的命令在本地保存密钥对。不要把 OAuth 的 `--console-region` 加到 `--open-api` 上。若已运行向导，保留本地保存命令。JSON 缺少 `paste_command` 时，可在相同站点和 Profile 下用 `bl auth login --open-api --dry-run --output json` 查看。浏览器未打开时附上返回的 `url`。
+- Console 缺少会话：给出 `bl auth login --oauth`，说明在打开的浏览器中登录阿里云并完成授权。
+
+`usage analyze` 的实时查询用 OpenAPI，生成分析用模型 API Key。按实际受阻的步骤给出引导。
 
 ## Provider selection and consent
 

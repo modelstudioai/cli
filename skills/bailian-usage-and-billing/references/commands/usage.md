@@ -16,8 +16,8 @@ Index: [index.md](index.md)
 | `bl usage freetier`   | Console                            | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable |
 | `bl usage models`     | AK/SK                              | List model usage by model with pagination                                                               |
 | `bl usage overview`   | AK/SK                              | Show aggregate model usage for the selected filters                                                     |
-| `bl usage stats`      | Console                            | [Deprecated] Query model usage statistics                                                               |
-| `bl usage summary`    | Console                            | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    |
+| `bl usage stats`      | No Auth                            | [Retired] Use usage overview or usage models                                                            |
+| `bl usage summary`    | No Auth                            | [Retired] Use usage overview and benefit free-tier                                                      |
 | `bl usage trend`      | AK/SK                              | Query a single model-usage metric trend over time                                                       |
 
 ## Command details
@@ -393,95 +393,59 @@ bl usage overview --workspace-id '<workspace-id>' --output json
 
 ### `bl usage stats`
 
-| Field              | Value                                                      |
-| ------------------ | ---------------------------------------------------------- |
-| **Name**           | `usage stats`                                              |
-| **Description**    | [Deprecated] Query model usage statistics                  |
-| **Authentication** | Console                                                    |
-| **Usage**          | `bl usage stats [--model <model>] [--days <days>] [flags]` |
+| Field              | Value                                        |
+| ------------------ | -------------------------------------------- |
+| **Name**           | `usage stats`                                |
+| **Description**    | [Retired] Use usage overview or usage models |
+| **Authentication** | No Auth                                      |
+| **Usage**          | `bl usage stats`                             |
 
 #### Flags
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--model <model>`              | string | no       | Model name(s), comma-separated; omit for overview        |
-| `--days <days>`                | string | no       | Number of days (default: 7)                              |
-| `--type <type>`                | string | no       | Model type: Text, Vision, Multimodal, Audio, Embedding   |
 | `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
 | `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
 | `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
+| `--days <days>`                | string | no       | Legacy day count                                         |
+| `--model <model>`              | string | no       | Legacy model filter                                      |
+| `--type <type>`                | string | no       | Legacy model type                                        |
 
 #### Notes
 
-- Deprecated. Use bl usage overview for totals or bl usage models for rows. Pass --workspace-id to retain scope.
+- This command is retired. For totals use `bl usage overview --workspace-id <id>`. For model rows use `bl usage models --workspace-id <id>` with --model or --model-category. Both require OpenAPI credentials.
 
 #### Examples
 
-```bash
-bl usage stats
-```
-
-```bash
-bl usage stats --days 30
-```
-
-```bash
-bl usage stats --model qwen-turbo
-```
-
-```bash
-bl usage stats --model qwen-turbo --days 7
-```
-
-```bash
-bl usage stats --model qwen3.6-plus,deepseek-v4-pro
-```
-
-```bash
-bl usage stats --type Text --days 14
-```
-
-```bash
-bl usage stats --output json
-```
+_No examples._
 
 ### `bl usage summary`
 
-| Field              | Value                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| **Name**           | `usage summary`                                                                      |
-| **Description**    | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview |
-| **Authentication** | Console                                                                              |
-| **Usage**          | `bl usage summary [--days <days>] [flags]`                                           |
+| Field              | Value                                              |
+| ------------------ | -------------------------------------------------- |
+| **Name**           | `usage summary`                                    |
+| **Description**    | [Retired] Use usage overview and benefit free-tier |
+| **Authentication** | No Auth                                            |
+| **Usage**          | `bl usage summary`                                 |
 
 #### Flags
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--days <days>`                | string | no       | Number of days for the usage overview (default: 7)       |
 | `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
 | `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
 | `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
+| `--days <days>`                | string | no       | Legacy day count                                         |
 
 #### Notes
 
-- Deprecated. Use bl benefit free-tier for quota and bl usage overview --workspace-id <id> for usage.
+- This command is retired. Query usage with `bl usage overview --workspace-id <id>` (OpenAPI) and free quota with `bl benefit free-tier` (Console).
 
 #### Examples
 
-```bash
-bl usage summary
-```
-
-```bash
-bl usage summary --days 30
-```
-
-```bash
-bl usage summary --output json
-```
+_No examples._
 
 ### `bl usage trend`
 

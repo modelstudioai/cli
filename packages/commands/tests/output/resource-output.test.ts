@@ -371,9 +371,9 @@ async function invoke(
           : [{ deployedModel: "qwen-test", usageLimit: 1000, gmtCreate: "2026-01-02T03:04:00" }],
         items: consoleEmpty ? 0 : 9,
       };
-    if (api.includes("getMonitorData"))
+    if (api === "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss")
       return {
-        data: [
+        originData: [
           {
             aggMethod: "sum_pm",
             metricName: "model_call_count",
@@ -381,8 +381,15 @@ async function invoke(
           },
           {
             aggMethod: "sum_pm",
-            metricName: "model_total_amount",
+            metricName: "model_usage",
+            labels: { usage_type: "total_tokens", unit: "tokens" },
             points: [{ value: 100, timestamp: 1 }],
+          },
+          {
+            aggMethod: "sum_pm",
+            metricName: "model_usage",
+            labels: { usage_type: "input_tokens", unit: "tokens" },
+            points: [{ value: 80, timestamp: 1 }],
           },
         ],
       };
@@ -611,10 +618,10 @@ const cliCases = [
       "0",
     ],
   },
-  { name: "quota list", route: "quota list", exportName: "quotaList", args: [] },
+  { name: "quota list", route: "monitor quota list", exportName: "quotaList", args: [] },
   {
     name: "quota update",
-    route: "quota update",
+    route: "monitor quota update",
     exportName: "quotaUpdate",
     args: ["--model", "qwen-test", "--rpm", "60"],
   },
@@ -626,13 +633,13 @@ const cliCases = [
   },
   {
     name: "quota delete",
-    route: "quota delete",
+    route: "monitor quota delete",
     exportName: "quotaDelete",
     args: ["--model", "qwen-test", "--yes"],
   },
   {
     name: "confirmation",
-    route: "quota delete",
+    route: "monitor quota delete",
     exportName: "quotaDelete",
     args: ["--model", "qwen-test"],
   },

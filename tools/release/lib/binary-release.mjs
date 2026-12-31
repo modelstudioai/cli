@@ -57,9 +57,8 @@ import {
   getRelease,
   downloadReleaseAssets,
   createDraftRelease,
-  publishDraft,
+  verifyVersionRelease,
   deleteDraftRelease,
-  verifyReleaseAssets,
 } from "./gh-release.mjs";
 import {
   maintainReleaseManifest,
@@ -165,6 +164,11 @@ function reconstructRollingManifest({ dir, version, mode, releasedAt }) {
 function resolveAssetSource({ tag, version, dir, mode }) {
   const release = getRelease(tag);
   if (!release) return { kind: "build" };
+  if (
+    release.prerelease !== (mode === "channel") ||
+    (release.draft && mode === "channel" && release.target !== process.env.GITHUB_SHA)
+  )
+    throw new Error("Release type or source mismatch for " + tag);
   const names = new Set(release.assets.map((asset) => asset.name));
   const missing = requiredAssetNames(version).filter((name) => !names.has(name));
   if (!release.draft) {
@@ -185,19 +189,19 @@ function resolveAssetSource({ tag, version, dir, mode }) {
       mode,
       releasedAt: release.publishedAt ?? new Date().toISOString(),
     });
-    return { kind: "published" };
+    return { kind: "published", id: release.id };
   }
   if (missing.length === 0) {
     process.stdout.write(`draft release ${tag} holds complete assets; reusing draft bytes\n`);
     downloadReleaseAssets(tag, dir);
     verifyReusedAssets(dir, version, release.assets);
     reconstructRollingManifest({ dir, version, mode, releasedAt: new Date().toISOString() });
-    return { kind: "draft" };
+    return { kind: "draft", id: release.id };
   }
   process.stdout.write(
     `draft release ${tag} is incomplete (${missing.join(", ")}); deleting draft and rebuilding\n`,
   );
-  deleteDraftRelease(tag);
+  deleteDraftRelease(tag, release.id);
   return { kind: "build" };
 }
 
@@ -215,7 +219,7 @@ function planDryRunRelease({ version, mode }) {
     process.stdout.write(`[dry-run]   asset: ${name}\n`);
   }
   process.stdout.write(`[dry-run] OSS mirror ${tag} assets (FC presigned PUT + HEAD reconcile)\n`);
-  process.stdout.write(`[dry-run] gh release edit ${tag} --draft=false (after OSS mirror)\n`);
+  process.stdout.write(`[dry-run] publish verified release by ID (after OSS mirror)\n`);
   process.stdout.write(
     `[dry-run] rolling pointer moves after npm: ${mode === "stable" ? "manifest.json + latest.json" : `${SYNC_RELEASE_CHANNEL}.json`}\n`,
   );
@@ -329,8 +333,20 @@ export async function releaseBinaryArtifacts(rawOptions = {}) {
       notes: releaseNotes({ mode, version, channel }),
       assets,
     });
-    verifyReleaseAssets(tag, assets);
   }
+  const plan = {
+    mode,
+    tag,
+    version,
+    source: process.env.GITHUB_SHA,
+    files: Object.fromEntries(
+      requiredAssetNames(version).map((name) => ["native/" + name, sha256File(join(dir, name))]),
+    ),
+  };
+  const expectedId = verifyVersionRelease(plan, GITHUB_REPOSITORY, {
+    requireDraft: source.kind !== "published",
+    expectedId: source.id,
+  });
 
   // Sync changelogs (and other static files) to OSS before the binary mirror.
   await syncStaticFilesToOss({
@@ -344,7 +360,7 @@ export async function releaseBinaryArtifacts(rawOptions = {}) {
 
   if (source.kind !== "published") {
     process.stdout.write(`==> publish GitHub Release ${tag} (draft → public)\n`);
-    publishDraft(tag);
+    verifyVersionRelease(plan, GITHUB_REPOSITORY, { publish: true, expectedId });
   }
 
   return {

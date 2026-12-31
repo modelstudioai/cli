@@ -261,7 +261,7 @@ export async function getLogSwitch(
 
 /**
  * Inference log delivery builds on the audit log; gate it like the console
- * does. The switch state can lag a few seconds right after `log audit enable`
+ * does. The switch state can lag a few seconds right after `monitor log audit enable`
  * returns, so retry briefly before declaring the audit log off.
  */
 export async function requireAuditLogEnabled(

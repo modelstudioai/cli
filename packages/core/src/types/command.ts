@@ -271,14 +271,23 @@ export function credentialFlagDefs(cmd: {
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   optionalConsole?: boolean;
+  useOpenApiWhen?: AnyCommand["useOpenApiWhen"];
+  optionalOpenApi?: boolean;
   requiresOpenApi?: AnyCommand["requiresOpenApi"];
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     if (cmd.requiresOpenApi) return { ...MODEL_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS };
-    return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
+    return {
+      ...MODEL_AUTH_FLAGS,
+      ...(cmd.optionalConsole ? CONSOLE_AUTH_FLAGS : {}),
+      ...(cmd.optionalOpenApi ? OPENAPI_AUTH_FLAGS : {}),
+    };
   }
-  if (cmd.auth === "console")
-    return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "console") {
+    const consoleFlags =
+      cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+    return cmd.useOpenApiWhen ? { ...consoleFlags, ...OPENAPI_AUTH_FLAGS } : consoleFlags;
+  }
   if (cmd.auth === "openapi") {
     return cmd.optionalConsole
       ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
@@ -306,6 +315,14 @@ export function visibleGlobalFlags(cmd?: {
 export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Explicit runtime confirmation. A read-only planner may skip lookups used solely to classify risk. */
   readonly confirmed?: boolean;
+  /** Check whether the current product exposes a recovery command. */
+  hasCommand?: (path: string) => boolean;
+  /**
+   * The running product's command map (`"billing trend"` → command). Read-only
+   * planners such as `doctor` derive their tool surface from it instead of a
+   * hand-maintained list. Absent in narrow contexts and unit tests.
+   */
+  siblingCommands?: Readonly<Record<string, AnyCommand>>;
   /** Resolve a unique registered product path; older hosts may omit this capability. */
   commandPath?: (command: AnyCommand) => string[] | undefined;
   /** Read-only preparation result, supplied only after the runtime confirmation gate. */
@@ -368,6 +385,8 @@ export interface CommandPreparation<Prepared> {
   /** Release temporary artifacts on preview, declined confirmation, success and failure. */
   dispose?: () => void;
   risk: CommandRisk | null;
+  /** For risky plans, require the confirmed target to match in addition to --yes. */
+  confirmation?: { matched: boolean; hint: LocalizedText };
   notices: readonly CommandNotice[];
 }
 
@@ -405,10 +424,20 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Console commands with a mutually exclusive OpenAPI mode select it before auth. */
+  useOpenApiWhen?: (flags: ParsedFlags<F>) => boolean;
   /** Commands with their own credentials must never inherit the Profile account. */
   telemetryAccountSource?: "console";
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
+  /**
+   * Declares the command performs no implicit side effects: no background
+   * update-check / auto-update, and no telemetry emission (its own explicit
+   * requests are unaffected). The runtime uses this to keep diagnostics (e.g.
+   * `doctor`) runnable under a read-only HOME and no network without a stray
+   * update probe or beacon. It does NOT change auth resolution or output.
+   */
+  offline?: boolean;
   /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with
@@ -433,13 +462,22 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
     positionals?: Record<string, string>,
   ) => boolean | "optional";
   /**
-   * Best-effort secondary console credential for `auth: "apiKey"` or
-   * `auth: "openapi"` commands. When true, the runtime additionally resolves
-   * the console credential and injects it when available; a missing/expired
-   * console session never blocks the command. Console-domain flags become
-   * visible so the precheck target can be selected explicitly.
+   * Use an available Console credential to enrich public, API Key or OpenAPI
+   * queries. API Key and OpenAPI commands expose Console flags to select the
+   * precheck target. Mixed OpenAPI reads can fall back to an existing Console
+   * session when the key pair is absent.
    */
   optionalConsole?: boolean;
+  /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
+  optionalOpenApi?: boolean;
+  /**
+   * Read-only diagnostic intent: the runtime may only sign with a credential the
+   * user already holds (static AK/SK, or an OAuth STS that is still live in the
+   * session cache). A stale OAuth session is never refreshed and no STS is minted
+   * for the run, so the command cannot write credentials or spend a token exchange.
+   * Set by `bl doctor account`; see docs/agents/doctor-change.md §D.
+   */
+  readOnlyCredentials?: boolean;
   /**
    * Runtime-classified operation risk and its user-facing consequence message.
    * Omit for normal commands.
@@ -447,6 +485,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * remote request or local write; runtime only owns the confirmation gate.
    */
   risk?: CommandRisk;
+  /** Render a local-only preview before update checks, authentication and preparation. */
+  renderLocalDryRun?: (
+    ctx: Pick<CommandContext<F>, "flags" | "output" | "localize">,
+  ) => void | Promise<void>;
   /** Read-only planning. Temporary package inspection must be cleaned up via dispose; do not change installed files or remote resources. */
   prepare?: (ctx: CommandContext<F>) => Promise<CommandPreparation<Prepared>>;
   /** Usage line arg portion, e.g. "--prompt <text> [flags]". Manually written. */

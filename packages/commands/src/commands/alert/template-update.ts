@@ -18,8 +18,8 @@ export default defineTelemetryCommand({
       valueHint: "<id>",
       required: true,
       description: {
-        "en-US": "Template ID (from `alert template list`)",
-        "zh-CN": "模板 ID（可由 alert template list 获得）",
+        "en-US": "Template ID (from `monitor alert template list`)",
+        "zh-CN": "模板 ID（可由 monitor alert template list 获得）",
       },
     },
     name: {

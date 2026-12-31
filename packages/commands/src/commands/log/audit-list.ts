@@ -83,9 +83,9 @@ export default defineTelemetryCommand({
   notes: [
     {
       "en-US":
-        "Audit logs carry call metadata only. For full request/response content, enable and query the inference log (`log inference list` / `log inference get`).",
+        "Audit logs carry call metadata only. For full request/response content, enable and query the inference log (`monitor log inference list` / `monitor log inference get`).",
       "zh-CN":
-        "审计日志只记录调用元数据。需要完整请求/响应内容时，请开启并查询推理日志（`log inference list` / `log inference get`）。",
+        "审计日志只记录调用元数据。需要完整请求/响应内容时，请开启并查询推理日志（`monitor log inference list` / `monitor log inference get`）。",
     },
     {
       "en-US": "Use --call-source Online to match the console's online inference filter.",

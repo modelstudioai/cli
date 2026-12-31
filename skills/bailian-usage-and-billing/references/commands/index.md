@@ -29,8 +29,8 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl usage freetier`                    | Console                            | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable | [usage.md](usage.md)     |
 | `bl usage models`                      | AK/SK                              | List model usage by model with pagination                                                               | [usage.md](usage.md)     |
 | `bl usage overview`                    | AK/SK                              | Show aggregate model usage for the selected filters                                                     | [usage.md](usage.md)     |
-| `bl usage stats`                       | Console                            | [Deprecated] Query model usage statistics                                                               | [usage.md](usage.md)     |
-| `bl usage summary`                     | Console                            | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    | [usage.md](usage.md)     |
+| `bl usage stats`                       | No Auth                            | [Retired] Use usage overview or usage models                                                            | [usage.md](usage.md)     |
+| `bl usage summary`                     | No Auth                            | [Retired] Use usage overview and benefit free-tier                                                      | [usage.md](usage.md)     |
 | `bl usage trend`                       | AK/SK                              | Query a single model-usage metric trend over time                                                       | [usage.md](usage.md)     |
 
 ## By group

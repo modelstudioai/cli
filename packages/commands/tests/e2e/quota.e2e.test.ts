@@ -12,22 +12,37 @@ import { QUOTA_ROUTES } from "./topic-routes.ts";
 
 describe("e2e: quota", () => {
   test("quota list --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "list", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "list",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--model");
     expect(stderr).toContain("--name");
   });
 
   test("quota list --help 包含所有示例", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "list", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "list",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
-    expect(stderr).toContain("bl quota list");
-    expect(stderr).toContain("bl quota list --model qwen3-max");
-    expect(stderr).toContain("bl quota list --name qwen --page-size 50");
+    expect(stderr).toContain("bl monitor quota list");
+    expect(stderr).toContain("bl monitor quota list --model qwen3-max");
+    expect(stderr).toContain("bl monitor quota list --name qwen --page-size 50");
   });
 
   test("quota update --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "update", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "update",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--model");
     expect(stderr).toContain("--rpm");
@@ -35,36 +50,57 @@ describe("e2e: quota", () => {
   });
 
   test("quota delete --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "delete", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "delete",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--model");
     expect(stderr).toContain("--yes");
-    expect(stderr).toContain("bl quota delete --model qwen-plus");
+    expect(stderr).toContain("bl monitor quota delete --model qwen-plus");
   });
 
   test("quota request 作为 quota update 的兼容别名可用", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "request", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "request",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--rpm");
   });
 
   test("quota history --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "history", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "history",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--page");
     expect(stderr).toContain("--model");
   });
 
   test("quota check --help 正常退出", async () => {
-    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, ["quota", "check", "--help"]);
+    const { stderr, exitCode } = await runCommandHelp(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "check",
+      "--help",
+    ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--model");
     expect(stderr).toContain("--period");
-    expect(stderr).toContain("bl quota check");
+    expect(stderr).toContain("bl monitor quota check");
   });
 
   test("quota check --period 0 报错最小值", async () => {
     const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--period",
@@ -76,6 +112,7 @@ describe("e2e: quota", () => {
 
   test("quota update 缺少 --rpm/--tpm 报用法错误", async () => {
     const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "update",
       "--model",
@@ -87,6 +124,7 @@ describe("e2e: quota", () => {
 
   test("quota update 不再接受 --delete", async () => {
     const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "update",
       "--model",
@@ -99,7 +137,12 @@ describe("e2e: quota", () => {
 
   test("quota delete 缺少 --model 报用法错误", async () => {
     // 裸 `quota delete`（无任何 flag）会渲染 help 并正常退出，需带 flag 触发必填校验
-    const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, ["quota", "delete", "--yes"]);
+    const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "delete",
+      "--yes",
+    ]);
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/(?:Missing required flag: |缺少必填参数：)--model/);
   });
@@ -107,7 +150,7 @@ describe("e2e: quota", () => {
   test("quota delete 无 --yes 返回确认请求 (7)", async () => {
     const { stderr, exitCode } = await runCommandE2e(
       QUOTA_ROUTES,
-      ["quota", "delete", "--model", "qwen-plus", "--output", "json"],
+      ["monitor", "quota", "delete", "--model", "qwen-plus", "--output", "json"],
       { DASHSCOPE_API_KEY: "sk-e2e-quota-delete" },
     );
     expect(exitCode).toBe(7);
@@ -118,6 +161,7 @@ describe("e2e: quota", () => {
 
   test("quota update --rpm 负数报错", async () => {
     const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "update",
       "--model",
@@ -132,6 +176,7 @@ describe("e2e: quota", () => {
   // --dry-run 跳过 auth stage（见 runtime middleware），无需凭证即可断言请求形状。
   test("quota list --dry-run 输出 GET 请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--dry-run",
@@ -152,6 +197,7 @@ describe("e2e: quota", () => {
 
   test("quota list --model 多模型 --dry-run 逐模型一个请求", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--model",
@@ -172,6 +218,7 @@ describe("e2e: quota", () => {
 
   test("quota update --dry-run 输出 OVERLAY 请求体", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "update",
       "--model",
@@ -210,6 +257,7 @@ describe("e2e: quota", () => {
 
   test("quota delete --dry-run 输出 DELETE 操作", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "delete",
       "--model",
@@ -228,6 +276,7 @@ describe("e2e: quota", () => {
 
   test("quota history --dry-run 输出请求参数", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "history",
       "--dry-run",
@@ -246,6 +295,7 @@ describe("e2e: quota", () => {
 
   test("quota check --dry-run 输出 API 信息", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--dry-run",
@@ -257,12 +307,15 @@ describe("e2e: quota", () => {
     expect(data.apis).toContain(
       "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels",
     );
-    expect(data.apis).toContain("zeldaEasy.bailian-telemetry.monitor.getMonitorData");
+    expect(data.apis).toContain(
+      "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss",
+    );
     expect(data.consoleRegion).toBe("cn-beijing");
   });
 
   test("quota check --dry-run --console-region 透传", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--dry-run",
@@ -278,6 +331,7 @@ describe("e2e: quota", () => {
 
   test("quota history --dry-run --page 2 --page-size 20", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "history",
       "--page",
@@ -302,6 +356,7 @@ describe("e2e: quota", () => {
 describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
   test("quota list 文本输出正常退出", async () => {
     const { stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--output",
@@ -313,6 +368,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
   test("quota list --model 精确查询返回模型限流", async () => {
     // 账号限流目录不一定含固定模型名（如 qwen3-max）；先模糊取一条再测精确查询。
     const listRun = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--name",
@@ -328,6 +384,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
     expect(model, "quota list --name qwen 应至少返回一条模型限流").toBeTruthy();
 
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--model",
@@ -345,6 +402,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
 
   test("quota list --name 模糊搜索分页生效", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--name",
@@ -362,6 +420,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
 
   test("quota list --model 不存在的模型返回空列表", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "list",
       "--model",
@@ -376,13 +435,20 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: quota（DashScope）", () => {
 
 describe.skipIf(!isConsoleE2EReady())("e2e: quota（Console）", () => {
   test("quota check 文本输出包含英文表头", async () => {
-    const result = await runConsoleCommandE2e(QUOTA_ROUTES, ["quota", "check", "--output", "text"]);
+    const result = await runConsoleCommandE2e(QUOTA_ROUTES, [
+      "monitor",
+      "quota",
+      "check",
+      "--output",
+      "text",
+    ]);
     if (isConsoleAuthFailure(result)) return;
     expect(result.exitCode, result.stderr).toBe(0);
   });
 
   test("quota check --model 指定单模型", async () => {
     const result = await runConsoleCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--model",
@@ -396,6 +462,7 @@ describe.skipIf(!isConsoleE2EReady())("e2e: quota（Console）", () => {
 
   test("quota check --model 逗号分隔多模型", async () => {
     const result = await runConsoleCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--model",
@@ -409,6 +476,7 @@ describe.skipIf(!isConsoleE2EReady())("e2e: quota（Console）", () => {
 
   test("quota check JSON 输出包含用量和限额字段", async () => {
     const result = await runConsoleCommandE2e(QUOTA_ROUTES, [
+      "monitor",
       "quota",
       "check",
       "--model",

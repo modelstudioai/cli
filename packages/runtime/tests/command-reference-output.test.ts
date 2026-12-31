@@ -48,7 +48,7 @@ test.each(["text", "json"] as const)(
     const result = render(error, format);
     expect(result.exitCode).toBe(ExitCode.AUTH);
     const hint = format === "json" ? JSON.parse(result.stderr).error.hint : result.stderr;
-    expect(hint).toContain("Run `aliyun bl auth login --oauth`.");
+    expect(hint).toContain("Run `aliyun bl auth login --oauth` to open your browser");
     expect(hint).not.toContain("auth status");
     expect(hint).not.toContain("--api-key");
     if (format === "json") expect(result.stderr.trim().split("\n")).toHaveLength(1);
@@ -122,14 +122,20 @@ test.each(["bl", "aliyun bl"])(
       return JSON.parse(stderr).error.hint as string;
     });
     expect(hints).toHaveLength(5);
-    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login --api-key <your-key>\`.`);
+    expect(hints[0]).toContain(
+      `Then run \`${commandPrefix} auth login --api-key <your-key>\` locally`,
+    );
     expect(hints[0]).not.toContain("auth login --oauth");
     expect(hints[0]).toContain(`${commandPrefix} auth status`);
-    expect(hints[0]).toContain("Get API Key:");
-    expect(hints[1]).toContain(`Run \`${commandPrefix} auth login --oauth\`.`);
-    expect(hints[1]).toContain(
-      `or run \`${commandPrefix} auth login --open-api\` then paste your AccessKey.`,
-    );
+    expect(hints[0]).toContain("https://bailian.console.aliyun.com/cn-beijing/?tab=app#/api-key");
+    for (const hint of [hints[1], hints[4]]) {
+      expect(hint).toContain(`${commandPrefix} auth login --oauth`);
+      expect(hint).toContain(`${commandPrefix} auth login --open-api`);
+      expect(hint).toContain("browser setup guide");
+      expect(hint).not.toContain("https://");
+    }
+    expect(hints[4]).not.toContain("ALIBABA_CLOUD_");
+    expect(hints[4]).toContain("--access-key-secret");
     expect(hints[1]).not.toMatch(/[\u4e00-\u9fff]/u);
     expect(hints[2]).toBe(
       "Pass both --access-key-id and --access-key-secret, or remove the partial flags to use env/config credentials.",
@@ -137,11 +143,6 @@ test.each(["bl", "aliyun bl"])(
     expect(hints[3]).toBe(
       "Set both ALIBABA_CLOUD_ACCESS_KEY_ID and ALIBABA_CLOUD_ACCESS_KEY_SECRET, or unset the partial env vars.",
     );
-    expect(hints[4]).toContain(`Run \`${commandPrefix} auth login --oauth\`.`);
-    expect(hints[4]).toContain(
-      `Or save a complete pair with \`${commandPrefix} auth login --open-api --access-key-id <id> --access-key-secret <secret>\``,
-    );
-    expect(hints[4]).toContain(`\`${commandPrefix} auth login --open-api\` for the setup guide`);
     expect(hints.slice(1).join("\n")).not.toContain("auth status");
   },
 );
@@ -230,10 +231,14 @@ test.each([
       );
       expect(hint).not.toMatch(/BAILIAN_ACCESS_KEY_|ALIBABA_CLOUD_/u);
       expect(result.stderr).not.toContain("fixture-");
+    } else if (binName === "kscli") {
+      expect(hint).not.toContain("kscli auth");
+      expect(hint).toContain("BAILIAN_ACCESS_KEY_ID");
     } else {
-      expect(hint).toBe(
-        `Run \`${binName} auth login --oauth\`. Or set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${binName} auth login --open-api\` then paste your AccessKey.`,
-      );
+      expect(hint).toContain(`${binName} auth login --oauth`);
+      expect(hint).toContain(`${binName} auth login --open-api`);
+      expect(hint).toContain("browser setup guide");
+      expect(hint).toContain("BAILIAN_ACCESS_KEY_ID");
     }
   } finally {
     isolated.dispose();
@@ -272,7 +277,7 @@ test("Console errors carry complete hints before ordinary business wrapping", as
         }
         expect(failure).toBeDefined();
         expect(failure!.hint).toBe(
-          "Run `aliyun bl auth login --oauth` to sign in or refresh your console session.",
+          "Run `aliyun bl auth login --oauth` to open your browser and authorize Console access.",
         );
         const wrapped = new BailianError(
           failure!.message,

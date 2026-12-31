@@ -27,6 +27,7 @@ const REASON_CODES: readonly Exclude<DoctorReasonCode, null>[] = [
   "timeout",
   "no_data",
   "unverified",
+  "inconclusive",
 ];
 
 /** Map a tool status to the finding reason code used when it cannot conclude. */
@@ -341,13 +342,13 @@ interface FindingRejection {
 const KNOWN_COMMAND_PATHS: readonly string[] = [
   ...DOCTOR_TOOL_MANIFEST.map((entry) => entry.commandPath.join(" ")),
   "auth login",
-  "quota update",
+  "monitor quota update",
   "skill init",
 ];
 
 /** True when the suggestion starts with a known command path (args allowed). */
-function isKnownCommand(command: string): boolean {
-  return KNOWN_COMMAND_PATHS.some((path) => command === path || command.startsWith(`${path} `));
+function isKnownCommand(command: string, knownCommands: readonly string[]): boolean {
+  return knownCommands.some((path) => command === path || command.startsWith(`${path} `));
 }
 
 interface ValidatedFindings {
@@ -364,6 +365,7 @@ function validateOneFinding(
   raw: unknown,
   evidenceIds: ReadonlySet<string>,
   citationIds: ReadonlySet<string>,
+  knownCommands: readonly string[],
 ): { finding: Finding } | { reason: string } {
   if (!raw || typeof raw !== "object") return { reason: "entry is not an object" };
   const shape = raw as LlmFindingShape;
@@ -423,7 +425,7 @@ function validateOneFinding(
     nextSteps.push({
       action: { "en-US": step.action["en-US"], "zh-CN": step.action["zh-CN"] },
       // Keep the guidance text but never surface an invented command path.
-      ...(typeof step.command === "string" && isKnownCommand(step.command)
+      ...(typeof step.command === "string" && isKnownCommand(step.command, knownCommands)
         ? { command: step.command }
         : {}),
       ...(typeof step.url === "string" ? { url: step.url } : {}),
@@ -452,6 +454,7 @@ function validateLlmFindings(
   parsed: { findings?: unknown },
   evidence: readonly Evidence[],
   citations: readonly Citation[],
+  knownCommands: readonly string[],
 ): ValidatedFindings | undefined {
   if (!Array.isArray(parsed.findings) || parsed.findings.length === 0) return undefined;
   const evidenceIds = new Set(evidence.map((item) => item.id));
@@ -460,7 +463,7 @@ function validateLlmFindings(
   const findings: Finding[] = [];
   const rejected: FindingRejection[] = [];
   for (const [index, raw] of parsed.findings.entries()) {
-    const outcome = validateOneFinding(raw, evidenceIds, citationIds);
+    const outcome = validateOneFinding(raw, evidenceIds, citationIds, knownCommands);
     if ("finding" in outcome) {
       const finding = outcome.finding;
       // "no_data" describes the telemetry window; matched docs sections are
@@ -499,6 +502,12 @@ export interface SynthesisInput {
   labels: Readonly<Record<string, DoctorLabel>>;
   /** Executed collection steps (command path + status) so the LLM won't replay them. */
   executed?: readonly { command: string; status: string }[];
+  /**
+   * Command paths nextSteps may suggest; defaults to the baseline manifest
+   * plus the fixed recovery commands. Orchestrators pass the host's effective
+   * tool surface so derived tools (billing, usage, ...) survive validation.
+   */
+  knownCommands?: readonly string[];
   locale: DoctorLocale;
   question?: string;
   llm?: LLMClient;
@@ -577,6 +586,7 @@ function evidenceForPrompt(
 
 /** LLM synthesis with deterministic fallback; never throws for LLM failures. */
 export async function synthesizeFindings(input: SynthesisInput): Promise<SynthesisOutcome> {
+  const knownCommands = input.knownCommands ?? KNOWN_COMMAND_PATHS;
   const fallback = () => synthesizeDeterministic(input.evidence, input.labels, input.locale);
   if (!input.llm || input.evidence.length === 0) {
     const findings = fallback();
@@ -605,7 +615,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(16) The asker is a Bailian PLATFORM USER, not necessarily a local CLI operator: answer from the user's standpoint (console, API, account, billing, model capability). Do NOT default to inspecting or changing the local bl CLI config/credentials unless the question is explicitly about the CLI itself; e.g. 'I lost my API Key' is about recovering it in the console, not reading local config. " +
         'Reply as JSON: {"conclusion": {"en-US": "...", "zh-CN": "..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
-        '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
+        '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "monitor quota list", "risk": "read"}]}]}.',
     },
     {
       role: "user",
@@ -616,7 +626,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         ),
         evidenceIds: input.evidence.map((item) => item.id),
         executed: input.executed ?? [],
-        allowedCommands: KNOWN_COMMAND_PATHS,
+        allowedCommands: knownCommands,
         citations: input.citations,
         evidence: evidenceForPrompt(input.evidence, input.labels),
       }),
@@ -631,7 +641,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
       },
     );
     const overall = validateOverallConclusion(parsed.conclusion);
-    const validated = validateLlmFindings(parsed, input.evidence, input.citations);
+    const validated = validateLlmFindings(parsed, input.evidence, input.citations, knownCommands);
     if (!validated) {
       const findings = fallback();
       return {

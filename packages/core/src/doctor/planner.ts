@@ -9,7 +9,7 @@
 import type { Degradation, LLMClient, Message } from "../advisor/engine/types.ts";
 import { extractErrorCode, extractHttpStatus } from "./knowledge.ts";
 import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
-import { isDoctorTool } from "./tool-manifest.ts";
+import { DOCTOR_TOOL_MANIFEST } from "./tool-manifest.ts";
 import type {
   DoctorRequest,
   Plan,
@@ -42,6 +42,21 @@ export interface MenuEntry {
 function windowArgs(window: ResolvedWindow): Record<string, unknown> {
   return { startTime: String(window.start), endTime: String(window.end) };
 }
+
+/** Billing and usage commands take inclusive calendar days, not epoch ms. */
+function dateArgs(window: ResolvedWindow): Record<string, unknown> {
+  const day = (epochMs: number) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: window.timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(epochMs));
+  return { start: day(window.start), end: day(window.end - 1) };
+}
+
+const COST_QUESTION = /费用|消费|金额|账单|成本|spend|cost|bill(?:ing)?|amount|invoice/i;
+const USAGE_QUESTION = /用量|调用量|调用次数|token|usage|calls?\b|requests?\b/i;
 
 /** Deterministic tool menu per command — also the fallback plan body. */
 export function buildToolMenu(request: DoctorRequest, window: ResolvedWindow): MenuEntry[] {
@@ -173,9 +188,27 @@ export function buildToolMenu(request: DoctorRequest, window: ResolvedWindow): M
           "the failed request record",
         );
       }
+      // Free-form questions about usage or spend: derived read-only commands
+      // answer them directly; the planner may drop everything else.
+      if (request.question && USAGE_QUESTION.test(request.question)) {
+        push("traffic-latency", "usage.models", dateArgs(window), "per-model usage rows");
+        push("traffic-latency", "usage.overview", dateArgs(window), "usage totals");
+      }
+      if (request.question && COST_QUESTION.test(request.question)) {
+        push(
+          "cost",
+          "billing.trend",
+          { groupBy: "base-model", topNum: 10, ...dateArgs(window) },
+          "spend grouped by base model, top 10",
+        );
+        push("cost", "billing.overview", dateArgs(window), "total spend");
+      }
       break;
     }
     case "doctor.export":
+    case "doctor.agent":
+    case "doctor.auth":
+    case "doctor.account":
       break;
   }
   return menu;
@@ -225,6 +258,7 @@ function validateLlmPlan(
   parsed: LlmPlanShape,
   request: DoctorRequest,
   window: ResolvedWindow,
+  allowedTools: ReadonlySet<string>,
 ): Plan | undefined {
   if (!Array.isArray(parsed.steps)) return undefined;
   if (parsed.steps.length > MAX_TOOL_CALLS) return undefined;
@@ -234,7 +268,7 @@ function validateLlmPlan(
   if (parsed.steps.length === 0 && !allowEmpty) return undefined;
   const steps: PlanStep[] = [];
   for (const [index, step] of parsed.steps.entries()) {
-    if (typeof step.tool !== "string" || !isDoctorTool(step.tool)) return undefined;
+    if (typeof step.tool !== "string" || !allowedTools.has(step.tool)) return undefined;
     if (typeof step.label !== "string" || !isDoctorLabel(step.label)) return undefined;
     if (
       step.args !== undefined &&
@@ -323,10 +357,18 @@ export async function createPlan(
   window: ResolvedWindow,
   llm?: LLMClient,
   signal?: AbortSignal,
+  allowedTools: ReadonlySet<string> = new Set(DOCTOR_TOOL_MANIFEST.map((entry) => entry.tool)),
 ): Promise<PlanOutcome> {
   const fallback = withKnowledgeSteps(buildFallbackPlan(request, window), request);
   if (!llm) return { plan: fallback };
   const menu = buildToolMenu(request, window);
+  // Free-form questions may also use derived read-only tools outside the menu
+  // (billing, knowledge, deploy, ...). Exact ids only: the LLM never invents.
+  const freeForm = request.command === "doctor" && Boolean(request.question);
+  const menuTools = new Set(menu.map((entry) => entry.invocation.tool));
+  const extraTools = freeForm
+    ? [...allowedTools].filter((tool) => !menuTools.has(tool)).sort()
+    : [];
   const messages: Message[] = [
     {
       role: "system",
@@ -334,6 +376,7 @@ export async function createPlan(
         "You plan read-only evidence collection for a cloud model-service diagnosis. " +
         "Choose steps ONLY from the provided menu (same tool names); you may drop irrelevant steps or refine args, never invent tools. " +
         "Documentation wiki lookup is added automatically for free-form questions; do not plan it. " +
+        "billing.* and usage.* steps take start/end as YYYY-MM-DD (copy them from windowDates or the question); never pass startTime/endTime to them. " +
         'Reply as JSON: {"rationale": string, "days"?: number, "steps": [{"label": string, "tool": string, "args": object, "expect": string}]}. ' +
         `Set "days" (integer 1-${MAX_WINDOW_DAYS}) to the look-back window that fits the question; omit it for the 7-day default. ` +
         "Keep every label from the menu vocabulary. Do not request write operations.",
@@ -346,13 +389,15 @@ export async function createPlan(
         evidence: request.evidence,
         target: request.target,
         deep: request.deep,
+        windowDates: dateArgs(window),
         menu: menu.map((entry) => ({ label: entry.label, ...entry.invocation })),
+        ...(extraTools.length ? { extraTools } : {}),
       }),
     },
   ];
   try {
     const parsed = await llm.chatJson<LlmPlanShape>(messages, { stage: "doctor-plan", signal });
-    const plan = validateLlmPlan(parsed, request, window);
+    const plan = validateLlmPlan(parsed, request, window, allowedTools);
     if (plan) return { plan: withKnowledgeSteps(plan, request) };
     return {
       plan: fallback,
