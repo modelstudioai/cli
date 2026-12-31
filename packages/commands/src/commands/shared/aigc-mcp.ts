@@ -19,6 +19,7 @@ import {
   ExitCode,
   parseAigcToolResult,
   imageFileToDataUri,
+  redactDataUri,
   isMcpTtsVoice,
   MCP_TTS_VOICES,
   MCP_CALL_SERVICE,
@@ -269,9 +270,10 @@ export function resolveAutoImageInput(source: string): string {
  */
 export function resolveAutoAsrInput(source: string, localize: Localize): string {
   if (/^https?:/i.test(source)) return source;
+  const preview = redactDataUri(source);
   const message = localize({
-    "en-US": `The current model (auto) recognizes audio via Bailian MCP, which only transcribes public http(s) URLs; cannot use "${source}".`,
-    "zh-CN": `当前模型（auto）经百炼 MCP 识别音频，仅支持公网 http(s) URL，无法使用 "${source}"。`,
+    "en-US": `The current model (auto) recognizes audio via Bailian MCP, which only transcribes public http(s) URLs; cannot use "${preview}".`,
+    "zh-CN": `当前模型（auto）经百炼 MCP 识别音频，仅支持公网 http(s) URL，无法使用 "${preview}"。`,
   });
   const hint = localize({
     "en-US":

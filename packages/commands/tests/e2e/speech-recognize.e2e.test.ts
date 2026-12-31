@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { SPEECH_ROUTES } from "./topic-routes.ts";
@@ -56,6 +57,87 @@ describe("e2e: speech recognize", () => {
       };
     }>(stdout);
   }
+
+  test("本地音频预览不上传、不写结果，保留文件格式和异步输入顺序", async () => {
+    const directory = makeE2eOutputDir("speech-preview");
+    const file = join(directory, "clip.mp3");
+    const out = join(directory, "unused.json");
+    writeFileSync(file, "local sample");
+    const calls: string[] = [];
+    const server = http.createServer((request, response) => {
+      calls.push(request.url!);
+      response.writeHead(404).end();
+    });
+    await new Promise<void>((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const { port } = server.address() as AddressInfo;
+      const preview = async (model: string, ...extra: string[]) => {
+        const result = await runCommandInProcess(SPEECH_ROUTES, [
+          "speech",
+          "recognize",
+          "--model",
+          model,
+          "--url",
+          file,
+          ...extra,
+          "--api-key",
+          "sk-placeholder",
+          "--base-url",
+          `http://127.0.0.1:${port}`,
+          "--dry-run",
+          "--output",
+          "json",
+          "--quiet",
+          "--out",
+          out,
+        ]);
+        expect(calls).toEqual([]);
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(existsSync(out)).toBe(false);
+        return JSON.parse(result.stdout).request;
+      };
+      const sync = await preview("qwen-audio-3.0-asr-flash");
+      expect(sync.parameters.format).toBe("mp3");
+      const marker = sync.input.messages[0].content[0].input_audio.data;
+      expect(marker).toContain("pending-upload");
+      const batch = await preview(
+        "fun-asr",
+        "--url",
+        "https://example.com/test.wav",
+        "--url",
+        "data:audio/wav,%01%02",
+      );
+      expect(batch.input.file_urls).toEqual([
+        marker,
+        "https://example.com/test.wav",
+        "data:<omitted>",
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test.each(["qwen3-asr-flash", "qwen3-asr-flash-filetrans", "fun-asr"])(
+    "%s 预览不回显内嵌音频",
+    async (model) => {
+      const result = await runCommandInProcess(SPEECH_ROUTES, [
+        "speech",
+        "recognize",
+        "--model",
+        model,
+        "--url",
+        "data:audio/mp4;codecs=mp4a.40.2;base64,QUJDRA==",
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain("data:audio/mp4;base64,<omitted>");
+      expect(result.stdout + result.stderr).not.toContain("QUJDRA==");
+    },
+  );
 
   test("speech recognize --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(SPEECH_ROUTES, [

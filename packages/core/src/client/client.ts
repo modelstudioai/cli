@@ -32,7 +32,8 @@ import { readSigningProbe } from "../auth/openapi-provider.ts";
 import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
-import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
+import { basename } from "node:path";
+import { imageFileToDataUri, isLocalFile, redactDataUri, resolveFileUrl } from "../files/upload.ts";
 import {
   bailianMcpPath,
   bailianMcpSsePath,
@@ -489,6 +490,16 @@ export class Client {
       return Promise.resolve(imageFileToDataUri(source));
     }
     return this.uploadFile(source, model, opts);
+  }
+
+  /** Preview the request shape without fetching upload credentials or reading audio bytes. */
+  async resolveAsrInput(source: string, model: string): Promise<string> {
+    if (this.deps.settings.dryRun) {
+      return isLocalFile(source)
+        ? `oss://<pending-upload>/${basename(source)}`
+        : redactDataUri(source);
+    }
+    return this.uploadFile(source, model);
   }
 
   usesTokenPlanEndpoint(): boolean {

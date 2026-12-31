@@ -276,8 +276,9 @@ export default defineCommand({
     const vocabulary =
       flags.vocabulary !== undefined ? parseInstantVocabulary(flags.vocabulary) : undefined;
 
-    // Auto-upload local files in parallel
-    const resolvedUrls = await Promise.all(rawUrls.map((url) => ctx.client.uploadFile(url, model)));
+    const resolvedUrls = await Promise.all(
+      rawUrls.map((url) => ctx.client.resolveAsrInput(url, model)),
+    );
 
     if (route.kind === "sync-flash") {
       await handleSyncFlashMode(

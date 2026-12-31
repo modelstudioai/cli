@@ -188,7 +188,8 @@ describe("resolveAutoAsrInput only accepts public http(s) URLs", () => {
     expect(local.message).toContain("./a.wav");
     expect(local.hint).toContain("--model");
     const dataUri = captureUsage(() => resolveAutoAsrInput("data:audio/wav;base64,AA==", zhCN));
-    expect(dataUri.message).toContain("data:audio/wav");
+    expect(dataUri.message).toContain("data:audio/wav;base64,<omitted>");
+    expect(dataUri.message).not.toContain("AA==");
     expect(dataUri.hint).toContain("--model");
   });
 });
