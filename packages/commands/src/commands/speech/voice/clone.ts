@@ -135,6 +135,11 @@ export default defineCommand({
     ...VOICE_RIGHTS_NOTES,
     {
       "en-US":
+        "For qwen-audio-4-tts, use a regular API key and endpoint. Token Plan does not support this model.",
+      "zh-CN": "qwen-audio-4-tts 需要普通 API Key 和对应端点，Token Plan 不支持该模型。",
+    },
+    {
+      "en-US":
         "CosyVoice/Qwen-Audio use model voice-enrollment (create_voice → voice_id). Review status DEPLOYING/OK/UNDEPLOYED — use `speech voice get` / `preview`.",
       "zh-CN":
         "CosyVoice/Qwen-Audio 使用 model=voice-enrollment（create_voice → voice_id）。审核状态 DEPLOYING/OK/UNDEPLOYED — 用 `speech voice get` / `preview`。",
@@ -147,6 +152,7 @@ export default defineCommand({
     },
   ],
   exampleArgs: [
+    "--audio https://example.com/reference.wav --prefix demo --target-model qwen-audio-4-tts --dry-run --output json",
     {
       "en-US":
         "--audio ./reference.wav --prefix demo --target-model cosyvoice-v3-flash --dry-run --output json",
