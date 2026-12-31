@@ -1,7 +1,5 @@
 import {
   defineCommand,
-  resolveOutputDir,
-  generateFilename,
   stripUndefined,
   type CommandContext,
   type CommandOutput,
@@ -17,6 +15,8 @@ import {
   resolveBooleanFlag,
   resolveWatermark,
   resolveImageEditApi,
+  imageOptionsToParameters,
+  assertImageInputs,
   ASYNC_FLAG,
   CONCURRENT_FLAG,
   redactDataUri,
@@ -28,10 +28,9 @@ import {
 } from "bailian-cli-core";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import { onModelError, activationNote } from "../shared/model-activation.ts";
-import { downloadFile } from "bailian-cli-runtime";
-import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
+import { saveImages } from "./results.ts";
+import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { resolveImageSize } from "bailian-cli-runtime";
-import { join } from "path";
 import { BOOL_FLAG_PROMPT_EXTEND_CLI_TRUE, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
   isAutoModel,
@@ -43,6 +42,8 @@ import {
   type Localize,
 } from "../shared/aigc-mcp.ts";
 import { collectTaskImageUrls } from "../shared/task-images.ts";
+import { IMAGE_MODEL_FLAGS, resolveImageModel } from "./shared.ts";
+import { previewMediaUrl, temporaryUploadPreviewOptions } from "../shared/media-preview.ts";
 
 const EDIT_FLAGS = {
   image: {
@@ -60,12 +61,16 @@ const EDIT_FLAGS = {
     description: { "en-US": "Edit instruction text", "zh-CN": "编辑指令文本" },
     required: true,
   },
-  model: {
-    type: "string",
-    valueHint: "<model>",
+  ...IMAGE_MODEL_FLAGS,
+  consistentEdit: {
+    type: "boolean",
+    implicitValue: true,
+    valueHint: "[true|false]",
     description: {
-      "en-US": "Model ID (default: qwen-image-3.0)",
-      "zh-CN": "模型 ID（默认：qwen-image-3.0）",
+      "en-US":
+        "Preserve unedited areas across edits (qwen-image-3.5 only, default: false). Pass the previous output as --image.",
+      "zh-CN":
+        "持续编辑，尽量保持未修改区域一致（仅 qwen-image-3.5，默认关闭）。用 --image 传入上一轮输出。",
     },
   },
   size: {
@@ -90,14 +95,6 @@ const EDIT_FLAGS = {
     description: {
       "en-US": "Random seed for reproducible results",
       "zh-CN": "用于复现结果的随机种子",
-    },
-  },
-  negativePrompt: {
-    type: "string",
-    valueHint: "<text>",
-    description: {
-      "en-US": "Negative prompt to exclude unwanted content",
-      "zh-CN": "负向提示词，用于排除不需要的内容",
     },
   },
   function: {
@@ -156,6 +153,16 @@ export default defineCommand({
   flags: EDIT_FLAGS,
   exampleArgs: [
     {
+      "en-US":
+        '--image ./photo.png --prompt "Red mug on a transparent background" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json',
+      "zh-CN":
+        '--image ./photo.png --prompt "透明背景的红色马克杯" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json',
+    },
+    {
+      "en-US": '--image ./previous.png --prompt "Change only the cup to blue" --consistent-edit',
+      "zh-CN": '--image ./previous.png --prompt "只把杯子改为蓝色" --consistent-edit',
+    },
+    {
       "en-US": '--image ./photo.png --prompt "Replace the background with a beach"',
       "zh-CN": '--image ./photo.png --prompt "将背景替换为海滩"',
     },
@@ -198,6 +205,18 @@ export default defineCommand({
     activationNote("Wan"),
     {
       "en-US":
+        "For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.",
+      "zh-CN":
+        "qwen-image-3.5 使用 --async 时返回 task_ids。用相同的 Profile 执行 image task --task-id <id> --out-dir ./images 获取结果。",
+    },
+    {
+      "en-US":
+        "qwen-image-3.5 accepts 1–10 reference images. For --consistent-edit, use one RGB image to select the base, avoid transparent backgrounds and pass the latest output on each turn.",
+      "zh-CN":
+        "qwen-image-3.5 支持 1 至 10 张参考图。开启 --consistent-edit 时建议只传一张 RGB 图片作为底图，避免要求透明背景，每轮传入上轮的输出图。",
+    },
+    {
+      "en-US":
         'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.',
       "zh-CN":
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。auto 编辑仅支持单个 --image。',
@@ -205,28 +224,27 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    // Normalize --image to string array (supports both single and repeated flags)
-    let rawImages: string[] = [];
-    if (Array.isArray(flags.image)) {
-      rawImages = flags.image;
-    } else if (typeof flags.image === "string") {
-      rawImages = [flags.image];
-    }
-    const prompt = flags.prompt;
+    const { image: rawImages, prompt } = flags;
 
-    const resolvedModel = flags.model || settings.defaultImageModel;
-    if (isAutoModel(resolvedModel)) {
+    const model = resolveImageModel(flags, settings.defaultImageModel, ctx.localize);
+    if (isAutoModel(model)) {
       await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags, rawImages);
       return;
     }
 
-    const model = resolvedModel || "qwen-image-3.0";
-    const route = resolveImageEditApi(model);
+    const route = resolveImageEditApi(model, flags.async);
+    assertImageInputs(rawImages, model, ctx.localize);
 
-    // Auto-upload local files (resolve all images in parallel)
-    const resolvedImages = await Promise.all(
-      rawImages.map((image) => ctx.client.resolveImageInput(image, model)),
-    );
+    // Preview inputs before building any of the edit request shapes. Never upload on dry-run.
+    const previewOptions = settings.dryRun
+      ? {
+          inlineLocalImageAsDataUri: ctx.client.usesTokenPlanEndpoint(),
+          temporaryUpload: temporaryUploadPreviewOptions(ctx.client),
+        }
+      : undefined;
+    const resolvedImages = previewOptions
+      ? rawImages.map((image) => previewMediaUrl(image, previewOptions))
+      : await Promise.all(rawImages.map((image) => ctx.client.resolveImageInput(image, model)));
     const n = flags.n ?? 1;
 
     const promptExtend = resolveBooleanFlag(
@@ -242,6 +260,7 @@ export default defineCommand({
       n,
       seed: flags.seed,
       prompt_extend: promptExtend,
+      ...imageOptionsToParameters(flags),
       watermark,
     };
 
@@ -299,41 +318,8 @@ export default defineCommand({
     stripUndefined(body.parameters as Record<string, unknown>);
 
     if (settings.dryRun) {
-      let previewBody: DashScopeImageRequest = body;
-      if ("messages" in body.input) {
-        previewBody = {
-          ...body,
-          input: {
-            messages: body.input.messages.map((message) => ({
-              ...message,
-              content: message.content.map((item) =>
-                item.image ? { ...item, image: redactDataUri(item.image) } : item,
-              ),
-            })),
-          },
-        };
-      } else if ("images" in body.input) {
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            images: body.input.images?.map((imageUrl) => redactDataUri(imageUrl)),
-          },
-        };
-      } else if ("base_image_url" in body.input) {
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            base_image_url: redactDataUri(body.input.base_image_url),
-            mask_image_url: body.input.mask_image_url
-              ? redactDataUri(body.input.mask_image_url)
-              : undefined,
-          },
-        };
-      }
       ctx.output.result({
-        request: previewBody,
+        request: body,
         mode: route.useSync ? "sync" : "async",
         path: route.path,
       });
@@ -410,7 +396,7 @@ async function handleAutoMcpMode(
       throw new BailianError("Edit completed but no images returned.", ExitCode.GENERAL);
     }
 
-    await saveImages(imageUrls, flags, settings, commandOutput);
+    await saveImages(imageUrls, flags, settings, commandOutput, "edited");
   });
 }
 
@@ -440,7 +426,7 @@ async function handleSyncMode(
     throw new BailianError("Edit completed but no images returned.", ExitCode.GENERAL);
   }
 
-  await saveImages(imageUrls, flags, settings, commandOutput);
+  await saveImages(imageUrls, flags, settings, commandOutput, "edited");
 }
 
 async function handleAsyncMode(
@@ -484,34 +470,5 @@ async function handleAsyncMode(
     throw new BailianError("All tasks completed but no images returned.", ExitCode.GENERAL);
   }
 
-  await saveImages(imageUrls, flags, settings, commandOutput);
-}
-
-async function saveImages(
-  imageUrls: string[],
-  flags: EditFlags,
-  settings: Settings,
-  commandOutput: CommandOutput,
-): Promise<void> {
-  const outDir = resolveOutputDir(settings, {
-    flagDir: flags.outDir,
-    subDir: flags.outDir ? undefined : "images",
-  });
-
-  const prefix = flags.outPrefix || generateFilename("edited", flags.prompt);
-
-  // Parallel download all images
-  const items =
-    imageUrls.length > 1
-      ? imageUrls.map((url, index) => {
-          const filename = `${prefix}_${String(index + 1).padStart(3, "0")}.png`;
-          return { url, destPath: join(outDir, filename) };
-        })
-      : [{ url: imageUrls[0], destPath: join(outDir, `${prefix}.png`) }];
-
-  const saved = await downloadParallel(items, downloadFile, {
-    quiet: settings.quiet || settings.output === "json",
-  });
-
-  commandOutput.result({ urls: imageUrls, saved, total: imageUrls.length });
+  await saveImages(imageUrls, flags, settings, commandOutput, "edited");
 }

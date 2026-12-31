@@ -10,6 +10,7 @@ export {
 } from "./upload.ts";
 export {
   LOCAL_IMAGE_PENDING_ENCODE,
+  assertImageInputs,
   assertLocalImageReadable,
   assertPublicHttpUrl,
   isDataUri,

@@ -7,11 +7,12 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command              | Authentication | Description                                                          |
-| -------------------- | -------------- | -------------------------------------------------------------------- |
-| `bl image edit`      | API Key        | Edit an existing image with text instructions (Qwen-Image / Wan 2.7) |
-| `bl image generate`  | API Key        | Generate images (Qwen-Image / wan2.x)                                |
-| `bl image translate` | API Key        | Translate text in an image (Qwen-MT-Image)                           |
+| Command              | Authentication | Description                                                           |
+| -------------------- | -------------- | --------------------------------------------------------------------- |
+| `bl image edit`      | API Key        | Edit an existing image with text instructions (Qwen-Image / Wan 2.7)  |
+| `bl image generate`  | API Key        | Generate images (Qwen-Image / wan2.x)                                 |
+| `bl image task`      | API Key        | Check an asynchronous image task and optionally save completed images |
+| `bl image translate` | API Key        | Translate text in an image (Qwen-MT-Image)                            |
 
 ## Command details
 
@@ -26,32 +27,47 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                                                       |
-| --------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------- |
-| `--image <url>`             | array   | yes      | Source image URL or local file path (repeatable for multi-image merge)                            |
-| `--prompt <text>`           | string  | yes      | Edit instruction text                                                                             |
-| `--model <model>`           | string  | no       | Model ID (default: qwen-image-3.0)                                                                |
-| `--size <W*H>`              | string  | no       | Output image size: ratio (3:4, 16:9) or pixels (2048*2048)                                        |
-| `--n <count>`               | number  | no       | Number of images (default: 1, max: 6)                                                             |
-| `--seed <n>`                | number  | no       | Random seed for reproducible results                                                              |
-| `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                       |
-| `--function <name>`         | string  | no       | wanx*-imageedit function (default: description_edit). Examples: stylization_all, description_edit |
-| `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to use CLI default (true).                           |
-| `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).        |
-| `--out-dir <dir>`           | string  | no       | Download images to directory                                                                      |
-| `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: edited)                                                                 |
-| `--async`                   | switch  | no       | Return async task id without waiting                                                              |
-| `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                              |
-| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 3)                                                        |
-| `--api-key <key>`           | string  | no       | API key                                                                                           |
-| `--base-url <url>`          | string  | no       | API base URL                                                                                      |
+| Flag                                   | Type    | Required | Description                                                                                                       |
+| -------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--image <url>`                        | array   | yes      | Source image URL or local file path (repeatable for multi-image merge)                                            |
+| `--prompt <text>`                      | string  | yes      | Edit instruction text                                                                                             |
+| `--model <model>`                      | string  | no       | Model ID (default: qwen-image-3.5)                                                                                |
+| `--force-rgba [true\|false]`           | boolean | no       | Force RGBA output (3.5 only). Cannot be enabled with consistent editing.                                          |
+| `--prompt-extend-mode <direct\|agent>` | string  | no       | Prompt rewrite mode (3.5, default: agent). Requires prompt extension.                                             |
+| `--enable-thinking <true\|false>`      | boolean | no       | Enable thinking during prompt rewriting (3.5, default: true).                                                     |
+| `--response-format <url\|b64_json>`    | string  | no       | 3.5 output (default: url). b64_json returns a data URL for one synchronous image.                                 |
+| `--negative-prompt <text>`             | string  | no       | Negative prompt. Use --model qwen-image-3.0 for this option with Qwen-Image. The 3.5 default does not support it. |
+| `--consistent-edit [true\|false]`      | boolean | no       | Preserve unedited areas across edits (qwen-image-3.5 only, default: false). Pass the previous output as --image.  |
+| `--size <W*H>`                         | string  | no       | Output image size: ratio (3:4, 16:9) or pixels (2048*2048)                                                        |
+| `--n <count>`                          | number  | no       | Number of images (default: 1, max: 6)                                                                             |
+| `--seed <n>`                           | number  | no       | Random seed for reproducible results                                                                              |
+| `--function <name>`                    | string  | no       | wanx*-imageedit function (default: description_edit). Examples: stylization_all, description_edit                 |
+| `--prompt-extend <bool>`               | boolean | no       | Enable prompt extend (true/false). Omit flag to use CLI default (true).                                           |
+| `--watermark <bool>`                   | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                        |
+| `--out-dir <dir>`                      | string  | no       | Download images to directory                                                                                      |
+| `--out-prefix <prefix>`                | string  | no       | Filename prefix (default: edited)                                                                                 |
+| `--async`                              | switch  | no       | Return async task id without waiting                                                                              |
+| `--concurrent <n>`                     | number  | no       | Run N parallel requests (default: 1)                                                                              |
+| `--poll-interval <seconds>`            | number  | no       | Polling interval when waiting (default: 3)                                                                        |
+| `--api-key <key>`                      | string  | no       | API key                                                                                                           |
+| `--base-url <url>`                     | string  | no       | API base URL                                                                                                      |
 
 #### Notes
 
 - Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
+- For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.
+- qwen-image-3.5 accepts 1–10 reference images. For --consistent-edit, use one RGB image to select the base, avoid transparent backgrounds and pass the latest output on each turn.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.
 
 #### Examples
+
+```bash
+bl image edit --image ./photo.png --prompt "Red mug on a transparent background" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json
+```
+
+```bash
+bl image edit --image ./previous.png --prompt "Change only the cup to blue" --consistent-edit
+```
 
 ```bash
 bl image edit --image ./photo.png --prompt "Replace the background with a beach"
@@ -96,30 +112,39 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                                                                              |
-| --------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `--prompt <text>`           | string  | yes      | Image description                                                                                                        |
-| `--model <model>`           | string  | no       | Model ID (default: qwen-image-3.0)                                                                                       |
-| `--size <W*H>`              | string  | no       | Image size: ratio (3:4, 16:9, 1:1) or pixels (2048*2048)                                                                 |
-| `--n <count>`               | number  | no       | Number of images per request (default: 1, max: 6)                                                                        |
-| `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                  |
-| `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                                              |
-| `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag: true for qwen-image sync; parameter omitted on async models (API default). |
-| `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                               |
-| `--async`                   | switch  | no       | Return async task id without waiting                                                                                     |
-| `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                     |
-| `--out-dir <dir>`           | string  | no       | Download images to directory                                                                                             |
-| `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: image)                                                                                         |
-| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 3)                                                                               |
-| `--api-key <key>`           | string  | no       | API key                                                                                                                  |
-| `--base-url <url>`          | string  | no       | API base URL                                                                                                             |
+| Flag                                   | Type    | Required | Description                                                                                                              |
+| -------------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--prompt <text>`                      | string  | yes      | Image description                                                                                                        |
+| `--model <model>`                      | string  | no       | Model ID (default: qwen-image-3.5)                                                                                       |
+| `--force-rgba [true\|false]`           | boolean | no       | Force RGBA output (3.5 only). Cannot be enabled with consistent editing.                                                 |
+| `--prompt-extend-mode <direct\|agent>` | string  | no       | Prompt rewrite mode (3.5, default: agent). Requires prompt extension.                                                    |
+| `--enable-thinking <true\|false>`      | boolean | no       | Enable thinking during prompt rewriting (3.5, default: true).                                                            |
+| `--response-format <url\|b64_json>`    | string  | no       | 3.5 output (default: url). b64_json returns a data URL for one synchronous image.                                        |
+| `--negative-prompt <text>`             | string  | no       | Negative prompt. Use --model qwen-image-3.0 for this option with Qwen-Image. The 3.5 default does not support it.        |
+| `--size <W*H>`                         | string  | no       | Image size: ratio (3:4, 16:9, 1:1) or pixels (2048*2048)                                                                 |
+| `--n <count>`                          | number  | no       | Number of images per request (default: 1, max: 6)                                                                        |
+| `--seed <n>`                           | number  | no       | Random seed for reproducible generation                                                                                  |
+| `--prompt-extend <bool>`               | boolean | no       | Enable prompt extend (true/false). Omit flag: true for qwen-image sync; parameter omitted on async models (API default). |
+| `--watermark <bool>`                   | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                               |
+| `--async`                              | switch  | no       | Return async task id without waiting                                                                                     |
+| `--concurrent <n>`                     | number  | no       | Run N parallel requests (default: 1)                                                                                     |
+| `--out-dir <dir>`                      | string  | no       | Download images to directory                                                                                             |
+| `--out-prefix <prefix>`                | string  | no       | Filename prefix (default: image)                                                                                         |
+| `--poll-interval <seconds>`            | number  | no       | Polling interval when waiting (default: 3)                                                                               |
+| `--api-key <key>`                      | string  | no       | API key                                                                                                                  |
+| `--base-url <url>`                     | string  | no       | API base URL                                                                                                             |
 
 #### Notes
 
 - Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
+- For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 
 #### Examples
+
+```bash
+bl image generate --prompt "Red mug on a transparent background" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json
+```
 
 ```bash
 bl image generate --prompt "A cat in a spacesuit on Mars"
@@ -163,6 +188,38 @@ bl image generate --prompt "Pro quality" --model qwen-image-2.0-pro
 
 ```bash
 bl image generate --prompt "Product shots" --n 2 --concurrent 3  # 6 images in parallel
+```
+
+### `bl image task`
+
+| Field              | Value                                                                 |
+| ------------------ | --------------------------------------------------------------------- |
+| **Name**           | `image task`                                                          |
+| **Description**    | Check an asynchronous image task and optionally save completed images |
+| **Authentication** | API Key                                                               |
+| **Usage**          | `bl image task --task-id <id> [--out-dir <dir>]`                      |
+
+#### Flags
+
+| Flag               | Type   | Required | Description                                              |
+| ------------------ | ------ | -------- | -------------------------------------------------------- |
+| `--task-id <id>`   | string | yes      | Task ID returned by image generate or image edit --async |
+| `--out-dir <dir>`  | string | no       | Save images here when the task succeeds                  |
+| `--api-key <key>`  | string | no       | API key                                                  |
+| `--base-url <url>` | string | no       | API base URL                                             |
+
+#### Notes
+
+- Use the same Profile and endpoint as submission. This checks once. Query the same ID again while pending or running.
+
+#### Examples
+
+```bash
+bl image task --task-id <id> --output json
+```
+
+```bash
+bl image task --task-id <id> --out-dir ./images
 ```
 
 ### `bl image translate`

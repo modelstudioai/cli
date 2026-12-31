@@ -28,7 +28,12 @@ import { readSigningProbe } from "../auth/openapi-provider.ts";
 import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
-import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
+import {
+  assertTemporaryUploadSupported,
+  imageFileToDataUri,
+  isLocalFile,
+  resolveFileUrl,
+} from "../files/upload.ts";
 import {
   bailianMcpPath,
   bailianMcpSsePath,
@@ -457,6 +462,10 @@ export class Client {
       return Promise.resolve(imageFileToDataUri(source));
     }
     return this.uploadFile(source, model, opts);
+  }
+
+  assertTemporaryUploadSupported(): void {
+    assertTemporaryUploadSupported(this.baseUrl, this.deps.apiCred?.token);
   }
 
   usesTokenPlanEndpoint(): boolean {

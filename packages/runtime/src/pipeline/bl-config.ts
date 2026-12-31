@@ -1,5 +1,6 @@
 import {
   Client,
+  DEFAULT_IMAGE_MODEL,
   buildSources,
   buildSettings,
   resolveApiKey,
@@ -21,7 +22,7 @@ export interface PipelineEnv {
 export const PIPELINE_WATERMARK_STEPS = new Set(["image/generate", "image/edit", "video/generate"]);
 
 /**
- * Fill Profile watermark into a planned/executed step input.
+ * Show the effective image model and Profile watermark in a planned step.
  * Explicit step `watermark` wins; otherwise use Settings (file → default true).
  */
 export function applyProfileWatermarkToStepInput(
@@ -29,8 +30,15 @@ export function applyProfileWatermarkToStepInput(
   input: Record<string, unknown>,
   settings: Settings,
 ): Record<string, unknown> {
-  if (!PIPELINE_WATERMARK_STEPS.has(stepType) || input.watermark !== undefined) return input;
-  return { ...input, watermark: settings.watermark };
+  if (!PIPELINE_WATERMARK_STEPS.has(stepType)) return input;
+  const image = stepType === "image/generate" || stepType === "image/edit";
+  return {
+    ...input,
+    ...(image && input.model === undefined
+      ? { model: settings.defaultImageModel || DEFAULT_IMAGE_MODEL }
+      : {}),
+    ...(input.watermark === undefined ? { watermark: settings.watermark } : {}),
+  };
 }
 
 /**

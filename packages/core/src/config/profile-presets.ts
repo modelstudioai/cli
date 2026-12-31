@@ -1,3 +1,5 @@
+export const DEFAULT_IMAGE_MODEL = "qwen-image-3.5";
+
 interface ModelProfilePreset {
   baseUrl: string;
   defaultTextModel: string;
@@ -19,7 +21,7 @@ const MODEL_PROFILE_PRESETS: Readonly<Record<string, ModelProfilePreset>> = {
     defaultVideoModel: "happywan",
     defaultImageToVideoModel: "happywan",
     defaultReferenceToVideoModel: "happywan",
-    defaultImageModel: "wan2.7-image",
+    defaultImageModel: DEFAULT_IMAGE_MODEL,
     defaultSpeechModel: "qwen-audio-3.0-tts-plus",
     defaultSpeechRecognitionModel: "qwen-audio-3.0-asr-flash",
     apiKeyCapabilities: [
@@ -27,6 +29,7 @@ const MODEL_PROFILE_PRESETS: Readonly<Record<string, ModelProfilePreset>> = {
       "vision.describe",
       "image.generate",
       "image.edit",
+      "image.task",
       "speech.recognize",
       "speech.synthesize",
       "video.generate",
