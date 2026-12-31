@@ -22,7 +22,7 @@ function runCliIsolated(args: string[]) {
   });
 }
 
-describe("e2e: music/video task get deprecation", () => {
+describe("e2e: image/music/video task deprecation", () => {
   test.each([
     ["music", "task", "get"],
     ["video", "task", "get"],
@@ -30,6 +30,13 @@ describe("e2e: music/video task get deprecation", () => {
     const help = captureRegistryHelp(registry, [...path]);
     expect(help).toMatch(/Deprecated soon|即将废弃/);
     expect(help).toContain("task get");
+  });
+
+  test("image task help is marked deprecated soon and points to task get", () => {
+    const help = captureRegistryHelp(registry, ["image", "task"]);
+    expect(help).toMatch(/Deprecated soon|即将废弃/);
+    expect(help).toContain("task get");
+    expect(help).not.toContain("--out-dir");
   });
 
   test("task get help is not deprecated", () => {
@@ -46,6 +53,22 @@ describe("e2e: music/video task get deprecation", () => {
       "task-123",
       "--base-url",
       "https://ws-demo.cn-beijing.maas.aliyuncs.com",
+      "--dry-run",
+      "--output",
+      "text",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toMatch(/deprecated soon|即将废弃/i);
+    expect(result.stderr).toContain("task get");
+    expect(result.stderr).not.toMatch(/Warning:\s*Warning:|警告:\s*警告：/);
+  });
+
+  test("image task --dry-run warns once on stderr in text mode", async () => {
+    const result = await runCliIsolated([
+      "image",
+      "task",
+      "--task-id",
+      "task-123",
       "--dry-run",
       "--output",
       "text",
@@ -89,6 +112,23 @@ describe("e2e: music/video task get deprecation", () => {
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toMatch(/DEPRECATED_SOON_COMMAND|deprecated soon|即将废弃/i);
     expect(result.stderr).not.toMatch(/Warning:\s*Warning:|警告：.*警告：/);
+    const data = parseStdoutJson<{ task_id: string }>(result.stdout);
+    expect(data.task_id).toBe("task-123");
+    expect(result.stdout).not.toMatch(/deprecated/i);
+  });
+
+  test("image task --dry-run keeps stdout JSON clean", async () => {
+    const result = await runCliIsolated([
+      "image",
+      "task",
+      "--task-id",
+      "task-123",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toMatch(/DEPRECATED_SOON_COMMAND|deprecated soon|即将废弃/i);
     const data = parseStdoutJson<{ task_id: string }>(result.stdout);
     expect(data.task_id).toBe("task-123");
     expect(result.stdout).not.toMatch(/deprecated/i);

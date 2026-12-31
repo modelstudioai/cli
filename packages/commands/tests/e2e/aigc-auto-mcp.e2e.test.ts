@@ -276,6 +276,11 @@ describe("e2e: aigc auto → mcp", () => {
       /--seed/,
     ],
     [
+      "image generate --force-rgba",
+      ["image", "generate", "--model", "auto", "--prompt", "x", "--force-rgba"],
+      /--force-rgba/,
+    ],
+    [
       "image edit --size",
       [
         "image",

@@ -13,7 +13,7 @@ Use this index for the skill-scoped quick index and global flags.
 | ----------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `bl image edit`               | API Key        | Edit an existing image with text instructions (Qwen-Image / Wan 2.7)                                                  | [image.md](image.md)   |
 | `bl image generate`           | API Key        | Generate images (Qwen-Image / wan2.x)                                                                                 | [image.md](image.md)   |
-| `bl image task`               | API Key        | Check an asynchronous image task and optionally save completed images                                                 | [image.md](image.md)   |
+| `bl image task`               | API Key        | [Deprecated soon] Query async task status                                                                             | [image.md](image.md)   |
 | `bl image translate`          | API Key        | Translate text in an image (Qwen-MT-Image)                                                                            | [image.md](image.md)   |
 | `bl music edit`               | API Key        | Edit existing music with HappyShrimp 2.0                                                                              | [music.md](music.md)   |
 | `bl music generate`           | API Key        | Generate music from text with HappyShrimp 2.0                                                                         | [music.md](music.md)   |

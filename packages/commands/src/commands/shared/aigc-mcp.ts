@@ -84,6 +84,10 @@ const MCP_INCOMPATIBLE_FLAGS: Record<AigcMcpOperation, readonly IncompatibleFlag
   imageGen: [
     valueFlag("seed", "--seed"),
     valueFlag("watermark", "--watermark"),
+    valueFlag("forceRgba", "--force-rgba"),
+    valueFlag("promptExtendMode", "--prompt-extend-mode"),
+    valueFlag("enableThinking", "--enable-thinking"),
+    valueFlag("responseFormat", "--response-format"),
     switchFlag("async", "--async"),
   ],
   imageEdit: [
@@ -93,6 +97,11 @@ const MCP_INCOMPATIBLE_FLAGS: Record<AigcMcpOperation, readonly IncompatibleFlag
     valueFlag("function", "--function"),
     valueFlag("promptExtend", "--prompt-extend"),
     valueFlag("watermark", "--watermark"),
+    valueFlag("forceRgba", "--force-rgba"),
+    valueFlag("consistentEdit", "--consistent-edit"),
+    valueFlag("promptExtendMode", "--prompt-extend-mode"),
+    valueFlag("enableThinking", "--enable-thinking"),
+    valueFlag("responseFormat", "--response-format"),
     switchFlag("async", "--async"),
   ],
   videoTextToVideo: [

@@ -43,6 +43,28 @@ describe("e2e: image edit", () => {
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--consistent-edit");
     expect(stderr).toContain("qwen-image-3.5");
+    expect(stderr).toContain("--no-download");
+  });
+
+  test("qwen-image-3.5 --async dry-run 走异步图片生成接口", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "edit",
+      "--image",
+      "https://example.com/source.png",
+      "--prompt",
+      "Change the cup",
+      "--async",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "async",
+      path: "/api/v1/services/aigc/image-generation/generation",
+      request: { model: "qwen-image-3.5" },
+    });
   });
 
   test("qwen-image-3.5 同步编辑预演保留图片顺序、比例和显式关闭改写", async () => {
@@ -166,7 +188,28 @@ describe("e2e: image edit", () => {
     expect(result.stdout).toContain("data:image/png;base64,<omitted>");
   });
 
-  test("image task 预演不访问任务或下载结果", async () => {
+  test("image task --help 正常退出", async () => {
+    const { stderr, exitCode } = await runCommandHelp(IMAGE_ROUTES, ["image", "task", "--help"]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/task|get|--task-id/i);
+    expect(stderr).not.toContain("--out-dir");
+  });
+
+  test("image task 预演仅回显 task_id 且不访问任务", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "task",
+      "--task-id",
+      "example",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toEqual({ task_id: "example" });
+  });
+
+  test("image task 不再接受 --out-dir", async () => {
     const result = await runCommandInProcess(IMAGE_ROUTES, [
       "image",
       "task",
@@ -178,11 +221,8 @@ describe("e2e: image edit", () => {
       "--output",
       "json",
     ]);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(parseStdoutJson(result.stdout)).toMatchObject({
-      task_id: "example",
-      path: "/api/v1/tasks/example",
-    });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toMatch(/--out-dir|unknown|未知/i);
   });
 
   test("image edit --dry-run 接受 async 模型的 --async 与 --concurrent", async () => {

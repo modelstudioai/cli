@@ -568,7 +568,7 @@ export const commands: Record<string, AnyCommand> = {
   "omni translate": omniTranslate,
   "image generate": imageGenerate,
   "image edit": imageEdit,
-  "image task": imageTask,
+  "image task": deprecatedCommand(imageTask, "task get", { soon: true }),
   "image translate": imageTranslate,
   "music generate": musicGenerate,
   "music ref": musicRef,

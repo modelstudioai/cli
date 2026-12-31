@@ -225,9 +225,9 @@ export default defineCommand({
     activationNote("Wan"),
     {
       "en-US":
-        "For qwen-image-3.5, --async returns task_ids. Retrieve the result with image task --task-id <id>, or with task get / task download, using the same Profile.",
+        "For qwen-image-3.5, --async returns task_ids. Retrieve results with task get / task download using the same Profile. image task remains as a soon-deprecated query alias.",
       "zh-CN":
-        "qwen-image-3.5 使用 --async 时返回 task_ids。用相同的 Profile 执行 image task --task-id <id>，或 task get / task download 获取结果。",
+        "qwen-image-3.5 使用 --async 时返回 task_ids。用相同的 Profile 执行 task get / task download 获取结果。image task 仍作为即将废弃的查询别名保留。",
     },
     {
       "en-US":
@@ -275,15 +275,15 @@ export default defineCommand({
       rawImages = [flags.image];
     }
 
+    if (isAutoModel(flags.model || settings.defaultImageModel)) {
+      await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags, rawImages);
+      return;
+    }
     const model = resolveImageModel(
       { ...flags, image: rawImages },
       settings.defaultImageModel,
       ctx.localize,
     );
-    if (isAutoModel(model)) {
-      await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags, rawImages);
-      return;
-    }
 
     // --async only returns task IDs and ignores delivery flags.
     const planDelivery = (): ImageDeliveryPlan =>

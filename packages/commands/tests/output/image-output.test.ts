@@ -167,15 +167,13 @@ beforeEach(async () => {
   origin = `http://127.0.0.1:${address.port}`;
 });
 
-test("image task passes through service failure and never downloads an unsuccessful task", async () => {
+test("image task queries a failed task and never downloads", async () => {
   scenario = "task-failed";
-  const result = await invoke(
-    imageTask,
-    { taskId: "task-1", outDir: directory },
-    { format: "json", quiet: true },
-  );
-  expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stderr).error.message).toBe("Original task failure");
+  const result = await invoke(imageTask, { taskId: "task-1" }, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect(data.task_status).toBe("FAILED");
+  expect(data.message).toBe("Original task failure");
   expect(downloads).toBe(0);
 });
 
@@ -341,19 +339,14 @@ test("image edit validates all local references before any upload or submission"
   expect(requests).toHaveLength(0);
 });
 
-test("image task retrieves choices and saves images without submitting a new task", async () => {
-  const result = await invoke(
-    imageTask,
-    { taskId: "task-1", outDir: directory },
-    { format: "json", quiet: true },
-  );
+test("image task queries a succeeded task without submitting or downloading", async () => {
+  const result = await invoke(imageTask, { taskId: "task-1" }, { format: "json", quiet: true });
   expect(result.exitCode, result.stderr).toBe(0);
   expect(requests).toMatchObject([{ method: "GET", path: "/api/v1/tasks/task-1" }]);
   const data = JSON.parse(result.stdout);
   expect(data.task_status).toBe("SUCCEEDED");
-  expect(data.urls).toHaveLength(1);
-  expect(readFileSync(data.saved[0], "utf8")).toBe("payload");
-  expect(downloads).toBe(1);
+  expect(data.artifacts).toHaveLength(1);
+  expect(downloads).toBe(0);
 });
 
 for (const entry of commands) {
