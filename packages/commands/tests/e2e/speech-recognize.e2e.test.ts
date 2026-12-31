@@ -112,7 +112,7 @@ describe("e2e: speech recognize", () => {
       expect(batch.input.file_urls).toEqual([
         marker,
         "https://example.com/test.wav",
-        "data:<omitted>",
+        "data:audio/wav,<omitted>",
       ]);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -128,7 +128,7 @@ describe("e2e: speech recognize", () => {
         "--model",
         model,
         "--url",
-        "data:audio/mp4;codecs=mp4a.40.2;base64,QUJDRA==",
+        "  data:audio/mp4;codecs=mp4a.40.2;base64,QUJDRA==",
         "--dry-run",
         "--output",
         "json",
@@ -138,6 +138,23 @@ describe("e2e: speech recognize", () => {
       expect(result.stdout + result.stderr).not.toContain("QUJDRA==");
     },
   );
+
+  test("非 Base64 音频预览保留格式但不输出内容", async () => {
+    const result = await runCommandInProcess(SPEECH_ROUTES, [
+      "speech",
+      "recognize",
+      "--model",
+      "fun-asr-flash",
+      "--url",
+      "data:audio/mpeg,%01%02",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).request.parameters.format).toBe("mp3");
+    expect(result.stdout + result.stderr).not.toContain("%01%02");
+  });
 
   test("speech recognize --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(SPEECH_ROUTES, [

@@ -225,9 +225,12 @@ export function audioFileToDataUri(filePath: string): string {
  * Accepts optional Data URI parameters (codecs, charset, …) before `;base64,`.
  */
 export function redactDataUri(input: string): string {
-  if (!/^data:/i.test(input)) return input;
-  const match = /^data:([^;,]+);(?:[^,]*;)?base64,/i.exec(input);
-  return match ? `data:${match[1]};base64,<omitted>` : "data:<omitted>";
+  const value = input.trimStart();
+  if (!/^data:/i.test(value)) return input;
+  const match = /^data:([\w.+-]+\/[\w.+-]+)(;[^,]*)?,/i.exec(value);
+  if (!match) return "data:<omitted>";
+  const encoding = /;base64$/i.test(match[2] ?? "") ? ";base64" : "";
+  return `data:${match[1]}${encoding},<omitted>`;
 }
 
 /** Return the audio MIME for a local path, or undefined when the extension is unsupported. */
