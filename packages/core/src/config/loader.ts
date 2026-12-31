@@ -391,6 +391,8 @@ export async function deleteConfigProfile(
  * 必填 boolean,收 Partial 让 pipeline 等无 flag 场景传 {} 即可。
  */
 export interface ResolutionSources {
+  /** Selected for this legacy command only, never persisted or used for Console access. */
+  legacyWorkspaceId?: string;
   /** Region requested for this model service only. */
   modelRegion?: string;
   flags: Partial<SourceFlags>;

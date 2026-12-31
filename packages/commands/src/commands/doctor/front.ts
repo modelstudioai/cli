@@ -37,6 +37,7 @@ export default defineCommand({
     "zh-CN": "一条消息完成百炼诊断：问题咨询、错误码与服务端报错",
   },
   auth: "apiKey",
+  legacyWorkspace: true,
   optionalConsole: true,
   requiresApiKey: (flags, positionals) =>
     hasRoutableError(flags.message ?? positionals?.question ?? "") ? "optional" : true,

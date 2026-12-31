@@ -384,7 +384,11 @@ bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.
 bl auth login --api-key "sk-sp-..."
 ```
 
-Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. In `bl config show`, `base_url` is the stored URL and `effective_base_url` is the resolved model credential URL, or `null` for incomplete credentials. A legacy Profile with a key but no URL or binding uses the regional trial endpoint. `BAILIAN_WORKSPACE_ID` and the saved `workspace_id` apply to Console, OpenAPI and automatic key creation only. They never select a gateway or supply workspace metadata for an existing key. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
+Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile.
+
+**Upgrading an older Profile** — Commands that previously used a workspace, including Knowledge and Memory, can reuse a saved ordinary key with a missing URL or an old public default. They prefer the key’s bound endpoint, then derive an endpoint from the same Profile’s `workspace_id`. The CLI reports the compatibility address and keeps your settings unchanged. A key alone still uses regional trial. Save the key’s workspace Base URL to pin the destination.
+
+In `bl config show`, `base_url` is the stored value and `effective_base_url` is the general model endpoint, or `null` for incomplete credentials. Check the command’s migration notice for the actual workspace endpoint. Requests never retry on another gateway.
 
 Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` to see a Session's lifetime totals. Omit `--base-url` to use the endpoint saved with your key. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 

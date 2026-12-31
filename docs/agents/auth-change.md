@@ -63,7 +63,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 | 登录或通过参数传入普通 Key | `--api-key` 必须配 `--base-url`，避免新 Key 发往旧代理                                                                               |
 | 配置普通 Key               | `config set --key api_key --value <key> --base-url <url>` 一次写入两项，不继承旧地址。单独修改 `base_url` 仍允许。预览和保存都要脱敏 |
 | 环境变量传入普通 Key       | 必须同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。单传 `--base-url` 不能补齐                                                 |
-| Profile 已存普通 Key       | `--base-url` > `DASHSCOPE_BASE_URL` > `base_url` > 同一 Key 的绑定端点或空间 > 地域 trial。保留旧公共地址，不查 Console              |
+| Profile 已存普通 Key       | `--base-url` > `DASHSCOPE_BASE_URL` > `base_url` > 同一 Key 的绑定端点或空间 > 地域 trial。旧空间命令有以下兼容规则，不查 Console    |
 | 订阅 Key（`sk-sp-`）       | 地址可选。缺省时登录校验套餐候选地址，临时注入时使用套餐预设，不借用低优先级地址                                                     |
 | 缺 Key                     | 只有地址时提示补 Key。两者都缺才可能[自动建 Key](#自动创建普通-key)                                                                  |
 
@@ -79,6 +79,12 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 runtime 负责输出废弃参数和 Profile 回退提示。需要确认时合并到 `notices`，鉴权或预查失败时先输出尚未展示的提示，再透传原错误。业务命令不要重复输出。
 
+#### 旧版空间命令的兼容范围
+
+- 旧版按空间选址的命令可在 [公共鉴权层](../../packages/core/src/auth/resolver.ts) 复用同一 Profile 的普通 Key 和 `workspace_id`。仅限没有保存地址或保存了官方旧公共地址的情况。优先使用该 Key 的绑定地址或空间，旧公共地址保留原地域。显式传入地址、代理、trial、Token Plan 和独立服务地址不参与。Profile 回退后只读实际提供 Key 的配置。
+- `legacyWorkspace` 标记随历史空间参数声明，供知识库、记忆、连接器、MCP 管理、云端 Skill、安全中心、沙箱、ParseX、决策、语音生成及部分 Managed Agent 命令复用。音乐、Prime、HappyWan 和 `doctor ask`（预填工单分类）由命令声明适用范围。常规对话、训练、鉴权诊断和新命令不启用。业务只消费 Client，不拼地址。
+- 首次请求前完成选址，确认、预览和执行使用同一地址。触发兼容时提示 `LEGACY_WORKSPACE_ENDPOINT`，不回写、不换网关重试。`config show` 展示通用地址。回归见[旧配置测试](../../packages/commands/tests/e2e/legacy-workspace.e2e.test.ts)。
+
 #### 空间 ID 的三种用途
 
 同一 Profile 的模型 Key、OAuth、AK/SK 可能属于不同账号。控制台选 B、模型地址指向 A 时，对话仍发往 A。
@@ -87,7 +93,7 @@ runtime 负责输出废弃参数和 Profile 回退提示。需要确认时合并
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 模型选址 | 新命令只用 `--base-url`。历史命令的 [WORKSPACE_FLAG](../../packages/commands/src/commands/shared/workspace.ts) 由[解析器](../../packages/runtime/src/args.ts) 提示废弃并丢弃，`text chat --workspace-id B` 仍请求 A |
 | 资源归属 | 读 `ctx.client.modelWorkspaceId`。知识库进度保留 `RESOURCE_WORKSPACE_FLAG`，`knowledge init --workspace-id B` 与 A 冲突时[报错](../../packages/runtime/src/middleware.ts)                                           |
-| 控制面   | Console 读 `settings.workspaceId`，OpenAPI 按接口声明参数。`BAILIAN_WORKSPACE_ID` 和 Profile `workspace_id` 可参与首次建 Key 选空间，不重定向已有 Key                                                               |
+| 控制面   | Console 读 `settings.workspaceId`，OpenAPI 按接口声明参数。`BAILIAN_WORKSPACE_ID` 和 Profile `workspace_id` 可参与首次建 Key 选空间。仅上述旧配置兼容会读取已有 Key 同一 Profile 的 `workspace_id`                  |
 
 保存 Base URL，因为代理地址无法从空间 ID 还原，专属域名前缀也可能与真实 ID 不同。core 在绑定端点或同地域旧公共、trial 上可复用当前 Key 的 `_model_key_origin`。业务代码不要拆域名或把 `trial`、`token-plan` 当作空间 ID。
 

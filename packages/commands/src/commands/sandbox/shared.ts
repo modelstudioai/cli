@@ -60,9 +60,9 @@ export const SANDBOX_NOTES: LocalizedText[] = [
   },
   {
     "en-US":
-      "Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.",
+      "Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.",
     "zh-CN":
-      "沙箱沿用 CLI 模型网关，接口路径为 /api/v1/agentstudio/sandbox。已保存的普通 API Key 若未配置 Base URL 且未绑定空间，CLI 使用对应地域的 trial 网关。",
+      "沙箱接口路径为 /api/v1/agentstudio/sandbox。旧配置未填地址或保存了旧公共地址时，优先使用同一配置中的工作空间。只存普通 Key 时使用所在地域的 trial 网关。",
   },
   {
     "en-US": "The service checks whether this endpoint supports Sandbox.",

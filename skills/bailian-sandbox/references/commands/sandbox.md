@@ -51,7 +51,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -98,7 +98,7 @@ bl sandbox connect --sandbox-id sbx-xxx --show-credentials --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -147,7 +147,7 @@ bl sandbox create --template-id tpl-xxx --show-credentials --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -226,7 +226,7 @@ bl sandbox file upload --path ./notes.txt --filename notes.txt --mime-type text/
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -265,7 +265,7 @@ bl sandbox get --sandbox-id sbx-xxx --show-credentials --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -339,7 +339,7 @@ bl sandbox official-images --quiet
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -378,7 +378,7 @@ bl sandbox pause --sandbox-id sbx-xxx --dry-run --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -415,7 +415,7 @@ bl sandbox resume --sandbox-id sbx-xxx --show-credentials --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -467,7 +467,7 @@ bl sandbox template build-status --template-id tpl-xxx --build-id build-xxx --ou
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -522,7 +522,7 @@ bl sandbox template create --name browser --cpu-count 4 --memory-mb 8192 --dry-r
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -560,7 +560,7 @@ bl sandbox template delete --template-id tpl-xxx --yes
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -597,7 +597,7 @@ bl sandbox template get --template-id tpl-xxx --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.
@@ -649,7 +649,7 @@ bl sandbox template list --limit 100 --output json
 #### Notes
 
 - Auth: uses a Bailian API Key as an Authorization Bearer token; no E2B key is sent.
-- Sandbox uses the CLI model gateway at /api/v1/agentstudio/sandbox. For a saved ordinary API key without a Base URL or workspace binding, the CLI uses the regional trial gateway.
+- Sandbox uses /api/v1/agentstudio/sandbox. For a saved key with no address or an old public default, the CLI uses the Profile workspace if available. A key alone uses regional trial.
 - The service checks whether this endpoint supports Sandbox.
 - Sandbox is currently available in cn-beijing only and requires prior SLR authorization.
 - Global --timeout limits HTTP requests and total template-build polling; --instance-timeout maps to the Sandbox API lifetime field.

@@ -383,7 +383,11 @@ bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.
 bl auth login --api-key "sk-sp-..."
 ```
 
-命令行传入普通 Key 时需同时提供 `--api-key` 和 `--base-url`。脚本中同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。旧配置保留原地址。`bl config show` 的 `base_url` 是已保存地址，`effective_base_url` 是当前模型凭证解析出的地址，凭证不全时为 `null`。旧 Profile 有 Key 但没有地址和绑定记录时使用所在地域的 trial 入口。`BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id` 仅用于 Console、OpenAPI 和自动建 Key。已有 Key 的模型地址和空间归属不读取这两个配置。请求失败后直接报错。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间，手动导入的模型地址独立保存。
+普通 Key 使用 `--api-key` 和 `--base-url`，脚本使用 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间。
+
+**旧配置升级**　知识库、记忆库等原先按空间选址的命令，遇到未填地址或保存了旧公共地址的普通 Key 时，优先使用 Key 绑定的专属地址，其次使用同一 Profile 的 `workspace_id` 推导专属地址。CLI 会提示迁移，保留原配置。只存普通 Key 时沿用地域 trial。要固定地址，请在配置中保存与 Key 配套的专属地址。
+
+`bl config show` 的 `base_url` 是保存值，`effective_base_url` 是通用模型地址，凭证不全时为 `null`。兼容场景以命令提示的地址为准。请求失败后不会切换网关重试。
 
 托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` 查询单个 Session 的累计用量。省略 `--base-url` 时沿用与 Key 一起保存的地址。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 

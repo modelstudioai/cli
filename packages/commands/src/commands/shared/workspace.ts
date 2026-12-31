@@ -18,6 +18,7 @@ export const WORKSPACE_FLAG = {
     type: "string",
     valueHint: "<id>",
     ignoredWarningCode: "MODEL_WORKSPACE_ID_DEPRECATED",
+    legacyWorkspace: true,
     description: {
       "en-US":
         "--workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.",
@@ -29,6 +30,7 @@ export const WORKSPACE_FLAG = {
 export const RESOURCE_WORKSPACE_FLAG = {
   workspaceId: {
     type: "string",
+    legacyWorkspace: true,
     valueHint: "<id>",
     description: {
       "en-US":

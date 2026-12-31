@@ -37,6 +37,10 @@ export default defineCommand({
     "zh-CN": "参考生视频（happywan / wan3.0-video / happyhorse-1.1-r2v）：支持多主体、多镜头和语音",
   },
   auth: "apiKey",
+  legacyWorkspace: ({ flags, settings, localize }) =>
+    isHappyWanVideoModel(
+      resolveVideoModel(flags.model, settings.defaultReferenceToVideoModel, flags, false, localize),
+    ),
   usageArgs: "--prompt <text> --image <url>... [--ref-video <url>...] [flags]",
   flags: {
     model: {

@@ -98,6 +98,7 @@ const audioFlags = {
 
 export const musicSubmission = {
   auth: "apiKey" as const,
+  legacyWorkspace: true,
   flags: submissionFlags,
   notes: [
     musicActivationNote,

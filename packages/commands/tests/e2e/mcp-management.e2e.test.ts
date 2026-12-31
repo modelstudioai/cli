@@ -194,17 +194,17 @@ test("MCP uses the model URL independently of Console and preserves custom proxi
     expect(JSON.parse(result.stdout)).toEqual([]);
     expect(urls.splice(0)).toEqual([base + item + "/tools"]);
   }
-  const trial = "https://trial.cn-beijing.maas.aliyuncs.com";
+  const legacyWorkspace = "https://ws-config.cn-beijing.maas.aliyuncs.com";
   const saved = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
   const workspaceEnv = { BAILIAN_WORKSPACE_ID: "ws-env" };
   const workspaceFlag = ["--workspace-id", "ws-flag"];
   writeFileSync(path, JSON.stringify({ api_key: "offline-key", workspace_id: "ws-config" }));
-  await list(trial);
-  await list(trial, [], workspaceEnv);
-  await list(trial, workspaceFlag, workspaceEnv);
+  await list(legacyWorkspace);
+  await list(legacyWorkspace, [], workspaceEnv);
+  await list(legacyWorkspace, workspaceFlag, workspaceEnv);
   await list(origin, ["--base-url", origin], workspaceEnv);
 
-  // A capability-restricted active Profile uses the default API Key without importing the Console workspace.
+  // The default Profile supplies the entire legacy pair, including its own workspace.
   writeFileSync(
     path,
     JSON.stringify({
@@ -214,9 +214,9 @@ test("MCP uses the model URL independently of Console and preserves custom proxi
       plan: { api_key_capabilities: ["text.chat"], workspace_id: "ws-plan" },
     }),
   );
-  await list(trial);
-  await list(trial, [], workspaceEnv);
-  await list(trial, workspaceFlag, workspaceEnv);
+  await list(legacyWorkspace);
+  await list(legacyWorkspace, [], workspaceEnv);
+  await list(legacyWorkspace, workspaceFlag, workspaceEnv);
   writeFileSync(path, JSON.stringify({ api_key: "offline-key" }));
   const conflict = await run([...args, "--base-url", saved, ...workspaceFlag], env);
   expect(conflict.exitCode, conflict.stderr).toBe(0);

@@ -26,6 +26,8 @@ export interface ValueFlag {
   implicitValue?: boolean;
   /** Compatibility only. Emit the flag description as a warning and discard its value. */
   ignoredWarningCode?: string;
+  /** Marks the shared workspace option on commands that previously derived an endpoint. */
+  legacyWorkspace?: boolean;
   /**
    * Restrict to a fixed set of values. The parser rejects anything else and the
    * parsed type narrows to the union. Declare with `as const` so the literals
@@ -437,6 +439,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   apiKeyEndpoint?: (flags: ParsedFlags<F>) => string | undefined;
   /** Service-specific region for deriving an unconfigured model endpoint. */
   modelRegion?: (flags: ParsedFlags<F>) => string | undefined;
+  /** Override the shared option for commands that used a workspace only in specific modes. */
+  legacyWorkspace?:
+    | boolean
+    | ((ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">) => boolean);
   /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.
    * Return false for supplied data to use existing model credentials without control-plane lookups. */
   requiresOpenApi?: (flags: ParsedFlags<F>) => boolean;

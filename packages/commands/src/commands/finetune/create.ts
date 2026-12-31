@@ -1,4 +1,3 @@
-import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
   defineCommand,
   createFineTune,
@@ -428,7 +427,8 @@ const COMMON_FLAGS = {
 const TEXT_FLAGS = {
   ...COMMON_FLAGS,
   workspaceId: {
-    ...WORKSPACE_FLAG.workspaceId,
+    type: "string",
+    valueHint: "<id>",
     ignoredWarningCode: "FINETUNE_WORKSPACE_ID_DEPRECATED",
     description: {
       "en-US":

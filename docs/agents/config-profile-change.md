@@ -76,7 +76,7 @@
 - 显式 `auth login --config <name>` 成功后激活该 Profile，失败或 dry-run 不创建、不切换；
   `--config default` 成功后切回 `default`。
 - Console token 自动刷新不从其他 Profile 借用 AK/SK，也不把新 token 写入其他 Profile。
-- 仅 API Key 域参与能力回退。回退后地址和空间绑定跟随 Key，模型默认值跟随所选 Profile。改控制台 `workspace_id` 不改变已有 Key 的地址。
+- 仅 API Key 域参与能力回退。回退后地址和空间绑定跟随 Key，模型默认值跟随所选 Profile。[旧版空间命令](auth-change.md#旧版空间命令的兼容范围)仅从实际提供 Key 的 Profile 读取兼容用的 `workspace_id`。已配置专属地址时不受控制台空间影响。
 - 回退提示写明用户命令和模型凭证来源 `default`，不得宣称已切换 Profile 或显示内部能力 ID。dry-run 和后续鉴权失败时也保留提示。
 - 对照两种情况。仅传普通环境变量 Key 时不能借用已存地址。用命令行地址覆盖已存 Key 的地址时继续请求并告警。
 - 两类告警均写 stderr，`--quiet` 保留，JSON 按行输出 `warning`，不插空行，不含凭证。

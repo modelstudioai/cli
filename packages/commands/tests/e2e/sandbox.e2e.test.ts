@@ -46,17 +46,21 @@ function runCommandInProcess(routes: typeof SANDBOX_ROUTES, args: string[]) {
 }
 
 describe("e2e: Sandbox command discovery", () => {
-  test("help matches the regional trial gateway for a saved key without a model endpoint", async () => {
+  test.each([
+    ["ws-console", "ws-console"],
+    [undefined, "trial"],
+  ])("saved Key with workspace %s uses the regional %s gateway", async (workspaceId, label) => {
     writeFileSync(
       join(configDirectory, "config.json"),
       JSON.stringify({
         api_key: "sk-fixture",
-        workspace_id: "ws-console",
+        workspace_id: workspaceId,
         console_region: "ap-southeast-1",
       }),
     );
     const help = await runCommandHelp(SANDBOX_ROUTES, ["sandbox", "create", "--help"]);
     expect(help.stderr).toContain("trial");
+    expect(help.stderr).toContain("Profile workspace");
     const preview = await runCommandInProcess(SANDBOX_ROUTES, [
       "sandbox",
       "create",
@@ -68,7 +72,7 @@ describe("e2e: Sandbox command discovery", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     expect(JSON.parse(preview.stdout).endpoint).toContain(
-      "https://trial.ap-southeast-1.maas.aliyuncs.com/",
+      `https://${label}.ap-southeast-1.maas.aliyuncs.com/`,
     );
   });
 

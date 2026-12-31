@@ -1,4 +1,5 @@
 import { getApiKeyLoginKind, getModelProfilePreset } from "../config/profile-presets.ts";
+import { KNOWN_MODEL_BASE_URLS } from "../config/model-endpoints.ts";
 import { activeConsoleOAuth, defaultConsoleRegion } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
 import {
@@ -66,6 +67,21 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
   return Boolean(apiKeySource && baseUrlSource && apiKeySource !== baseUrlSource);
 }
 
+/** Only the old workspace commands may recover a destination from the Key's own source. */
+export function legacyModelWorkspaceId(sources: ResolutionSources): string | undefined {
+  const { flags, env, file } = sources;
+  if (flags.baseUrl !== undefined || env.DASHSCOPE_BASE_URL?.trim()) return;
+  if (flags.apiKey !== undefined || env.DASHSCOPE_API_KEY?.trim()) return;
+  if (!file.api_key || getApiKeyLoginKind(file.api_key) === "token-plan") return;
+  if (Object.hasOwn(file, "base_url")) {
+    // Older login versions persisted public defaults. Never reinterpret a proxy or invalid URL.
+    if (!file.base_url || !KNOWN_MODEL_BASE_URLS.ordinary.includes(file.base_url)) return;
+  } else if (file._model_key_origin?.workspaceId) {
+    return; // Normal resolution already uses the registered endpoint.
+  }
+  return file._model_key_origin?.workspaceId ?? file.workspace_id?.trim();
+}
+
 /**
  * Preserve whether the shared base URL chain selected a configured origin or its default.
  *
@@ -83,19 +99,19 @@ export function resolveModelBaseUrlState(
   const { flags, env, file } = sources;
   const endpoint = configuredModelEndpoint(sources);
   if (endpoint && !endpoint.url) throw new InvalidModelBaseUrlError();
-  const configuredBaseUrl = endpoint?.url;
+  const configuredBaseUrl = sources.legacyWorkspaceId ? undefined : endpoint?.url;
   const bound = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() ? undefined : file._model_key_origin;
   const key = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() || file.api_key;
   const plan =
     key && getApiKeyLoginKind(key) === "token-plan"
       ? getModelProfilePreset("token-plan")
       : undefined;
-  // Console scope selects resources and the destination for new keys only.
-  const workspaceId = bound?.workspaceId;
+  const workspaceId = bound?.workspaceId ?? sources.legacyWorkspaceId;
   const registered = bound?.workspaceOrigin;
   const oauth = activeConsoleOAuth(file, sources.preControlPlane?.consoleGateway);
   const region =
     (bound && modelGateway(bound.origin).region) ||
+    (sources.legacyWorkspaceId && endpoint?.url && modelGateway(endpoint.url).region) ||
     sources.modelRegion ||
     oauth?.console_region ||
     file.console_region ||
@@ -111,7 +127,8 @@ export function resolveModelBaseUrlState(
   const useBinding =
     registered === baseUrl ||
     ((gateway.kind === "legacy" || gateway.kind === "trial") && gateway.region === region);
-  const modelWorkspaceId = (useBinding && workspaceId) || gateway.workspaceId;
+  const modelWorkspaceId =
+    (useBinding && workspaceId) || sources.legacyWorkspaceId || gateway.workspaceId;
   return {
     modelWorkspaceId,
     // Several regions share one pre-release host. Keep their identity for service selection.

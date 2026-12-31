@@ -56,6 +56,11 @@ export default defineCommand({
     "zh-CN": "根据文本或图片生成视频（happywan / wan3.0-video / happyhorse-1.1-i2v）",
   },
   auth: "apiKey",
+  legacyWorkspace: ({ flags, settings, localize }) =>
+    flags.prime ||
+    isHappyWanVideoModel(
+      resolveVideoModel(flags.model, videoProfileDefault(flags, settings), flags, false, localize),
+    ),
   usageArgs: "--prompt <text> [--image <url>] [flags]",
   flags: {
     model: {

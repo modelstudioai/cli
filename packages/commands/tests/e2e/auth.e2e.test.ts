@@ -2042,8 +2042,10 @@ describe("model address from login through inference", () => {
               { modelKeyProvisioning: true },
             );
             expect(chat.exitCode, chat.stderr).toBe(0);
-            if (mode === "preview")
-              expect(chat.stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
+            if (mode === "preview") {
+              expect(chat.stdout).toContain("ws_abc.cn-beijing.maas.aliyuncs.com");
+              expect(chat.stderr).toContain("LEGACY_WORKSPACE_ENDPOINT");
+            }
           }
           const host =
             mode === "batch"

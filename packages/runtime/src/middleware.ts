@@ -30,6 +30,7 @@ import {
   defaultConsoleRegion,
   ensureModelApiKey,
   isModelConnectionSourceMismatch,
+  legacyModelWorkspaceId,
   resolveApiKey,
   resolveConsole,
   createOpenApiCredentialProvider,
@@ -156,6 +157,16 @@ function connectionWarning(ctx: RunContext, warning: OutputDiagnostic): void {
   } else ctx.output.warning(warning);
 }
 
+function legacyWorkspaceNotice(baseUrl: string): OutputDiagnostic {
+  return {
+    code: "LEGACY_WORKSPACE_ENDPOINT",
+    message: {
+      "en-US": `Using ${baseUrl} from the legacy workspace configuration. Save the workspace Base URL or pass --base-url explicitly.`,
+      "zh-CN": `本次按旧配置使用工作空间专属地址 ${baseUrl}。请更新配置中的 Base URL，或通过 --base-url 显式指定。`,
+    },
+  };
+}
+
 function describeCredentialSourceLabel(
   field: "api_key" | "base_url",
   source: CredentialSource,
@@ -277,6 +288,14 @@ function selectLocalApiKeyTarget(ctx: RunContext) {
   }
   if (command.modelRegion)
     selection.sources = { ...selection.sources, modelRegion: command.modelRegion(ctx.flags) };
+  const legacyWorkspaceId = !fixedOrigin && legacyModelWorkspaceId(selection.sources);
+  if (legacyWorkspaceId) {
+    const enabled =
+      typeof command.legacyWorkspace === "function"
+        ? command.legacyWorkspace(ctx)
+        : (command.legacyWorkspace ?? command.flags?.workspaceId?.legacyWorkspace);
+    if (enabled) selection.sources = { ...selection.sources, legacyWorkspaceId };
+  }
   return { fixedOrigin, selection, apiKeyRequirement };
 }
 
@@ -538,6 +557,10 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
       throw new UsageError(
         "The workspace ID conflicts with the model endpoint. Select a matching --config. / 工作空间 ID 和模型地址不一致，请用 --config 选择匹配的配置。",
       );
+    }
+    if (apiSources.legacyWorkspaceId && modelEndpoint.baseUrl) {
+      connectionWarning(ctx, legacyWorkspaceNotice(modelEndpoint.baseUrl));
+      ctx.setRecoveryConfigName?.(apiSources.configName ?? "default", apiSources);
     }
     // A diagnostic must never pay for a credential it is only probing: under
     // `readOnlyCredentials` the signing provider may use static AK/SK or an
@@ -801,13 +824,16 @@ export const confirmationStage: Middleware = async (ctx, next) => {
 
   const local = selectLocalApiKeyTarget(ctx);
   const selection = local?.selection;
+  const target = confirmationTarget(ctx, selection?.sources, local?.fixedOrigin);
   const warnings = [...(ctx.flagWarnings ?? [])];
+  if (selection?.sources.legacyWorkspaceId && target?.base_url)
+    warnings.push(legacyWorkspaceNotice(target.base_url));
   if (selection?.fallbackFrom)
     warnings.push(apiKeyFallbackNotice(ctx, selection.fallbackFrom, !!local?.fixedOrigin));
   throw new ConfirmationRequiredError({
     message: ctx.localize(ctx.command.risk.message),
     hint: ctx.localize(confirmationHint()),
-    target: confirmationTarget(ctx, selection?.sources, local?.fixedOrigin),
+    target,
     notices: warnings.length
       ? warnings.map(({ code, message }) => ({ code, message: ctx.localize(message) }))
       : undefined,

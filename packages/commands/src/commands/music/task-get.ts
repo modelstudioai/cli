@@ -15,6 +15,7 @@ export default defineCommand({
     "zh-CN": "查询 HappyShrimp 音乐任务，可选下载音频",
   },
   auth: "apiKey",
+  legacyWorkspace: true,
   usageArgs: "--task-id <id> [--download <path>]",
   flags: {
     taskId: {

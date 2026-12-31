@@ -178,12 +178,13 @@ test("cloud skills use the resolved workspace or proxy without rewriting configu
   });
   expect(conflict.exitCode, conflict.stderr).toBe(0);
   expect(conflict.stderr).toContain("MODEL_WORKSPACE_ID_DEPRECATED");
+  const legacyWorkspace = "https://ws-config.cn-beijing.maas.aliyuncs.com";
   expect(requests).toEqual([
-    trial, // Profile workspace
-    trial, // Console environment
-    trial, // Deprecated flag
+    legacyWorkspace, // Profile workspace
+    legacyWorkspace, // No cross-source workspace
+    legacyWorkspace, // Deprecated flag
     savedHost, // Explicit URL wins over the deprecated flag
-    REGIONS.cn,
+    legacyWorkspace, // Public default stored by older versions
     trial,
     REGIONS.intl,
     origin,
