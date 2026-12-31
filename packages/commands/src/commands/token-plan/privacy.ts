@@ -1,7 +1,8 @@
 import { BailianError } from "bailian-cli-core";
 
 export function plainTokenPlanKey(value: unknown): string {
-  if (typeof value !== "string" || !/^sk-sp-[A-Za-z0-9._-]+$/.test(value))
+  // Derived child keys use the sk-spd- prefix; personal keys use sk-sp-.
+  if (typeof value !== "string" || !/^sk-spd?-[A-Za-z0-9._-]+$/.test(value))
     throw new BailianError(
       "Full Token Plan key unavailable. Verify remote state before retrying; do not create or reset again. / 未取得完整套餐密钥，请先回查远端状态，勿重复创建或重置。",
     );
