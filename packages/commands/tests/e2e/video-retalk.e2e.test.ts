@@ -376,6 +376,83 @@ describe("e2e: video retalk", () => {
     expect(readFileSync(dest).equals(mp4Bytes)).toBe(true);
   });
 
+  test("wait mode saves every returned video URL", async () => {
+    const first = Buffer.from("retalk-one");
+    const second = Buffer.from("retalk-two");
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: { task_id: "task-retalk-multi", task_status: "PENDING" },
+            request_id: "req-multi",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/tasks/task-retalk-multi") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-retalk-multi",
+              task_status: "SUCCEEDED",
+              video_url: `${origin}/one.mp4`,
+              results: [{ url: `${origin}/two.mp4` }],
+            },
+            request_id: "req-multi",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/one.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(first);
+        return;
+      }
+      if (url.pathname === "/two.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(second);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const outDir = makeE2eOutputDir("video-retalk-multi");
+    tempDirs.push(outDir);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
+      "video",
+      "retalk",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--video",
+      "https://example.com/v.mp4",
+      "--audio",
+      "https://example.com/a.wav",
+      "--poll-interval",
+      "0.05",
+      "--timeout",
+      "10",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      total?: number;
+      artifacts?: Array<{ status?: string; url?: string; path?: string }>;
+    }>(stdout);
+    expect(body.total).toBe(2);
+    expect(body.artifacts?.map((artifact) => artifact.status)).toEqual(["saved", "saved"]);
+    expect(readFileSync(body.artifacts![0]!.path!).equals(first)).toBe(true);
+    expect(readFileSync(body.artifacts![1]!.path!).equals(second)).toBe(true);
+  });
+
   test("FAILED returns server message without Task failed prefix", async () => {
     const { origin } = await startServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -408,7 +485,7 @@ describe("e2e: video retalk", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
       "video",
       "retalk",
       "--base-url",
@@ -423,12 +500,25 @@ describe("e2e: video retalk", () => {
       "0.05",
       "--timeout",
       "10",
+      "--output",
+      "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/face not detected/);
-    // Server FAILED message stays verbatim; task_id lives in the hint only.
+    expect(
+      parseStdoutJson<{ artifacts?: Array<{ status?: string; stage?: string; task_id?: string }> }>(
+        stdout,
+      ).artifacts,
+    ).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        stage: "poll",
+        task_id: "task-retalk-fail",
+        error: expect.objectContaining({ message: expect.stringContaining("face not detected") }),
+      }),
+    ]);
+    expect(stderr).toMatch(/1 artifact failed|有 1 个产物/);
+    // Server FAILED message stays verbatim on the artifact; summary does not prefix Task failed.
     expect(stderr).not.toMatch(/face not detected task_id=/);
-    expect(stderr).toMatch(/task_id[= ]task-retalk-fail|task-retalk-fail/);
     expect(stderr).not.toMatch(/Task failed:/);
   });
 });

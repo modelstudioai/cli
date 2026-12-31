@@ -1,4 +1,4 @@
-# dsh 插件维护（bailian-*-dsh）
+# dsh 插件维护（bailian-\*-dsh）
 
 ## 触发条件
 

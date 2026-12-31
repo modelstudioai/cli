@@ -11,9 +11,14 @@ interface DryRunBody {
   };
 }
 
-describe("e2e: knowledge stats dry-run", () => {
-  const futureDate = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+/** Date-only values parse as UTC midnight, so stay two UTC days ahead of now. */
+function futureIsoDate(): string {
+  const future = new Date();
+  future.setUTCDate(future.getUTCDate() + 2);
+  return future.toISOString().slice(0, 10);
+}
 
+describe("e2e: knowledge stats dry-run", () => {
   test("--dry-run 正常日期范围输出正确时间戳", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_STATS_ROUTES,
@@ -55,7 +60,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--start",
         "2026-07-30",
         "--end",
-        futureDate,
+        futureIsoDate(),
         "--workspace-id",
         "ws_test",
         "--output",
@@ -83,7 +88,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--index-id",
         "idx_test",
         "--start",
-        futureDate,
+        futureIsoDate(),
         "--workspace-id",
         "ws_test",
         "--output",

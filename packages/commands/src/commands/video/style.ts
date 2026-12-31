@@ -100,6 +100,12 @@ export default defineCommand({
       "zh-CN":
         "固定模型 video-style-transform（仅北京）。等待模式轮询至少 600 秒（更小的 --timeout 会被抬高）。",
     },
+    {
+      "en-US":
+        "An existing --out/--download file is no longer overwritten silently; --force replaces only a file that already existed at preflight. A single wait-mode task uses each video URL's mixed original index; later retry uses task get / task download --index. --async cannot be combined with --out/--download/--out-dir. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
+      "zh-CN":
+        "--out/--download 指向的已存在文件不再静默覆盖；--force 只会替换预检时已经存在的文件。单任务等待模式使用每个视频 URL 的混合原始序号；稍后补取以 task get / task download --index 为准。--async 不能与 --out/--download/--out-dir 同时使用。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
+    },
   ],
   validate: (flags) => {
     const sharedError = specializedLifecycleFlagError(flags);
@@ -150,8 +156,12 @@ export default defineCommand({
       resolveLiveRequest: async () => request,
       extractVideoUrl: extractStyleOutputVideoUrl,
       pollInterval: flags.pollInterval,
+      out: flags.out,
       download: flags.download,
+      outDir: flags.outDir,
+      force: flags.force,
       async: flags.async,
+      noDownload: flags.noDownload === true,
     });
   },
 });

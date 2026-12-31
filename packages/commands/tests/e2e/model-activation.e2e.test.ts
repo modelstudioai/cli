@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { runCommandHelp, runCommandInProcess } from "./helpers.ts";
-import { IMAGE_ROUTES, MUSIC_ROUTES, VIDEO_ROUTES } from "./topic-routes.ts";
+import { IMAGE_ROUTES, MUSIC_ROUTES, TASK_ROUTES, VIDEO_ROUTES } from "./topic-routes.ts";
 
-const routes = { ...IMAGE_ROUTES, ...MUSIC_ROUTES, ...VIDEO_ROUTES };
+const routes = { ...IMAGE_ROUTES, ...MUSIC_ROUTES, ...TASK_ROUTES, ...VIDEO_ROUTES };
 const page = "https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage";
 const unpurchased = "AccessDenied.Unpurchased";
 const music = ["music", "generate", "--prompt", "test"];
@@ -28,6 +28,8 @@ test.each([
   "video edit",
   "video task get",
   "video download",
+  "task get",
+  "task download",
 ])("%s help links to activation", async (command) => {
   const help = await runCommandHelp(routes, [...command.split(" "), "--help"]);
   expect(help.stderr).toContain(page);
@@ -137,7 +139,7 @@ test.each(
   const result = await simulate(args, unpurchased, true, "zh-CN");
   expect(result.requests).toEqual(["POST", "GET"]);
   expect(result.exitCode, result.stderr).toBe(1);
-  const { error } = JSON.parse(result.stderr);
+  const error = serviceFailure(result);
   expect(error).toMatchObject({
     message: "Server message",
     api_code: unpurchased,
@@ -175,10 +177,63 @@ test("task ID lookup gives guidance without guessing the original video model", 
     true,
   );
   expect(download.exitCode, download.stderr).toBe(1);
-  expect(JSON.parse(download.stderr).error).toMatchObject({
+  expect(serviceFailure(download)).toMatchObject({
     message: "Server message",
     api_code: unpurchased,
     request_id: "req-1",
     hint: expect.stringContaining(page),
   });
 });
+
+test("generic task lookup and download keep activation guidance", async () => {
+  const query = await simulate(["task", "get", "--task-id", "task-123"], unpurchased, true);
+  expect(query.exitCode, query.stderr).toBe(0);
+  expect(JSON.parse(query.stdout)).toMatchObject({
+    task_status: "FAILED",
+    code: unpurchased,
+    request_id: "req-1",
+    hint: expect.stringContaining(page),
+  });
+  const failedDownload = await simulate(
+    ["task", "download", "--task-id", "task-123"],
+    unpurchased,
+    true,
+  );
+  expect(failedDownload.exitCode, failedDownload.stderr).toBe(1);
+  expect(serviceFailure(failedDownload)).toMatchObject({
+    message: "Server message",
+    api_code: unpurchased,
+    request_id: "req-1",
+    hint: expect.stringContaining(page),
+  });
+  const deniedDownload = await simulate(["task", "download", "--task-id", "task-123"]);
+  expect(deniedDownload.exitCode, deniedDownload.stderr).toBe(1);
+  expect(serviceFailure(deniedDownload)).toMatchObject({
+    message: "Server message",
+    api_code: unpurchased,
+    request_id: "req-1",
+    hint: expect.stringContaining(page),
+  });
+});
+
+test.each(["video generate", "video ref"])(
+  "%s help lists 480P resolution tiers",
+  async (command) => {
+    const help = await runCommandHelp(routes, [...command.split(" "), "--help"]);
+    expect(help.stderr).toContain("480P");
+    expect(help.stderr).toContain("720P");
+    expect(help.stderr).toContain("1080P");
+  },
+);
+
+/** Delivery wait-mode reports artifacts[] on stdout; older commands still throw on stderr. */
+function serviceFailure(result: { stdout: string; stderr: string }) {
+  const stdout = result.stdout.trim();
+  if (stdout.startsWith("{")) {
+    const data = JSON.parse(stdout) as {
+      artifacts?: Array<{ error?: { message?: string; hint?: string } }>;
+    };
+    if (data.artifacts?.[0]?.error) return data.artifacts[0].error;
+  }
+  return JSON.parse(result.stderr).error as { message?: string; hint?: string };
+}

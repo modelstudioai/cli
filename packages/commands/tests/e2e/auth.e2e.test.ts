@@ -1130,6 +1130,8 @@ describe("e2e: auth", () => {
         "video.ref",
         "video.task.get",
         "video.download",
+        "task.get",
+        "task.download",
       ],
     });
   });
@@ -1203,6 +1205,8 @@ describe("e2e: auth", () => {
         "video.ref",
         "video.task.get",
         "video.download",
+        "task.get",
+        "task.download",
       ],
     });
     expect((config["token-plan"] as Record<string, unknown>).base_url).not.toBe(
@@ -1261,6 +1265,8 @@ describe("e2e: auth", () => {
         "video.ref",
         "video.task.get",
         "video.download",
+        "task.get",
+        "task.download",
       ],
     });
   });
@@ -1308,6 +1314,8 @@ describe("e2e: auth", () => {
         "video.ref",
         "video.task.get",
         "video.download",
+        "task.get",
+        "task.download",
       ],
     });
     expect(config["token-plan"]).toBeUndefined();
@@ -1365,6 +1373,8 @@ describe("e2e: auth", () => {
         "video.ref",
         "video.task.get",
         "video.download",
+        "task.get",
+        "task.download",
       ],
     });
   });

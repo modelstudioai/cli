@@ -1,4 +1,5 @@
-import { execFile } from "child_process";
+import { execFile, spawn, type ChildProcess } from "child_process";
+import { constants as osConstants } from "os";
 import { join } from "path";
 import { promisify } from "util";
 import { buildIsolatedCliEnv } from "./isolation.ts";
@@ -26,6 +27,53 @@ export function resolveTsxBin(): string {
   const root = monorepoRoot();
   const name = process.platform === "win32" ? "tsx.cmd" : "tsx";
   return join(root, "node_modules", ".bin", name);
+}
+
+export interface SpawnedNodeMain {
+  child: ChildProcess;
+  /** Resolves when the child exits; `exitCode` is 128 + signal number for signal exits. */
+  result: Promise<RunCliResult>;
+  /** Remove the isolated temp dirs; call after `result` settles. */
+  dispose: () => void;
+}
+
+/** Spawn main.ts via Node's tsx loader and keep the handle for signal-driven cases. */
+export function spawnNodeMain(
+  mainTs: string,
+  args: string[],
+  options: RunNodeMainOptions = { cwd: process.cwd() },
+): SpawnedNodeMain {
+  const isolate = options.isolate !== false;
+  const isolated = isolate
+    ? buildIsolatedCliEnv({
+        overrides: options.env,
+        seedCredentials: options.seedCredentials,
+      })
+    : undefined;
+  const env = isolated?.env ?? { ...process.env, ...options.env };
+  const child = spawn(process.execPath, ["--import", tsxLoader, mainTs, ...args], {
+    cwd: options.cwd,
+    env: { ...env, NODE_NO_WARNINGS: "1", DO_NOT_TRACK: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  const result = new Promise<RunCliResult>((resolve) => {
+    child.once("error", (error) =>
+      resolve({ stdout, stderr: stderr + String(error), exitCode: 1 }),
+    );
+    child.once("close", (code, signal) => {
+      const signalNumber = signal ? osConstants.signals[signal] : undefined;
+      resolve({
+        stdout,
+        stderr,
+        exitCode: code ?? (signalNumber !== undefined ? 128 + signalNumber : 1),
+      });
+    });
+  });
+  return { child, result, dispose: () => isolated?.dispose() };
 }
 
 /** Run main.ts via Node's tsx loader (no tsx CLI IPC server). */

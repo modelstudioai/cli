@@ -28,6 +28,44 @@ describe("e2e: image generate", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/generate|--prompt|--model/i);
+    expect(stderr).toContain("--force-rgba");
+    expect(stderr).toContain("--no-download");
+  });
+
+  test("qwen-image-3.5 --async dry-run 走异步图片生成接口", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "generate",
+      "--prompt",
+      "一只猫",
+      "--async",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "async",
+      path: "/api/v1/services/aigc/image-generation/generation",
+      request: { model: "qwen-image-3.5" },
+    });
+  });
+
+  test("qwen-image-3.0 拒绝 --async", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "generate",
+      "--model",
+      "qwen-image-3.0",
+      "--prompt",
+      "一只猫",
+      "--async",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toMatch(/--async/);
   });
 
   test("3.5 透明背景、改写模式、思考开关和 Base64 输出", async () => {

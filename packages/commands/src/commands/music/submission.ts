@@ -1,7 +1,6 @@
 import {
   ASYNC_FLAG,
   BailianError,
-  ExitCode,
   resolveWatermark,
   type CommandContext,
   type FlagsDef,
@@ -14,17 +13,23 @@ import {
 import { BOOL_FLAG_WATERMARK, poll } from "bailian-cli-runtime";
 import { parseReferences, resolveAudio, validateReferences } from "./references.ts";
 import { onModelError } from "../shared/model-activation.ts";
+import { validateDeliveryFlags } from "../shared/delivery.ts";
+import { terminalTaskFailure } from "../shared/dashscope-task.ts";
 import {
+  createMusicBudget,
+  deliverMusic,
   endpointNote,
   MUSIC_MODEL,
   musicActivationNote,
   musicAuth,
   musicClient,
   musicFlags,
-  outputMusic,
-  taskError,
+  preflightMusicDelivery,
   readTask,
+  reportMusicPollFailure,
+  taskError,
   validateDownload,
+  validateOut,
 } from "./shared.ts";
 
 const submissionFlags = {
@@ -98,6 +103,17 @@ const audioFlags = {
   },
 } satisfies FlagsDef;
 
+function musicDeliveryInput(flags: ParsedFlags<typeof submissionFlags>) {
+  return {
+    out: flags.out,
+    download: flags.download,
+    outDir: flags.outDir,
+    async: flags.async,
+    force: flags.force,
+    noDownload: flags.noDownload,
+  };
+}
+
 export const musicSubmission = {
   ...musicAuth,
   flags: submissionFlags,
@@ -106,9 +122,15 @@ export const musicSubmission = {
     endpointNote,
     {
       "en-US":
-        "Waits and saves MP3 under music/ by default. Use --async to return immediately, then music task get with the same workspace. For long tasks increase --timeout.",
+        "Waits and saves MP3 under music/ by default. Use --async to return immediately, then query with task get and download with task download on the same Beijing workspace. For long tasks increase --timeout.",
       "zh-CN":
-        "默认等待并保存 MP3 到输出目录的 music/ 下。--async 仅提交，之后用同一业务空间执行 music task get。任务耗时较长时可增大 --timeout。",
+        "默认等待并保存 MP3 到输出目录的 music/ 下。--async 仅提交，之后在同一北京业务空间用 task get 查询、task download 下载。任务耗时较长时可增大 --timeout。",
+    },
+    {
+      "en-US":
+        "An existing --out/--download file is not overwritten silently; pass --force to replace a file that already existed at preflight. --out and --out-dir are mutually exclusive. --async cannot be combined with --out/--download/--out-dir/--no-download. Wait-mode results add artifacts[].",
+      "zh-CN":
+        "已存在的 --out/--download 文件不会被静默覆盖；需加 --force 才能替换预检时已存在的文件。--out 与 --out-dir 互斥。--async 不能与 --out/--download/--out-dir/--no-download 同用。等待模式结果会附加 artifacts[]。",
     },
     {
       "en-US": "The AIGC watermark is audible.",
@@ -134,12 +156,16 @@ export const musicSubmission = {
         "en-US": "--poll-interval must be a positive integer.",
         "zh-CN": "--poll-interval 必须为正整数。",
       };
-    if (flags.async && (flags.download !== undefined || flags.pollInterval !== undefined))
+    if (flags.async && flags.pollInterval !== undefined)
       return {
-        "en-US": "--async cannot be used with --download or --poll-interval.",
-        "zh-CN": "--async 不能与 --download 或 --poll-interval 同用。",
+        "en-US": "--async cannot be used with --poll-interval.",
+        "zh-CN": "--async 不能与 --poll-interval 同用。",
       };
-    return validateDownload(flags.download);
+    return (
+      validateOut(flags.out) ??
+      validateDownload(flags.download) ??
+      validateDeliveryFlags(musicDeliveryInput(flags))
+    );
   },
   async run(ctx: CommandContext<typeof audioFlags>) {
     const { flags, settings, localize, output } = ctx;
@@ -163,60 +189,62 @@ export const musicSubmission = {
       output.result({ endpoint: client.url(path), ...body });
       return;
     }
-    const created = await client
-      .requestJson<DashScopeAsyncResponse>({
-        method: "POST",
-        path,
-        async: true,
-        body,
-      })
-      .catch(onModelError(localize, body.model));
-    const taskId = created.output?.task_id;
-    if (!taskId)
-      throw new BailianError(
-        localize({
-          "en-US": "Music submission returned no task ID.",
-          "zh-CN": "音乐提交响应缺少任务 ID。",
-        }),
-      );
-    if (flags.async) {
-      output.result({
-        task_id: taskId,
-        base_url: client.baseUrl,
-        config: client.modelConfigName,
-        request_id: created.request_id,
-        task_status: created.output.task_status,
-      });
-      return;
-    }
-    output.info({ "en-US": `Music task: ${taskId}`, "zh-CN": `音乐任务：${taskId}` });
+    const ledger = flags.async ? undefined : preflightMusicDelivery(ctx);
+    const budget = createMusicBudget(ctx);
     try {
-      const result = await poll<DashScopeTaskResponse>(client, {
-        output,
-        url: client.url(taskPath(taskId)),
-        intervalSec: flags.pollInterval ?? 5,
-        timeoutSec: settings.timeout,
-        load: async () => {
-          const response = await readTask(ctx, client, taskId);
-          const task = response.output;
-          if (["FAILED", "UNKNOWN", "CANCELED"].includes(task.task_status)) {
-            // Preserve the original server message, including on HTTP 200.
-            throw new BailianError(
-              task.message || task.code || task.task_status,
-              ExitCode.GENERAL,
-              undefined,
-              { api: { apiCode: task.code, requestId: response.request_id } },
-            );
-          }
-          return response;
-        },
-        getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-        isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-        isFailed: () => false,
-      });
-      await outputMusic(ctx, result, true);
-    } catch (error) {
-      throw taskError(ctx, taskId, error);
+      const created = await client
+        .requestJson<DashScopeAsyncResponse>({
+          method: "POST",
+          path,
+          async: true,
+          body,
+          signal: budget.signal,
+        })
+        .catch(onModelError(localize, body.model));
+      const taskId = created.output?.task_id;
+      if (!taskId)
+        throw new BailianError(
+          localize({
+            "en-US": "Music submission returned no task ID.",
+            "zh-CN": "音乐提交响应缺少任务 ID。",
+          }),
+        );
+      if (flags.async) {
+        output.result({
+          task_id: taskId,
+          base_url: client.baseUrl,
+          config: client.modelConfigName,
+          request_id: created.request_id,
+          task_status: created.output.task_status,
+        });
+        return;
+      }
+      output.info({ "en-US": `Music task: ${taskId}`, "zh-CN": `音乐任务：${taskId}` });
+      let result: DashScopeTaskResponse;
+      try {
+        result = await poll<DashScopeTaskResponse>(client, {
+          output,
+          url: client.url(taskPath(taskId)),
+          intervalSec: flags.pollInterval ?? 5,
+          timeoutSec: budget.remainingSec(),
+          signal: budget.signal,
+          load: async (signal) => {
+            const response = await readTask(ctx, client, taskId, signal);
+            const terminal = terminalTaskFailure(response, localize);
+            if (terminal) throw terminal;
+            return response;
+          },
+          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
+          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
+          isFailed: () => false,
+        });
+      } catch (error) {
+        await reportMusicPollFailure(ctx, taskId, taskError(ctx, taskId, error), budget);
+        return;
+      }
+      await deliverMusic(ctx, result, { client, budget, ledger });
+    } finally {
+      budget.release();
     }
   },
 };

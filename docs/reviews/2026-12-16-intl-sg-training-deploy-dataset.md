@@ -98,25 +98,25 @@
 
 ### 4.1 finetune
 
-| 命令                                                             | auth                     | 路由                  | 判定  | 说明                                                               |
-| ---------------------------------------------------------------- | ------------------------ | --------------------- | ----- | ------------------------------------------------------------------ |
-| text create                                                      | apiKey(+optionalConsole) | baseUrl               | ✅/🟡 | 新加坡仅 SFT-LoRA；全参/DPO/CPT 仅北京；能力预检跟随端点地域（F2） |
-| audio create                                                     | apiKey                   | baseUrl               | 🟡    | TTS 调优仅北京（新增文案）                                         |
-| image create                                                     | apiKey                   | baseUrl               | ✅/🟡 | qwen-image-2.0/pro 可用；wan2.7-image/2.1 仅北京（新增文案）       |
-| video create                                                     | apiKey                   | baseUrl               | ✅/🟡 | wan2.7-i2v 可用；wan2.5/2.2 仅北京（新增文案）                     |
-| decision create                                                  | apiKey                   | baseUrl               | ✅    | OpenAPI 北京+新加坡均支持                                          |
-| list / get / cancel / delete / logs / watch / metrics            | apiKey                   | baseUrl               | ✅    | 任务管理 API 北京+新加坡                                           |
-| checkpoints / export                                             | apiKey                   | baseUrl               | ✅    | **北京+新加坡**（镜像文档；文案已纠正为双地域）                    |
-| capability                                                       | none                     | 匿名目录网关          | ✅    | 目录地域跟随模型端点（F2）                                         |
-| params / preset-datasets                                         | apiKey                   | baseUrl               | ✅    | 随端点地域                                                         |
-| train-options / price                                            | console                  | console 网关          | ✅    | 地域/站点感知；price 含 intl 商品码                                |
-| compress *（templates/create/list/get/watch/logs/cancel/delete） | apiKey                   | baseUrl               | ✅    | **北京+新加坡**（镜像文档；文案已纠正为双地域）                    |
-| mtu *（specs/instances/usage）                                   | apiKey                   | baseUrl               | 🟡    | MTU 伴随 RL/OPD（北京）；路由随端点，服务端判定                    |
-| rl authorize                                                     | console                  | console 网关          | 🟡    | RL 仅北京                                                          |
-| rl run/get/list/watch/logs/cancel/delete                         | apiKey                   | 沙箱 SDK 默认北京网关 | 🟡    | F1：非北京端点快速失败并指引                                       |
-| opd authorize                                                    | console                  | console 网关          | 🟡    | OPD 仅北京                                                         |
-| opd run/params/get/watch/logs/cancel/delete                      | apiKey                   | baseUrl（REST）       | 🟡    | 路由随端点；OPD 仅北京，服务端拒绝透传                             |
-| runtime prepare/doctor/clean                                     | none                     | 本地                  | ⚪    | 本地运行时管理，与地域无关                                         |
+| 命令                                                              | auth                     | 路由                  | 判定  | 说明                                                               |
+| ----------------------------------------------------------------- | ------------------------ | --------------------- | ----- | ------------------------------------------------------------------ |
+| text create                                                       | apiKey(+optionalConsole) | baseUrl               | ✅/🟡 | 新加坡仅 SFT-LoRA；全参/DPO/CPT 仅北京；能力预检跟随端点地域（F2） |
+| audio create                                                      | apiKey                   | baseUrl               | 🟡    | TTS 调优仅北京（新增文案）                                         |
+| image create                                                      | apiKey                   | baseUrl               | ✅/🟡 | qwen-image-2.0/pro 可用；wan2.7-image/2.1 仅北京（新增文案）       |
+| video create                                                      | apiKey                   | baseUrl               | ✅/🟡 | wan2.7-i2v 可用；wan2.5/2.2 仅北京（新增文案）                     |
+| decision create                                                   | apiKey                   | baseUrl               | ✅    | OpenAPI 北京+新加坡均支持                                          |
+| list / get / cancel / delete / logs / watch / metrics             | apiKey                   | baseUrl               | ✅    | 任务管理 API 北京+新加坡                                           |
+| checkpoints / export                                              | apiKey                   | baseUrl               | ✅    | **北京+新加坡**（镜像文档；文案已纠正为双地域）                    |
+| capability                                                        | none                     | 匿名目录网关          | ✅    | 目录地域跟随模型端点（F2）                                         |
+| params / preset-datasets                                          | apiKey                   | baseUrl               | ✅    | 随端点地域                                                         |
+| train-options / price                                             | console                  | console 网关          | ✅    | 地域/站点感知；price 含 intl 商品码                                |
+| compress \*（templates/create/list/get/watch/logs/cancel/delete） | apiKey                   | baseUrl               | ✅    | **北京+新加坡**（镜像文档；文案已纠正为双地域）                    |
+| mtu \*（specs/instances/usage）                                   | apiKey                   | baseUrl               | 🟡    | MTU 伴随 RL/OPD（北京）；路由随端点，服务端判定                    |
+| rl authorize                                                      | console                  | console 网关          | 🟡    | RL 仅北京                                                          |
+| rl run/get/list/watch/logs/cancel/delete                          | apiKey                   | 沙箱 SDK 默认北京网关 | 🟡    | F1：非北京端点快速失败并指引                                       |
+| opd authorize                                                     | console                  | console 网关          | 🟡    | OPD 仅北京                                                         |
+| opd run/params/get/watch/logs/cancel/delete                       | apiKey                   | baseUrl（REST）       | 🟡    | 路由随端点；OPD 仅北京，服务端拒绝透传                             |
+| runtime prepare/doctor/clean                                      | none                     | 本地                  | ⚪    | 本地运行时管理，与地域无关                                         |
 
 ### 4.2 deploy
 
@@ -136,7 +136,7 @@
 | 命令                                | auth    | 路由         | 判定 | 说明                                                       |
 | ----------------------------------- | ------- | ------------ | ---- | ---------------------------------------------------------- |
 | upload / list / get / delete        | apiKey  | baseUrl      | ✅   | 本地/API 上传全地域；OSS 导入/挂载仅北京（新增文案）       |
-| create / groups / publish / version | console | console 网关 | ✅*  | 地域/站点感知；新加坡控制台数据集 API 可用性建议 live 复核 |
+| create / groups / publish / version | console | console 网关 | ✅\* | 地域/站点感知；新加坡控制台数据集 API 可用性建议 live 复核 |
 | validate / split                    | none    | 本地         | ⚪   | 本地校验/切分                                              |
 | generate                            | apiKey  | baseUrl      | ✅   | 教师模型随端点；模型可用性由服务端判定                     |
 

@@ -30,8 +30,23 @@ test("music help and required prompt", async () => {
   expect(help.stderr).not.toContain("--audio");
   expect(help.stderr).not.toContain("--ref-audios");
   expect(help.stderr).toContain("happyshrimp-2.0");
+  expect(help.stderr).toContain("--out");
+  expect(help.stderr).toContain("--out-dir");
+  expect(help.stderr).toContain("--force");
+  expect(help.stderr).toContain("--no-download");
   expect((await run(["music", "generate", ...preview])).exitCode).toBe(2);
   expect((await run(["music", "task", "get", ...preview])).exitCode).toBe(2);
+  const queryHelp = await runCommandHelp(MUSIC_ROUTES, ["music", "task", "get", "--help"]);
+  expect(queryHelp.stderr).toContain("--download");
+  expect(queryHelp.stderr).toContain("--force");
+  expect(queryHelp.stderr).toContain("task download");
+  expect(
+    (await run(["music", "task", "get", "--task-id", "task-123", "--download", "   ", ...preview]))
+      .exitCode,
+  ).toBe(2);
+  expect(
+    (await run(["music", "task", "get", "--task-id", "task-123", "--force", ...preview])).exitCode,
+  ).toBe(2);
 });
 
 test("preview uses the workspace host and omits optional input", async () => {
@@ -163,11 +178,15 @@ test.each([
 
 test.each([
   ["--download", "   "],
+  ["--out", "   "],
   ["--title", "x".repeat(51)],
   ["--lyrics", "x".repeat(5001)],
   ["--model", "unknown"],
   ["--poll-interval", "0"],
   ["--async", "--download", "song.wav"],
+  ["--async", "--out", "song.mp3"],
+  ["--async", "--no-download"],
+  ["--no-download", "--download", "song.mp3"],
   ["--async", "--poll-interval", "2"],
 ])("invalid submission option %s", async (...args: string[]) => {
   for (const command of submissions) {
@@ -205,7 +224,7 @@ test("music inputs cannot double as the output file", async ({ onTestFinished })
     ]) {
       const result = await run([...command, ...input, "--download", source, ...preview]);
       expect(result.exitCode, result.stderr).toBe(2);
-      expect(result.stderr).toContain("--download");
+      expect(result.stderr).toMatch(/--download|--out/);
       const valid = await run([
         ...command,
         ...input,
@@ -340,39 +359,119 @@ test("async submission, status, and download use the same origin without sending
       task_status: "SUCCEEDED",
       usage: { song_count: 1 },
       raw_audio_url: base + "/media/song.wav",
+      artifacts: [
+        { url: base + "/media/song.mp3", format: "mp3" },
+        { url: base + "/media/song.wav", format: "wav" },
+      ],
     });
     expect(requests[1]).toMatchObject({
       method: "GET",
       url: "/api/v1/tasks/task-123",
       auth: "Bearer sk-e2e",
     });
+    const querySaved = join(directory, "from-get.wav");
+    const queryDownload = await run([...query, ...common, "--download", querySaved]);
+    expect(queryDownload.exitCode, queryDownload.stderr).toBe(0);
+    expect(readFileSync(querySaved, "utf8")).toBe("fixture");
+    expect(JSON.parse(queryDownload.stdout).artifacts?.[0]).toMatchObject({ status: "saved" });
     const saved = join(directory, "song.wav");
     // Real subprocess exercises file persistence and machine-readable stdout.
-    const download = await runCommandE2e(MUSIC_ROUTES, [...query, ...common, "--download", saved]);
-    expect(download.exitCode, download.stderr).toBe(0);
+    const waitWav = await runCommandE2e(MUSIC_ROUTES, [
+      ...generate,
+      ...common,
+      "--download",
+      saved,
+    ]);
+    expect(waitWav.exitCode, waitWav.stderr).toBe(0);
     expect(readFileSync(saved, "utf8")).toBe("fixture");
     expect(requests.at(-1)).toMatchObject({ url: "/media/song.wav", auth: undefined });
     const wait = await run([...generate, ...common, "--download", join(directory, "song.mp3")]);
     expect(wait.exitCode, wait.stderr).toBe(0);
+    expect(JSON.parse(wait.stdout).artifacts?.[0]).toMatchObject({ status: "saved" });
+    expect(readFileSync(join(directory, "song.mp3"), "utf8")).toBe("fixture");
     expect(requests.slice(-3).map((request) => request.url)).toEqual([
       path,
       "/api/v1/tasks/task-123",
       "/media/song.mp3",
     ]);
     status = "RUNNING";
-    const pending = await run([...query, ...common, "--download", saved]);
+    const pending = await run([...query, ...common]);
     expect(JSON.parse(pending.stdout)).toMatchObject({ task_status: "RUNNING" });
     expect(requests.at(-1)?.url).toBe("/api/v1/tasks/task-123");
     for (status of ["FAILED", "CANCELED", "UNKNOWN"]) {
       const failure = await run([...generate, ...common, "--timeout", "2"]);
       expect(failure.exitCode).toBe(1);
       expect(failure.stderr + failure.stdout).toContain("task-123");
-      expect(failure.stderr + failure.stdout).toContain('"message":"Server message"');
+      expect(failure.stderr + failure.stdout).toContain("Server message");
+      const body = JSON.parse(failure.stdout) as {
+        artifacts?: Array<{ recovery?: { kind?: string }; error?: { hint?: string } }>;
+      };
+      expect(body.artifacts?.[0]?.recovery?.kind).toBe("none");
+      expect(body.artifacts?.[0]?.error?.hint ?? "").not.toMatch(/task get --task-id/);
     }
   } finally {
     server.closeAllConnections();
     server.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("music URL-only delivery keeps mp3 format when results repeat a suffix-less audio URL", async () => {
+  const requests: string[] = [];
+  let base = "";
+  const server = createServer((incoming, outgoing) => {
+    requests.push(`${incoming.method} ${incoming.url}`);
+    if (incoming.url?.startsWith("/media/")) {
+      outgoing.end("fixture");
+      return;
+    }
+    outgoing.setHeader("Content-Type", "application/json");
+    const shared = `${base}/media/audio`;
+    outgoing.end(
+      JSON.stringify(
+        incoming.method === "POST"
+          ? { output: { task_id: "task-dup", task_status: "PENDING" } }
+          : {
+              request_id: "req-dup",
+              output: {
+                task_id: "task-dup",
+                task_status: "SUCCEEDED",
+                results: [{ url: shared }],
+                audio_url: shared,
+              },
+            },
+      ),
+    );
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const common = ["--api-key", "sk-e2e", "--base-url", base, "--output", "json", "--quiet"];
+    const listed = await run(["music", "task", "get", "--task-id", "task-dup", ...common]);
+    expect(listed.exitCode, listed.stderr).toBe(0);
+    expect(JSON.parse(listed.stdout).artifacts).toEqual([
+      { url: `${base}/media/audio`, format: "mp3" },
+    ]);
+
+    const urlOnly = await run([...generate, ...common, "--poll-interval", "1", "--no-download"]);
+    expect(urlOnly.exitCode, urlOnly.stderr).toBe(0);
+    const body = JSON.parse(urlOnly.stdout) as {
+      artifacts?: Array<{ url?: string; format?: string; path?: string; status?: string }>;
+    };
+    expect(body.artifacts).toEqual([
+      expect.objectContaining({
+        url: `${base}/media/audio`,
+        format: "mp3",
+      }),
+    ]);
+    expect(body.artifacts?.[0]?.path).toBeUndefined();
+    expect(requests.some((entry) => entry.includes("/media/audio"))).toBe(false);
+  } finally {
+    server.closeAllConnections();
+    server.close();
   }
 });
 

@@ -151,3 +151,55 @@ export async function flushOutput(
   }
   return timedOut;
 }
+
+interface LateStdoutGuard {
+  pending: Set<object>;
+  errors: Set<unknown>;
+  dispose: () => void;
+}
+
+const lateStdoutGuards = new WeakMap<NodeJS.WriteStream, LateStdoutGuard>();
+
+/** Share one listener for stdout errors emitted after an audio write has settled. */
+export function retainLateStdoutError(
+  stream: NodeJS.WriteStream,
+  error?: unknown,
+): { complete: (error?: unknown) => void } {
+  let guard = lateStdoutGuards.get(stream);
+  if (!guard) {
+    const pending = new Set<object>();
+    const errors = new Set<unknown>();
+    const dispose = () => {
+      stream.off("error", onError);
+      stream.off("close", dispose);
+      lateStdoutGuards.delete(stream);
+    };
+    const onError = (lateError: NodeJS.ErrnoException) => {
+      if (lateError?.code === "EPIPE" || errors.has(lateError)) {
+        dispose();
+        return;
+      }
+      dispose();
+      if (stream.listenerCount("error") === 0) throw lateError;
+    };
+    guard = { pending, errors, dispose };
+    lateStdoutGuards.set(stream, guard);
+    stream.on("error", onError);
+    stream.on("close", dispose);
+  }
+  const token = {};
+  const current = guard;
+  current.pending.add(token);
+  if (error !== undefined) current.errors.add(error);
+  return {
+    complete: (lateError?: unknown) => {
+      if (lateStdoutGuards.get(stream) !== current) return;
+      if (lateError) {
+        current.errors.add(lateError);
+        return;
+      }
+      current.pending.delete(token);
+      if (current.pending.size === 0) current.dispose();
+    },
+  };
+}

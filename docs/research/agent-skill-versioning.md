@@ -8,7 +8,7 @@
 
 各家的做法基本一致：版本声明写在 plugin 或 package 清单里，skill 层没有；更新检查在 CLI 或 app 层做，结果只显示给人，不进模型上下文。Agent Skills 规范只定义 6 个 frontmatter 字段，其中没有 `version`。规范的示例把 `version` 放进自由字典 `metadata`，和本仓库 `tools/sync-skill-metadata.ts` 写 `metadata.version` 的做法相同。这种写法符合规范，但没有任何运行时会读它。
 
-让模型自己感知版本也有可用的路径。Claude Code 官方文档为 SKILL.md 提供了 ``!`<command>`` `` 动态注入语法，可以把实时版本号送进模型上下文；这个语法是 Claude Code 专有的，并且可以用 `disableSkillShellExecution` 关掉。Claude Code 自己也改成通过 tool result 把 artifact 的版本变化告诉模型。反面的情况有两条：官方对 `<system-reminder>` 做了转义防护；伪造「critical update」通知已经是有记录的 skill 投毒手法。
+让模型自己感知版本也有可用的路径。Claude Code 官方文档为 SKILL.md 提供了 ``!`<command>`` ``动态注入语法，可以把实时版本号送进模型上下文；这个语法是 Claude Code 专有的，并且可以用`disableSkillShellExecution`关掉。Claude Code 自己也改成通过 tool result 把 artifact 的版本变化告诉模型。反面的情况有两条：官方对`<system-reminder>` 做了转义防护；伪造「critical update」通知已经是有记录的 skill 投毒手法。
 
 ## 横向对比表
 
@@ -172,7 +172,7 @@ tools 规范的消息流程图（[tools.mdx](https://raw.githubusercontent.com/m
 
 settings 里的 `disableSkillShellExecution` 可以关掉这个功能，开启后每条命令被替换成 policy-disabled 占位符（bundled 和 managed skill 不受影响）。依赖这个语法的方案要处理占位符原样留在上下文里的情况。
 
-在 SKILL.md 正文写 ``!`bl --version`` `` 可以把真实版本号送进模型上下文，可以放在 `bailian-protocol` 现有的「版本预检」环节。
+在 SKILL.md 正文写 ``!`bl --version`` ``可以把真实版本号送进模型上下文，可以放在`bailian-protocol` 现有的「版本预检」环节。
 
 ### (b) Claude Code 通过 tool result 把版本变化告诉模型
 

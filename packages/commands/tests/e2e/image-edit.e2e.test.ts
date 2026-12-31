@@ -1,5 +1,7 @@
-import { describe, expect, test } from "vite-plus/test";
-import { writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   e2eFixturesDir,
@@ -14,6 +16,23 @@ import {
 } from "./helpers.ts";
 import { IMAGE_ROUTES } from "./topic-routes.ts";
 
+const servers: Server[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        }),
+    ),
+  );
+  for (const tempDir of tempDirs.splice(0)) {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 /**
  * Image edit E2E
  */
@@ -24,6 +43,28 @@ describe("e2e: image edit", () => {
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toContain("--consistent-edit");
     expect(stderr).toContain("qwen-image-3.5");
+    expect(stderr).toContain("--no-download");
+  });
+
+  test("qwen-image-3.5 --async dry-run 走异步图片生成接口", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "edit",
+      "--image",
+      "https://example.com/source.png",
+      "--prompt",
+      "Change the cup",
+      "--async",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "async",
+      path: "/api/v1/services/aigc/image-generation/generation",
+      request: { model: "qwen-image-3.5" },
+    });
   });
 
   test("qwen-image-3.5 同步编辑预演保留图片顺序、比例和显式关闭改写", async () => {
@@ -147,7 +188,28 @@ describe("e2e: image edit", () => {
     expect(result.stdout).toContain("data:image/png;base64,<omitted>");
   });
 
-  test("image task 预演不访问任务或下载结果", async () => {
+  test("image task --help 正常退出", async () => {
+    const { stderr, exitCode } = await runCommandHelp(IMAGE_ROUTES, ["image", "task", "--help"]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/task|get|--task-id/i);
+    expect(stderr).not.toContain("--out-dir");
+  });
+
+  test("image task 预演仅回显 task_id 且不访问任务", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "task",
+      "--task-id",
+      "example",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toEqual({ task_id: "example" });
+  });
+
+  test("image task 不再接受 --out-dir", async () => {
     const result = await runCommandInProcess(IMAGE_ROUTES, [
       "image",
       "task",
@@ -159,11 +221,8 @@ describe("e2e: image edit", () => {
       "--output",
       "json",
     ]);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(parseStdoutJson(result.stdout)).toMatchObject({
-      task_id: "example",
-      path: "/api/v1/tasks/example",
-    });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toMatch(/--out-dir|unknown|未知/i);
   });
 
   test("image edit --dry-run 接受 async 模型的 --async 与 --concurrent", async () => {
@@ -310,6 +369,52 @@ describe("e2e: image edit", () => {
     expect(data.request?.input?.base_image_url).toBe("https://example.com/source.png");
     expect(data.request?.input?.images).toBeUndefined();
     expect(data.request?.input?.messages).toBeUndefined();
+  });
+
+  test("hung local upload is cancelled by --timeout before submit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-image-edit-upload-"));
+    tempDirs.push(directory);
+    const imagePath = join(directory, "source.png");
+    writeFileSync(imagePath, "png");
+    const requests: string[] = [];
+    const server = createServer((request) => {
+      requests.push(request.url ?? "");
+      request.resume();
+      // Leave the upload-policy request hanging until the client aborts.
+    });
+    servers.push(server);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    const started = Date.now();
+    const { stderr, exitCode } = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "edit",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--model",
+      "qwen-image-3.0",
+      "--image",
+      imagePath,
+      "--prompt",
+      "Change the background to blue",
+      "--timeout",
+      "0.4",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(5);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(requests.every((path) => path.startsWith("/api/v1/uploads"))).toBe(true);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(stderr).toMatch(/timed out|超时|aborted|AbortError|Delivery timed out/i);
   });
 });
 

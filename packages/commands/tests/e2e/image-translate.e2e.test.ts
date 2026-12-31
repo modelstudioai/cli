@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
   isBailianE2EMediaEnabled,
@@ -84,6 +86,7 @@ describe("e2e: image translate", () => {
     expect(stderr).toMatch(/Target language|目标语言/);
     expect(stderr).toMatch(/qwen-mt-image/);
     expect(stderr).toMatch(/--async/);
+    expect(stderr).toMatch(/--no-download/);
   });
 
   test("missing image or target-lang → 2", async () => {
@@ -316,6 +319,179 @@ describe("e2e: image translate", () => {
     expect(readFileSync(body.saved!).equals(jpgBytes)).toBe(true);
   });
 
+  test("wait success text keeps the baseline field order", async () => {
+    const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: { task_id: "task-image-mt-text", task_status: "PENDING" },
+            request_id: "req-text",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/tasks/task-image-mt-text") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-image-mt-text",
+              task_status: "SUCCEEDED",
+              image_url: `${origin}/translated.jpg`,
+              message: "No text detected for translation",
+            },
+            request_id: "req-text",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/translated.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(jpgBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    const outDir = makeE2eOutputDir("image-translate-text");
+    tempDirs.push(outDir);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--image",
+      "https://example.com/poster.png",
+      "--target-lang",
+      "en",
+      "--poll-interval",
+      "0.05",
+      "--timeout",
+      "10",
+      "--out-dir",
+      outDir,
+      "--output",
+      "text",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const lines = stdout.trim().split("\n");
+    expect(lines[0]).toBe(`image_url: ${origin}/translated.jpg`);
+    expect(lines[1]?.startsWith("saved: ")).toBe(true);
+    expect(lines).toContain("message: No text detected for translation");
+    expect(lines).toContain("request_id: req-text");
+    expect(stdout).not.toMatch(/^task_id:/m);
+  });
+
+  test("wait --no-download returns the URL and writes no file", async () => {
+    const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    let downloadHits = 0;
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: { task_id: "task-image-mt-nd", task_status: "PENDING" },
+            request_id: "req-nd",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/tasks/task-image-mt-nd") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-image-mt-nd",
+              task_status: "SUCCEEDED",
+              image_url: `${origin}/translated.jpg`,
+            },
+            request_id: "req-nd",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/translated.jpg") {
+        downloadHits += 1;
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(jpgBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--image",
+      "https://example.com/poster.png",
+      "--target-lang",
+      "en",
+      "--poll-interval",
+      "0.05",
+      "--timeout",
+      "10",
+      "--no-download",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      image_url?: string;
+      saved?: string;
+      artifacts?: Array<{ status?: string; url?: string; path?: string }>;
+    }>(stdout);
+    expect(body.image_url).toMatch(/translated\.jpg$/);
+    expect(body.saved).toBeUndefined();
+    expect(body.artifacts?.[0]?.status).toBe("saved");
+    expect(body.artifacts?.[0]?.url).toMatch(/translated\.jpg$/);
+    expect(body.artifacts?.[0]?.path).toBeUndefined();
+    expect(downloadHits).toBe(0);
+  });
+
+  test("--no-download cannot combine with --out or --async", async () => {
+    const withOut = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--image",
+      "https://example.com/poster.png",
+      "--target-lang",
+      "en",
+      "--no-download",
+      "--out",
+      "out.jpg",
+      "--quiet",
+      "--output",
+      "json",
+    ]);
+    expect(withOut.exitCode).toBe(2);
+
+    const withAsync = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--image",
+      "https://example.com/poster.png",
+      "--target-lang",
+      "en",
+      "--no-download",
+      "--async",
+      "--quiet",
+      "--output",
+      "json",
+    ]);
+    expect(withAsync.exitCode).toBe(2);
+  });
+
   test("download HTTP 503 after SUCCEEDED still includes task_id", async () => {
     const { origin } = await startServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -355,7 +531,7 @@ describe("e2e: image translate", () => {
     const outDir = makeE2eOutputDir("image-translate-dl-fail");
     tempDirs.push(outDir);
 
-    const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
       "image",
       "translate",
       "--base-url",
@@ -376,9 +552,13 @@ describe("e2e: image translate", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/Download failed: HTTP 503/);
-    expect(stderr).toMatch(/task-dl-fail-img/);
-    expect(stderr).toMatch(/already succeeded|已成功/);
+    const body = parseStdoutJson<{
+      artifacts?: Array<{ task_id?: string; status?: string; error?: { message?: string } }>;
+    }>(stdout);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-dl-fail-img");
+    expect(body.artifacts?.[0]?.status).toBe("failed");
+    expect(body.artifacts?.[0]?.error?.message).toMatch(/Download failed: HTTP 503/);
+    expect(stderr).toMatch(/failed to save|保存失败/);
   });
 
   test("FAILED preserves server message via load hook", async () => {
@@ -413,7 +593,7 @@ describe("e2e: image translate", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+    const { stdout, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
       "image",
       "translate",
       "--base-url",
@@ -432,8 +612,17 @@ describe("e2e: image translate", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/image too large/);
-    expect(stderr).not.toMatch(/Task failed:/);
+    const body = parseStdoutJson<{
+      artifacts?: Array<{
+        error?: { message?: string; api_code?: string; request_id?: string; hint?: string };
+        task_id?: string;
+      }>;
+    }>(stdout);
+    expect(body.artifacts?.[0]?.error?.message).toMatch(/image too large/);
+    expect(body.artifacts?.[0]?.error?.api_code).toBe("InvalidParameter");
+    expect(body.artifacts?.[0]?.error?.request_id).toBe("req-fail");
+    expect(body.artifacts?.[0]?.error?.hint).toMatch(/task-fail/);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-fail");
   });
 
   test("hung task GET timeout still includes submitted task_id", async () => {
@@ -456,7 +645,7 @@ describe("e2e: image translate", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
       "image",
       "translate",
       "--base-url",
@@ -475,8 +664,41 @@ describe("e2e: image translate", () => {
       "json",
     ]);
     expect(exitCode).toBe(5);
-    expect(stderr).toMatch(/task-hang-img/);
+    const body = parseStdoutJson<{ artifacts?: Array<{ task_id?: string }> }>(stdout);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-hang-img");
     expect(stderr).toMatch(/timed out|超时/i);
+  });
+
+  test("hung local upload is cancelled by --timeout before submit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-image-translate-upload-"));
+    tempDirs.push(directory);
+    const imagePath = join(directory, "poster.png");
+    writeFileSync(imagePath, "png");
+    const { origin, requests } = await startServer(() => {
+      // Leave the upload-policy request hanging until the client aborts.
+    });
+
+    const started = Date.now();
+    const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--image",
+      imagePath,
+      "--target-lang",
+      "en",
+      "--timeout",
+      "0.4",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(5);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(requests.every((request) => request.path.startsWith("/api/v1/uploads"))).toBe(true);
+    expect(stderr).toMatch(/timed out|超时|aborted|AbortError|Delivery timed out/i);
   });
 
   test("CANCELED and UNKNOWN fail without waiting for timeout", async () => {
@@ -513,7 +735,7 @@ describe("e2e: image translate", () => {
         response.end();
       });
 
-      const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      const { stdout, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
         "image",
         "translate",
         "--base-url",
@@ -532,7 +754,8 @@ describe("e2e: image translate", () => {
         "json",
       ]);
       expect(exitCode, status).toBe(1);
-      expect(stderr, status).toMatch(new RegExp(status));
+      const body = parseStdoutJson<{ artifacts?: Array<{ error?: { message?: string } }> }>(stdout);
+      expect(body.artifacts?.[0]?.error?.message, status).toMatch(new RegExp(status));
       expect(getCount, status).toBe(1);
     }
   });

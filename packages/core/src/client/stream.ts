@@ -130,9 +130,13 @@ export async function* parseSSE(response: Response): AsyncGenerator<ServerSentEv
       yield { data: event.data, event: event.event, id: event.id };
     }
   } finally {
-    // A consumer may stop at [DONE] before network EOF. Cancel the body so
-    // core HTTP releases its idle timer, abort listener, and connection.
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
+    // A consumer may stop at [DONE] before network EOF. Start cancel without
+    // waiting: a locked reader can hang cancel and stall the caller.
+    void reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // The pending read may still hold the lock until cancel settles.
+    }
   }
 }
