@@ -49,6 +49,31 @@ it("uses the model endpoint paired with the active key, including a verified aut
       workspaceId: "ws-logical",
     };
     expect(read({ base_url: workspaceOrigin })).toEqual(pair);
+    for (const base_url of [undefined, origin.origin]) {
+      expect(read({ base_url })).toEqual({ apiKey: "sk-example", workspaceId: "ws-other" });
+      expect(read({ base_url, _model_key_origin: { origin: origin.origin, binding } })).toEqual({
+        apiKey: pair.apiKey,
+        workspaceId: "ws-other",
+      });
+      expect(read({ base_url, _model_key_origin: origin })).toEqual(pair);
+      expect(
+        read({ base_url, _model_key_origin: { ...origin, workspaceOrigin: undefined } }),
+      ).toEqual({
+        apiKey: pair.apiKey,
+        workspaceId: "ws-logical",
+      });
+      expect(read({ base_url, workspace_id: "x.invalid/path" })).toEqual({});
+      expect(read({ base_url, workspace_id: "trial" })).toEqual({});
+      expect(read({ base_url, api_key: "sk-sp-plan" })).toEqual({});
+    }
+    expect(read({ console_region: "ap-southeast-1" })).toEqual({});
+    expect(read({ console_site: "international" })).toEqual({});
+    expect(
+      read({ aliyun_oauth: { console_enabled: true, console_region: "ap-southeast-1" } }),
+    ).toEqual({});
+    expect(
+      read({ _model_key_origin: { ...origin, origin: "https://dashscope-intl.aliyuncs.com" } }),
+    ).toEqual({});
     expect(read({ _model_key_origin: origin })).toEqual(pair);
     expect(read({ _model_key_origin: origin, api_key: "sk-new" })).toEqual({});
     for (const base_url of [

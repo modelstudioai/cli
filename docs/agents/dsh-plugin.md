@@ -74,6 +74,7 @@
 - 两插件分别使用 dsh credentials 的 `BAILIAN_KB_API_KEY` / `BAILIAN_MEMO_API_KEY`，独立读写，运行时不读取通用 `DASHSCOPE_API_KEY`；Workspace、默认服务、行为设置只放各自的 dsh Volatile Config。
 - `endpointHost` 不再是插件配置，使用固定北京端点。
 - bl `~/.bailian/config.json` 只作为启动默认值来源，按根级 `active_config` 指向的命名 block 读取，不混用默认 Profile 的字段。
+- 两个插件首次导入时，优先使用普通 Key 的北京专属地址或校验过的绑定。旧北京配置未存地址或保存了北京公共地址时，可用同一 Profile 的 `workspace_id`。不要从代理、trial、订阅或海外配置推导北京地址。
 - 首次启动将旧 Workspace / 默认服务迁入 dsh settings；`configInitialized` 防止用户清空后再次导入。缺失的插件专属 Key 仍允许在启动时补入。
 - memo 个人文件只负责身份、授权状态和 Workspace 绑定；请求 Workspace 取 dsh，绑定不一致必须阻止请求，不能静默修改绑定。
 - kb 管理操作走 `kb_manage`，宿主用独立临时配置目录执行 bl，传递当前 dsh Key / Workspace，拒绝连接覆盖参数（含 camelCase 形式），保留 CLI 确认机制。
