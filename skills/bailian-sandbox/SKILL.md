@@ -1,7 +1,7 @@
 ---
 name: bailian-sandbox
 metadata:
-  version: "2.32.0"
+  version: "2.33.0"
   requires:
     bins: ["bl"]
 description: >-
