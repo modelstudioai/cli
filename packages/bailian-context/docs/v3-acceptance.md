@@ -1,5 +1,7 @@
 # pctx V3 隔离验收指南
 
+四层知识的补充验收见 [知识分层说明](knowledge-layers.md)。通过 `vp test tests/v3-knowledge.test.ts tests/recall-v2.test.ts` 检查旧库重开、冲突替代、独立来源、撤权和召回时复核。
+
 用量只统计由 pctx 发起的操作。下列 28 组验收使用合成数据。“模拟”只验证给定输入下的行为，“接线”表示经过真实的 pctx 入口，网络服务仍用替身。
 
 ## 复验
@@ -49,36 +51,36 @@ Node 24 运行时可能提示内置 SQLite 为实验性功能。
 
 测试列按 `tests/v3-名称.test.ts` 定位。实现列的短文件名相对 `src/v3`。
 
-|组|实现与测试|已核实及边界|
-|---|---|---|
-|01|delivery、daemon/mcp · gateway、bridge|模拟六宿主启动与 Stop。接线测试验证清单外路径被拒，只有声明产生记录。未安装真实宿主。|
-|02|store、registry、jobs · store、jobs|两 SQLite 连接争用同一动作，仅一份占位。同名异文独立，旧租约不得提交。|
-|03|delivery、gateway、staged · gateway、bridge|稳定 5 分钟、移动、旧审批失效、失败保留旧版、探针门禁和条件回切。假服务并发只追加一次。|
-|04|registry、delivery · gateway|模拟两设备父版本分叉送审。移出根拒读。无共享跨设备登记服务。|
-|05|dws、plugins/host · ingress|模拟重叠页、群私混合、忽略项、断页和重复消息。游标与合格消息同事务的断言针对 DwsIngress.backfill。|
-|06|dws、plugins/dingtalk-dws/history · ingress|13 份分批，循环快捷方式有界，未授权附件拒绝，名单外纪要待审。群权限不代替文件 ACL，读取后换版拒绝。|
-|07|dws、facts · ingress、runtime|提议和反对不生效，可信确认才登记，撤回关闭证据。长期事实另验归属和冲突。|
-|08|governance、engine/dream · ingress、bridge、runtime|664 排除段无投递，12 合法段限额 5，中断三天后水位 676。实际日记入口只补已发现缺口，预览优先。|
-|09|jobs、engine/dream · jobs、ownership|1、5、15、60 分钟和 Retry-After，重开无提前执行，403 暂停同域、单项试放。并发以任务租约模拟。|
-|10|routing · ingress|四选项、额外字段、0.42 低分和越权建议。明确禁止推理时无模型请求。|
-|11|gateway、staged · gateway、bridge|多事件、空抽取、UNRECORDED、单文件失败、未知追加不重发，依赖端阻塞。撤回后迟到节点仅留作清理。|
-|12|gateway、migration · gateway、runtime|过滤后融合、故障降级、撤权阻断会话展开、旧备份不复活墓碑。|
-|13|delivery · gateway、bridge|加密快照与缓存分离，密钥隔离，硬截止清理，未知结果保留回执记录。|
-|14|delivery、gateway · gateway|TTL 不撤销发布，需在线验权时离线拒读，撤销后远端清理失败可重查。|
-|15|routing · ingress|显式路径不调用模型，归属不足不写个人记忆，低分留审。|
-|16|meter、ports、runtime-bundle · ownership、usage|新口径。独立同账号调用零入账，24 路混合并发仅 12 条内部操作。真实 CLI 代理只计执行端，MCP 和 Web 可分辨，查账零增量。|
-|17|usage、ports · usage、ownership|新口径。第 13.6 节复算、乱序、重复流帧、补报、稳定分页。后台重开后 1 次逻辑写、2 次发送和 1 次事件查询。|
-|18|usage、daemon/server · usage、runtime|时区夏令时、非法过滤、权限代次、失效游标、未鉴权 HTTP 拒绝。SQLite query_only 模拟写失败，未占满实际磁盘。|
-|19|runtime、engine/dream · bridge、runtime、ownership|关闭治理后实际 MCP 交付、独立后台轮询仍可运行。手动返回 disabled。|
-|20|jobs、gateway · gateway|三路争用、空结果和恢复不重提，同证据不能改走 custom。|
-|21|governance、routing · ingress、usage|两个模型三用途。归纳需多源、逐结论出处和审批，撤权即失效。|
-|22|routing、runtime · ingress、runtime|第 34 题分别绑定两段，拒绝整段或 A 段发往 Memory。25、29 题型漏拆待审。|
-|23|routing · ingress|模拟 11、14、19、20、48 题风险，保留生效条件、他人意见、撤回与主体。未重跑线上评测。|
-|24|routing · ingress|截断、歧义、超限、单个 C 均保留待审，未决不算 D。|
-|25|registry、routing · ingress|Dream 关闭时 1 次拆分、2 次判断、0 次归纳，可单撤一项。|
-|26|routing、registry · ingress|分阶段模拟故障，模型互不代判，推理授权不足不发请求。|
-|27|runtime、governance · bridge、ingress|实际 curate 使用独立 dailyGrant，标题和路径不进入模型输入。日记复遇仅链接，撤权后旧用量快照也隐藏相关明细。|
-|28|dws、jobs · ingress|发言人和事实主体独立，同名、缺身份、引用、转述不建本人记忆，撤回后重放被拒。|
+| 组  | 实现与测试                                          | 已核实及边界                                                                                                          |
+| --- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 01  | delivery、daemon/mcp · gateway、bridge              | 模拟六宿主启动与 Stop。接线测试验证清单外路径被拒，只有声明产生记录。未安装真实宿主。                                 |
+| 02  | store、registry、jobs · store、jobs                 | 两 SQLite 连接争用同一动作，仅一份占位。同名异文独立，旧租约不得提交。                                                |
+| 03  | delivery、gateway、staged · gateway、bridge         | 稳定 5 分钟、移动、旧审批失效、失败保留旧版、探针门禁和条件回切。假服务并发只追加一次。                               |
+| 04  | registry、delivery · gateway                        | 模拟两设备父版本分叉送审。移出根拒读。无共享跨设备登记服务。                                                          |
+| 05  | dws、plugins/host · ingress                         | 模拟重叠页、群私混合、忽略项、断页和重复消息。游标与合格消息同事务的断言针对 DwsIngress.backfill。                    |
+| 06  | dws、plugins/dingtalk-dws/history · ingress         | 13 份分批，循环快捷方式有界，未授权附件拒绝，名单外纪要待审。群权限不代替文件 ACL，读取后换版拒绝。                   |
+| 07  | dws、facts · ingress、runtime                       | 提议和反对不生效，可信确认才登记，撤回关闭证据。长期事实另验归属和冲突。                                              |
+| 08  | governance、engine/dream · ingress、bridge、runtime | 664 排除段无投递，12 合法段限额 5，中断三天后水位 676。实际日记入口只补已发现缺口，预览优先。                         |
+| 09  | jobs、engine/dream · jobs、ownership                | 1、5、15、60 分钟和 Retry-After，重开无提前执行，403 暂停同域、单项试放。并发以任务租约模拟。                         |
+| 10  | routing · ingress                                   | 四选项、额外字段、0.42 低分和越权建议。明确禁止推理时无模型请求。                                                     |
+| 11  | gateway、staged · gateway、bridge                   | 多事件、空抽取、UNRECORDED、单文件失败、未知追加不重发，依赖端阻塞。撤回后迟到节点仅留作清理。                        |
+| 12  | gateway、migration · gateway、runtime               | 过滤后融合、故障降级、撤权阻断会话展开、旧备份不复活墓碑。                                                            |
+| 13  | delivery · gateway、bridge                          | 加密快照与缓存分离，密钥隔离，硬截止清理，未知结果保留回执记录。                                                      |
+| 14  | delivery、gateway · gateway                         | TTL 不撤销发布，需在线验权时离线拒读，撤销后远端清理失败可重查。                                                      |
+| 15  | routing · ingress                                   | 显式路径不调用模型，归属不足不写个人记忆，低分留审。                                                                  |
+| 16  | meter、ports、runtime-bundle · ownership、usage     | 新口径。独立同账号调用零入账，24 路混合并发仅 12 条内部操作。真实 CLI 代理只计执行端，MCP 和 Web 可分辨，查账零增量。 |
+| 17  | usage、ports · usage、ownership                     | 新口径。第 13.6 节复算、乱序、重复流帧、补报、稳定分页。后台重开后 1 次逻辑写、2 次发送和 1 次事件查询。              |
+| 18  | usage、daemon/server · usage、runtime               | 时区夏令时、非法过滤、权限代次、失效游标、未鉴权 HTTP 拒绝。SQLite query_only 模拟写失败，未占满实际磁盘。            |
+| 19  | runtime、engine/dream · bridge、runtime、ownership  | 关闭治理后实际 MCP 交付、独立后台轮询仍可运行。手动返回 disabled。                                                    |
+| 20  | jobs、gateway · gateway                             | 三路争用、空结果和恢复不重提，同证据不能改走 custom。                                                                 |
+| 21  | governance、routing · ingress、usage                | 两个模型三用途。归纳需多源、逐结论出处和审批，撤权即失效。                                                            |
+| 22  | routing、runtime · ingress、runtime                 | 第 34 题分别绑定两段，拒绝整段或 A 段发往 Memory。25、29 题型漏拆待审。                                               |
+| 23  | routing · ingress                                   | 模拟 11、14、19、20、48 题风险，保留生效条件、他人意见、撤回与主体。未重跑线上评测。                                  |
+| 24  | routing · ingress                                   | 截断、歧义、超限、单个 C 均保留待审，未决不算 D。                                                                     |
+| 25  | registry、routing · ingress                         | Dream 关闭时 1 次拆分、2 次判断、0 次归纳，可单撤一项。                                                               |
+| 26  | routing、registry · ingress                         | 分阶段模拟故障，模型互不代判，推理授权不足不发请求。                                                                  |
+| 27  | runtime、governance · bridge、ingress               | 实际 curate 使用独立 dailyGrant，标题和路径不进入模型输入。日记复遇仅链接，撤权后旧用量快照也隐藏相关明细。           |
+| 28  | dws、jobs · ingress                                 | 发言人和事实主体独立，同名、缺身份、引用、转述不建本人记忆，撤回后重放被拒。                                          |
 
 ## 第 13 节修订与复算
 
@@ -86,12 +88,12 @@ Node 24 运行时可能提示内置 SQLite 为实验性功能。
 
 将原表 M5、K6 两项“直接 SDK”按独立执行处理。R4 为外接 SDK，K4 为独立 bl，K5 为独立 kscli。五项在入账前排除，不产生明细、汇总、导出或缺口。R0、K7 在时间窗外。保留全部 6 次本地规则判定，单独查看。
 
-|北京时间 2026-12-20|逻辑操作|发送|发送失败|逻辑失败|重试|轮询|
-|---|---:|---:|---:|---:|---:|---:|
-|模型 R1、R2、R3、R5、R6、R7|6|7|2|1|1|0|
-|Memory M1 至 M4，含 1 次缓存|4|3|0|0|0|2|
-|知识 K1 至 K3，归属一条 pctx.kb.sync|3|6|0|0|0|1|
-|合计|13|16|2|1|1|3|
+| 北京时间 2026-12-20                  | 逻辑操作 | 发送 | 发送失败 | 逻辑失败 | 重试 | 轮询 |
+| ------------------------------------ | -------: | ---: | -------: | -------: | ---: | ---: |
+| 模型 R1、R2、R3、R5、R6、R7          |        6 |    7 |        2 |        1 |    1 |    0 |
+| Memory M1 至 M4，含 1 次缓存         |        4 |    3 |        0 |        0 |    0 |    2 |
+| 知识 K1 至 K3，归属一条 pctx.kb.sync |        3 |    6 |        0 |        0 |    0 |    1 |
+| 合计                                 |       13 |   16 |        2 |        1 |    1 |    3 |
 
 已知输入、输出、总量分别为 640、65、395。完整总量来自 120 + 240 + 35。Decision 只上报 150 + 160 输入，R3 断流无完整用量。R3 补报 12/3/15 后新快照为 652/68/410，旧快照不变。Plus 拆分 3 次、4 发送，已知总量从 155 更新到 170。按每页两条，模型页依次为 R5、R3，R2、R7，R6、R1。费用、平台内部推理和未返回字段均不推算。
 

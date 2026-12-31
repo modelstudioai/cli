@@ -90,6 +90,7 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 | Command Pack      | 扩展包 / 白名单 / plugin 管理命令                                           | [docs/agents/command-pack.md](docs/agents/command-pack.md)                   |
 | dsh 插件          | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布       | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                       |
 | RL / OPD 沙箱     | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机   | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                       |
+| pctx 知识维护     | 改实时归档、Dream 归纳、证据有效期或自动与主动检索                          | [docs/agents/pctx-knowledge.md](docs/agents/pctx-knowledge.md)               |
 
 如果当前任务无法对应任何场景,先按经验完成,然后**回来评估这是不是一类新场景** —— 是就新增 `docs/agents/<scenario>.md`,把清单沉淀下来。
 

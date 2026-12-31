@@ -215,7 +215,13 @@ export class Archive {
     }
   }
   synthesize(
-    inputs: { evidence: Evidence; text: string; origin?: string; family?: number }[],
+    inputs: {
+      evidence: Evidence;
+      text: string;
+      origin?: string;
+      family?: number;
+      originalKey?: string;
+    }[],
     traceId: string,
     references: { evidence: Evidence; text: string }[] = [],
     onAttempt?: (indices: number[]) => void,

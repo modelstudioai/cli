@@ -41,6 +41,7 @@ export interface Note {
   run?: string;
 }
 export type Input = {
+  episodeKey?: string;
   note: Note;
   text: string;
   root?: string;
@@ -48,6 +49,13 @@ export type Input = {
 };
 // Keep only opaque, grant-scoped handles. Never persist a topic label or a source path.
 export interface Step {
+  events?: {
+    family: number;
+    selected: boolean;
+    compressed: boolean;
+    cited?: boolean;
+    facts?: { evidence: string; state: string; kind: string; disposition: string }[];
+  }[];
   basis: string;
   outcome: string;
   size: number;
@@ -328,7 +336,9 @@ export function groupTopics(
         continue;
       const common = shared(group.common, subject);
       const weight =
-        input.event && group.members.some((member) => member.event?.id === input.event?.id)
+        (input.episodeKey &&
+          group.members.some((member) => member.episodeKey === input.episodeKey)) ||
+        (input.event && group.members.some((member) => member.event?.id === input.event?.id))
           ? Infinity
           : strength(common);
       if (weight > score) {
@@ -364,6 +374,30 @@ export function recordNote(store: Catalog, note: Note, body?: string) {
     store.put("dreamNote", note.key, { ...note, sequence });
     store.put("cursor", "dreamDiscovery", sequence);
   });
+}
+
+// Reconsider only surviving siblings of a delivery that lost support. Never
+// reschedule the missing source or create a new authorization from an old job.
+export function reconsiderSupport(notes: Note[], status: (note: Note) => boolean | undefined) {
+  const affected = new Set<string>();
+  const live = new Set<string>();
+  for (const note of notes) {
+    if (
+      !note.job ||
+      !note.evidence ||
+      note.mode !== "active" ||
+      !["submitted", "linked"].includes(note.state)
+    )
+      continue;
+    const usable = status(note);
+    if (usable === false) affected.add(note.job);
+    if (usable === true) live.add(note.key);
+  }
+  return notes.map((note) =>
+    note.job && affected.has(note.job) && live.has(note.key)
+      ? { ...note, job: undefined, state: "waiting" as const, reason: "support_changed" }
+      : note,
+  );
 }
 export function beginRun(store: Catalog, target: string, epoch: number, window?: string) {
   return store.atomic(() => {

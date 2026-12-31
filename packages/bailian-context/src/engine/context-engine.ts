@@ -2,6 +2,7 @@ import { mergeDocuments, type lookup } from "../plugins/dingtalk-dws/search.ts";
 import { credentialRisk, unsafeText } from "../v3/privacy.ts";
 import { queryCloud, cloudState, searchLeg, type QueryCloud } from "./query-cloud.ts";
 import { localKeywords, safeQuery, specificity } from "../v3/recall.ts";
+import { queryBoundary } from "../v3/query-boundary.ts";
 import { searchDiagnostics, type SearchCounts, type SearchDiagnostics } from "./query-cloud.ts";
 import { archiveRestriction, excludedFromArchive } from "../v3/privacy.ts";
 import { randomUUID } from "node:crypto";
@@ -103,6 +104,7 @@ export interface QueryRequest {
 }
 
 export interface QueryResponse {
+  evidenceGuide?: string;
   dingtalk?: SearchDiagnostics["dingtalk"];
   cloud?: QueryCloud;
   traceId: string;
@@ -196,6 +198,7 @@ export class ContextEngine {
     host: string,
     project?: string,
     parents?: ReadonlySet<string>,
+    views?: import("../v3/recall.ts").HostViews,
   ) => import("../v3/recall.ts").Cloud | undefined;
   recordWiki?: (text: string, unchanged: () => boolean, host?: string) => Promise<void>;
   declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
@@ -419,8 +422,8 @@ export class ContextEngine {
   async query(req: QueryRequest): Promise<QueryResponse> {
     const start = Date.now();
 
-    const queryText = typeof req.query === "string" ? req.query.trim() : "";
-    if (!queryText) {
+    const originalQuery = typeof req.query === "string" ? req.query.trim() : "";
+    if (!originalQuery) {
       throw new ContextError("INVALID_INPUT", "Query string must not be empty.", 400);
     }
 
@@ -453,19 +456,34 @@ export class ContextEngine {
           signal: req.signal,
           publicOnly: !this.managedProject,
           includePrivate: req.includePrivate === true && scopes.includes("private"),
-          prompt: queryText,
+          prompt: originalQuery,
           cloud: requested,
           mode,
           topK: req.topK,
         })
       ).response;
     }
+    const boundary = queryBoundary(originalQuery);
+    const queryText = boundary.prompt;
+    if (!queryText)
+      return {
+        traceId: randomUUID(),
+        tier: "T1",
+        cloud: cloudState(mode, "denied"),
+        mode,
+        scopes,
+        items: [],
+        approxTokens: 0,
+        latencyMs: Date.now() - start,
+      };
     const topK = req.topK ?? cfg.retrieval.defaultTopK;
     const diagnostics = searchDiagnostics();
     diagnostics.includePrivate = req.includePrivate === true;
     const observe = async (base: QueryResponse) => {
       const docs = await pending;
       const response = mergeDocuments(base, docs, topK, diagnostics, cfg.retrieval.rrfK);
+      if (boundary.restricted)
+        response.items = response.items.filter((item) => !boundary.blocked(JSON.stringify(item)));
       if (docs) response.latencyMs = Date.now() - start;
       if (cfg.v3?.detail && JSON.stringify(cfg) === JSON.stringify(this.getConfig())) {
         diagnostics.status = response.cloud;
@@ -491,6 +509,8 @@ export class ContextEngine {
       (req.scope ?? cfg.scopes.default) !== "private" &&
       scopes.includes("default") &&
       safeQuery(queryText, cfg) &&
+      (!boundary.restricted ||
+        (safeQuery(originalQuery, cfg) && (this.queryAllowed?.(host, originalQuery) ?? true))) &&
       (this.queryAllowed?.(host, queryText) ?? true);
 
     const pending =
@@ -548,6 +568,7 @@ export class ContextEngine {
         claims,
         includePrivate: req.includePrivate === true,
         q: queryText.toLowerCase(),
+        restrictions: boundary.hashes,
         host: req.host,
         identity: cfg.v3 && [cfg.v3.tenant, cfg.v3.principal, cfg.v3.epoch, cfg.v3.automation],
         status,
@@ -595,7 +616,11 @@ export class ContextEngine {
     }
 
     // Tier 1: Local BM25 search
-    const localRawHits = this.index.search(localKeywords(queryText), {
+    const keywords = localKeywords(queryText)
+      .split(" ")
+      .filter((word) => !boundary.blocked(word))
+      .join(" ");
+    const localRawHits = this.index.search(keywords, {
       onMatches: (count) => {
         diagnostics.localRaw = { local: count };
       },
@@ -604,15 +629,16 @@ export class ContextEngine {
       asOf: req.asOf,
     });
     const localCandidates: RetrievalCandidate[] = localRawHits
-      .filter((hit) => this.currentDocument(hit.doc))
+      .filter((hit) => this.currentDocument(hit.doc) && !boundary.blocked(hit.doc.raw))
       .map((hit) => this.localDocToCandidate(hit.doc, hit.score, hit.inlinks, hit.outlinks));
 
-    const terms =
-      localKeywords(queryText)
-        .toLowerCase()
-        .match(/[\p{L}\d_-]{2,}/gu) ?? [];
+    const terms = keywords.toLowerCase().match(/[\p{L}\d_-]{2,}/gu) ?? [];
     const matching = claims
-      .filter((item) => terms.some((word) => item.text.toLowerCase().includes(word)))
+      .filter(
+        (item) =>
+          !boundary.blocked(item.text) &&
+          terms.some((word) => item.text.toLowerCase().includes(word)),
+      )
       .sort((left, right) => specificity(right.text) - specificity(left.text));
     localCandidates.unshift(
       ...matching.map((item): RetrievalCandidate => ({
@@ -746,6 +772,7 @@ export class ContextEngine {
     const fused = valid
       .filter((item) => {
         const key = item.fullContent.trim();
+        if (boundary.blocked(key)) return false;
         if (seen.has(key)) return false;
         seen.add(key);
         return true;

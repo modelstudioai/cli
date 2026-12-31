@@ -225,6 +225,30 @@ export class Registry {
   }
   verify(evidence: Evidence, rights: Right[] = ["read"]) {
     const stored = this.store.require<Evidence>("evidence", evidence.key);
+    const fact = this.store.get<{
+      parent: string;
+      state: string;
+      original?: string;
+      fields?: { effective?: unknown };
+    }>("knowledge", evidence.key);
+    if (fact) {
+      if (fact.original && fact.original !== evidence.key) {
+        const original = this.store.require<Evidence>("evidence", fact.original);
+        if (this.store.get("withdrawn", original.key) || original.until <= this.store.now())
+          throw Error("invalid_evidence");
+        this.current(this.store.require("revision", keyOf(original.source, original.version)), [
+          "read",
+          "retain",
+        ]);
+      }
+      if (fact.parent !== evidence.key && this.store.get("withdrawn", fact.parent))
+        throw Error("invalid_evidence");
+      if (
+        (fact.state !== "active" || fact.fields?.effective) &&
+        rights.some((right) => ["messages", "publish", "custom", "query", "search"].includes(right))
+      )
+        throw Error("invalid_evidence");
+    }
     if (
       JSON.stringify(stored) !== JSON.stringify(evidence) ||
       this.store.get("withdrawn", evidence.key) ||

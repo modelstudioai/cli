@@ -161,21 +161,20 @@ function setup() {
           usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
         });
       }
+      // A Dream-only fixture must not fabricate unrelated spans. Preserve the
+      // original split pair for the mixed routing fixture and use legacy literal
+      // spans for other inputs, which are independently checked by Dream.
+      const original = body.messages[1].content;
+      const parts = flags.oneFact
+        ? [[flags.oneFact, flags.oneFact]]
+        : original === text
+          ? [
+              [team, team],
+              [self, self],
+            ]
+          : [original];
       return ok({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify(
-                flags.oneFact
-                  ? [[flags.oneFact, flags.oneFact]]
-                  : [
-                      [team, team],
-                      [self, self],
-                    ],
-              ),
-            },
-          },
-        ],
+        choices: [{ message: { content: JSON.stringify(parts) } }],
         usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
       });
     }
@@ -186,7 +185,10 @@ function setup() {
       return ok({
         answers: {
           subject: { choice: target === team ? "T" : flags.subject },
-          route: { choice: target === team ? "A" : "B", confidence: flags.low ? 0.42 : 0.98 },
+          route: {
+            choice: target === team ? "A" : target === self || flags.oneFact ? "B" : "D",
+            confidence: flags.low ? 0.42 : 0.98,
+          },
         },
         usage: { input_tokens: 11 },
       });
@@ -1051,6 +1053,25 @@ async function setupCloudDream(auto = false) {
   const b = start();
   return { ...env, b };
 }
+it("keeps failed daily extractions out of discovery and published recall after restart", async () => {
+  const { b, flags, start, sent } = await setupCloudDream(true);
+  flags.oneFact = "not a span of the submitted record";
+  for (const text of ["【装箱规范】交货时采用双层纸箱", "【装箱规范】采用双层纸箱保护易碎件"])
+    await b.engine.curate({ text });
+  const store = b.archive!.store;
+  expect(store.all("dailyKnowledge")).toHaveLength(2);
+  expect(store.all<{ state: string }>("run").filter((row) => row.state === "failed")).toHaveLength(
+    2,
+  );
+  const after = start();
+  const before = sent.length;
+  await after.dream.run();
+  expect(
+    sent.slice(before).filter((request) => request.path.endsWith("/chat/completions")),
+  ).toEqual([]);
+  expect(after.archive!.cloudDream!.publicClaims()).toEqual([]);
+  expect(store.all("dreamOutput")).toEqual([]);
+});
 it("deduplicates 70 copies across sources while retaining all 36 independent facts", async () => {
   const { groupTopics } = await import("../src/v3/dream-ledger.ts");
   const inputs = (["agents.codex", "dingtalk.group", "dingtalk.direct"] as const).flatMap(

@@ -13,6 +13,12 @@ export function ownerSubmission(
   project: string,
 ) {
   const file = join(homedir(), "Library/Application Support/Orca/agent-session-domain.db");
+  let canonicalProject = project;
+  try {
+    canonicalProject = realpathSync(project);
+  } catch {
+    canonicalProject = project;
+  }
   try {
     const stat = lstatSync(file);
     if (
@@ -26,6 +32,7 @@ export function ownerSubmission(
     const sqlite = process.getBuiltinModule("node:sqlite");
     const database = new sqlite.DatabaseSync(file, { readOnly: true, allowExtension: false });
     try {
+      const hasCodexTurn = host === "codex" && typeof turn === "string" && turn.length > 0;
       const rows = database
         .prepare(`SELECT attempt.message_id,
         attempt.current=1 AND attempt.dispatch_state='accepted' AND attempt.admitted_personal=1
@@ -43,9 +50,11 @@ export function ownerSubmission(
         AND json_extract(item.payload_json,'$.body.blocks[0].text')=? AS verified
         FROM journal_submission_attempts attempt LEFT JOIN journal_items item USING(session_id,epoch,item_id)
         JOIN agent_session_records session ON session.session_id=attempt.session_id
-        WHERE json_extract(record_json,'$.provider')=? AND json_extract(record_json,'$.launchDirectory')=?
+        WHERE json_extract(record_json,'$.provider')=?
+        AND json_extract(record_json,'$.launchDirectory') IN (?, ?)
         AND json_extract(record_json,'$.location.executionHostId')='local'
-        AND ((?='codex' AND attempt.codex_thread_id=? AND attempt.codex_turn_id=?)
+        AND json_extract(item.payload_json,'$.body.blocks[0].text')=?
+        AND ((?='codex' AND attempt.codex_thread_id=? AND ((?=1 AND attempt.codex_turn_id=?) OR (?=0 AND attempt.submitted_at BETWEEN ? AND ?)))
           OR (?<>'codex' AND json_extract(record_json,'$.providerHandleChain[#-1].handle.agent')=?
             AND json_extract(record_json,'$.providerHandleChain[#-1].handle.nativeId')=?
             AND attempt.submitted_at BETWEEN ? AND ?))
@@ -56,9 +65,15 @@ export function ownerSubmission(
           raw,
           host,
           project,
+          canonicalProject,
+          raw,
           host,
           thread,
+          hasCodexTurn ? 1 : 0,
           turn ?? null,
+          hasCodexTurn ? 1 : 0,
+          now - 30000,
+          now,
           host,
           host,
           thread,

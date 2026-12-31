@@ -2259,7 +2259,36 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             asOf,
           });
     const lines = data.items.map((item, idx) => {
-      const body = item.content ?? item.preview ?? item.skill?.description ?? "";
+      const text = item.content ?? item.preview ?? item.skill?.description ?? "";
+      const parts = item.fact?.parts;
+      const body = parts?.length
+        ? [
+            item.recorded ? "Recorded / 记录时间 " + item.recorded : "",
+            ...parts.map((part) => {
+              const status = part.status ?? part.state;
+              const label: Record<string, string> = {
+                "unconfirmed proposal": "未确认提议",
+                "historical only": "仅供回溯",
+                superseded: "已替代",
+                uncertain: "不确定",
+                "current record": "现行记录",
+                "recorded observation": "观察记录",
+              };
+              return (
+                "[" +
+                status +
+                " / " +
+                (label[status] ?? "状态待核") +
+                " " +
+                part.span.join("–") +
+                "]"
+              );
+            }),
+            text,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : text;
       return `${idx + 1}. [${item.origin}/${item.kind}] ${item.title} (id=${item.id}, score=${item.score}${item.expandable ? ", expandable" : ""})\n   ${body}`;
     });
     writeOut(

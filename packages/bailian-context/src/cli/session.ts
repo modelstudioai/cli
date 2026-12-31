@@ -21,6 +21,7 @@ import {
 } from "../v3/recall-preprocess.ts";
 import { ownerSubmission } from "./orca-origin.ts";
 import { originalTurn } from "../v3/origin.ts";
+import { queryBoundary } from "../v3/query-boundary.ts";
 import { recordDocument } from "../v3/originals.ts";
 import type { PctxConfig } from "../shared/index.ts";
 import { agentSource, access, scopeId, pathScopes, rememberObject } from "../v3/source-policy.ts";
@@ -40,6 +41,7 @@ import {
 
 type Data = Record<string, unknown>;
 type Session = {
+  restriction?: { binding: string; hashes: string[]; at: number };
   proposal?: { object: string; grant: string; at: number };
   initialPrompt?: string;
   agyInput?: string;
@@ -772,7 +774,90 @@ export function receive(
       const pair = scopedTurn ?? ordinalPair;
       if (codex && scopedTurn) {
         const duplicate = store.get<string>("hostPair", ordinalPair);
-        if (duplicate && store.get("codexUnscoped", duplicate)) return;
+        if (duplicate && store.get("codexUnscoped", duplicate)) {
+          // If UserPromptSubmit arrived before turn_id or Orca DB flush, upgrade self
+          // identity once the verified transcript turn arrives (only while still queued).
+          if (
+            role === "user" &&
+            raw.trim() === text &&
+            !limits.private &&
+            !externalChatReference(raw) &&
+            !citedBlock(input) &&
+            !input.automation &&
+            !input.isBot &&
+            !input.forwarded
+          ) {
+            const existing = store.get<{
+              evidence: string;
+              version: string;
+              text: string;
+              host: string;
+              project: string;
+              parents: string[];
+              role: string;
+              id: string;
+              at: number;
+              generation: number;
+              turn?: string;
+            }>("hostMessage", duplicate);
+            const existingProof = existing
+              ? store.get<{ source: string; version: number; self?: string }>(
+                  "evidence",
+                  existing.evidence,
+                )
+              : undefined;
+            if (
+              existing &&
+              existingProof &&
+              existingProof.self === "unknown" &&
+              !store.get("knowledgeParent", existing.evidence)
+            ) {
+              const lateWitness = ownerSubmission(
+                host,
+                id as string,
+                turnId,
+                raw,
+                store.now(),
+                cwd,
+              );
+              const lateOwn = lateWitness && !store.get("ownerProof", keyOf(host, lateWitness));
+              if (lateOwn) {
+                store.put("ownerProof", keyOf(host, lateWitness), true);
+                const lateRegistry = new Registry(store);
+                const lateRevision = store.get<import("../v3/registry.ts").Revision>(
+                  "revision",
+                  keyOf(existingProof.source, existingProof.version),
+                );
+                if (lateRevision) {
+                  const upgradedProof = lateRegistry.evidence(
+                    lateRevision,
+                    existing.text,
+                    keyOf(existing.version, "owner", lateWitness),
+                    undefined,
+                    { speaker: keyOf(store.principal, host, binding), self: "self" },
+                  );
+                  const upgradedMessage = {
+                    ...existing,
+                    evidence: upgradedProof.key,
+                    turn: keyOf(key, "turn", turnId),
+                  };
+                  store.put("hostMessage", duplicate, upgradedMessage);
+                  if (!store.historyFallback) {
+                    const prepared = prepareHostMessageRecord(
+                      store,
+                      cfg,
+                      duplicate,
+                      upgradedMessage,
+                      { checks: receiveChecks },
+                    );
+                    writePreparedHostMessage(store, prepared);
+                  }
+                }
+              }
+            }
+          }
+          return;
+        }
         if (!duplicate) store.put("hostPair", ordinalPair, object);
       } else if (codex) store.put("codexUnscoped", object, true);
       if (store.get("hostPair", pair)) return;
@@ -799,7 +884,7 @@ export function receive(
       const revision = registry.revise(source.source, digest(text));
       const witness =
         role === "user" &&
-        (codex ? !!turnId : stream === "event" && submit) &&
+        (codex ? !!turnId || (stream === "event" && submit) : stream === "event" && submit) &&
         raw.trim() === text &&
         !limits.private &&
         !externalChatReference(raw) &&
@@ -807,7 +892,7 @@ export function receive(
         !input.automation &&
         !input.isBot &&
         !input.forwarded &&
-        ownerSubmission(host, id as string, turnId, raw, store.now(), working);
+        ownerSubmission(host, id as string, turnId, raw, store.now(), cwd);
       const own = witness && !store.get("ownerProof", keyOf(host, witness));
       if (own) store.put("ownerProof", keyOf(host, witness), true);
       const proof = registry.evidence(revision, text, version, undefined, {
@@ -947,6 +1032,16 @@ export function receive(
           session.generation = typeof turn === "string" ? turn : undefined;
           session.answered = false;
           session.prompt = marker;
+          delete session.restriction;
+          if (accessHost.chat && event !== "Stop") {
+            const boundary = queryBoundary(originalTurn(prompt));
+            if (boundary.restricted)
+              session.restriction = {
+                binding: keyOf(host, project),
+                hashes: boundary.hashes,
+                at: store.now(),
+              };
+          }
           if (
             canRecall &&
             event !== "Stop" &&

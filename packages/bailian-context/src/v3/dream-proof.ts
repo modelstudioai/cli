@@ -132,6 +132,7 @@ export function lineage(inputs: Input[]) {
     for (let earlier = 0; earlier < index; earlier++) {
       const previous = inputs[earlier];
       if (
+        (current.episodeKey && current.episodeKey === previous.episodeKey) ||
         (current.event && current.event.id === previous.event?.id) ||
         (current.note.evidence ?? current.note.segment) ===
           (previous.note.evidence ?? previous.note.segment) ||

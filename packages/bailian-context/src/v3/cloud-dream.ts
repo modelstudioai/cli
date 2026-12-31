@@ -9,6 +9,7 @@ import {
   type Exposure,
 } from "./dream-reuse.ts";
 import { pathScopes, scopeId } from "./source-policy.ts";
+import { episode, knowledgeSupport, knowledgeView, recallPassages } from "./knowledge.ts";
 import { events, lineage, role, unsupported } from "./dream-proof.ts";
 import { ContextError } from "../shared/index.ts";
 import { lstatSync, realpathSync } from "node:fs";
@@ -30,6 +31,7 @@ import {
 import {
   type Note,
   type Run,
+  type Step,
   type Input,
   type Index,
   beginRun,
@@ -38,6 +40,7 @@ import {
   deliveryView,
   history,
   recordNote,
+  reconsiderSupport,
   covered,
   legacyCoverage,
   groupTopics,
@@ -106,9 +109,11 @@ function equivalentClaim(claim: string) {
     .replace(/缺省情况下|默认情况下/gu, "默认情况下");
 }
 import { originalTurn, templateKey } from "./origin.ts";
+import { isTransientProcessStatement } from "./routing.ts";
 function transientClaim(claim: string) {
   if (
     originalTurn(claim) !== claim ||
+    isTransientProcessStatement(claim) ||
     /^(?:当前进度|本轮执行|本次运行|截至今日|已过期|仅本次|本次临时|worker_done\b|CI run #)/iu.test(
       claim.trim(),
     )
@@ -215,6 +220,7 @@ export class CloudDream {
       !policy ||
       at < policy.since ||
       unsafe(text, this.engine.getConfig()) ||
+      isTransientProcessStatement(text) ||
       !/^[a-f0-9-]{36}$/u.test(segment)
     )
       return;
@@ -349,6 +355,7 @@ export class CloudDream {
           limits.dream === "off" ||
           personalSignal.test(row.text) ||
           unsafe(row.text, cfg) ||
+          isTransientProcessStatement(row.text) ||
           this.store.get("generatedKnowledge", digest(row.text))
         ) {
           if (run) this.noteReason(run, "before_discovery_policy_or_risk");
@@ -572,6 +579,7 @@ export class CloudDream {
     project: string,
     matches?: (text: string) => boolean,
     checks?: TextChecks,
+    mode: "automatic" | "lookup" = "automatic",
   ) {
     const grant = this.policy()?.grant;
     const results: import("./recall.ts").Item[] = [];
@@ -599,7 +607,39 @@ export class CloudDream {
         const text = this.read(note);
         if (!text || proof.hash !== digest(text)) continue;
 
-        results.push({ text, source: "dws", ref: "pctx-ref-" + proof.key, score: 0 });
+        const facts = knowledgeView(
+          this.archive.registry,
+          proof,
+          text,
+          mode === "lookup" ? "lookup" : "archive",
+        );
+        if (facts) {
+          for (const passage of recallPassages(facts, mode)) {
+            const member = passage.focus ?? passage.members[0];
+            if (matches && !(mode === "lookup" && member.event) && !matches(passage.text)) continue;
+            results.push({
+              fact: {
+                event: member.event,
+                kind: member.kind,
+                at: member.at,
+                until: proof.until,
+                span: member.span,
+                scope: member.fields.scope ? member.quote.slice(...member.fields.scope) : undefined,
+                effective: member.fields.effective
+                  ? member.quote.slice(...member.fields.effective)
+                  : undefined,
+                gaps: ["scope", "effective", "reason"].filter((field) => !member.fields[field]),
+                truncated: passage.text.length > 800,
+                parts: passage.members.map(({ kind, state, span }) => ({ kind, state, span })),
+              },
+              text: passage.text,
+              source: "dws",
+              ref: "pctx-ref-" + proof.key,
+              score: 0,
+              decision: passage.decision,
+            });
+          }
+        } else results.push({ text, source: "dws", ref: "pctx-ref-" + proof.key, score: 0 });
       } catch {
         continue;
       }
@@ -698,12 +738,47 @@ export class CloudDream {
       return false;
     }
   }
+  private knowledgeKey(note: Note) {
+    return (
+      note.evidence ??
+      (note.journal.startsWith("daily/")
+        ? this.store.get<string>("dailyKnowledge", keyOf(this.target, note.segment, note.hash))
+        : undefined)
+    );
+  }
   private validOrigins(notes: Note[]) {
     return (
       notes.length > 0 &&
       new Set(notes.map((note) => note.grant)).size === 1 &&
-      notes.every((note) => this.permitted(note))
+      notes.every(
+        (note) =>
+          this.permitted(note) &&
+          (!this.knowledgeKey(note) ||
+            note.mode === "reference" ||
+            knowledgeSupport(this.archive.registry, this.knowledgeKey(note)!) !== false),
+      )
     );
+  }
+  private claimIssue(claim: string, cited: Input[]) {
+    const issue = unsupported(claim, cited);
+    if (issue) return issue;
+    // Context may constrain a claim, but a proposal or unresolved question
+    // cannot be its affirmative evidence, even in a mixed message.
+    const confirmed = cited.map((item) => {
+      const key = this.knowledgeKey(item.note);
+      const proof = key ? this.store.get<Evidence>("evidence", key) : undefined;
+      const facts = proof ? knowledgeView(this.archive.registry, proof, item.text) : undefined;
+      if (!facts) return item;
+      return {
+        ...item,
+        text: facts
+          .filter((fact) => !fact.review && fact.state === "active")
+          .map((fact) => fact.quote)
+          .join("\n"),
+      };
+    });
+    if (confirmed.some((item) => !item.text)) return "insufficient_origin";
+    return unsupported(claim, confirmed);
   }
   private reusableNote(
     note: Note,
@@ -988,7 +1063,7 @@ export class CloudDream {
           return (
             cited.length !== layout.citations[index]?.length ||
             !independent(cited) ||
-            unsupported(claim, cited)
+            this.claimIssue(claim, cited)
           );
         }))
     )
@@ -1218,11 +1293,24 @@ export class CloudDream {
         references: Note[] = [];
       const now = this.store.now();
       const index = this.index();
-      const queue = snapshot
+      const pendingNotes = snapshot
         .flatMap((key) => this.store.get<Note>("dreamNote", key) ?? [])
         .concat(transient)
         .filter((note) => note.grant === policy.grant)
         .sort((left, right) => left.at - right.at || left.key.localeCompare(right.key));
+      const queue = retry
+        ? pendingNotes
+        : reconsiderSupport(pendingNotes, (note) => {
+            const state = knowledgeSupport(this.archive.registry, note.evidence!);
+            if (state === undefined) return;
+            return state && this.permitted(note, preview);
+          });
+      if (run)
+        for (const [position, note] of queue.entries()) {
+          if (note === pendingNotes[position]) continue;
+          this.store.put("dreamNote", note.key, note);
+          this.noteReason(run, "support_changed");
+        }
       // Rebuild from current authorization and revisions on every pass. A review
       // or pending delivery can reserve evidence but cannot certify coverage.
       const legacyBySource: Record<string, number> = {};
@@ -1303,6 +1391,19 @@ export class CloudDream {
           continue;
         }
         const text = this.read(note);
+        const knowledgeKey = this.knowledgeKey(note);
+        const proof = knowledgeKey ? this.store.get<Evidence>("evidence", knowledgeKey) : undefined;
+        const eventFacts = proof && text ? episode(this.archive.registry, proof, text) : undefined;
+        if (
+          knowledgeKey &&
+          (!proof || knowledgeSupport(this.archive.registry, knowledgeKey) === false)
+        ) {
+          if (run) {
+            this.noteReason(run, "inactive_fact");
+            traceGroup(run, [note], "filter", "inactive_fact");
+          }
+          continue;
+        }
         if (
           text &&
           (originalTurn(text) !== text ||
@@ -1400,7 +1501,7 @@ export class CloudDream {
           }
           continue;
         }
-        active.push({ note, text });
+        active.push({ note, text, episodeKey: eventFacts?.handle });
       }
       const duplicates: Note[] = [];
       // Resolve lineage before limiting history so a bridge cannot create new roots.
@@ -2007,6 +2108,7 @@ export class CloudDream {
       };
       const families = new Map(inputs.map((item, index) => [item.note.key, index]));
       const material = inputs.map(({ note, text, event, root }) => ({
+        originalKey: this.knowledgeKey(note),
         family: families.get(root ?? note.key),
         origin: event ? "incident" : role(text),
         text,
@@ -2148,7 +2250,9 @@ export class CloudDream {
         diagnostic?: Record<string, string>;
         checks?: Record<string, string>[];
         failedSlice?: number[];
+        events?: Step["events"];
       }>("synthesis", synthesis);
+      if (step && attempt?.events) step.events = attempt.events;
       if (step && sent.size) {
         step.rejected =
           attempt?.checks?.filter(
@@ -2220,7 +2324,9 @@ export class CloudDream {
       let held: string | undefined;
       const useful = candidates.filter((item) => {
         const cited = item.evidence.map((index) => inputs[index]);
-        const reason = independent(cited) ? unsupported(item.claim, cited) : "insufficient_origin";
+        const reason = independent(cited)
+          ? this.claimIssue(item.claim, cited)
+          : "insufficient_origin";
         if (reason) {
           held = reason;
           if (step && step.checks.length < 12 && !step.checks.includes(reason))

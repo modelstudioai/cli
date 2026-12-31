@@ -85,6 +85,7 @@ function input(file: string, home: string, limit: number) {
   return { file: keyOf(path), hash: digest(text), text };
 }
 type Options = {
+  sourceObject?: string;
   self?: boolean;
   model?: boolean;
   as?: "knowledge" | "memory";
@@ -114,8 +115,14 @@ export class ManualArchive {
   }
   private select(plan: Plan, choice: string) {
     return plan.decisions
-      .filter((d) => d.choice === choice && d.gate === "candidate")
-      .map((d) => this.evidence(d.evidence));
+      .filter(
+        (decision) =>
+          decision.choice === choice &&
+          decision.gate === "candidate" &&
+          (this.store.get<{ state: string }>("knowledge", decision.evidence)?.state ?? "active") ===
+            "active",
+      )
+      .map((decision) => this.evidence(decision.evidence));
   }
   private marker(plan: Plan) {
     const key = this.select(plan, "A")
@@ -283,7 +290,7 @@ export class ManualArchive {
     }
     const file = origin && self ? keyOf("daily", hash, origin.key) : keyOf("daily", hash);
     const proposal = await dwsGuard.run(valid, () =>
-      this.prepare(file, text, hash, { model: true, self, origin }),
+      this.prepare(file, text, hash, { model: true, self, origin, sourceObject: material.object }),
     );
     const p = this.getPlan(proposal.plan);
     if (!valid() || automation(this.engine.getConfig()) !== "auto") return;
@@ -577,6 +584,7 @@ export class ManualArchive {
     if (opts.origin)
       this.store.put("hostOrigin", source, {
         evidence: opts.origin.key,
+        object: opts.sourceObject,
         role: opts.origin.speaker === "assistant" ? "assistant" : "user",
       });
     const evidence = registry.evidence(
@@ -591,6 +599,11 @@ export class ManualArchive {
     if (!origin && opts.self && rule !== "formal")
       this.archive.native?.noteInterest(evidence, text);
     const verify = dwsGuard.getStore();
+    if (rule === "infer") {
+      if (origin?.hash === hash) this.store.put("knowledgeParent", origin.key, evidence.key);
+      if (opts.sourceObject && !opts.origin && !dws)
+        this.store.put("dailyKnowledge", keyOf(target, opts.sourceObject, hash), evidence.key);
+    }
     const decisions = verify
       ? await classified.run({ original: text, valid: verify }, () =>
           this.archive.evaluate(evidence, text, rule),

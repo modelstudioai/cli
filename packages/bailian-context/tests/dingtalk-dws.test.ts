@@ -1,4 +1,4 @@
-import {legacyHome} from "./legacy-home.ts";
+import { legacyHome } from "./legacy-home.ts";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

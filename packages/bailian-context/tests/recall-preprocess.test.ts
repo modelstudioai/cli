@@ -1066,6 +1066,9 @@ describe("adversarial regressions for P0 and P1 rollout blockers", () => {
 
     // Seed recallCited validity for the opaque cloud citation pointer.
     const cloudCitation = "pctx-ref-" + keyOf("cloud-ref-origin-1");
+    // An exact copy now keeps the local citation. Use a distinct verified excerpt
+    // so this test still exercises a delivered cloud pointer and its later lookup.
+    const excerpt = row.text.split("与")[1].trim();
     let capturedPublishableSize = 0;
     let capturedParentsSize = 0;
 
@@ -1081,13 +1084,13 @@ describe("adversarial regressions for P0 and P1 rollout blockers", () => {
           search: async (_term, _mode, status) => {
             Object.assign(status, { memory: "success", knowledge: "success" });
             if (publishable.has(row.evidence) && parents.has(row.evidence)) {
-              return [{ ref: cloudCitation, source: "memory", text: row.text, score: 10 }];
+              return [{ ref: cloudCitation, source: "memory", text: excerpt, score: 10 }];
             }
             return [];
           },
           resolve: (refs) =>
             refs.includes(cloudCitation) && publishable.has(row.evidence)
-              ? [{ ref: cloudCitation, source: "memory", text: row.text, score: 10 }]
+              ? [{ ref: cloudCitation, source: "memory", text: excerpt, score: 10 }]
               : [],
         }),
       },
@@ -1110,7 +1113,7 @@ describe("adversarial regressions for P0 and P1 rollout blockers", () => {
             search: async () => [],
             resolve: (refs) =>
               refs.includes(cloudCitation) && publishable.has(row.evidence)
-                ? [{ ref: cloudCitation, source: "memory", text: row.text, score: 10 }]
+                ? [{ ref: cloudCitation, source: "memory", text: excerpt, score: 10 }]
                 : [],
           };
         },

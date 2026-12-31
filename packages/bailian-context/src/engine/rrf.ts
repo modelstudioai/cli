@@ -25,6 +25,9 @@ export interface RetrievalCandidate {
 }
 
 export interface CompactRecallItem {
+  recorded?: string;
+  fact?: { parts?: { span: [number, number]; state: string; status?: string }[] };
+  applicability?: "scope_unverified" | "related_only";
   id: string;
   origin: RetrievalOrigin;
   kind: RetrievalCandidate["kind"];

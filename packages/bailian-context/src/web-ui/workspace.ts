@@ -1922,6 +1922,13 @@ async function recallDetails() {
         for (const key of ["memory","knowledge"]) {
           if (!info.status?.[key]) continue;
           const counts = info[key];
+          if(key==="knowledge" && (counts.rows || counts.fragments)){
+            const stages=(values,names)=>Object.entries(names).filter(([name])=>values?.[name]!==undefined).map(([name,label])=>label+" "+number(values[name])).join(" · ");
+            line("知识库 · "+state(info.status[key])+" · 原始行 "+number(counts.raw)+" · 截断 "+number(counts.truncated)+" · 过滤 "+number(counts.filtered)+" · 接受行 "+number(counts.accepted));
+            if(counts.rows)line("行过滤 · "+stages(counts.rows,{adapter:"适配器",time:"时效",authorization:"授权",safety:"安全",mapping:"映射",receipt:"发布回执",empty:"空视图",state:"事实状态",unmatched:"主题或片段不符",content:"正文不符"}));
+            if(counts.fragments)line("知识库片段 · "+stages(counts.fragments,{accepted:"接受",cache:"缓存",citation:"指针",duplicate:"重复合并",full:"满额",budget:"超预算",invalid:"无效",reuse:"会话去重",denied:"复核失败",returned:"返回"})+" · 实际引用与采纳未知");
+            continue;
+          }
           const blocked = counts.filtered === undefined || counts.invalid === undefined ? undefined : counts.filtered - counts.invalid;
           line(labels[key]+" · "+state(info.status[key])+" · "+(counts.requested?"已调用适配器":row.cloud==="cache"?"复用结果":"未见请求")+" · 原始 "+number(counts.raw)+" · 权限或来源未核实 "+number(blocked)+" · 时效或内容无效 "+number(counts.invalid)+" · 库内截断 "+number(counts.truncated)+" · 入围 "+number(counts.accepted));
         }

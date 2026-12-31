@@ -564,13 +564,15 @@ export function manualBridge(
         });
       };
       engine.allowCloudHit = visible;
-      engine.projectCloud = (proofs, host, project, parents) => {
+      engine.projectCloud = (proofs, host, project, parents, views) => {
         if (!current() || !apiKey()) return;
         const store = archive.store;
         const identity = keyOf(apiKey(), target);
         const permission = hostPolicy(store, host, engine.getConfig());
         // A remote id alone never grants access. Resolve only references whose
         // complete lineage terminates in verified project inputs.
+        type Reason = keyof NonNullable<import("../engine/query-cloud.ts").SearchCounts["rows"]>;
+        const reasons = new Map<string, Reason>();
         function eligible() {
           const rows = new Map<string, Item[]>();
           const refs = store.all<Reference>("ref");
@@ -595,8 +597,43 @@ export function manualBridge(
               }
               continue;
             }
-            const original = parent && proofs.get(parent.evidence);
-            if (!original) continue;
+            const slot = keyOf(ref.kind, ref.remote);
+            const view =
+              parent && ref.kind === "knowledge" ? views?.get(parent.evidence) : undefined;
+            if (typeof view === "string") {
+              reasons.set(slot, view);
+              continue;
+            }
+            if (view) {
+              const job = store.get<import("./jobs.ts").Job>("job", ref.key);
+              if (!job || job.state !== "done") {
+                reasons.set(slot, "receipt");
+                continue;
+              }
+              if (
+                job.key !== ref.key ||
+                job.source !== ref.source ||
+                job.target !== ref.target ||
+                job.version !== ref.version ||
+                job.epoch !== ref.epoch ||
+                keyOf(job.evidence) !== keyOf(ref.evidence) ||
+                keyOf(store.get("ref", keyOf(ref.key, ref.remote))) !== keyOf(ref)
+              ) {
+                reasons.set(slot, "mapping");
+                continue;
+              }
+            }
+            const original = parent && (view?.original ?? proofs.get(parent.evidence));
+            if (!original || (parent && ref.kind === "knowledge" && !view)) {
+              if (parent) reasons.set(slot, "authorization");
+              continue;
+            }
+            reasons.set(
+              slot,
+              store.get<{ state: string }>("job", ref.key)?.state === "done"
+                ? "authorization"
+                : "receipt",
+            );
             if (
               !archive.gateway?.visible(ref) ||
               (ref.kind === "memory" && !archive.native?.allows(ref.key))
@@ -612,15 +649,55 @@ export function manualBridge(
                   const excerpt = Array.from(original)
                     .slice(...proof.span)
                     .join("");
-                  if (digest(excerpt) === proof.hash) return excerpt;
+                  if (digest(excerpt) === proof.hash) return { excerpt, span: proof.span };
                 }
                 throw denied();
               });
+              if (view?.passages) {
+                const projected = view.passages.flatMap((candidate) => {
+                  const parts = candidate.fact!.parts!;
+                  const start = parts[0].span[0],
+                    end = parts.at(-1)!.span[1];
+                  if (
+                    !items.some((item) => item.span[0] <= start && item.span[1] >= end) ||
+                    Array.from(original).slice(start, end).join("") !== candidate.text
+                  )
+                    return [];
+                  return [
+                    {
+                      ...candidate,
+                      ref:
+                        "pctx-ref-" +
+                        keyOf(
+                          ref,
+                          candidate.parentRef,
+                          candidate.fact!.span,
+                          digest(candidate.text),
+                        ),
+                    },
+                  ];
+                });
+                if (projected.length) rows.set(slot, projected);
+                else reasons.set(slot, "content");
+                continue;
+              }
+              // Legacy receipts can prove an excerpt, never an unstructured whole parent.
+              if (
+                view &&
+                (items.length !== 1 ||
+                  items
+                    .map((item) => item.excerpt)
+                    .join("")
+                    .trim() === original.trim())
+              ) {
+                reasons.set(slot, "empty");
+                continue;
+              }
               rows.set(keyOf(ref.kind, ref.remote), [
                 {
                   ref: "pctx-ref-" + keyOf(ref),
                   source: ref.kind,
-                  text: items.join("\n"),
+                  text: items.map((item) => item.excerpt).join("\n"),
                   score: 2,
                 },
               ]);
@@ -758,7 +835,8 @@ export function manualBridge(
                         kb.searchKnowledge(
                           term,
                           ["default"],
-                          permission.limits.results,
+                          // The service already returned the rows. Verify before limiting.
+                          Number.MAX_SAFE_INTEGER,
                           diagnostics?.knowledge,
                         )
                     : undefined,
@@ -771,6 +849,15 @@ export function manualBridge(
                   batches.map(async (batch, index) => {
                     const kind = index === 0 ? "memory" : "knowledge";
                     const counts = diagnostics?.[kind];
+                    const stages =
+                      counts && status[kind] === "success"
+                        ? (counts.rows = { adapter: counts.filtered ?? 0 } as NonNullable<
+                            typeof counts.rows
+                          >)
+                        : undefined;
+                    const reject = (reason: Reason) => {
+                      if (stages) stages[reason] = (stages[reason] ?? 0) + 1;
+                    };
                     let rejected = 0;
                     let invalid = 0;
                     const results = (
@@ -783,6 +870,7 @@ export function manualBridge(
                             (hit.valid_from && !(Date.parse(hit.valid_from) <= store.now()))
                           ) {
                             rejected++;
+                            reject(hit.scope === "default" ? "time" : "authorization");
                             if (hit.scope === "default") invalid++;
                             return [];
                           }
@@ -792,6 +880,17 @@ export function manualBridge(
                               : rows.get(
                                   keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")),
                                 );
+                          if (
+                            kind === "knowledge" &&
+                            item?.[0]?.parentRef &&
+                            (unsafeText(hit.fullContent, engine.getConfig()) ||
+                              store.containsDwsCopy(hit.fullContent))
+                          ) {
+                            rejected++;
+                            invalid++;
+                            reject("safety");
+                            return [];
+                          }
                           const verified = !hit.fullContent
                             ? []
                             : !item || hit.kind === "skill"
@@ -801,6 +900,13 @@ export function manualBridge(
                                 : item.filter((entry) => hit.fullContent.includes(entry.text));
                           if (!verified.length) {
                             rejected++;
+                            reject(
+                              item
+                                ? "content"
+                                : (reasons.get(
+                                    keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")),
+                                  ) ?? "mapping"),
+                            );
                             if (item) invalid++;
                           }
                           return verified;
@@ -812,7 +918,9 @@ export function manualBridge(
                         counts.filtered += rejected;
                         counts.invalid = invalid;
                       }
-                      counts.accepted = results.length;
+                      counts.accepted =
+                        kind === "knowledge" ? batch.length - rejected : results.length;
+                      if (stages) counts.fragments = { accepted: results.length };
                     }
                     return results;
                   }),

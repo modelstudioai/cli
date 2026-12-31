@@ -179,7 +179,19 @@ export function readMaterials(
         )
           continue;
       }
-      results.push({ ref: "pctx-ref-" + keyOf(entry), source: kind, text, score: 0 });
+      results.push({
+        ref: "pctx-ref-" + keyOf(entry),
+        source: kind,
+        // Never expose a title-derived id or local path. Use the managed file UUID.
+        materialId:
+          kind === "daily"
+            ? /^daily:[a-f0-9-]{8,64}$/u.test(id)
+              ? id
+              : undefined
+            : file.match(/\/([a-f0-9-]+)\.md$/u)?.[1],
+        text,
+        score: 0,
+      });
     } catch {
       continue;
     }

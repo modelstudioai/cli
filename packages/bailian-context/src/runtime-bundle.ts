@@ -463,8 +463,13 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
             extras: (project, _proofs, matches, checks) => [
               ...(request.publicOnly
                 ? (archive.cloudDream?.publicClaims(matches, checks) ?? [])
-                : (archive.cloudDream?.projectReferences(request.host, project, matches, checks) ??
-                  [])),
+                : (archive.cloudDream?.projectReferences(
+                    request.host,
+                    project,
+                    matches,
+                    checks,
+                    request.session ? "automatic" : "lookup",
+                  ) ?? [])),
               ...(!request.session &&
               request.includePrivate === true &&
               config.scopes.profiles[request.host]?.includes("private")
@@ -503,8 +508,8 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
                   ref: "pctx-ref-" + row.id,
                 })),
             ],
-            cloud: (proofs, project, parents) =>
-              engine.projectCloud?.(proofs, request.host, project, parents),
+            cloud: (proofs, project, parents, views) =>
+              engine.projectCloud?.(proofs, request.host, project, parents, views),
           }),
         )
         .execute();

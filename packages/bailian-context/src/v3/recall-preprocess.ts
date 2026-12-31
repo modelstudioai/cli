@@ -11,7 +11,7 @@ import { access, agentSource, readPolicy } from "./source-policy.ts";
 import { tokenizeText } from "../store/bm25-index.ts";
 import type { PctxConfig } from "../shared/index.ts";
 
-export const PREPROCESS_RULE_VERSION = "recall-prep-v2";
+export const PREPROCESS_RULE_VERSION = "recall-prep-v3";
 export const LONG_MESSAGE_THRESHOLD = 800;
 export const CHUNK_MAX_CHARS = 800;
 export const CHUNK_MIN_CHARS = 120;
@@ -112,9 +112,6 @@ const EVIDENCE_UNSAFE_PATTERN =
 const QUESTION_OR_REQUEST_PATTERN =
   /[?？]|上次|怎么|如何|帮我|请问|什么|^(?:请|修复|使用|实现|排查|(?:can|could|how|what|fix|implement)\b)/iu;
 
-const CONCLUSION_SIGNAL_PATTERN =
-  /(?:默认|约定|规范|固定|长期|采用|根因|解决方案|偏好|习惯|决定|结论|已修复|应当|使用|default|convention|prefer|resolved|decision|fixed\b)/iu;
-
 const BARE_LABEL_ENDING_PATTERN = /(?:偏好|习惯|约定|规范|根因|解决方案|结论)[。！.\s]*$/u;
 
 const SAFE_TEXT_UNSAFE_PATTERN =
@@ -149,8 +146,11 @@ export function isEvidenceSafeText(text: string, cfg: PctxConfig): boolean {
 export function isCandidateText(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
+  if (/^#{1,6}\s+[^\n]+$/u.test(trimmed)) return false;
+  // Repeated boilerplate can occupy a whole chunk of a long request.
+  if (/^(.{1,160})\1{2,}$/su.test(trimmed)) return false;
   if (QUESTION_OR_REQUEST_PATTERN.test(trimmed)) return false;
-  if (!CONCLUSION_SIGNAL_PATTERN.test(text)) return false;
+  if (!/[\p{L}\p{N}]/u.test(trimmed)) return false;
   if (BARE_LABEL_ENDING_PATTERN.test(text)) return false;
   return true;
 }
@@ -856,7 +856,7 @@ export function prepareHostMessageRecord(
         hash: chunk.hash,
         candidateOk: chunk.candidateOk,
       });
-      if (chunk.candidateOk) {
+      if (chunk.candidateOk || chunk.text.trim()) {
         candidateOk = true;
       }
     }
@@ -868,7 +868,9 @@ export function prepareHostMessageRecord(
       const rules = options.rules ?? readPolicy(store);
       if (checkLiveRecordAuthorized(rules, sourceId, true)) {
         for (const chunk of splitChunks) {
-          if (!chunk.candidateOk) continue;
+          // Index authorized text independently of display eligibility. A
+          // question in one clause does not disqualify the other clauses.
+          if (!chunk.text.trim()) continue;
           for (const term of extractIndexTerms(chunk.text)) {
             postings.push({ term, chunkIndex: chunk.index });
           }

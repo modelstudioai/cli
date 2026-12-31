@@ -11,6 +11,37 @@ export type SearchCounts = {
   invalid?: number;
   truncated?: number;
   accepted?: number;
+  /** First rejection per adapter row, then outcomes per verified passage. */
+  rows?: Partial<
+    Record<
+      | "adapter"
+      | "time"
+      | "mapping"
+      | "authorization"
+      | "safety"
+      | "receipt"
+      | "empty"
+      | "unmatched"
+      | "state"
+      | "content",
+      number
+    >
+  >;
+  fragments?: Partial<
+    Record<
+      | "accepted"
+      | "cache"
+      | "citation"
+      | "duplicate"
+      | "full"
+      | "budget"
+      | "invalid"
+      | "reuse"
+      | "returned"
+      | "denied",
+      number
+    >
+  >;
 };
 export type SearchDiagnostics = {
   dingtalk?: import("../plugins/dingtalk-dws/search.ts").DwsStats;
