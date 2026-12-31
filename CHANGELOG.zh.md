@@ -6,6 +6,34 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.33.0] - 2026-12-31
+
+### 图片生成与编辑
+
+- [新增] **异步生成与结果查询**：qwen-image-3.5 加 `--async` 立即返回 `task_ids`，再用 `bl image task --task-id <id> --out-dir <目录>` 查询并下载（与提交同一 Profile）。
+- [新增] **持续编辑**：`image edit --consistent-edit` 尽量保持未修改区域一致（仅 qwen-image-3.5）。每轮用 `--image` 传入上轮输出，建议单张 RGB 底图。
+- [新增] **3.5 输出控制**：新增 `--force-rgba`（透明背景）、`--prompt-extend-mode`、`--enable-thinking`、`--response-format b64_json`（限同步单张）；仅 qwen-image-3.5。
+- [变更] **默认图片模型 qwen-image-3.5（不兼容变更）**：`image generate/edit` 未指定模型时由 qwen-image-3.0 改为 qwen-image-3.5。`--negative-prompt` 需显式 `--model qwen-image-3.0`。
+- [变更] **Pipeline 图片步骤遵循 Profile（不兼容变更）**：原先固定 qwen-image-3.0，现改用 Profile `default_image_model`（缺省 3.5）。需固定模型请在步骤显式写 `model`。
+- [修复] **登录保留图片模型选择**：再次登录不再用预设覆盖已保存的 `default_image_model`；Token Plan 新登录预设改为 qwen-image-3.5。
+- [修复] **dry-run 不再上传本地图片**：`image edit --dry-run` 仅预览请求，不再做临时上传。
+
+### 语音
+
+- [新增] **Qwen Audio 4 语音合成**：`speech synthesize --model qwen-audio-4-tts` 支持 V4 音色（`--list-voices`）、`--duration` 与复刻音色音色/韵律混合；需普通 API Key。
+- [新增] **Qwen Audio 4 语音识别**：`speech recognize --model qwen-audio-4-asr` 同步识别单个 ≤5 分钟音频，新增 `--acoustic-scene`、`--keep-dialect`；需普通 API Key。
+- [变更] **热词表额度指引**：更正为账号所有模型共用 50 个预编译热词表，每表最多 50 个超级热词；qwen-audio-4-asr 用 `--vocabulary` 即时热词。
+- [修复] **dry-run 不再上传本地音频**：`speech recognize --dry-run` 仅预览，不再做临时上传。
+
+### 诊断与配额
+
+- [新增] **doctor 回答用量与费用问题**：`doctor ask` 自由提问可直接调用只读 usage/billing 命令取证；写操作与付费生成命令仍排除。
+- [修复] **配额用量读取**：`monitor quota check` TPM 改按 total_tokens 统计；数据缺失显示「-」（JSON `rpmUsage`/`tpmUsage` 为 -1），不再误报 0。
+
+### 登录
+
+- [变更] **登录结果页改版**：`auth login`（OAuth/控制台）浏览器结果页展示脱敏账号、Profile、工作空间与后续指引；失败页不回显回调密钥。
+
 ## [2.32.0] - 2026-12-30
 
 ### 用量与账单

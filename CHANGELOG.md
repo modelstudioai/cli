@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.33.0] - 2026-12-31
+
+### Image generation & editing
+
+- [Added] **Async generation and result retrieval**: With qwen-image-3.5, `--async` returns `task_ids` immediately; query and download with `bl image task --task-id <id> --out-dir <dir>` using the same Profile.
+- [Added] **Consistent editing**: `image edit --consistent-edit` keeps unedited areas unchanged where possible (qwen-image-3.5 only). Pass the previous output as `--image` each round; prefer one RGB base image.
+- [Added] **3.5 output controls**: New `--force-rgba` (transparent background), `--prompt-extend-mode`, `--enable-thinking` and `--response-format b64_json` (single sync image only); qwen-image-3.5 only.
+- [Changed] **Default image model qwen-image-3.5 (Breaking change)**: `image generate/edit` without a model now use qwen-image-3.5 instead of qwen-image-3.0. For `--negative-prompt`, pass `--model qwen-image-3.0` explicitly.
+- [Changed] **Pipeline image steps follow the Profile (Breaking change)**: Previously pinned to qwen-image-3.0, they now use the Profile `default_image_model` (default 3.5). To pin a model, set `model` explicitly in the step.
+- [Fixed] **Login keeps the saved image model**: Re-login no longer overwrites a saved `default_image_model` with the preset; the Token Plan preset for new logins is now qwen-image-3.5.
+- [Fixed] **dry-run no longer uploads local images**: `image edit --dry-run` only previews the request instead of making temporary uploads.
+
+### Speech
+
+- [Added] **Qwen Audio 4 TTS**: `speech synthesize --model qwen-audio-4-tts` adds V4 voices (`--list-voices`), `--duration` and cloned-voice timbre/prosody mixing. Requires a regular API key.
+- [Added] **Qwen Audio 4 ASR**: `speech recognize --model qwen-audio-4-asr` transcribes one audio file up to 5 minutes synchronously, with new `--acoustic-scene` and `--keep-dialect`. Requires a regular API key.
+- [Changed] **Hotword vocabulary quota guidance**: Corrected to 50 precompiled vocabularies per account shared across models, up to 50 super hot words each; qwen-audio-4-asr uses instant hot words via `--vocabulary`.
+- [Fixed] **dry-run no longer uploads local audio**: `speech recognize --dry-run` only previews instead of making temporary uploads.
+
+### Diagnostics & quotas
+
+- [Added] **doctor answers usage and cost questions**: Free-form `doctor ask` questions can call read-only usage/billing commands directly for evidence; write operations and paid generation stay excluded.
+- [Fixed] **Quota usage readings**: `monitor quota check` counts TPM from total_tokens; missing data shows "-" (JSON `rpmUsage`/`tpmUsage` = -1) instead of a false 0.
+
+### Login
+
+- [Changed] **Login result pages redesigned**: `auth login` (OAuth/console) browser pages show the masked account, Profile, workspace and next steps; failure pages never echo callback secrets.
+
 ## [2.32.0] - 2026-12-30
 
 ### Usage & billing
