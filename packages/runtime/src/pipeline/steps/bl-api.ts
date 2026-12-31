@@ -11,6 +11,8 @@ import {
   taskPath,
   speechSynthesizePath,
   speechRecognizePath,
+  validateQwenAudioModel,
+  validateTtsOptions,
   resolveAsrApi,
   buildAsrFlashRequest,
   buildAsrContextMessages,
@@ -494,6 +496,10 @@ export interface SpeechSynthesizeInput {
   "text-file"?: string;
   model?: string;
   voice?: string;
+  duration?: number;
+  "speaker-timbre"?: string;
+  "speaker-prosody"?: string;
+  "speech-mode"?: DashScopeTTSRequest["input"]["speech_mode"];
   format?: string;
   "sample-rate"?: number;
   volume?: number;
@@ -529,6 +535,10 @@ export async function speechSynthesize(
     input: {
       text,
       voice: input.voice,
+      duration: input.duration,
+      speaker_timbre: input["speaker-timbre"],
+      speaker_prosody: input["speaker-prosody"],
+      speech_mode: input["speech-mode"],
       format: input.format as DashScopeTTSRequest["input"]["format"],
       sample_rate: input["sample-rate"],
       volume: input.volume,
@@ -542,6 +552,9 @@ export async function speechSynthesize(
   };
   stripUndefined(body.input as Record<string, unknown>);
 
+  const issue = validateQwenAudioModel(model, "tts", env.client) ?? validateTtsOptions(body);
+  if (issue)
+    throw new PipelineError("invalid_input", issue["en-US"], { step: "speech/synthesize" });
   const url = speechSynthesizePath();
   const response = await env.client.requestJson<DashScopeTTSResponse>({
     path: url,
@@ -566,6 +579,9 @@ export interface SpeechRecognizeInput {
   model?: string;
   language?: string;
   diarization?: boolean;
+  "acoustic-scene"?: "near_field" | "far_field";
+  "keep-dialect"?: boolean;
+  async?: boolean;
   "speaker-count"?: number;
   "vocabulary-id"?: string;
   /** Instant hot words (already structured; no JSON string parse needed). */
@@ -600,16 +616,37 @@ export async function speechRecognize(
     );
   }
 
+  const isV4 = route.flashFamily === "qwen-audio-4";
+  const issue = validateQwenAudioModel(model, "asr", env.client);
+  if (issue) throw new PipelineError("invalid_input", issue["en-US"], { step: "speech/recognize" });
+  if (isV4) {
+    if (
+      input["acoustic-scene"] !== undefined &&
+      !["near_field", "far_field"].includes(input["acoustic-scene"])
+    ) {
+      throw new PipelineError("invalid_input", "acoustic-scene must be near_field or far_field", {
+        step: "speech/recognize",
+      });
+    }
+  } else if (input["acoustic-scene"] !== undefined || input["keep-dialect"]) {
+    throw new PipelineError(
+      "invalid_input",
+      "acoustic-scene and keep-dialect require qwen-audio-4-asr",
+      { step: "speech/recognize" },
+    );
+  }
   if (route.kind === "sync-flash") {
     if (rawUrls.length !== 1) {
       throw new PipelineError(
         "invalid_input",
-        `Model "${model}" is a sync Flash ASR model and accepts exactly one url (got ${rawUrls.length})`,
+        `Model "${model}" accepts exactly one url (got ${rawUrls.length})`,
         { step: "speech/recognize" },
       );
     }
     const unsupportedFlags: string[] = [];
-    if (input.diarization) unsupportedFlags.push("diarization");
+    if (input.diarization && !isV4) unsupportedFlags.push("diarization");
+    if (isV4 && input.async) unsupportedFlags.push("async");
+    if (isV4 && input["poll-interval"] !== undefined) unsupportedFlags.push("poll-interval");
     if (input["speaker-count"] !== undefined) unsupportedFlags.push("speaker-count");
     // qwen3 sync Flash has no place for vocabulary_id / vocabulary / context in its body shape
     if (route.flashFamily === "qwen3") {
@@ -621,7 +658,7 @@ export async function speechRecognize(
     if (unsupportedFlags.length > 0) {
       throw new PipelineError(
         "invalid_input",
-        `Model "${model}" uses sync Flash ASR and does not support: ${unsupportedFlags.join(", ")}`,
+        `Model "${model}" uses synchronous ASR and does not support: ${unsupportedFlags.join(", ")}`,
         { step: "speech/recognize" },
       );
     }
@@ -657,6 +694,10 @@ export async function speechRecognize(
     const body = buildAsrFlashRequest({
       model,
       audioUrl: fileUrls[0]!,
+      audioSource: rawUrls[0],
+      diarization: input.diarization,
+      acousticScene: input["acoustic-scene"],
+      keepDialect: input["keep-dialect"],
       language: input.language,
       vocabularyId: input["vocabulary-id"],
       vocabulary: input.vocabulary,

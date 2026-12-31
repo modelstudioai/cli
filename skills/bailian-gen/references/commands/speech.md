@@ -7,23 +7,23 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                       | Authentication | Description                                                       |
-| ----------------------------- | -------------- | ----------------------------------------------------------------- |
-| `bl speech generate`          | API Key        | Generate podcast/dialogue audio content from a text prompt        |
-| `bl speech recognize`         | API Key        | Recognize speech from audio files (FunAudio-ASR / Qwen-ASR Flash) |
-| `bl speech synthesize`        | API Key        | Synthesize speech from text                                       |
-| `bl speech vocabulary create` | API Key        | Create a precompiled hot-word vocabulary for ASR                  |
-| `bl speech vocabulary delete` | API Key        | Delete a precompiled hot-word vocabulary                          |
-| `bl speech vocabulary get`    | API Key        | Get details of a precompiled hot-word vocabulary                  |
-| `bl speech vocabulary list`   | API Key        | List precompiled hot-word vocabularies                            |
-| `bl speech vocabulary update` | API Key        | Replace the contents of a precompiled hot-word vocabulary         |
-| `bl speech voice clone`       | API Key        | Clone a custom voice from reference audio                         |
-| `bl speech voice delete`      | API Key        | Delete a custom voice                                             |
-| `bl speech voice design`      | API Key        | Design a custom voice from a text description                     |
-| `bl speech voice get`         | API Key        | Get details of a custom voice                                     |
-| `bl speech voice list`        | API Key        | List custom voices                                                |
-| `bl speech voice preview`     | API Key        | Fetch the reference audio URL for a cloned voice                  |
-| `bl speech voice update`      | API Key        | Update the reference audio of a cloned voice                      |
+| Command                       | Authentication | Description                                                                   |
+| ----------------------------- | -------------- | ----------------------------------------------------------------------------- |
+| `bl speech generate`          | API Key        | Generate podcast/dialogue audio content from a text prompt                    |
+| `bl speech recognize`         | API Key        | Recognize speech from audio files (FunAudio-ASR / Qwen-Audio-ASR / Qwen3-ASR) |
+| `bl speech synthesize`        | API Key        | Synthesize speech from text                                                   |
+| `bl speech vocabulary create` | API Key        | Create a precompiled hot-word vocabulary for ASR                              |
+| `bl speech vocabulary delete` | API Key        | Delete a precompiled hot-word vocabulary                                      |
+| `bl speech vocabulary get`    | API Key        | Get details of a precompiled hot-word vocabulary                              |
+| `bl speech vocabulary list`   | API Key        | List precompiled hot-word vocabularies                                        |
+| `bl speech vocabulary update` | API Key        | Replace the contents of a precompiled hot-word vocabulary                     |
+| `bl speech voice clone`       | API Key        | Clone a custom voice from reference audio                                     |
+| `bl speech voice delete`      | API Key        | Delete a custom voice                                                         |
+| `bl speech voice design`      | API Key        | Design a custom voice from a text description                                 |
+| `bl speech voice get`         | API Key        | Get details of a custom voice                                                 |
+| `bl speech voice list`        | API Key        | List custom voices                                                            |
+| `bl speech voice preview`     | API Key        | Fetch the reference audio URL for a cloned voice                              |
+| `bl speech voice update`      | API Key        | Update the reference audio of a cloned voice                                  |
 
 ## Command details
 
@@ -76,40 +76,47 @@ bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather 
 
 ### `bl speech recognize`
 
-| Field              | Value                                                             |
-| ------------------ | ----------------------------------------------------------------- |
-| **Name**           | `speech recognize`                                                |
-| **Description**    | Recognize speech from audio files (FunAudio-ASR / Qwen-ASR Flash) |
-| **Authentication** | API Key                                                           |
-| **Usage**          | `bl speech recognize --url <audio-url> [flags]`                   |
+| Field              | Value                                                                         |
+| ------------------ | ----------------------------------------------------------------------------- |
+| **Name**           | `speech recognize`                                                            |
+| **Description**    | Recognize speech from audio files (FunAudio-ASR / Qwen-Audio-ASR / Qwen3-ASR) |
+| **Authentication** | API Key                                                                       |
+| **Usage**          | `bl speech recognize --url <audio-url> [flags]`                               |
 
 #### Flags
 
-| Flag                        | Type   | Required | Description                                                                                                                                                                                                                                          |
-| --------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--url <url>`               | array  | yes      | Audio file URL or local file path (repeatable, max 100)                                                                                                                                                                                              |
-| `--model <model>`           | string | no       | Model ID (default: configured Profile ASR model, otherwise fun-asr). Async: fun-asr / _-filetrans / paraformer-_; sync: qwen3-asr-flash* / fun-asr-flash* / qwen-audio-*-asr-flash                                                                   |
-| `--language <lang>`         | string | no       | Language hint (e.g. zh, en, ja). Classic async/input-audio: language_hints; qwen3-filetrans: language; qwen3 sync: asr_options.language                                                                                                              |
-| `--diarization`             | switch | no       | Enable automatic speaker diarization                                                                                                                                                                                                                 |
-| `--speaker-count <n>`       | number | no       | Expected number of speakers (requires --diarization)                                                                                                                                                                                                 |
-| `--vocabulary-id <id>`      | string | no       | Pre-built hot-word vocabulary ID (create it via `speech vocabulary create`). Its target_model must exactly match --model, otherwise it is silently ignored. Wider model support than --vocabulary, including Fun-ASR and Paraformer                  |
-| `--vocabulary <json>`       | string | no       | Instant hot words as JSON object of word→weight, e.g. '{"Fendouzhe":4}'. Weight 1-5 (4 recommended; higher values can hurt other words), 50 for super hot word. No pre-built vocabulary needed. Takes effect only on Qwen-Audio-3.0-ASR-Flash models |
-| `--context <text>`          | string | no       | Context enhancement word list to improve accuracy on proper nouns; must contain the target words themselves (a topic description alone has little effect); max 400 chars. Takes effect only on Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash models     |
-| `--channel-id <n>`          | number | no       | Audio channel ID (default: 0)                                                                                                                                                                                                                        |
-| `--out <path>`              | string | no       | Save full transcription result to JSON file                                                                                                                                                                                                          |
-| `--async`                   | switch | no       | Return async task id without waiting                                                                                                                                                                                                                 |
-| `--poll-interval <seconds>` | number | no       | Polling interval in seconds (default: 2)                                                                                                                                                                                                             |
-| `--api-key <key>`           | string | no       | API key                                                                                                                                                                                                                                              |
-| `--base-url <url>`          | string | no       | API base URL                                                                                                                                                                                                                                         |
+| Flag                                       | Type   | Required | Description                                                                                                                                                                                                                         |
+| ------------------------------------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--url <url>`                              | array  | yes      | Audio file URL or local file path (repeatable, max 100)                                                                                                                                                                             |
+| `--model <model>`                          | string | no       | Model ID (default: configured Profile ASR model, otherwise fun-asr). Async: fun-asr, filetrans or Paraformer models. Sync: qwen-audio-4-asr, qwen3-asr-flash, fun-asr-flash or Qwen-Audio-ASR-Flash                                 |
+| `--language <lang>`                        | string | no       | Language hint (e.g. zh, en, ja). Classic async/input-audio: language_hints; qwen3-filetrans: language; qwen3 sync: asr_options.language                                                                                             |
+| `--acoustic-scene <near_field\|far_field>` | string | no       | qwen-audio-4-asr recording environment, near_field or far_field (default)                                                                                                                                                           |
+| `--keep-dialect`                           | switch | no       | Preserve dialect expressions with qwen-audio-4-asr                                                                                                                                                                                  |
+| `--diarization`                            | switch | no       | Enable automatic speaker diarization                                                                                                                                                                                                |
+| `--speaker-count <n>`                      | number | no       | Expected number of speakers (async models only, requires --diarization)                                                                                                                                                             |
+| `--vocabulary-id <id>`                     | string | no       | Pre-built hot-word vocabulary ID (create it via `speech vocabulary create`). Its target_model must exactly match --model, otherwise it is silently ignored. Wider model support than --vocabulary, including Fun-ASR and Paraformer |
+| `--vocabulary <json>`                      | string | no       | Instant hot words for qwen-audio-4-asr and Qwen-Audio-3.0-ASR-Flash, e.g. '{"Fendouzhe":4}'. Weight 1-5 (4 recommended), 50 for super hot words                                                                                     |
+| `--context <text>`                         | string | no       | Context for qwen-audio-4-asr, Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash. Include the target words themselves (up to 400 characters)                                                                                                |
+| `--channel-id <n>`                         | number | no       | Audio channel ID (default: 0)                                                                                                                                                                                                       |
+| `--out <path>`                             | string | no       | Save full transcription result to JSON file                                                                                                                                                                                         |
+| `--async`                                  | switch | no       | Return async task id without waiting                                                                                                                                                                                                |
+| `--poll-interval <seconds>`                | number | no       | Polling interval in seconds (default: 2)                                                                                                                                                                                            |
+| `--api-key <key>`                          | string | no       | API key                                                                                                                                                                                                                             |
+| `--base-url <url>`                         | string | no       | API base URL                                                                                                                                                                                                                        |
 
 #### Notes
 
+- qwen-audio-4-asr uses a regular API key and returns a synchronous result for one file up to 5 minutes. For --diarization use mono audio and read sentences[].speaker_id in JSON. For longer or multiple recordings use fun-asr.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set and simplified text output; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 
 #### Examples
 
 ```bash
 bl speech recognize --url https://example.com/audio.mp3
+```
+
+```bash
+bl speech recognize --model qwen-audio-4-asr --url ./interview.wav --diarization --acoustic-scene near_field --keep-dialect --output json
 ```
 
 ```bash
@@ -159,30 +166,35 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 
 #### Flags
 
-| Flag                             | Type   | Required | Description                                                                                                                                                                                    |
-| -------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--text <text>`                  | string | no       | Text to synthesize into speech (or use --text-file)                                                                                                                                            |
-| `--text-file <path>`             | string | no       | Read text from a file instead of --text                                                                                                                                                        |
-| `--model <model>`                | string | no       | Model ID (default: configured Profile TTS model, otherwise qwen-audio-3.1-tts-flash). System voices vary by model                                                                              |
-| `--voice <voice>`                | string | no       | Required for synthesis. Use --list-voices for the selected model (e.g. qwen-audio-3.1-tts-flash/plus, qwen-audio-3.0-tts-plus/flash, cosyvoice-v3-flash). For v3.5-flash use a clone/design ID |
-| `--list-voices`                  | switch | no       | List built-in system voices for the selected model and exit (console link shown in output)                                                                                                     |
-| `--format <mp3\|pcm\|wav\|opus>` | string | no       | Audio format: mp3, pcm, wav, opus (default: mp3; streaming default: pcm)                                                                                                                       |
-| `--sample-rate <rate>`           | string | no       | Audio sample rate in Hz (e.g. 24000)                                                                                                                                                           |
-| `--volume <volume>`              | string | no       | Volume 0-100 (default: 50)                                                                                                                                                                     |
-| `--rate <rate>`                  | string | no       | Speech rate 0.5-2.0 (default: 1.0)                                                                                                                                                             |
-| `--pitch <pitch>`                | string | no       | Pitch multiplier 0.5-2.0 (default: 1.0)                                                                                                                                                        |
-| `--seed <seed>`                  | string | no       | Random seed 0-65535 for reproducible synthesis                                                                                                                                                 |
-| `--language <lang>`              | string | no       | Language hint (e.g. zh, en, ja, ko, fr, de)                                                                                                                                                    |
-| `--instruction <text>`           | string | no       | Natural language instruction to control speech style (e.g. "Use a gentle tone"）                                                                                                               |
-| `--enable-ssml`                  | switch | no       | Enable SSML markup parsing in input text                                                                                                                                                       |
-| `--out <path>`                   | string | no       | Save audio to file (default: auto-generate in temp dir)                                                                                                                                        |
-| `--stream`                       | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out                                                                                                                    |
-| `--concurrent <n>`               | number | no       | Run N parallel requests (default: 1)                                                                                                                                                           |
-| `--api-key <key>`                | string | no       | API key                                                                                                                                                                                        |
-| `--base-url <url>`               | string | no       | API base URL                                                                                                                                                                                   |
+| Flag                                  | Type   | Required | Description                                                                                                                                                   |
+| ------------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--text <text>`                       | string | no       | Text to synthesize into speech (or use --text-file)                                                                                                           |
+| `--text-file <path>`                  | string | no       | Read text from a file instead of --text                                                                                                                       |
+| `--model <model>`                     | string | no       | Model ID (default: configured Profile TTS model, otherwise qwen-audio-3.1-tts-flash). System voices vary by model                                             |
+| `--voice <voice>`                     | string | no       | Required for synthesis. Use --list-voices for the selected model (e.g. longanlingxin_v4 for qwen-audio-4-tts). For cosyvoice-v3.5-flash use a clone/design ID |
+| `--duration <seconds>`                | number | no       | qwen-audio-4-tts target duration before rate adjustment (0–60 seconds, decimals allowed, 0 for automatic)                                                     |
+| `--speaker-timbre <voice-id>`         | string | no       | Cloned qwen-audio-4-tts voice for timbre (defaults to --voice)                                                                                                |
+| `--speaker-prosody <voice-id>`        | string | no       | Cloned qwen-audio-4-tts voice for prosody (defaults to --voice)                                                                                               |
+| `--speech-mode <prosody\|similarity>` | string | no       | qwen-audio-4-tts prosody (default) or similarity (cloned voices only)                                                                                         |
+| `--list-voices`                       | switch | no       | List built-in system voices for the selected model and exit (console link shown in output)                                                                    |
+| `--format <mp3\|pcm\|wav\|opus>`      | string | no       | Audio format: mp3, pcm, wav, opus (default: mp3; streaming default: pcm)                                                                                      |
+| `--sample-rate <rate>`                | string | no       | Audio sample rate in Hz (e.g. 24000)                                                                                                                          |
+| `--volume <volume>`                   | string | no       | Volume 0-100 (default: 50)                                                                                                                                    |
+| `--rate <rate>`                       | string | no       | Speech rate 0.5-2.0 (default: 1.0)                                                                                                                            |
+| `--pitch <pitch>`                     | string | no       | Pitch multiplier 0.5-2.0 (default: 1.0)                                                                                                                       |
+| `--seed <seed>`                       | string | no       | Random seed 0-65535 for reproducible synthesis                                                                                                                |
+| `--language <lang>`                   | string | no       | Language hint (e.g. zh, en, ja, ko, fr, de)                                                                                                                   |
+| `--instruction <text>`                | string | no       | Natural language instruction to control speech style (e.g. "Use a gentle tone"）                                                                              |
+| `--enable-ssml`                       | switch | no       | Enable SSML markup parsing in input text                                                                                                                      |
+| `--out <path>`                        | string | no       | Save audio to file (default: auto-generate in temp dir)                                                                                                       |
+| `--stream`                            | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out                                                                                   |
+| `--concurrent <n>`                    | number | no       | Run N parallel requests (default: 1)                                                                                                                          |
+| `--api-key <key>`                     | string | no       | API key                                                                                                                                                       |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                                                                                  |
 
 #### Notes
 
+- For qwen-audio-4-tts use a regular API key and a V4 system or cloned voice. Use `<strong>...</strong>` for emphasis. Timbre and prosody mixing requires cloned voices from this model.
 - Built-in default (when --model and Profile default_speech_model are both unset) is qwen-audio-3.1-tts-flash. Voice IDs are model-specific: keep CosyVoice voices such as longanyang only with --model cosyvoice-v3-flash; for the new default use matching IDs (e.g. longanlingxin_v3.1) via --list-voices.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 
@@ -194,6 +206,18 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 
 ```bash
 bl speech synthesize --list-voices --model qwen-audio-3.1-tts-flash
+```
+
+```bash
+bl speech synthesize --list-voices --model qwen-audio-4-tts
+```
+
+```bash
+bl speech synthesize --model qwen-audio-4-tts --voice longanlingxin_v4 --text "See you tomorrow" --duration 1.5
+```
+
+```bash
+bl speech synthesize --model qwen-audio-4-tts --voice <clone-a> --speaker-timbre <clone-a> --speaker-prosody <clone-b> --speech-mode similarity --text-file script.txt
 ```
 
 ```bash

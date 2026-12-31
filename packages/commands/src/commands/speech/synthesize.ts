@@ -12,6 +12,10 @@ import {
   type DashScopeTTSStreamChunk,
   stripUndefined,
   speechSynthesizePath,
+  QWEN_AUDIO_4_TTS,
+  QWEN_AUDIO_4_VOICES,
+  validateQwenAudioModel,
+  validateTtsOptions,
   parseSSE,
   resolveOutputDir,
   DOCS_HOSTS,
@@ -209,7 +213,19 @@ function outputVoiceList(
   output: CommandOutput,
   localize: (text: LocalizedText) => string,
 ): void {
-  const voices = MODEL_VOICES[model];
+  const voices =
+    model === QWEN_AUDIO_4_TTS
+      ? QWEN_AUDIO_4_VOICES.map(({ voice, name, gender }) => ({
+          voice,
+          name,
+          desc: localize(
+            gender === "female"
+              ? { "en-US": "Female", "zh-CN": "女声" }
+              : { "en-US": "Male", "zh-CN": "男声" },
+          ),
+          lang: localize({ "en-US": "Multilingual", "zh-CN": "多语种" }),
+        }))
+      : MODEL_VOICES[model];
   const docsUrl = voiceDocsUrl(model);
   const data = {
     model,
@@ -310,9 +326,43 @@ const SYNTHESIZE_FLAGS = {
     valueHint: "<voice>",
     description: {
       "en-US":
-        "Required for synthesis. Use --list-voices for the selected model (e.g. qwen-audio-3.1-tts-flash/plus, qwen-audio-3.0-tts-plus/flash, cosyvoice-v3-flash). For v3.5-flash use a clone/design ID",
+        "Required for synthesis. Use --list-voices for the selected model (e.g. longanlingxin_v4 for qwen-audio-4-tts). For cosyvoice-v3.5-flash use a clone/design ID",
       "zh-CN":
-        "合成语音时必填的音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-3.1-tts-flash/plus、qwen-audio-3.0-tts-plus/flash、cosyvoice-v3-flash）；使用 v3.5-flash 时需提供复刻/设计音色 ID",
+        "合成语音时必填的音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-4-tts 的 longanlingxin_v4）。cosyvoice-v3.5-flash 需要复刻或设计音色 ID",
+    },
+  },
+  duration: {
+    type: "number",
+    valueHint: "<seconds>",
+    description: {
+      "en-US":
+        "qwen-audio-4-tts target duration before rate adjustment (0–60 seconds, decimals allowed, 0 for automatic)",
+      "zh-CN": "qwen-audio-4-tts 调整语速前的目标时长（0 至 60 秒，支持小数，0 为自动）",
+    },
+  },
+  speakerTimbre: {
+    type: "string",
+    valueHint: "<voice-id>",
+    description: {
+      "en-US": "Cloned qwen-audio-4-tts voice for timbre (defaults to --voice)",
+      "zh-CN": "指定音色特征的 qwen-audio-4-tts 复刻音色 ID（默认沿用 --voice）",
+    },
+  },
+  speakerProsody: {
+    type: "string",
+    valueHint: "<voice-id>",
+    description: {
+      "en-US": "Cloned qwen-audio-4-tts voice for prosody (defaults to --voice)",
+      "zh-CN": "指定韵律的 qwen-audio-4-tts 复刻音色 ID（默认沿用 --voice）",
+    },
+  },
+  speechMode: {
+    type: "string",
+    choices: ["prosody", "similarity"] as const,
+    valueHint: "<mode>",
+    description: {
+      "en-US": "qwen-audio-4-tts prosody (default) or similarity (cloned voices only)",
+      "zh-CN": "qwen-audio-4-tts 韵律模式，可选 prosody（默认）或 similarity（仅限复刻音色）",
     },
   },
   listVoices: {
@@ -428,6 +478,14 @@ export default defineCommand({
       "zh-CN": "# 普通 API Key",
     },
     "--list-voices --model qwen-audio-3.1-tts-flash",
+    "--list-voices --model qwen-audio-4-tts",
+    {
+      "en-US":
+        '--model qwen-audio-4-tts --voice longanlingxin_v4 --text "See you tomorrow" --duration 1.5',
+      "zh-CN":
+        '--model qwen-audio-4-tts --voice longanlingxin_v4 --text "我们明天见" --duration 1.5',
+    },
+    "--model qwen-audio-4-tts --voice <clone-a> --speaker-timbre <clone-a> --speaker-prosody <clone-b> --speech-mode similarity --text-file script.txt",
     "--list-voices --model cosyvoice-v3-flash",
     {
       "en-US":
@@ -478,6 +536,12 @@ export default defineCommand({
   notes: [
     {
       "en-US":
+        "For qwen-audio-4-tts use a regular API key and a V4 system or cloned voice. Use `<strong>...</strong>` for emphasis. Timbre and prosody mixing requires cloned voices from this model.",
+      "zh-CN":
+        "qwen-audio-4-tts 使用普通 API Key 和 V4 系统音色或复刻音色。可用 `<strong>...</strong>` 标记重音。混合音色和韵律时只能使用该模型的复刻音色。",
+    },
+    {
+      "en-US":
         "Built-in default (when --model and Profile default_speech_model are both unset) is qwen-audio-3.1-tts-flash. Voice IDs are model-specific: keep CosyVoice voices such as longanyang only with --model cosyvoice-v3-flash; for the new default use matching IDs (e.g. longanlingxin_v3.1) via --list-voices.",
       "zh-CN":
         "未传 --model 且 Profile 未配置 default_speech_model 时，内置默认为 qwen-audio-3.1-tts-flash。音色 ID 与模型绑定：继续使用 CosyVoice 旧音色（如 longanyang）时请显式加 --model cosyvoice-v3-flash；使用新默认时请用匹配音色（如 longanlingxin_v3.1，可用 --list-voices 查看）。",
@@ -511,6 +575,26 @@ export default defineCommand({
     if (flags.listVoices) {
       outputVoiceList(model, ctx.output, (text) => ctx.localize(text));
       return;
+    }
+    const modelIssue = validateQwenAudioModel(model, "tts", ctx.client);
+    if (modelIssue) throw new BailianError(ctx.localize(modelIssue), ExitCode.USAGE);
+    if (
+      model === QWEN_AUDIO_4_TTS &&
+      Object.values(MODEL_VOICES).some((voices) =>
+        voices.some(({ voice }) =>
+          [flags.voice, flags.speakerTimbre, flags.speakerProsody].includes(voice),
+        ),
+      )
+    ) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US":
+            "This system voice belongs to an earlier model. Choose a V4 voice with --list-voices --model qwen-audio-4-tts.",
+          "zh-CN":
+            "该系统音色属于旧模型。请用 --list-voices --model qwen-audio-4-tts 选择 V4 音色。",
+        }),
+        ExitCode.USAGE,
+      );
     }
 
     const useStream = flags.stream === true;
@@ -557,6 +641,10 @@ export default defineCommand({
       input: {
         text: text!,
         voice,
+        duration: flags.duration,
+        speaker_timbre: flags.speakerTimbre,
+        speaker_prosody: flags.speakerProsody,
+        speech_mode: flags.speechMode,
         format: audioFormat,
         sample_rate: sampleRate,
         volume,
@@ -571,6 +659,8 @@ export default defineCommand({
 
     // Remove undefined fields from input
     stripUndefined(body.input as Record<string, unknown>);
+    const issue = validateTtsOptions(body);
+    if (issue) throw new BailianError(ctx.localize(issue), ExitCode.USAGE);
 
     if (settings.dryRun) {
       ctx.output.result({ request: body });

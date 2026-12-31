@@ -1,4 +1,5 @@
 import { imageSyncPath, speechRecognizePath } from "./endpoints.ts";
+import { QWEN_AUDIO_4_ASR } from "../speech/qwen-audio.ts";
 
 import type { AsrContextMessage } from "../types/api.ts";
 
@@ -16,13 +17,14 @@ import type { AsrContextMessage } from "../types/api.ts";
  *     `format`/`sample_rate` + optional `language_hints` /
  *     `vocabulary_id` / `vocabulary`; optional leading `input_text` for context
  *     (fun-asr-flash*, qwen-audio-*-asr-flash*)
+ *   - qwen-audio-4: input_audio with optional diarization, top-level text
  * - realtime / streaming: WebSocket — not supported by `speech recognize`
  */
 
 export type AsrApiKind = "async-filetrans" | "sync-flash" | "unsupported";
 
 /** Sync-flash request body shape differs by Flash protocol family. */
-export type AsrFlashFamily = "qwen3" | "input-audio";
+export type AsrFlashFamily = "qwen3" | "input-audio" | "qwen-audio-4";
 
 export interface AsrApiRoute {
   kind: AsrApiKind;
@@ -110,12 +112,12 @@ export function resolveAsrApi(model: string): AsrApiRoute {
     };
   }
 
-  if (isInputAudioFlashModel(model)) {
+  if (model === QWEN_AUDIO_4_ASR || isInputAudioFlashModel(model)) {
     return {
       kind: "sync-flash",
       path: imageSyncPath(),
       useSync: true,
-      flashFamily: "input-audio",
+      flashFamily: model === QWEN_AUDIO_4_ASR ? "qwen-audio-4" : "input-audio",
     };
   }
 
@@ -159,6 +161,11 @@ export function inferAudioFormatHint(audioUrl: string): string {
 export interface BuildAsrFlashRequestOpts {
   model: string;
   audioUrl: string;
+  /** Original input, before upload or redaction changes the extension. */
+  audioSource?: string;
+  diarization?: boolean;
+  acousticScene?: "near_field" | "far_field";
+  keepDialect?: boolean;
   language?: string;
   /** Precompiled hotword vocabulary ID; supported for input-audio Flash (fun-asr-flash* / qwen-audio-*-asr-flash). */
   vocabularyId?: string;
@@ -193,12 +200,19 @@ export function buildAsyncAsrLanguageFields(
 export function buildAsrFlashRequest(opts: BuildAsrFlashRequestOpts): Record<string, unknown> {
   const { model, audioUrl, language, vocabularyId, vocabulary, context, flashFamily } = opts;
 
-  if (flashFamily === "input-audio") {
+  if (flashFamily === "input-audio" || flashFamily === "qwen-audio-4") {
     // Match official Qwen-Audio / Fun-ASR-Flash docs: language_hints + vocabulary(_id)
     const parameters: Record<string, unknown> = {
-      format: inferAudioFormatHint(audioUrl),
-      sample_rate: "16000",
+      format: inferAudioFormatHint(opts.audioSource ?? audioUrl),
     };
+    if (flashFamily === "qwen-audio-4") {
+      // V4 accepts any sample rate. Leave detection to the service.
+      if (opts.diarization) parameters.diarization_enabled = true;
+      if (opts.acousticScene) parameters.acoustic_scene = opts.acousticScene;
+      if (opts.keepDialect) parameters.keep_dialect = true;
+    } else {
+      parameters.sample_rate = "16000";
+    }
     if (language) {
       parameters.language_hints = [language];
     }
@@ -267,10 +281,19 @@ export function extractAsrFlashText(
   response: Record<string, unknown>,
   flashFamily: AsrFlashFamily,
 ): string {
+  if (flashFamily === "qwen-audio-4") {
+    if (typeof response.text === "string" && response.text) return response.text;
+    if (Array.isArray(response.sentences)) {
+      const transcript = response.sentences.map((sentence) => sentence?.text ?? "").join("");
+      if (transcript) return transcript;
+    }
+    const sentence = response.sentence as { text?: unknown } | undefined;
+    if (typeof sentence?.text === "string") return sentence.text;
+  }
   const output = response.output as Record<string, unknown> | undefined;
   if (!output) return "";
 
-  if (flashFamily === "input-audio") {
+  if (flashFamily === "input-audio" || flashFamily === "qwen-audio-4") {
     if (typeof output.text === "string" && output.text.length > 0) {
       return output.text;
     }

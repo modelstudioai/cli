@@ -229,7 +229,10 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
       res.json.modelCatalog.default_speech_recognition_model.map(
         (model: { id: string }) => model.id,
       ),
-    ).toEqual(["fun-asr", "qwen-audio-3.0-asr-flash"]);
+    ).toEqual(["fun-asr", "qwen-audio-4-asr", "qwen-audio-3.0-asr-flash"]);
+    expect(res.json.modelCatalog.default_speech_model).toContainEqual(
+      expect.objectContaining({ id: "qwen-audio-4-tts" }),
+    );
   });
 });
 

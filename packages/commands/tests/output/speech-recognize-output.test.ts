@@ -513,6 +513,42 @@ test("async dry-run keeps context/vocabulary and skips submission", async () => 
   expect(requests).toEqual([]);
 });
 
+test("V4 dry-run redacts local and inline audio without uploading or submitting", async () => {
+  const file = join(directory, "local.mp3");
+  writeFileSync(file, "test");
+  for (const source of [file, "data:audio/mpeg;base64,QUJD"]) {
+    const result = await invoke(
+      { url: [source], model: "qwen-audio-4-asr" },
+      { format: "json", quiet: true, dryRun: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      mode: "sync",
+      request: { parameters: { format: "mp3" } },
+    });
+    expect(result.stdout).toContain(source === file ? "pending-upload" : "<omitted>");
+    expect(result.stdout).not.toContain("QUJD");
+  }
+  expect(requests).toEqual([]);
+});
+
+test("V4 sync returns plain text and preserves speaker metadata in JSON", async () => {
+  syncResponse = { text: "Hi", sentences: [{ speaker_id: 1, text: "Hi", begin_time: 50 }] };
+  const input = { ...flags, model: "qwen-audio-4-asr", diarization: true };
+  const text = await invoke(input, { format: "text", quiet: true });
+  expect(text.stdout).toBe("Hi\n");
+  const json = await invoke(input, { format: "json", quiet: true });
+  expect(JSON.parse(json.stdout)).toEqual(syncResponse);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({
+    path: "/api/v1/services/aigc/multimodal-generation/generation",
+    async: false,
+    sse: "disable",
+    body: { model: input.model, parameters: { diarization_enabled: true } },
+  });
+  expect(polls).toBe(0);
+});
+
 test("qwen3 sync keeps request and choices text extraction", async () => {
   syncResponse = {
     output: { choices: [{ message: { content: [{ text: "First" }, { text: " second" }] } }] },

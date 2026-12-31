@@ -8,6 +8,8 @@ import {
   defineCommand,
   ExitCode,
   formatCommand,
+  QWEN_AUDIO_4_ASR,
+  QWEN_AUDIO_4_TTS,
   redactDataUri,
   REGIONS,
   resolveOutputDir,
@@ -403,6 +405,14 @@ export default defineCommand({
     },
   ],
   validate: (flags: GenerateFlags) => {
+    if (flags.model === QWEN_AUDIO_4_TTS || flags.model === QWEN_AUDIO_4_ASR) {
+      return {
+        "en-US":
+          "Use speech synthesize for qwen-audio-4-tts and speech recognize for qwen-audio-4-asr.",
+        "zh-CN":
+          "qwen-audio-4-tts 请用 speech synthesize，qwen-audio-4-asr 请用 speech recognize。",
+      };
+    }
     const textPrompt = flags.textPrompt.trim();
     if (textPrompt.length === 0) return "--text-prompt must not be empty.";
     if (textPrompt.length > MAX_TEXT_PROMPT_CHARS) {

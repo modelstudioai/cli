@@ -68,11 +68,11 @@ Use a Beijing workspace API Key and its dedicated MaaS endpoint (`--base-url` or
 | Reference-to-music                          | `bl music ref`                                         | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
 | Music editing                               | `bl music edit`                                        | `happyshrimp-2.0` (Beijing workspace only)                                                                                                                                                           |
 | Music status or download                    | `bl music task get`                                    | Same Beijing workspace as submission                                                                                                                                                                 |
-| Speech synthesis (TTS / voiceover)          | `bl speech synthesize`                                 | API Key: `qwen-audio-3.1-tts-flash`; Token Plan: `qwen-audio-3.0-tts-plus` only (3.1 not supported)                                                                                                  |
+| Speech synthesis (TTS / voiceover)          | `bl speech synthesize`                                 | API Key default `qwen-audio-3.1-tts-flash`, optional `qwen-audio-4-tts`. Token Plan `qwen-audio-3.0-tts-plus`                                                                                        |
 | Voice clone / manage                        | `bl speech voice clone/list/get/update/delete/preview` | CosyVoice/Qwen-Audio: `voice-enrollment` → `speech synthesize --model`. Omni (non-realtime flash/plus only): `qwen-voice-enrollment` create/list/delete → `omni --model <same-target-model> --voice` |
 | Voice design from text                      | `bl speech voice design`                               | `voice-enrollment` → preview saved locally; formal listen via `speech synthesize` (not for Omni targets)                                                                                             |
 | Audio content generation (podcast/dialogue) | `bl speech generate`                                   | `qwen-audio-3.1-tts-next` (text_prompt/references; not voice IDs)                                                                                                                                    |
-| Speech recognition (ASR / transcription)    | `bl speech recognize`                                  | `fun-asr`                                                                                                                                                                                            |
+| Speech recognition (ASR / transcription)    | `bl speech recognize`                                  | Default `fun-asr`, optional `qwen-audio-4-asr` for one short recording                                                                                                                               |
 | Image describe                              | `bl vision describe`                                   | `qwen3-vl-plus`；宿主能做且未点名 → host-first                                                                                                                                                       |
 | Structured OCR from an image                | `bl vision describe --ocr-task`                        | `qwen-vl-ocr`（仅任务模式默认）；七个内置任务走原生接口，返回形状与 Chat 不同；高精/抽取建议 `qwen-vl-ocr-2025-11-20` 或 `qwen3.5-ocr`                                                               |
 | Video / A-V understand                      | `bl vision describe --video` 或 `bl omni`              | 视频理解默认走百炼；`omni` 默认 `qwen3.8-omni-flash`，省略 `--model` 且无 `--text-only` 时自动切换 `qwen3.5-omni-plus`                                                                               |
@@ -100,7 +100,11 @@ TTS migration: the built-in synthesize default is `qwen-audio-3.1-tts-flash`. Co
 
 Token Plan TTS: keep Profile `default_speech_model` (`qwen-audio-3.0-tts-plus`) — omit `--model`. Do **not** pass `qwen-audio-3.1-tts-flash` or `qwen-audio-3.1-tts-plus`; Token Plan does not support those models.
 
-For ASR model selection, keep `fun-asr` (or other `*-filetrans`) for long recordings, repeated files, speaker diarization, or asynchronous task IDs. For one local or remote audio file up to about five minutes when the user asks for low-latency Flash models, use `--model fun-asr-flash-2026-06-15`, `--model qwen-audio-3.0-asr-flash`, or `--model qwen3-asr-flash`. Flash recognition is synchronous and accepts exactly one file per call.
+For Qwen Audio 4 use a regular API key. Keep the Token Plan Profile presets for both speech commands.
+
+- For timed narration, choose `--model qwen-audio-4-tts` and a voice from its `--list-voices`. `--duration` accepts up to 60 seconds before rate adjustment (0 for automatic). Mark emphasis with `<strong>...</strong>`. For `--speaker-timbre`, `--speaker-prosody` or `--speech-mode similarity`, all voices including `--voice` must be clones created with `--target-model qwen-audio-4-tts`.
+- For one recording up to 5 minutes, use `--model qwen-audio-4-asr` for synchronous transcription. Use `--acoustic-scene near_field` for close microphones (default `far_field`) and `--keep-dialect` to retain dialect expressions. For speakers, pass mono audio and `--diarization --output json`. Read `text` and `sentences[].speaker_id` with timestamps. The CLI does not expose ASR streaming or text refinement.
+- For longer recordings, multiple files, a fixed speaker count or asynchronous task IDs, keep `fun-asr` or a compatible file transcription model. Other single-file synchronous choices include `fun-asr-flash-2026-06-15`, `qwen-audio-3.0-asr-flash` and `qwen3-asr-flash`.
 
 Voice clone vs design vs generate:
 
@@ -110,7 +114,7 @@ Voice clone vs design vs generate:
 
 To improve ASR accuracy with domain terms:
 
-- Prefer instant `--vocabulary` / `--context` on `bl speech recognize` when the model is Qwen-Audio-3.0-ASR-Flash series (and Fun-ASR-Flash for `--context` only) — no pre-built vocabulary needed. Start weights at 4 (do not default everything to 5). `--context` must list the target words themselves; a topic description alone has little effect.
+- Prefer instant `--vocabulary` / `--context` on `bl speech recognize` with `qwen-audio-4-asr` or the Qwen-Audio-3.0-ASR-Flash series (and Fun-ASR-Flash for `--context` only) — no pre-built vocabulary needed. Start weights at 4 (do not default everything to 5). `--context` must list the target words themselves; a topic description alone has little effect.
 - Use `bl speech vocabulary create` + `--vocabulary-id` for Fun-ASR / Paraformer, or whenever the same hot words must be reused across requests. The vocabulary `--model` must exactly match recognize `--model` (otherwise the vocabulary is silently ignored). Each account may have at most 10 vocabularies; delete unused ones.
 
 Flags, usage, and examples: see [`references/commands/`](references/commands/index.md) or `bl <command> --help` — do not guess flags.
@@ -152,6 +156,8 @@ bl omni --message "Describe the video content" --video ./demo.mp4 --text-only
 # Choose a voice ID from the selected model's list and set VOICE.
 bl speech synthesize --list-voices
 bl speech synthesize --text "Hello, welcome to Bailian" --voice "$VOICE" --out hello.mp3
+bl speech synthesize --model qwen-audio-4-tts --voice longanlingxin_v4 --text "我们明天见" --duration 1.5 --out greeting.mp3
+bl speech recognize --model qwen-audio-4-asr --url ./interview.wav --diarization --output json
 bl speech recognize --url ./meeting.wav --model qwen-audio-3.0-asr-flash-filetrans \
   --vocabulary '{"奋斗者":4}' --context "奋斗者号"
 VOCAB=$(bl speech vocabulary create --model fun-asr --prefix demo --words '{"奋斗者":4}' --output json | jq -r '.output.vocabulary_id')

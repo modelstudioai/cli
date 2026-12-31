@@ -8,6 +8,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { SPEECH_ROUTES } from "./topic-routes.ts";
@@ -25,6 +26,139 @@ describe("e2e: speech synthesize", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/synthesize|--text|--voice|model/i);
+    for (const flag of ["--duration", "--speaker-timbre", "--speaker-prosody", "--speech-mode"]) {
+      expect(stderr).toContain(flag);
+    }
+  });
+
+  const preview = (args: string[]) =>
+    runCommandInProcess(
+      SPEECH_ROUTES,
+      ["speech", "synthesize", ...args, "--dry-run", "--output", "json"],
+      {
+        DASHSCOPE_API_KEY: "sk-test",
+        DASHSCOPE_BASE_URL: "https://test.cn-beijing.maas.aliyuncs.com",
+      },
+    );
+  const v4 = ["--model", "qwen-audio-4-tts", "--text", "Hello", "--voice", "longanlingxin_v4"];
+
+  test("V4 lists distinct case-sensitive voices and accepts duration boundaries", async () => {
+    const list = await preview(["--list-voices", "--model", "qwen-audio-4-tts"]);
+    expect(list.exitCode, list.stderr).toBe(0);
+    const { voices } = parseStdoutJson<{ voices: { voice: string }[] }>(list.stdout);
+    const ids = new Set(voices.map((entry) => entry.voice));
+    expect(ids.size).toBe(33);
+    expect(ids.has("Claire_v4")).toBe(true);
+    expect(ids.has("longanlingxin_v4")).toBe(true);
+    for (const duration of [0, 1.5, 60]) {
+      const result = await preview([
+        ...v4,
+        "--duration",
+        String(duration),
+        "--speech-mode",
+        "prosody",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(parseStdoutJson(result.stdout)).toMatchObject({
+        request: {
+          model: "qwen-audio-4-tts",
+          input: { voice: "longanlingxin_v4", duration, speech_mode: "prosody" },
+        },
+      });
+    }
+  });
+
+  test("V4 clone and synthesis use the same target model", async () => {
+    const clone = await runCommandInProcess(SPEECH_ROUTES, [
+      "speech",
+      "voice",
+      "clone",
+      "--audio",
+      "https://example.com/reference.wav",
+      "--target-model",
+      "qwen-audio-4-tts",
+      "--prefix",
+      "demo",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(clone.exitCode, clone.stderr).toBe(0);
+    expect(parseStdoutJson(clone.stdout)).toMatchObject({
+      request: {
+        model: "voice-enrollment",
+        input: { action: "create_voice", target_model: "qwen-audio-4-tts" },
+      },
+    });
+    const result = await preview([
+      "--model",
+      "qwen-audio-4-tts",
+      "--text",
+      "Hello",
+      "--voice",
+      "clone-a",
+      "--speaker-timbre",
+      "clone-a",
+      "--speaker-prosody",
+      "clone-b",
+      "--speech-mode",
+      "similarity",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      request: {
+        input: {
+          voice: "clone-a",
+          speaker_timbre: "clone-a",
+          speaker_prosody: "clone-b",
+          speech_mode: "similarity",
+        },
+      },
+    });
+  });
+
+  test("V4 synthesis and recognition reject the podcast request schema", async () => {
+    for (const model of ["qwen-audio-4-tts", "qwen-audio-4-asr"]) {
+      const result = await runCommandInProcess(SPEECH_ROUTES, [
+        "speech",
+        "generate",
+        "--model",
+        model,
+        "--text-prompt",
+        "Hello",
+        "--dry-run",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toContain("speech synthesize");
+    }
+  });
+
+  test.each([
+    {
+      args: ["--model", "qwen-audio-4-asr", "--voice", "voice", "--text", "Hi"],
+      message: "qwen-audio-4-tts",
+    },
+    {
+      args: ["--model", "qwen-audio-4-tts", "--voice", "longanlingxin_v3.1", "--text", "Hi"],
+      message: "--list-voices",
+    },
+    { args: [...v4, "--api-key", "sk-sp-test"], message: "Token Plan" },
+    { args: [...v4, "--duration", "61"], message: "--duration" },
+    { args: [...v4, "--duration"], message: "--duration" },
+    { args: [...v4, "--speech-mode", "similarity"], message: "similarity" },
+    { args: [...v4, "--speaker-prosody", "clone-b"], message: "--speaker-prosody" },
+    {
+      args: [...v4, "--base-url", "https://token-plan.cn-beijing.maas.aliyuncs.com"],
+      message: "Token Plan",
+    },
+    ...["auto", "qwen-audio-3.1-tts-flash"].map((model) => ({
+      args: ["--model", model, "--voice", "longanlingxin_v3.1", "--text", "Hi", "--duration", "1"],
+      message: "--duration",
+    })),
+  ])("rejects incompatible TTS arguments $args", async ({ args, message }) => {
+    const result = await preview(args);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain(message);
   });
 
   test("Token Plan 未显式传 model/format 时使用 qwen-audio TTS 和 MP3", async () => {
