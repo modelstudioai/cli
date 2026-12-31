@@ -136,7 +136,8 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 ```bash
 export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
 bl music generate --prompt "安静的纯音乐" --async
-bl music task get --task-id "<task-id>" --download song.wav
+bl task get --task-id "<task-id>" --output json
+bl task download --task-id "<task-id>" --index 1 --out song.wav
 bl music ref --audio ./demo.wav --prompt "参考音频1的节奏创作一首新曲"
 bl music edit --audio ./demo.wav --prompt "把音频1改编为钢琴与弦乐合奏"
 ```

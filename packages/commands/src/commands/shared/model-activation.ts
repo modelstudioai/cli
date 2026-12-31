@@ -27,22 +27,28 @@ export function modelActivationHint(localize: Localize, code: string | undefined
   return undefined;
 }
 
+/** Attach an activation hint without changing the service error message. */
+export function decorateModelError(error: unknown, localize: Localize, model?: string): unknown {
+  if (!(error instanceof BailianError)) return error;
+  const hint = modelActivationHint(localize, error.api?.apiCode, model);
+  if (!hint) return error;
+  if (error.hint?.includes(hint)) return error;
+  return new BailianError(
+    error.message,
+    error.exitCode,
+    [error.hint, hint].filter(Boolean).join("\n"),
+    {
+      api: error.api,
+      cause: error.cause ?? error,
+      rawResponse: error.rawResponse,
+    },
+  );
+}
+
 /** Keep the service error and any existing task recovery instructions intact. */
 export function onModelError(localize: Localize, model?: string) {
   return (error: unknown): never => {
-    if (!(error instanceof BailianError)) throw error;
-    const hint = modelActivationHint(localize, error.api?.apiCode, model);
-    if (!hint) throw error;
-    throw new BailianError(
-      error.message,
-      error.exitCode,
-      [error.hint, hint].filter(Boolean).join("\n"),
-      {
-        api: error.api,
-        cause: error.cause,
-        rawResponse: error.rawResponse,
-      },
-    );
+    throw decorateModelError(error, localize, model);
   };
 }
 

@@ -62,6 +62,8 @@ test("token-plan Profile 预设保持固定", () => {
       "video.ref",
       "video.task.get",
       "video.download",
+      "task.get",
+      "task.download",
     ],
   });
 });

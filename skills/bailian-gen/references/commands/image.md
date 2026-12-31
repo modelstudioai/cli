@@ -45,6 +45,8 @@ Index: [index.md](index.md)
 | `--prompt-extend <bool>`               | boolean | no       | Enable prompt extend (true/false). Omit flag to use CLI default (true).                                           |
 | `--watermark <bool>`                   | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                        |
 | `--out-dir <dir>`                      | string  | no       | Download images to directory                                                                                      |
+| `--force`                              | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                    |
+| `--no-download`                        | switch  | no       | Wait for completion and return remote URLs without saving files                                                   |
 | `--out-prefix <prefix>`                | string  | no       | Filename prefix (default: edited)                                                                                 |
 | `--async`                              | switch  | no       | Return async task id without waiting                                                                              |
 | `--concurrent <n>`                     | number  | no       | Run N parallel requests (default: 1)                                                                              |
@@ -55,9 +57,10 @@ Index: [index.md](index.md)
 #### Notes
 
 - Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
-- For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.
+- For qwen-image-3.5, --async returns task_ids. Retrieve the result with image task --task-id <id>, or with task get / task download, using the same Profile.
 - qwen-image-3.5 accepts 1–10 reference images. For --consistent-edit, use one RGB image to select the base, avoid transparent backgrounds and pass the latest output on each turn.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.
+- --timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models other than qwen-image-3.5; asynchronous requests ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero. --dry-run does not upload local images: ordinary local files preview as pending-upload markers, Token Plan local files preview as redacted Data URLs. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.
 
 #### Examples
 
@@ -129,6 +132,8 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 | `--async`                              | switch  | no       | Return async task id without waiting                                                                                     |
 | `--concurrent <n>`                     | number  | no       | Run N parallel requests (default: 1)                                                                                     |
 | `--out-dir <dir>`                      | string  | no       | Download images to directory                                                                                             |
+| `--force`                              | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                           |
+| `--no-download`                        | switch  | no       | Wait for completion and return remote URLs without saving files                                                          |
 | `--out-prefix <prefix>`                | string  | no       | Filename prefix (default: image)                                                                                         |
 | `--poll-interval <seconds>`            | number  | no       | Polling interval when waiting (default: 3)                                                                               |
 | `--api-key <key>`                      | string  | no       | API key                                                                                                                  |
@@ -137,8 +142,9 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 #### Notes
 
 - Activate Wan separately in Model Service Management (China site): https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
-- For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.
+- For qwen-image-3.5, --async returns task_ids. Retrieve the result with image task --task-id <id>, or with task get / task download, using the same Profile.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- --timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models other than qwen-image-3.5; asynchronous requests ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.
 
 #### Examples
 
@@ -233,24 +239,27 @@ bl image task --task-id <id> --out-dir ./images
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                        |
-| --------------------------- | ------- | -------- | ------------------------------------------------------------------ |
-| `--image <url-or-path>`     | string  | yes      | Image URL or local file                                            |
-| `--source-lang <lang>`      | string  | no       | Source language name or code (default: auto)                       |
-| `--target-lang <lang>`      | string  | yes      | Target language name or code                                       |
-| `--model <model>`           | string  | no       | Model ID (default: qwen-mt-image; optional: qwen-mt-image-2.0)     |
-| `--domain-hint <text>`      | string  | no       | English domain hint (maps to ext.domainHint)                       |
-| `--term <source=target>`    | array   | no       | Terminology pair source=target (repeatable; maps to terminologies) |
-| `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment)  |
-| `--out-dir <path>`          | string  | no       | Download directory                                                 |
-| `--async`                   | switch  | no       | Return async task id without waiting                               |
-| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                         |
-| `--api-key <key>`           | string  | no       | API key                                                            |
-| `--base-url <url>`          | string  | no       | API base URL                                                       |
+| Flag                        | Type    | Required | Description                                                               |
+| --------------------------- | ------- | -------- | ------------------------------------------------------------------------- |
+| `--image <url-or-path>`     | string  | yes      | Image URL or local file                                                   |
+| `--source-lang <lang>`      | string  | no       | Source language name or code (default: auto)                              |
+| `--target-lang <lang>`      | string  | yes      | Target language name or code                                              |
+| `--model <model>`           | string  | no       | Model ID (default: qwen-mt-image; optional: qwen-mt-image-2.0)            |
+| `--domain-hint <text>`      | string  | no       | English domain hint (maps to ext.domainHint)                              |
+| `--term <source=target>`    | array   | no       | Terminology pair source=target (repeatable; maps to terminologies)        |
+| `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment)         |
+| `--out <path>`              | string  | no       | Save the translated image to this file (single output only)               |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out) |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)            |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files           |
+| `--async`                   | switch  | no       | Return async task id without waiting                                      |
+| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                                |
+| `--api-key <key>`           | string  | no       | API key                                                                   |
+| `--base-url <url>`          | string  | no       | API base URL                                                              |
 
 #### Notes
 
-- Always submits asynchronously. Use --async to return the task ID immediately, or wait and download the translated JPG. Query with `video task get --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).
+- Always submits asynchronously. Use --async to return the task ID immediately, --no-download to wait and return the URL, or wait and download the translated JPG. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Local files upload to temporary OSS (requires OssResourceResolve). Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.
 
 #### Examples
 

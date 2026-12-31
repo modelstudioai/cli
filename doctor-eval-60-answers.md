@@ -446,12 +446,12 @@ API Key 在所调用地域（如华北2-北京）控制台的 API Key 页面创�
 
 **答案**：
 
-子账号使用百炼需主账号完成两处授权：在 RAM 中授予该子账号 AliyunBailianFullAccess 权限，并在百炼控制台的权限管理页面添加该子账号。若通过 API 调用，还需授予对应接口的操作权限（如 bailianchatbot:SseChat），且由于产品不支持资源级授权，策略中的 Resource 必须为 "*"；业务空间内模型的调用/微调/部署权限属于另一层，通过模型授权接口管理。当前 CLI 身份已认证、审计与推理日志投递均正常，可追溯子账号调用，但过去 7 天存在少量 AccessDenied 与 access_denied 响应，建议对照子账号授权情况核查。
+子账号使用百炼需主账号完成两处授权：在 RAM 中授予该子账号 AliyunBailianFullAccess 权限，并在百炼控制台的权限管理页面添加该子账号。若通过 API 调用，还需授予对应接口的操作权限（如 bailianchatbot:SseChat），且由于产品不支持资源级授权，策略中的 Resource 必须为 "\*"；业务空间内模型的调用/微调/部署权限属于另一层，通过模型授权接口管理。当前 CLI 身份已认证、审计与推理日志投递均正常，可追溯子账号调用，但过去 7 天存在少量 AccessDenied 与 access_denied 响应，建议对照子账号授权情况核查。
 
 后续步骤：
 
 1. 在 RAM 控制台为子账号授予 AliyunBailianFullAccess 权限，并在百炼控制台的权限管理页面添加该子账号。
-2. 为子账号将要调用的接口补充操作权限（如 bailianchatbot:SseChat），并将 Resource 设置为 "*"。
+2. 为子账号将要调用的接口补充操作权限（如 bailianchatbot:SseChat），并将 Resource 设置为 "\*"。
 3. 通过模型授权接口为该子账号所在业务空间的 API Key 授权目标模型，可逐模型授权或使用一键授权。
 
 ---

@@ -37,6 +37,7 @@ Index: [index.md](index.md)
 | `--list-voices`        | switch | no       | List available output voices and exit                                                                                                                                                                         |
 | `--audio-format <fmt>` | string | no       | Audio output format (default: wav)                                                                                                                                                                            |
 | `--audio-out <path>`   | string | no       | Save audio to file (default: auto-generate)                                                                                                                                                                   |
+| `--force`              | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                                                |
 | `--text-only`          | switch | no       | Output text only, no audio generation                                                                                                                                                                         |
 | `--max-tokens <n>`     | number | no       | Maximum tokens to generate                                                                                                                                                                                    |
 | `--temperature <n>`    | number | no       | Sampling temperature (0.0, 2.0]                                                                                                                                                                               |
@@ -45,6 +46,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
+- Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[]. --dry-run does not upload local image, audio, or video files and keeps the original local paths in the preview. Remote URL dry-run still constructs input_audio.
 - For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.
 - Cloned voices (qwen-omni-vc-*) are bound to the enrollment model. Omitting --model is rejected only when the resolved model is still qwen3.8-omni-flash, because audio output would auto-switch to qwen3.5-omni-plus. A Profile default_omni_model other than qwen3.8-omni-flash is used as-is.
 
@@ -111,7 +113,10 @@ bl omni --message "Read this passage aloud" --audio-out greeting.wav
 | `--term <source=target>`    | array   | no       | Glossary pair source=target (repeatable; maps to ext.glossary, max 100; empty target keeps source) |
 | `--sensitive <text>`        | array   | no       | Sensitive phrase kept untranslated on exact match (repeatable; maps to ext.sensitives, max 50)     |
 | `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment; images only)                     |
-| `--out-dir <path>`          | string  | no       | Download directory                                                                                 |
+| `--out <path>`              | string  | no       | Save the translated file to this path (single output only)                                         |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                          |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                     |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files                                    |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                               |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                                                         |
 | `--api-key <key>`           | string  | no       | API key                                                                                            |
@@ -119,7 +124,7 @@ bl omni --message "Read this passage aloud" --audio-out greeting.wav
 
 #### Notes
 
-- Always submits asynchronously. Use --async to return the task ID immediately. Task SUCCEEDED still requires output.Success=true before download. Query with `video task get --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs.
+- Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none. Task download without a URL extension uses Data.FileType, then bin.
 
 #### Examples
 

@@ -516,6 +516,7 @@ export class Client {
     serverCode: string,
     urlOverride?: string,
     serviceSource?: string,
+    options?: { signal?: AbortSignal },
   ): ReturnType<typeof connectBailianMcpWithFallback> {
     const { baseUrl, token } = this.requireApi();
     const origin = this.applyPreHost(baseUrl);
@@ -540,6 +541,7 @@ export class Client {
       serverCode,
       urlOverride: resolvedOverride,
       serviceSource,
+      signal: options?.signal,
     });
   }
 

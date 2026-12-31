@@ -26,6 +26,9 @@ describe("e2e: speech synthesize", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/synthesize|--text|--voice|model/i);
+    expect(stderr).toMatch(
+      /JSON output requires --out or --out-dir|JSON 输出需要 --out 或 --out-dir/,
+    );
     for (const flag of ["--duration", "--speaker-timbre", "--speaker-prosody", "--speech-mode"]) {
       expect(stderr).toContain(flag);
     }

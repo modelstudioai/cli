@@ -137,7 +137,8 @@ Activate [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-m
 ```bash
 export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
 bl music generate --prompt "Quiet instrumental music" --async
-bl music task get --task-id "<task-id>" --download song.wav
+bl task get --task-id "<task-id>" --output json
+bl task download --task-id "<task-id>" --index 1 --out song.wav
 bl music ref --audio ./demo.wav --prompt "Create a new piece with the rhythm of audio 1"
 bl music edit --audio ./demo.wav --prompt "Rearrange audio 1 for piano and strings"
 ```

@@ -18,7 +18,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl music edit`               | API Key        | Edit existing music with HappyShrimp 2.0                                                                              | [music.md](music.md)   |
 | `bl music generate`           | API Key        | Generate music from text with HappyShrimp 2.0                                                                         | [music.md](music.md)   |
 | `bl music ref`                | API Key        | Create new music from reference audio with HappyShrimp 2.0                                                            | [music.md](music.md)   |
-| `bl music task get`           | API Key        | Query a HappyShrimp music task and optionally save its audio                                                          | [music.md](music.md)   |
+| `bl music task get`           | API Key        | [Deprecated soon] Query a HappyShrimp music task                                                                      | [music.md](music.md)   |
 | `bl omni`                     | API Key        | Multimodal chat with text + audio output (Qwen-Omni)                                                                  | [omni.md](omni.md)     |
 | `bl omni translate`           | API Key        | Translate a document, image or audio file (Qwen-MT-Uni)                                                               | [omni.md](omni.md)     |
 | `bl speech generate`          | API Key        | Generate podcast/dialogue audio content from a text prompt                                                            | [speech.md](speech.md) |
@@ -36,13 +36,15 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl speech voice list`        | API Key        | List custom voices                                                                                                    | [speech.md](speech.md) |
 | `bl speech voice preview`     | API Key        | Fetch the reference audio URL for a cloned voice                                                                      | [speech.md](speech.md) |
 | `bl speech voice update`      | API Key        | Update the reference audio of a cloned voice                                                                          | [speech.md](speech.md) |
+| `bl task download`            | API Key        | Download completed task artifacts by task ID or URL                                                                   | [task.md](task.md)     |
+| `bl task get`                 | API Key        | Query async task status                                                                                               | [task.md](task.md)     |
 | `bl video download`           | API Key        | Download a completed video by task ID                                                                                 | [video.md](video.md)   |
 | `bl video edit`               | API Key        | Edit a video with happyhorse-1.0-video-edit (prompt-based style/object edits; preset comic/ink restyle → video style) | [video.md](video.md)   |
 | `bl video generate`           | API Key        | Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v)                                    | [video.md](video.md)   |
 | `bl video ref`                | API Key        | Reference-to-video generation (happywan / wan3.0-video / happyhorse-1.1-r2v): multi-subject, multi-shot with voice    | [video.md](video.md)   |
 | `bl video retalk`             | API Key        | Drive a talking-head video with audio (VideoRetalk)                                                                   | [video.md](video.md)   |
 | `bl video style`              | API Key        | Restyle a video with 8 presets (video-style-transform); for prompt-based edit use video edit                          | [video.md](video.md)   |
-| `bl video task get`           | API Key        | Query async task status                                                                                               | [video.md](video.md)   |
+| `bl video task get`           | API Key        | [Deprecated soon] Query async task status                                                                             | [video.md](video.md)   |
 | `bl vision describe`          | API Key        | Describe an image or video using Qwen-VL                                                                              | [vision.md](vision.md) |
 
 ## By group
@@ -53,6 +55,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `music`  | `edit`, `generate`, `ref`, `task get`                                                                                                                                                                                                                | [music.md](music.md)   |
 | `omni`   | `(root)`, `translate`                                                                                                                                                                                                                                | [omni.md](omni.md)     |
 | `speech` | `generate`, `recognize`, `synthesize`, `vocabulary create`, `vocabulary delete`, `vocabulary get`, `vocabulary list`, `vocabulary update`, `voice clone`, `voice delete`, `voice design`, `voice get`, `voice list`, `voice preview`, `voice update` | [speech.md](speech.md) |
+| `task`   | `download`, `get`                                                                                                                                                                                                                                    | [task.md](task.md)     |
 | `video`  | `download`, `edit`, `generate`, `ref`, `retalk`, `style`, `task get`                                                                                                                                                                                 | [video.md](video.md)   |
 | `vision` | `describe`                                                                                                                                                                                                                                           | [vision.md](vision.md) |
 
