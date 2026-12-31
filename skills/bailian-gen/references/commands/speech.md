@@ -493,10 +493,15 @@ bl speech vocabulary update --id vocab-demo-xxx --words '{"Fendouzhe":4,"Jingluo
 
 - You must have the right to use the reference audio or described voice. Do not clone or imitate a real person without authorization.
 - A voice ID is bound to its target model. Later `speech synthesize --model` or `omni --model` must match the clone --target-model.
+- For qwen-audio-4-tts, use a regular API key and endpoint. Token Plan does not support this model.
 - CosyVoice/Qwen-Audio use model voice-enrollment (create_voice → voice_id). Review status DEPLOYING/OK/UNDEPLOYED — use `speech voice get` / `preview`.
 - CLI Omni clone only supports non-realtime targets qwen3.5-omni-flash/plus (dated suffixes allowed) via qwen-voice-enrollment → output.voice → `omni --model <same-target-model> --voice <id>` (must match create --target-model; omitting --model is rejected with exit 2 when it would auto-switch qwen3.8-omni-flash to plus). Realtime (*-realtime) enrollment is rejected here (no Realtime command in this CLI). No get/update/preview/design for Omni.
 
 #### Examples
+
+```bash
+bl speech voice clone --audio https://example.com/reference.wav --prefix demo --target-model qwen-audio-4-tts --dry-run --output json
+```
 
 ```bash
 bl speech voice clone --audio ./reference.wav --prefix demo --target-model cosyvoice-v3-flash --dry-run --output json

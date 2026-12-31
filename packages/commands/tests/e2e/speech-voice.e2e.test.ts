@@ -134,6 +134,8 @@ describe("e2e: speech voice help / validation", () => {
     expect(stderr).toMatch(/--prefix/i);
     expect(stderr).toMatch(/--target-model/i);
     expect(stderr).toMatch(/Reference audio|参考音频/);
+    expect(stderr).toContain("--target-model qwen-audio-4-tts --dry-run --output json");
+    expect(stderr).toMatch(/regular API key|普通 API Key/);
     expect(stderr).toMatch(/omni --model.*--voice|omni --model <同一/);
     expect(stderr).toMatch(/exit 2|退出码 2/);
   });

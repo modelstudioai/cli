@@ -64,6 +64,12 @@ describe("e2e: pipeline", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  test("pipeline --help passes the example workflow via --file", async () => {
+    const { stderr } = await runCommandHelp(PIPELINE_ROUTES, ["pipeline", "--help"]);
+    expect(stderr).toContain("bl pipeline validate --file workflow.yaml");
+    expect(stderr).toContain("bl pipeline run --file workflow.yaml --dry-run --output json");
+  });
+
   test("pipeline run --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(PIPELINE_ROUTES, [
       "pipeline",

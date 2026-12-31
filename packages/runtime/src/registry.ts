@@ -453,8 +453,8 @@ ${d('        message: "Who are you?"')}
 ${d('        system: "You are a concise assistant."')}
 
 ${b(this.localize(HELP_TEXT.tryIt))}
-${d(`  ${this.cliName} pipeline validate workflow.yaml`)}
-${d(`  ${this.cliName} pipeline run workflow.yaml --dry-run --output json`)}
+${d(`  ${this.cliName} pipeline validate --file workflow.yaml`)}
+${d(`  ${this.cliName} pipeline run --file workflow.yaml --dry-run --output json`)}
 `);
   }
 
