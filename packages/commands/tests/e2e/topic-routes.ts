@@ -149,6 +149,7 @@ export const KNOWLEDGE_CHAT_ROUTES: E2eRouteExports = {
 export const IMAGE_ROUTES: E2eRouteExports = {
   "image generate": "imageGenerate",
   "image edit": "imageEdit",
+  "image task": "imageTask",
   "image translate": "imageTranslate",
 };
 

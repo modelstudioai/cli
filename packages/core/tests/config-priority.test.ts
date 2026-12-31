@@ -47,7 +47,7 @@ test("token-plan Profile 预设保持固定", () => {
     defaultVideoModel: "happywan",
     defaultImageToVideoModel: "happywan",
     defaultReferenceToVideoModel: "happywan",
-    defaultImageModel: "wan2.7-image",
+    defaultImageModel: "qwen-image-3.5",
     defaultSpeechModel: "qwen-audio-3.0-tts-plus",
     defaultSpeechRecognitionModel: "qwen-audio-3.0-asr-flash",
     apiKeyCapabilities: [
@@ -55,6 +55,7 @@ test("token-plan Profile 预设保持固定", () => {
       "vision.describe",
       "image.generate",
       "image.edit",
+      "image.task",
       "speech.recognize",
       "speech.synthesize",
       "video.generate",

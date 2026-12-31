@@ -1,5 +1,6 @@
 import {
   BailianError,
+  DEFAULT_IMAGE_MODEL,
   ExitCode,
   isApiKeyCapability,
   normalizeModelBaseUrl,
@@ -99,7 +100,7 @@ export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark", "skill
 // without persisting a value that would pin the model.
 export const UI_MODEL_DEFAULTS: Record<string, string> = {
   default_text_model: "qwen4-max",
-  default_image_model: "qwen-image-3.0",
+  default_image_model: DEFAULT_IMAGE_MODEL,
   default_video_model: HAPPYWAN_VIDEO_MODEL,
   default_image_to_video_model: HAPPYWAN_VIDEO_MODEL,
   default_reference_to_video_model: HAPPYWAN_VIDEO_MODEL,
@@ -128,7 +129,8 @@ export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
     { id: "qwen3.6-flash", role: "fast · advisor intent" },
   ],
   default_image_model: [
-    { id: "qwen-image-3.0", role: "image/generate default · sync" },
+    { id: DEFAULT_IMAGE_MODEL, role: "image/generate · image/edit default · sync / async" },
+    { id: "qwen-image-3.0", role: "image/generate · image/edit · sync" },
     { id: "qwen-image-2.0", role: "image/generate · sync" },
     { id: "qwen-image-max", role: "image/generate · sync" },
     { id: "qwen-image-edit-2.0", role: "image/edit · sync" },

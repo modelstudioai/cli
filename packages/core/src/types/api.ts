@@ -293,6 +293,11 @@ export interface DashScopeImageRequest {
     n?: number;
     seed?: number;
     prompt_extend?: boolean;
+    consistent_edit?: boolean;
+    force_rgba?: boolean;
+    prompt_extend_mode?: string;
+    enable_thinking?: boolean;
+    response_format?: string;
     watermark?: boolean;
     negative_prompt?: string;
     strength?: number;

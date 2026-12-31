@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,12 +7,13 @@ import { parse as parseYaml } from "yaml";
 import { buildSettings, Client, type AnyCommand, type LocalizedText } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
 import generate from "../../src/commands/image/generate.ts";
+import imageTask from "../../src/commands/image/task.ts";
 import edit from "../../src/commands/image/edit.ts";
 
 let directory: string;
 let server: Server;
 let origin: string;
-let scenario: "success" | "submit-error" | "task-failed" | "empty" | "download-error";
+let scenario: "base64" | "success" | "submit-error" | "task-failed" | "empty" | "download-error";
 let requests: Array<{ method: string; path: string; body: unknown; async: boolean }>;
 let legacyResults: boolean;
 let asyncImageShape: "default" | "results" | "mixed" | "both" | "partial-empty" | "all-empty";
@@ -69,7 +70,20 @@ beforeEach(async () => {
                 choices:
                   scenario === "empty"
                     ? []
-                    : [{ message: { content: [{ image: `${origin}/files/${submission}.png` }] } }],
+                    : [
+                        {
+                          message: {
+                            content: [
+                              {
+                                image:
+                                  scenario === "base64"
+                                    ? "data:image/png;base64,cGF5bG9hZA=="
+                                    : `${origin}/files/${submission}.png`,
+                              },
+                            ],
+                          },
+                        },
+                      ],
               },
         }),
       );
@@ -99,6 +113,18 @@ beforeEach(async () => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected loopback address");
   origin = `http://127.0.0.1:${address.port}`;
+});
+
+test("image task passes through service failure and never downloads an unsuccessful task", async () => {
+  scenario = "task-failed";
+  const result = await invoke(
+    imageTask,
+    { taskId: "task-1", outDir: directory },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stderr).error.message).toBe("Original task failure");
+  expect(downloads).toBe(0);
 });
 
 afterEach(async () => {
@@ -224,7 +250,122 @@ function flagsFor(name: string, mode: (typeof modes)[number], concurrent = 2) {
   };
 }
 
+test("image edit previews a local file without requesting upload credentials or submitting", async () => {
+  const localImage = join(directory, "source.png");
+  writeFileSync(localImage, "local-only");
+  const result = await invoke(
+    edit,
+    { ...flagsFor("edit", "sync", 1), model: "qwen-image-3.5", image: [localImage] },
+    { format: "json", quiet: true, dryRun: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toContain("pending-upload");
+  expect(requests).toEqual([]);
+  expect(downloads).toBe(0);
+});
+
+test("image edit validates all local references before any upload or submission", async () => {
+  const valid = join(directory, "local.png");
+  writeFileSync(valid, "local");
+  const result = await invoke(
+    edit,
+    { prompt: "blue", image: [valid, join(directory, "missing.png")], consistentEdit: true },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(requests).toHaveLength(0);
+});
+
+test("image task retrieves choices and saves images without submitting a new task", async () => {
+  const result = await invoke(
+    imageTask,
+    { taskId: "task-1", outDir: directory },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(requests).toMatchObject([{ method: "GET", path: "/api/v1/tasks/task-1" }]);
+  const data = JSON.parse(result.stdout);
+  expect(data.task_status).toBe("SUCCEEDED");
+  expect(data.urls).toHaveLength(1);
+  expect(readFileSync(data.saved[0], "utf8")).toBe("payload");
+  expect(downloads).toBe(1);
+});
+
 for (const entry of commands) {
+  test(`${entry.name} 3.5 --async submits once without polling`, async () => {
+    const result = await invoke(
+      entry.command,
+      {
+        ...flagsFor(entry.name, "async", 1),
+        model: "qwen-image-3.5",
+        ...(entry.name === "edit" ? { consistentEdit: true } : {}),
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(requests).toMatchObject([
+      {
+        async: true,
+        method: "POST",
+        path: "/api/v1/services/aigc/image-generation/generation",
+        body: {
+          model: "qwen-image-3.5",
+          parameters: entry.name === "edit" ? { consistent_edit: true } : {},
+        },
+      },
+    ]);
+    expect(JSON.parse(result.stdout)).toEqual({ task_ids: ["task-1"] });
+    expect(downloads).toBe(0);
+  });
+
+  test(`${entry.name} saves a Base64 response without a network download`, async () => {
+    scenario = "base64";
+    const result = await invoke(
+      entry.command,
+      { ...flagsFor(entry.name, "sync", 1), model: "qwen-image-3.5", responseFormat: "b64_json" },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(requests).toMatchObject([{ body: { parameters: { response_format: "b64_json" } } }]);
+    const data = JSON.parse(result.stdout);
+    expect(data.urls[0]).toBe("data:image/png;base64,cGF5bG9hZA==");
+    expect(readFileSync(data.saved[0], "utf8")).toBe("payload");
+    expect(downloads).toBe(0);
+  });
+
+  test(`${entry.name} submits qwen-image-3.5 synchronously and saves the result`, async () => {
+    const result = await invoke(
+      entry.command,
+      {
+        ...flagsFor(entry.name, "sync", 1),
+        model: undefined,
+        size: "3:4",
+        ...(entry.name === "edit" ? { consistentEdit: true } : {}),
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const images = entry.name === "edit" ? [{ image: `${origin}/source.png` }] : [];
+    expect(requests).toMatchObject([
+      {
+        method: "POST",
+        path: "/api/v1/services/aigc/multimodal-generation/generation",
+        async: false,
+        body: {
+          model: "qwen-image-3.5",
+          input: { messages: [{ role: "user", content: [...images, { text: "A quiet lake" }] }] },
+          parameters: {
+            size: "1728*2368",
+            prompt_extend: true,
+            ...(entry.name === "edit" ? { consistent_edit: true } : {}),
+          },
+        },
+      },
+    ]);
+    expect(downloads).toBe(1);
+    expect(readFileSync(JSON.parse(result.stdout).saved[0], "utf8")).toBe("payload");
+  });
+
   for (const mode of modes) {
     test.each(displays)(
       `${entry.name}/${mode} preserves results and requests: $format verbose=$verbose tty=$tty`,

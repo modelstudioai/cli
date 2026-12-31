@@ -62,6 +62,9 @@ export {
   workspaceMaaSBaseUrl,
 } from "./endpoints.ts";
 export {
+  imageParameterError,
+  imageOptionsToParameters,
+  type ImageOptions,
   isLegacyImage2ImageModel,
   isLegacyText2ImageModel,
   isSyncMultimodalImageModel,

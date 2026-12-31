@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import {
+  imageParameterError,
   isLegacyImage2ImageModel,
   isLegacyText2ImageModel,
   isSyncMultimodalImageModel,
@@ -20,6 +21,18 @@ test("sync multimodal family covers qwen-image, wan2.6/2.7 image, and z-image", 
   expect(isSyncMultimodalImageModel("wan2.6-image")).toBe(true);
   expect(isSyncMultimodalImageModel("z-image-turbo")).toBe(true);
   expect(isSyncMultimodalImageModel("wan2.6-t2i")).toBe(false);
+});
+
+test("3.5 validates area, aspect ratio and seed including the boundary values", () => {
+  const model = "qwen-image-3.5";
+  for (const size of ["512*512", "2048*2048", "2048*256", "256*2048", "2688*1536"]) {
+    expect(imageParameterError(model, { size, seed: 2147483647 })).toBeUndefined();
+  }
+  for (const size of ["511*512", "2049*2048", "256*2049", "2049*256", "1:3", "constructor"]) {
+    expect(imageParameterError(model, { size })).toBeDefined();
+  }
+  expect(imageParameterError(model, { seed: 0 })).toBeUndefined();
+  expect(imageParameterError(model, { seed: -1 })).toBeDefined();
 });
 
 test("legacy text2image covers wan2.5/2.2/2.1 t2i and wanx but not wan2.6-t2i/image", () => {
@@ -111,6 +124,27 @@ test("resolveImageGenerateApi picks path, input style, and size profile", () => 
     sizeProfile: "z-image",
     promptExtendDefault: false,
   });
+});
+
+test("qwen-image-3.5 accepts up to ten references and six outputs", () => {
+  const model = "qwen-image-3.5";
+  const image = Array.from({ length: 10 }, () => "https://example.com/in.png");
+  expect(imageParameterError(model, { image, n: 6, consistentEdit: true })).toBeUndefined();
+  for (const invalid of [[], [" "], [...image, "extra.png"]]) {
+    expect(imageParameterError(model, { image: invalid })).toBeDefined();
+  }
+  for (const count of [0, 1.5, 7]) {
+    expect(imageParameterError(model, { n: count })).toBeDefined();
+  }
+});
+
+test("only the exact qwen-image-3.5 ID inherits 3.0 generation and edit defaults", () => {
+  for (const resolveRoute of [resolveImageGenerateApi, resolveImageEditApi]) {
+    expect(resolveRoute("qwen-image-3.5")).toEqual(resolveRoute("qwen-image-3.0"));
+    expect(resolveRoute("qwen-image-3.5-unknown").sizeProfile).toBe("qwen-image-fixed");
+    expect(resolveRoute("qwen-image-3.5-unknown").promptExtendDefault).toBeUndefined();
+  }
+  expect(resolveImageEditApi("qwen-image-3.5-unknown").useSync).toBe(false);
 });
 
 test("resolveImageEditApi excludes pure T2I models from sync edit", () => {

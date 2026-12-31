@@ -5,6 +5,11 @@ import { httpTransport } from "bailian-cli-core";
  */
 import {
   chatPath,
+  DEFAULT_IMAGE_MODEL,
+  imageParameterError,
+  imageOptionsToParameters,
+  assertImageInputs,
+  type ImageApiRoute,
   resolveImageEditApi,
   resolveImageGenerateApi,
   videoGeneratePath,
@@ -158,6 +163,11 @@ export async function visionDescribe(
 // --- image/generate ---
 
 export interface ImageGenerateInput {
+  async?: boolean | string;
+  "prompt-extend-mode"?: string;
+  "force-rgba"?: boolean | string;
+  "enable-thinking"?: boolean | string;
+  "response-format"?: string;
   prompt?: string;
   model?: string;
   size?: string;
@@ -170,57 +180,83 @@ export interface ImageGenerateInput {
   "out-prefix"?: string;
 }
 
-export async function imageGenerate(
-  env: PipelineEnv,
-  input: ImageGenerateInput,
-  ctx: StepContext,
-): Promise<unknown> {
-  if (!input.prompt) {
-    throw new PipelineError("missing_input", "image/generate requires 'prompt' input", {
-      step: "image/generate",
-    });
+export interface ImageEditInput extends ImageGenerateInput {
+  image?: string | string[];
+  "consistent-edit"?: boolean | string;
+  function?: string;
+}
+
+function pipelineImageRequest(env: PipelineEnv, input: ImageEditInput, image?: string[]) {
+  const step = image ? "image/edit" : "image/generate";
+  const model = input.model || env.settings.defaultImageModel || DEFAULT_IMAGE_MODEL;
+  if (model === "auto") {
+    throw new PipelineError(
+      "invalid_input",
+      "Set an explicit image model for Pipeline. / Pipeline 请指定具体图片模型。",
+      { step },
+    );
   }
-
-  const model = input.model || "qwen-image-3.0";
-  const route = resolveImageGenerateApi(model);
-  const n = input.n ?? 1;
-
-  const promptExtend = resolveBooleanFlag(
-    input["prompt-extend"],
-    route.promptExtendDefault,
-    "prompt-extend",
-  );
-
-  const parameters: NonNullable<DashScopeImageRequest["parameters"]> = {
-    size: resolveImageSize(input.size, route.sizeProfile),
-    n,
+  const submitOnly = resolveBooleanFlag(input.async, false, "async");
+  const route = image
+    ? resolveImageEditApi(model, submitOnly)
+    : resolveImageGenerateApi(model, submitOnly);
+  if (submitOnly && route.useSync) {
+    throw new PipelineError(
+      "invalid_input",
+      "This model does not support async here. / 当前模型不支持异步提交。",
+      { step },
+    );
+  }
+  const options = {
+    image,
+    async: submitOnly,
+    function: input.function,
+    negativePrompt: input["negative-prompt"],
+    n: input.n ?? 1,
     seed: input.seed,
-    prompt_extend: promptExtend,
-    // Step input overrides Profile; omit → use Profile / CLI default (true).
+    size: resolveImageSize(
+      input.size ?? (!image && model === "qwen-image-3.5" ? "1:1" : undefined),
+      route.sizeProfile,
+    ),
+    promptExtend: resolveBooleanFlag(
+      input["prompt-extend"],
+      route.promptExtendDefault,
+      "prompt-extend",
+    ),
+    consistentEdit: resolveBooleanFlag(input["consistent-edit"], undefined, "consistent-edit"),
+    forceRgba: resolveBooleanFlag(input["force-rgba"], undefined, "force-rgba"),
+    enableThinking: resolveBooleanFlag(input["enable-thinking"], undefined, "enable-thinking"),
+    promptExtendMode: input["prompt-extend-mode"],
+    responseFormat: input["response-format"],
+  };
+  const error = imageParameterError(model, options);
+  if (error) {
+    throw new PipelineError("invalid_input", `${error["en-US"]} / ${error["zh-CN"]}`, { step });
+  }
+  if (image) {
+    assertImageInputs(image, model, (message) =>
+      typeof message === "string" ? message : `${message["en-US"]} / ${message["zh-CN"]}`,
+    );
+  }
+  const parameters = {
+    ...imageOptionsToParameters(options),
+    size: options.size,
+    n: options.n,
+    seed: options.seed,
+    prompt_extend: options.promptExtend,
     watermark: resolveWatermark(input.watermark, env.settings.watermark),
   };
+  return { model, route, parameters, submitOnly };
+}
 
-  const body: DashScopeImageRequest =
-    route.inputStyle === "prompt"
-      ? {
-          model,
-          input: {
-            prompt: input.prompt,
-            negative_prompt: input["negative-prompt"] || undefined,
-          },
-          parameters,
-        }
-      : {
-          model,
-          input: {
-            messages: [{ role: "user", content: [{ text: input.prompt }] }],
-          },
-          parameters: {
-            ...parameters,
-            negative_prompt: input["negative-prompt"] || undefined,
-          },
-        };
-
+async function submitImage(
+  env: PipelineEnv,
+  ctx: StepContext,
+  input: ImageGenerateInput,
+  route: ImageApiRoute,
+  body: DashScopeImageRequest,
+  submitOnly?: boolean,
+) {
   if (route.useSync) {
     const response = await env.client.requestJson<DashScopeImageSyncResponse>({
       path: route.path,
@@ -244,6 +280,7 @@ export async function imageGenerate(
     signal: ctx.signal,
   });
   const taskId = asyncResp.output.task_id;
+  if (submitOnly) return { task_id: taskId, request_id: asyncResp.request_id };
   const result = await pollTask(env, taskId, ctx);
   const urls = Array.isArray(result.urls) ? (result.urls as string[]) : [];
   const saved = await maybeDownloadImages(urls, input["out-dir"], input["out-prefix"]);
@@ -251,22 +288,50 @@ export async function imageGenerate(
   return result;
 }
 
-// --- image/edit ---
+export async function imageGenerate(
+  env: PipelineEnv,
+  input: ImageGenerateInput,
+  ctx: StepContext,
+): Promise<unknown> {
+  if (!input.prompt) {
+    throw new PipelineError("missing_input", "image/generate requires 'prompt' input", {
+      step: "image/generate",
+    });
+  }
 
-export interface ImageEditInput {
-  image?: string | string[];
-  prompt?: string;
-  model?: string;
-  size?: string;
-  n?: number;
-  seed?: number;
-  "negative-prompt"?: string;
-  "prompt-extend"?: boolean | string;
-  watermark?: boolean | string;
-  function?: string;
-  "out-dir"?: string;
-  "out-prefix"?: string;
+  if ("consistent-edit" in input) {
+    throw new PipelineError(
+      "invalid_input",
+      "consistent-edit requires image/edit. / consistent-edit 仅适用于 image/edit。",
+      { step: "image/generate" },
+    );
+  }
+  const { model, route, parameters, submitOnly } = pipelineImageRequest(env, input);
+  const body: DashScopeImageRequest =
+    route.inputStyle === "prompt"
+      ? {
+          model,
+          input: {
+            prompt: input.prompt,
+            negative_prompt: input["negative-prompt"] || undefined,
+          },
+          parameters,
+        }
+      : {
+          model,
+          input: {
+            messages: [{ role: "user", content: [{ text: input.prompt }] }],
+          },
+          parameters: {
+            ...parameters,
+            negative_prompt: input["negative-prompt"] || undefined,
+          },
+        };
+
+  return submitImage(env, ctx, input, route, body, submitOnly);
 }
+
+// --- image/edit ---
 
 export async function imageEdit(
   env: PipelineEnv,
@@ -280,33 +345,11 @@ export async function imageEdit(
   }
 
   const images = Array.isArray(input.image) ? input.image : input.image ? [input.image] : [];
-  const model = input.model || "qwen-image-3.0";
-  const route = resolveImageEditApi(model);
-  const n = input.n ?? 1;
-
-  const promptExtend = resolveBooleanFlag(
-    input["prompt-extend"],
-    route.promptExtendDefault,
-    "prompt-extend",
-  );
-
+  const { model, route, parameters, submitOnly } = pipelineImageRequest(env, input, images);
   const resolvedImages: string[] = [];
   for (const image of images) {
-    let imageUrl = image;
-    if (isLocalFile(image)) {
-      imageUrl = await env.client.uploadFile(image, model, { signal: ctx.signal });
-    }
-    resolvedImages.push(imageUrl);
+    resolvedImages.push(await env.client.resolveImageInput(image, model, { signal: ctx.signal }));
   }
-
-  const parameters: NonNullable<DashScopeImageRequest["parameters"]> = {
-    size: resolveImageSize(input.size, route.sizeProfile),
-    n,
-    seed: input.seed,
-    prompt_extend: promptExtend,
-    // Step input overrides Profile; omit → use Profile / CLI default (true).
-    watermark: resolveWatermark(input.watermark, env.settings.watermark),
-  };
 
   let body: DashScopeImageRequest;
   if (route.inputStyle === "function-base-image") {
@@ -354,34 +397,7 @@ export async function imageEdit(
     };
   }
 
-  if (route.useSync) {
-    const response = await env.client.requestJson<DashScopeImageSyncResponse>({
-      path: route.path,
-      method: "POST",
-      body,
-      signal: ctx.signal,
-    });
-    const urls = response.output.choices
-      .flatMap((choice) => choice.message?.content || [])
-      .map((item) => item.image)
-      .filter(Boolean);
-    const saved = await maybeDownloadImages(urls, input["out-dir"], input["out-prefix"]);
-    return { urls, request_id: response.request_id, ...(saved ? { saved } : {}) };
-  }
-
-  const asyncResp = await env.client.requestJson<DashScopeAsyncResponse>({
-    path: route.path,
-    method: "POST",
-    body,
-    async: true,
-    signal: ctx.signal,
-  });
-  const taskId = asyncResp.output.task_id;
-  const result = await pollTask(env, taskId, ctx);
-  const urls = Array.isArray(result.urls) ? (result.urls as string[]) : [];
-  const saved = await maybeDownloadImages(urls, input["out-dir"], input["out-prefix"]);
-  if (saved) result.saved = saved;
-  return result;
+  return submitImage(env, ctx, input, route, body, submitOnly);
 }
 
 /**
@@ -400,9 +416,9 @@ async function maybeDownloadImages(
   const items =
     urls.length === 1
       ? [{ url: urls[0], destPath: join(outDir, `${prefix}.png`) }]
-      : urls.map((url, i) => ({
+      : urls.map((url, index) => ({
           url,
-          destPath: join(outDir, `${prefix}_${String(i + 1).padStart(3, "0")}.png`),
+          destPath: join(outDir, `${prefix}_${String(index + 1).padStart(3, "0")}.png`),
         }));
   const saved: string[] = [];
   for (const { url, destPath } of items) {

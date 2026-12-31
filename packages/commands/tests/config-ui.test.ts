@@ -214,13 +214,16 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
       default_image_to_video_model: "happywan",
       default_reference_to_video_model: "happywan",
     });
-    expect(res.json.fieldDefaults.default_image_model).toBe("qwen-image-3.0");
+    expect(res.json.fieldDefaults.default_image_model).toBe("qwen-image-3.5");
     expect(res.json.fieldDefaults.default_text_model).toBe("qwen4-max");
     expect(res.json.fieldDefaults.output_dir).toContain("bailian-output");
     expect(res.json.fieldDefaults.timeout).toBe("300");
     expect(res.json.fieldDefaults.base_url).toBe("https://dashscope.aliyuncs.com");
     // Per-category model catalog (click-to-fill suggestions) is exposed too.
-    expect(res.json.modelCatalog.default_image_model[0]).toMatchObject({ id: "qwen-image-3.0" });
+    expect(res.json.modelCatalog.default_image_model[0]).toMatchObject({ id: "qwen-image-3.5" });
+    expect(res.json.modelCatalog.default_image_model).toContainEqual(
+      expect.objectContaining({ id: "qwen-image-3.0" }),
+    );
     expect(res.json.modelCatalog.default_video_model[0]).toMatchObject({ id: "happywan" });
     expect(res.json.modelCatalog.default_image_to_video_model).toContainEqual(
       expect.objectContaining({ id: "happyhorse-1.1-i2v" }),

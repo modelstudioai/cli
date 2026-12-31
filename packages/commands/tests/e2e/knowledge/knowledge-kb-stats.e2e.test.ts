@@ -12,6 +12,8 @@ interface DryRunBody {
 }
 
 describe("e2e: knowledge stats dry-run", () => {
+  const futureDate = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+
   test("--dry-run 正常日期范围输出正确时间戳", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(
       KNOWLEDGE_KB_STATS_ROUTES,
@@ -53,7 +55,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--start",
         "2026-07-30",
         "--end",
-        "2026-12-31",
+        futureDate,
         "--workspace-id",
         "ws_test",
         "--output",
@@ -81,7 +83,7 @@ describe("e2e: knowledge stats dry-run", () => {
         "--index-id",
         "idx_test",
         "--start",
-        "2026-12-31",
+        futureDate,
         "--workspace-id",
         "ws_test",
         "--output",
