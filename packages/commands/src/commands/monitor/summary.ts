@@ -16,13 +16,17 @@ import {
   type SummaryRequest,
 } from "bailian-cli-core";
 import { MONITOR_SUMMARY_DOCS } from "bailian-cli-runtime";
-import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telemetry.ts";
-import { TELEMETRY_TIME_FLAGS, TELEMETRY_MONITOR_FILTER_FLAGS } from "../shared/telemetry.ts";
+import {
+  defineTelemetryCommand,
+  METRICS_API,
+  telemetryGatewayPreview,
+  TELEMETRY_TIME_FLAGS,
+  TELEMETRY_MONITOR_FILTER_FLAGS,
+} from "../shared/telemetry.ts";
 import { parseCommaList } from "../shared/params.ts";
 import { STATISTIC_API } from "./overview.ts";
 import { LIST_API as MODEL_STATISTIC_LIST_API } from "./models.ts";
 import { ERROR_CODE_API } from "./errors.ts";
-import { METRICS_API } from "./metrics.ts";
 import { fetchSummaryEvidence } from "./summary/fetch.ts";
 import { renderSummaryText } from "./summary/render.ts";
 
@@ -368,7 +372,7 @@ export default defineTelemetryCommand({
                 { stage: "S3", api: "alertRule.listAlertRules" },
                 { stage: "S3", api: "activate.getTelemetryServiceStatus" },
                 { stage: "S3", api: "telemetryGroup.getTelemetryGroupStatus" },
-                { stage: "S3", api: "monitor.getMonitorData", perModel: true },
+                { stage: "S3", api: METRICS_API, perModel: true },
                 {
                   stage: "S2",
                   api: METRICS_API,

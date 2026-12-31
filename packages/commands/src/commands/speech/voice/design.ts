@@ -8,6 +8,8 @@ import {
   ExitCode,
   isOmniVoiceTargetModel,
   postVoiceRequest,
+  QWEN_AUDIO_4_ASR,
+  QWEN_AUDIO_4_TTS,
   resolveOutputDir,
   speechVoiceCustomizationPath,
   type FlagsDef,
@@ -52,8 +54,9 @@ const DESIGN_FLAGS = {
     valueHint: "<model>",
     description: {
       "en-US":
-        "Target TTS model for this voice (required). Must match later `speech synthesize --model`",
-      "zh-CN": "该音色绑定的目标 TTS 模型（必填）。必须与后续 `speech synthesize --model` 一致",
+        "Target TTS model (required). Must match `speech synthesize --model`. Qwen Audio 4 and Omni do not support voice design",
+      "zh-CN":
+        "目标 TTS 模型（必填）。必须与后续 `speech synthesize --model` 一致。Qwen Audio 4 和 Omni 不支持音色设计",
     },
     required: true,
   },
@@ -124,6 +127,16 @@ export default defineCommand({
     },
   ],
   validate: (flags: DesignFlags) => {
+    if (flags.targetModel === QWEN_AUDIO_4_TTS || flags.targetModel === QWEN_AUDIO_4_ASR) {
+      return {
+        "en-US":
+          `${flags.targetModel} does not support voice design. To clone a voice for qwen-audio-4-tts, use ` +
+          "`speech voice clone --target-model qwen-audio-4-tts` with a regular API key and endpoint.",
+        "zh-CN":
+          `${flags.targetModel} 不支持音色设计。如需为 qwen-audio-4-tts 复刻音色，请使用普通 API Key 和对应端点运行 ` +
+          "`speech voice clone --target-model qwen-audio-4-tts`。",
+      };
+    }
     if (isOmniVoiceTargetModel(flags.targetModel)) {
       return {
         "en-US":

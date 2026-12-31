@@ -1,12 +1,7 @@
 import { defineCommand, effectiveConsoleGatewayConfig, MODEL_LIST_API } from "bailian-cli-core";
 import { ansi, renderBoxTable } from "bailian-cli-runtime";
-import {
-  QUOTA_MONITOR_API,
-  calculateRPM,
-  calculateTPM,
-  fetchAllModelsWithQpm,
-  fetchMonitorData,
-} from "./shared.ts";
+import { METRICS_API } from "../shared/telemetry.ts";
+import { calculateRPM, calculateTPM, fetchAllModelsWithQpm, fetchMonitorData } from "./shared.ts";
 
 interface CheckRow {
   model: string;
@@ -111,7 +106,7 @@ export default defineCommand({
 
     if (settings.dryRun) {
       ctx.output.result({
-        apis: [MODEL_LIST_API, QUOTA_MONITOR_API],
+        apis: [MODEL_LIST_API, METRICS_API],
         ...effectiveConsoleGatewayConfig(settings),
       });
       return;

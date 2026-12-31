@@ -20,6 +20,7 @@ function makeEnv(watermark: boolean): {
   const captured: CapturedRequest[] = [];
   const client = {
     uploadFile: async (source: string) => source,
+    resolveImageInput: async (source: string) => source,
     requestJson: async (opts: CapturedRequest) => {
       captured.push(opts);
       if (opts.async) {
@@ -63,6 +64,53 @@ test("pipeline imageGenerate inherits Profile watermark=false when step omits it
   expect(captured[0]?.body?.parameters?.watermark).toBe(false);
 });
 
+test("pipeline images inherit Profile defaults, allow overrides and support async edits", async () => {
+  const { env, captured } = makeEnv(false);
+  env.settings.defaultImageModel = "qwen-image-3.0";
+  const input = { prompt: "cat", "negative-prompt": "dog" };
+  await imageGenerate(env, input, makeCtx());
+  expect(captured[0]?.body).toMatchObject({
+    model: "qwen-image-3.0",
+    parameters: { negative_prompt: "dog" },
+  });
+  expect(applyProfileWatermarkToStepInput("image/edit", {}, env.settings).model).toBe(
+    "qwen-image-3.0",
+  );
+  const result = await imageEdit(
+    env,
+    {
+      prompt: "blue",
+      model: "qwen-image-3.5",
+      image: "https://example.com/in.png",
+      "consistent-edit": true,
+      "prompt-extend-mode": "direct",
+      "enable-thinking": false,
+      async: true,
+    },
+    makeCtx(),
+  );
+  expect(result).toMatchObject({ task_id: "task-wm" });
+  expect(captured[1]).toMatchObject({
+    async: true,
+    path: "/api/v1/services/aigc/image-generation/generation",
+    body: {
+      model: "qwen-image-3.5",
+      parameters: { consistent_edit: true, prompt_extend_mode: "direct", enable_thinking: false },
+    },
+  });
+});
+
+test("pipeline rejects consistent editing outside image/edit with a 3.5 reference", async () => {
+  const { env, captured } = makeEnv(false);
+  const input = { prompt: "Blue sky", "consistent-edit": true };
+  await expect(imageGenerate(env, input, makeCtx())).rejects.toThrow(/consistent-edit/);
+  await expect(imageEdit(env, input, makeCtx())).rejects.toThrow(/reference images/);
+  await expect(
+    imageEdit(env, { ...input, image: "photo.png", model: "qwen-image-3.0" }, makeCtx()),
+  ).rejects.toThrow(/consistent-edit/);
+  expect(captured).toHaveLength(0);
+});
+
 test("pipeline imageGenerate keeps step watermark over Profile", async () => {
   const { env, captured } = makeEnv(false);
   await imageGenerate(env, { prompt: "A cat", watermark: true }, makeCtx());
@@ -73,6 +121,30 @@ test("pipeline imageEdit inherits Profile watermark=false when step omits it", a
   const { env, captured } = makeEnv(false);
   await imageEdit(env, { prompt: "Blue sky", image: "https://example.com/in.png" }, makeCtx());
   expect(captured[0]?.body?.parameters?.watermark).toBe(false);
+});
+
+test("both qwen-image-3.5 steps keep Profile watermark and use synchronous image requests", async () => {
+  const { env, captured } = makeEnv(false);
+  const input = { prompt: "Blue sky", size: "16:9" };
+  await imageGenerate(env, input, makeCtx());
+  await imageEdit(
+    env,
+    { ...input, image: "https://example.com/in.png", "consistent-edit": true },
+    makeCtx(),
+  );
+  expect(captured).toHaveLength(2);
+  expect(captured[0]?.body?.parameters).not.toHaveProperty("consistent_edit");
+  expect(captured[1]?.body?.parameters).toMatchObject({ consistent_edit: true });
+  for (const request of captured) {
+    expect(request).toMatchObject({
+      path: "/api/v1/services/aigc/multimodal-generation/generation",
+      body: {
+        model: "qwen-image-3.5",
+        parameters: { size: "2688*1536", prompt_extend: true, watermark: false },
+      },
+    });
+    expect(request.async).not.toBe(true);
+  }
 });
 
 test("pipeline videoGenerate inherits Profile watermark=false when step omits it", async () => {

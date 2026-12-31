@@ -513,6 +513,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             hasCommand,
             withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
+            siblingCommands: commands,
             identity,
             output: reporter.output,
             path: res.path,

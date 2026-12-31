@@ -293,6 +293,11 @@ export interface DashScopeImageRequest {
     n?: number;
     seed?: number;
     prompt_extend?: boolean;
+    consistent_edit?: boolean;
+    force_rgba?: boolean;
+    prompt_extend_mode?: string;
+    enable_thinking?: boolean;
+    response_format?: string;
     watermark?: boolean;
     negative_prompt?: string;
     strength?: number;
@@ -1069,6 +1074,10 @@ export interface DashScopeTTSRequest {
   input: {
     text: string;
     voice?: string;
+    duration?: number;
+    speaker_timbre?: string;
+    speaker_prosody?: string;
+    speech_mode?: "prosody" | "similarity";
     format?: "mp3" | "pcm" | "wav" | "opus";
     sample_rate?: number;
     volume?: number;

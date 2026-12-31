@@ -201,6 +201,8 @@ export function makeAuthStore(
         (current) => {
           const existing = { ...current } as Record<string, unknown>;
           for (const [key, value] of Object.entries(patch)) {
+            // Re-authentication must not replace a saved image-model choice with a login preset.
+            if (key === "default_image_model" && current.default_image_model) continue;
             if (value !== undefined) {
               if (key === "api_key_capabilities" && Array.isArray(value)) {
                 const storedCapabilities = Array.isArray(existing[key]) ? existing[key] : [];

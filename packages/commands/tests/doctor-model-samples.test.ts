@@ -1,5 +1,10 @@
-import { describe, expect, test } from "vite-plus/test";
-import type { CommandContext, LocalizedText, ResolvedWindow } from "bailian-cli-core";
+import { describe, expect, test, vi } from "vite-plus/test";
+import {
+  httpTransport,
+  type CommandContext,
+  type LocalizedText,
+  type ResolvedWindow,
+} from "bailian-cli-core";
 import { readModelLimits, readModelSamples } from "../src/commands/doctor/account-model.ts";
 
 const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
@@ -23,7 +28,7 @@ function surfaceWithPoints(
 ): CommandContext["settings"] extends never ? never : Parameters<typeof readModelSamples>[0] {
   const client = {
     console: async () => ({
-      data: [{ aggMethod: "sum_pm", metricName: "model_call_count", points }],
+      originData: [{ aggMethod: "sum_pm", metricName: "model_call_count", points }],
     }),
   } as unknown as Parameters<typeof readModelSamples>[0]["client"];
   return { client, settings: {}, localize } as Parameters<typeof readModelSamples>[0];
@@ -103,6 +108,60 @@ describe("model limit identity", () => {
 });
 
 describe("minute sampling verdict", () => {
+  test("a telemetry business error is not treated as an empty series", async () => {
+    const surface = surfaceWithPoints([]);
+    const client = {
+      console: async () => ({
+        data: {
+          success: false,
+          code: "Telemetry.InvalidParams",
+          message: "illegal metricName and aggMethod",
+        },
+      }),
+    } as unknown as typeof surface.client;
+    await expect(
+      readModelSamples({ ...surface, client }, "fixture-model", window),
+    ).rejects.toMatchObject({
+      message: "illegal metricName and aggMethod",
+      api: { apiCode: "Telemetry.InvalidParams" },
+    });
+  });
+
+  test("polls for the result and reads a minute sample from OSS", async () => {
+    vi.useFakeTimers();
+    const href = "https://fixture.invalid/metrics.json";
+    const download = vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+      Response.json([
+        {
+          aggMethod: "sum_pm",
+          metricName: "model_call_count",
+          points: [{ timestamp: window.start, value: 0 }],
+        },
+      ]),
+    );
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { taskId: "fixture-task" } })
+      .mockResolvedValueOnce({ data: { dataDownloadUrl: href } });
+    const surface = surfaceWithPoints([]);
+    try {
+      const pending = readModelSamples(
+        { ...surface, client: { console: call } as unknown as typeof surface.client },
+        "fixture-model",
+        window,
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      const finding = await pending;
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(call.mock.calls[1]?.[1]).toMatchObject({ reqDTO: { asyncTaskId: "fixture-task" } });
+      expect(download).toHaveBeenCalledExactlyOnceWith(href);
+      expect(finding).toMatchObject({ status: "pass", structured: { points_returned: 1 } });
+    } finally {
+      download.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   test("a non-finite value is not a sample", async () => {
     // `typeof === "number"` admits Infinity and NaN, so an unparseable metric was
     // counted as a measurement and the row reported a healthy sample count.

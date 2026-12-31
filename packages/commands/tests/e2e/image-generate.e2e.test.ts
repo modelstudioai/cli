@@ -8,6 +8,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { IMAGE_ROUTES } from "./topic-routes.ts";
@@ -29,7 +30,109 @@ describe("e2e: image generate", () => {
     expect(stderr).toMatch(/generate|--prompt|--model/i);
   });
 
-  test("Token Plan 默认使用 wan2.7-image 同步接口", async () => {
+  test("3.5 透明背景、改写模式、思考开关和 Base64 输出", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "generate",
+      "--prompt",
+      "logo",
+      "--force-rgba",
+      "--prompt-extend-mode",
+      "direct",
+      "--enable-thinking",
+      "false",
+      "--response-format",
+      "b64_json",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "sync",
+      request: {
+        parameters: {
+          force_rgba: true,
+          prompt_extend_mode: "direct",
+          enable_thinking: false,
+          response_format: "b64_json",
+        },
+      },
+    });
+  });
+
+  test.each([
+    ["--size", "4096*4096"],
+    ["--size", "3:7"],
+    ["--seed", "2147483648"],
+    ["--seed", "0.5"],
+    ["--response-format", "b64_json", "--async"],
+    ["--response-format", "b64_json", "--n", "2"],
+    ["--prompt-extend-mode", "agent", "--prompt-extend", "false"],
+    ["--enable-thinking", "false", "--prompt-extend", "false"],
+    ["--prompt-extend-mode", "unknown"],
+    ["--force-rgba", "true", "--model", "auto"],
+  ])("3.5 参数校验 %s %s", async (...args) => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "generate",
+      "--prompt",
+      "cat",
+      "--dry-run",
+      "--output",
+      "json",
+      ...args,
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain(args[0]);
+  });
+
+  test("qwen-image-3.5 文生图默认使用 2K 方图和提示词改写", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "generate",
+      "--prompt",
+      "一只猫",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "sync",
+      path: "/api/v1/services/aigc/multimodal-generation/generation",
+      request: {
+        model: "qwen-image-3.5",
+        input: { messages: [{ role: "user", content: [{ text: "一只猫" }] }] },
+        parameters: { size: "2048*2048", prompt_extend: true, n: 1 },
+      },
+    });
+  });
+
+  test("3.5 拒绝负向提示词，显式 3.0 仍可使用", async () => {
+    const args = [
+      "image",
+      "generate",
+      "--prompt",
+      "cat",
+      "--negative-prompt",
+      "text",
+      "--dry-run",
+      "--output",
+      "json",
+    ];
+    const rejected = await runCommandInProcess(IMAGE_ROUTES, args);
+    expect(rejected.exitCode).toBe(2);
+    expect(rejected.stderr).toContain("--model qwen-image-3.0");
+    const legacy = await runCommandInProcess(IMAGE_ROUTES, [...args, "--model", "qwen-image-3.0"]);
+    expect(legacy.exitCode, legacy.stderr).toBe(0);
+    expect(parseStdoutJson(legacy.stdout)).toMatchObject({
+      mode: "sync",
+      request: { model: "qwen-image-3.0", parameters: { negative_prompt: "text" } },
+    });
+  });
+
+  test("已有 Token Plan Profile 继续使用配置的 wan2.7-image", async () => {
     const configDir = makeE2eOutputDir("image-generate-token-plan-default");
     writeFileSync(
       join(configDir, "config.json"),

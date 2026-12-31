@@ -15,6 +15,8 @@ import {
   taskPath,
   speechRecognizePath,
   resolveAsrApi,
+  isLocalFile,
+  validateQwenAudioModel,
   buildAsrFlashRequest,
   buildAsrContextMessages,
   buildAsyncAsrLanguageFields,
@@ -58,9 +60,9 @@ const RECOGNIZE_FLAGS = {
     valueHint: "<model>",
     description: {
       "en-US":
-        "Model ID (default: configured Profile ASR model, otherwise fun-asr). Async: fun-asr / *-filetrans / paraformer-*; sync: qwen3-asr-flash* / fun-asr-flash* / qwen-audio-*-asr-flash",
+        "Model ID (default: configured Profile ASR model, otherwise fun-asr). Async: fun-asr, filetrans or Paraformer models. Sync: qwen-audio-4-asr, qwen3-asr-flash, fun-asr-flash or Qwen-Audio-ASR-Flash",
       "zh-CN":
-        "模型 ID（默认：Profile 配置的 ASR 模型，否则为 fun-asr）。异步：fun-asr / *-filetrans / paraformer-*；同步：qwen3-asr-flash* / fun-asr-flash* / qwen-audio-*-asr-flash",
+        "模型 ID（默认：Profile 配置的 ASR 模型，否则为 fun-asr）。异步：fun-asr、filetrans 或 Paraformer 系列。同步：qwen-audio-4-asr、qwen3-asr-flash、fun-asr-flash 或 Qwen-Audio-ASR-Flash 系列",
     },
   },
   language: {
@@ -73,6 +75,22 @@ const RECOGNIZE_FLAGS = {
         "语言提示（例如 zh、en、ja）。传统异步/input-audio：language_hints；qwen3-filetrans：language；qwen3 同步：asr_options.language",
     },
   },
+  acousticScene: {
+    type: "string",
+    choices: ["near_field", "far_field"] as const,
+    valueHint: "<scene>",
+    description: {
+      "en-US": "qwen-audio-4-asr recording environment, near_field or far_field (default)",
+      "zh-CN": "qwen-audio-4-asr 录音场景，可选 near_field（近场）或 far_field（远场，默认）",
+    },
+  },
+  keepDialect: {
+    type: "switch",
+    description: {
+      "en-US": "Preserve dialect expressions with qwen-audio-4-asr",
+      "zh-CN": "使用 qwen-audio-4-asr 时保留方言原文",
+    },
+  },
   diarization: {
     type: "switch",
     description: { "en-US": "Enable automatic speaker diarization", "zh-CN": "启用自动说话人分离" },
@@ -81,8 +99,8 @@ const RECOGNIZE_FLAGS = {
     type: "number",
     valueHint: "<n>",
     description: {
-      "en-US": "Expected number of speakers (requires --diarization)",
-      "zh-CN": "预期的说话人数量（需启用 --diarization）",
+      "en-US": "Expected number of speakers (async models only, requires --diarization)",
+      "zh-CN": "预期的说话人数量（仅异步模型，需启用 --diarization）",
     },
   },
   vocabularyId: {
@@ -100,9 +118,9 @@ const RECOGNIZE_FLAGS = {
     valueHint: "<json>",
     description: {
       "en-US":
-        "Instant hot words as JSON object of word→weight, e.g. '{\"Fendouzhe\":4}'. Weight 1-5 (4 recommended; higher values can hurt other words), 50 for super hot word. No pre-built vocabulary needed. Takes effect only on Qwen-Audio-3.0-ASR-Flash models",
+        "Instant hot words for qwen-audio-4-asr and Qwen-Audio-3.0-ASR-Flash, e.g. '{\"Fendouzhe\":4}'. Weight 1-5 (4 recommended), 50 for super hot words",
       "zh-CN":
-        "即时热词，JSON 对象「热词→权重」，例如 '{\"奋斗者\":4}'。权重 1-5（推荐 4，过高会拖累其他词），50 表示超级热词。无需预先创建热词表。仅 Qwen-Audio-3.0-ASR-Flash 系列模型生效",
+        "qwen-audio-4-asr 和 Qwen-Audio-3.0-ASR-Flash 即时热词，例如 '{\"奋斗者\":4}'。权重 1-5（推荐 4），50 表示超级热词",
     },
   },
   context: {
@@ -110,9 +128,9 @@ const RECOGNIZE_FLAGS = {
     valueHint: "<text>",
     description: {
       "en-US":
-        "Context enhancement word list to improve accuracy on proper nouns; must contain the target words themselves (a topic description alone has little effect); max 400 chars. Takes effect only on Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash models",
+        "Context for qwen-audio-4-asr, Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash. Include the target words themselves (up to 400 characters)",
       "zh-CN":
-        "上下文增强词表，提升专有名词准确率；须包含待识别的原词本身（只写主题描述效果有限），最长 400 字符。仅 Qwen-Audio-3.0-ASR-Flash 系列与 Fun-ASR-Flash 模型生效",
+        "qwen-audio-4-asr、Qwen-Audio-3.0-ASR-Flash 和 Fun-ASR-Flash 的上下文增强词表，须包含待识别的原词本身，最长 400 字符",
     },
   },
   channelId: {
@@ -144,9 +162,11 @@ function assertSyncFlashFlagsAllowed(
   flags: RecognizeFlags,
   model: string,
   flashFamily: AsrFlashFamily,
+  localize: Localize,
 ): void {
   const unsupported: string[] = [];
-  if (flags.diarization === true) unsupported.push("--diarization");
+  if (flags.diarization === true && flashFamily !== "qwen-audio-4")
+    unsupported.push("--diarization");
   if (flags.speakerCount !== undefined) unsupported.push("--speaker-count");
   // qwen3 sync Flash has no place for vocabulary_id / vocabulary / context in its body shape
   if (flashFamily === "qwen3") {
@@ -159,6 +179,16 @@ function assertSyncFlashFlagsAllowed(
   if (flags.pollInterval !== undefined) unsupported.push("--poll-interval");
 
   if (unsupported.length > 0) {
+    if (flashFamily === "qwen-audio-4") {
+      const list = unsupported.join(", ");
+      throw new BailianError(
+        localize({
+          "en-US": `${model} uses synchronous recognition and does not support ${list}. Use fun-asr for asynchronous transcription.`,
+          "zh-CN": `${model} 使用同步识别，不支持 ${list}。异步转写请使用 fun-asr。`,
+        }),
+        ExitCode.USAGE,
+      );
+    }
     throw new BailianError(
       `Model "${model}" uses sync Flash ASR and does not support: ${unsupported.join(", ")}.\n` +
         syncFlashUnsupportedHint(unsupported),
@@ -191,14 +221,15 @@ function syncFlashUnsupportedHint(unsupported: string[]): string {
 
 export default defineCommand({
   description: {
-    "en-US": "Recognize speech from audio files (FunAudio-ASR / Qwen-ASR Flash)",
-    "zh-CN": "识别音频文件中的语音（FunAudio-ASR / Qwen-ASR Flash）",
+    "en-US": "Recognize speech from audio files (FunAudio-ASR / Qwen-Audio-ASR / Qwen3-ASR)",
+    "zh-CN": "识别音频文件中的语音（FunAudio-ASR / Qwen-Audio-ASR / Qwen3-ASR）",
   },
   auth: "apiKey",
   usageArgs: "--url <audio-url> [flags]",
   flags: RECOGNIZE_FLAGS,
   exampleArgs: [
     "--url https://example.com/audio.mp3",
+    "--model qwen-audio-4-asr --url ./interview.wav --diarization --acoustic-scene near_field --keep-dialect --output json",
     "--url https://example.com/a.mp3 --url https://example.com/b.mp3",
     "--url https://example.com/meeting.wav --diarization --speaker-count 3",
     "--url https://example.com/audio.mp3 --language zh",
@@ -210,6 +241,12 @@ export default defineCommand({
     "--url https://example.com/audio.mp3 --model qwen-audio-3.0-asr-flash --language en",
   ],
   notes: [
+    {
+      "en-US":
+        "qwen-audio-4-asr uses a regular API key and returns a synchronous result for one file up to 5 minutes. For --diarization use mono audio and read sentences[].speaker_id in JSON. For longer or multiple recordings use fun-asr.",
+      "zh-CN":
+        "qwen-audio-4-asr 使用普通 API Key，同步识别单个不超过 5 分钟的文件。--diarization 请使用单声道音频，在 JSON 的 sentences[].speaker_id 中查看说话人。长录音或多文件请使用 fun-asr。",
+    },
     {
       "en-US":
         'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set and simplified text output; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.',
@@ -252,12 +289,28 @@ export default defineCommand({
       );
     }
 
+    const modelIssue = validateQwenAudioModel(model, "asr", ctx.client);
+    if (modelIssue) throw new BailianError(ctx.localize(modelIssue), ExitCode.USAGE);
+    if (
+      route.flashFamily !== "qwen-audio-4" &&
+      (flags.acousticScene !== undefined || flags.keepDialect)
+    ) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": "--acoustic-scene and --keep-dialect require qwen-audio-4-asr.",
+          "zh-CN": "--acoustic-scene 和 --keep-dialect 仅适用于 qwen-audio-4-asr。",
+        }),
+        ExitCode.USAGE,
+      );
+    }
     if (route.kind === "sync-flash") {
-      assertSyncFlashFlagsAllowed(flags, model, route.flashFamily!);
+      assertSyncFlashFlagsAllowed(flags, model, route.flashFamily!, ctx.localize);
       if (rawUrls.length !== 1) {
         throw new BailianError(
-          `Model "${model}" is a sync Flash ASR model and accepts exactly one --url (got ${rawUrls.length}).\n` +
-            `Hint: Pass a single audio URL, or use an async filetrans model for batch files.`,
+          ctx.localize({
+            "en-US": `Model "${model}" accepts exactly one --url (got ${rawUrls.length}). Use an async filetrans model for batch files.`,
+            "zh-CN": `模型 ${model} 只接受一个 --url（收到 ${rawUrls.length} 个）。批量识别请使用异步转写模型。`,
+          }),
           ExitCode.USAGE,
         );
       }
@@ -277,8 +330,11 @@ export default defineCommand({
     const vocabulary =
       flags.vocabulary !== undefined ? parseInstantVocabulary(flags.vocabulary) : undefined;
 
-    // Auto-upload local files in parallel
-    const resolvedUrls = await Promise.all(rawUrls.map((url) => ctx.client.uploadFile(url, model)));
+    const resolvedUrls = settings.dryRun
+      ? rawUrls.map((url) =>
+          isLocalFile(url) ? `<local-file:${url};pending-upload>` : redactDataUri(url),
+        )
+      : await Promise.all(rawUrls.map((url) => ctx.client.uploadFile(url, model)));
 
     if (route.kind === "sync-flash") {
       await handleSyncFlashMode(
@@ -289,6 +345,7 @@ export default defineCommand({
         model,
         route,
         resolvedUrls[0]!,
+        rawUrls[0]!,
         vocabulary,
       );
       return;
@@ -399,12 +456,17 @@ async function handleSyncFlashMode(
   model: string,
   route: AsrApiRoute,
   audioUrl: string,
+  audioSource: string,
   vocabulary: Record<string, number> | undefined,
 ): Promise<void> {
   const flashFamily = route.flashFamily as AsrFlashFamily;
   const body = buildAsrFlashRequest({
     model,
     audioUrl,
+    audioSource,
+    diarization: flags.diarization,
+    acousticScene: flags.acousticScene,
+    keepDialect: flags.keepDialect,
     language: flags.language,
     vocabularyId: flags.vocabularyId,
     vocabulary,

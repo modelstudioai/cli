@@ -12,6 +12,11 @@ import {
   type DashScopeTTSStreamChunk,
   stripUndefined,
   speechSynthesizePath,
+  QWEN_AUDIO_4_TTS,
+  QWEN_AUDIO_4_VOICES,
+  getLegacyTtsVoices,
+  validateQwenAudioModel,
+  validateTtsOptions,
   parseSSE,
   resolveOutputDir,
   DOCS_HOSTS,
@@ -40,164 +45,6 @@ import {
 const COSYVOICE_CLONE_DESIGN_DOC = `${DOCS_HOSTS.cn}/cosyvoice-clone-design-api`;
 const QWEN_AUDIO_TTS_VOICE_DOC = `${DOCS_HOSTS.cn}/qwen-audio-tts-voice-list`;
 
-interface VoiceEntry {
-  voice: string;
-  name: string;
-  desc: string;
-  lang: string;
-}
-
-// qwen-audio-3.1-tts-plus system voices (official docs list only these four)
-const QWEN_AUDIO_31_TTS_PLUS_VOICES: VoiceEntry[] = [
-  { voice: "longanlingxin_v3.1", name: "龙安灵心", desc: "知心温暖音", lang: "中文/英文" },
-  { voice: "xunanchuan_v3.1", name: "许南川", desc: "沉稳男声", lang: "中文/英文" },
-  { voice: "longanhuan_v3.1", name: "龙安欢", desc: "欢脱元气女", lang: "中文/英文" },
-  { voice: "longanfengyue_v3.1", name: "龙安风悦", desc: "自然亲切音", lang: "中文/英文" },
-];
-
-// qwen-audio-3.1-tts-flash system voices (curated; full list via docs URL)
-const QWEN_AUDIO_31_TTS_FLASH_VOICES: VoiceEntry[] = [
-  // Multilingual / dialect
-  { voice: "longanlingxin_v3.1", name: "龙安灵心", desc: "知心温暖音", lang: "中文/英文" },
-  { voice: "xunanchuan_v3.1", name: "许南川", desc: "沉稳男声", lang: "中文/英文" },
-  { voice: "longanhuan_v3.1", name: "龙安欢", desc: "欢脱元气女", lang: "中文/英文" },
-  { voice: "longanfengyue_v3.1", name: "龙安风悦", desc: "自然亲切音", lang: "中文/英文" },
-  // Social companion (premium Chinese)
-  { voice: "longanyuanfei_v3.1", name: "龙安元妃", desc: "高傲妃子音", lang: "中文" },
-  { voice: "longanlingxi_v3.1", name: "龙安灵希", desc: "可爱甜美音", lang: "中文" },
-  { voice: "longanyang_v3.1", name: "龙安洋", desc: "阳光大男孩", lang: "中文" },
-  { voice: "longfeifei_v3.1", name: "龙菲菲", desc: "甜美娇气女", lang: "中文" },
-  { voice: "longyan_v3.1", name: "龙颜", desc: "温暖春风女", lang: "中文" },
-  { voice: "longcheng_v3.1", name: "龙橙", desc: "智慧青年男", lang: "中文" },
-  { voice: "longze_v3.1", name: "龙泽", desc: "温暖元气男", lang: "中文" },
-  // Kids / toys
-  { voice: "longjielidou_v3.1", name: "龙杰力豆", desc: "天真男童", lang: "中文" },
-  { voice: "longpaopao_v3.1", name: "龙泡泡", desc: "软糯可爱音", lang: "中文" },
-  { voice: "longke_v3.1", name: "龙可", desc: "懵懂童声", lang: "中文" },
-  // Character / game
-  { voice: "longhuohuo_v3.1", name: "龙火火", desc: "顽皮少年音", lang: "中文" },
-  // English
-  { voice: "loongbella_v3.1", name: "Bella", desc: "干练知性女", lang: "中文/英文" },
-  { voice: "Emily_v3.1", name: "Emily", desc: "英式女声", lang: "英文" },
-  { voice: "Eric_v3.1", name: "Eric", desc: "英式男声", lang: "英文" },
-  { voice: "Abby_v3.1", name: "Abby", desc: "美式女声", lang: "英文" },
-  { voice: "Andy_v3.1", name: "Andy", desc: "美式男声", lang: "英文" },
-];
-
-// qwen-audio-3.0-tts-plus system voices (official docs list only these two)
-const QWEN_AUDIO_30_TTS_PLUS_VOICES: VoiceEntry[] = [
-  { voice: "longanlingxin", name: "龙安灵心", desc: "知心温暖音", lang: "中文/英文" },
-  { voice: "longanlufeng", name: "龙安鲁风", desc: "明亮开朗音", lang: "中文/英文" },
-];
-
-// qwen-audio-3.0-tts-flash system voices
-const QWEN_AUDIO_30_TTS_FLASH_VOICES: VoiceEntry[] = [
-  // Social companion (premium Chinese)
-  { voice: "longanfengyue", name: "龙安风悦", desc: "自然亲切音", lang: "中文/英文" },
-  { voice: "longanyuanfei", name: "龙安元妃", desc: "高傲妃子音", lang: "中文/英文" },
-  { voice: "longanlingxi", name: "龙安灵希", desc: "可爱甜美音", lang: "中文/英文" },
-  { voice: "longanxiaoxin", name: "龙安小昕", desc: "亲切活泼音", lang: "中文/英文" },
-  { voice: "longanhuan_v3.6", name: "龙安欢", desc: "欢脱元气女", lang: "中文/英文" },
-  // Kids / toys (premium children)
-  { voice: "longjielidou_v3.6", name: "龙杰力豆", desc: "天真男童", lang: "中文/英文" },
-  { voice: "longpaopao_v3.6", name: "龙泡泡", desc: "软糯可爱音", lang: "中文/英文" },
-  // Character / game (premium Chinese)
-  { voice: "longhuohuo_v3.6", name: "龙火火", desc: "顽皮少年音", lang: "中文/英文" },
-  { voice: "longchuanshu_v3.6", name: "龙川叔", desc: "川普大叔音", lang: "中文/英文" },
-  // Social companion / assistant (premium English)
-  { voice: "loongmary", name: "loongmary", desc: "温暖英音", lang: "英文" },
-  { voice: "loongeva_v3.6", name: "loongeva", desc: "高智美音", lang: "英文" },
-  { voice: "loongjohn", name: "loongJohn", desc: "沉稳亲切美音", lang: "英文" },
-];
-
-// cosyvoice-v3-flash system voices
-const COSYVOICE_V3_FLASH_VOICES: VoiceEntry[] = [
-  // 社交陪伴
-  { voice: "longanyang", name: "龙安洋", desc: "阳光大男孩", lang: "中文/英文" },
-  { voice: "longanhuan_v3", name: "龙安欢", desc: "欢脱元气女", lang: "中文/英文" },
-  { voice: "longantai_v3", name: "龙安台", desc: "嗲甜台湾女", lang: "中文/英文" },
-  { voice: "longhua_v3", name: "龙华", desc: "元气甜美女", lang: "中文/英文" },
-  { voice: "longcheng_v3", name: "龙橙", desc: "智慧青年男", lang: "中文/英文" },
-  { voice: "longze_v3", name: "龙泽", desc: "温暖元气男", lang: "中文/英文" },
-  { voice: "longzhe_v3", name: "龙哲", desc: "呆板大暖男", lang: "中文/英文" },
-  { voice: "longyan_v3", name: "龙颜", desc: "温暖春风女", lang: "中文/英文" },
-  { voice: "longxing_v3", name: "龙星", desc: "温婉邻家女", lang: "中文/英文" },
-  { voice: "longtian_v3", name: "龙天", desc: "磁性理智男", lang: "中文/英文" },
-  { voice: "longwan_v3", name: "龙婉", desc: "细腻柔声女", lang: "中文/英文" },
-  { voice: "longqiang_v3", name: "龙嫱", desc: "浪漫风情女", lang: "中文/英文" },
-  { voice: "longfeifei_v3", name: "龙菲菲", desc: "甜美娇气女", lang: "中文/英文" },
-  { voice: "longhao_v3", name: "龙浩", desc: "多情忧郁男", lang: "中文/英文" },
-  { voice: "longanrou_v3", name: "龙安柔", desc: "温柔娴静女", lang: "中文/英文" },
-  // 语音助手
-  { voice: "longxiaochun_v3", name: "龙小淳", desc: "知性积极女", lang: "中文/英文" },
-  { voice: "longxiaoxia_v3", name: "龙小夏", desc: "沉稳权威女", lang: "中文/英文" },
-  { voice: "longyumi_v3", name: "YUMI", desc: "正经青年女", lang: "中文/英文" },
-  { voice: "longanyun_v3", name: "龙安昀", desc: "居家暖男", lang: "中文/英文" },
-  { voice: "longanwen_v3", name: "龙安温", desc: "优雅知性女", lang: "中文/英文" },
-  { voice: "longanli_v3", name: "龙安莉", desc: "利落从容女", lang: "中文/英文" },
-  { voice: "longanlang_v3", name: "龙安朗", desc: "清爽利落男", lang: "中文/英文" },
-  { voice: "longyingmu_v3", name: "龙应沐", desc: "优雅知性女", lang: "中文/英文" },
-  // 客服
-  { voice: "longyingxun_v3", name: "龙应询", desc: "年轻青涩男", lang: "中文/英文" },
-  { voice: "longyingjing_v3", name: "龙应静", desc: "低调冷静女", lang: "中文/英文" },
-  { voice: "longyingling_v3", name: "龙应聆", desc: "温和共情女", lang: "中文/英文" },
-  { voice: "longyingtao_v3", name: "龙应桃", desc: "温柔淡定女", lang: "中文/英文" },
-  // 电话销售
-  { voice: "longyingxiao_v3", name: "龙应笑", desc: "清甜推销女", lang: "中文/英文" },
-  // 诗词朗诵
-  { voice: "longfei_v3", name: "龙飞", desc: "热血磁性男", lang: "中文/英文" },
-  // 童声
-  { voice: "longhuhu_v3", name: "龙呼呼", desc: "天真烂漫女童", lang: "中文/英文" },
-  { voice: "longpaopao_v3", name: "龙泡泡", desc: "飞天泡泡音", lang: "中文/英文" },
-  { voice: "longjielidou_v3", name: "龙杰力豆", desc: "阳光顽皮男", lang: "中文/英文" },
-  { voice: "longxian_v3", name: "龙仙", desc: "豪放可爱女", lang: "中文/英文" },
-  { voice: "longling_v3", name: "龙铃", desc: "稚气呆板女", lang: "中文/英文" },
-  { voice: "longshanshan_v3", name: "龙闪闪", desc: "戏剧化童声", lang: "中文/英文" },
-  { voice: "longniuniu_v3", name: "龙牛牛", desc: "阳光男童声", lang: "中文/英文" },
-  // 方言
-  { voice: "longjiaxin_v3", name: "龙嘉欣", desc: "优雅粤语女", lang: "粤语/英文" },
-  { voice: "longjiayi_v3", name: "龙嘉怡", desc: "知性粤语女", lang: "粤语/英文" },
-  { voice: "longanyue_v3", name: "龙安粤", desc: "欢脱粤语男", lang: "粤语/英文" },
-  { voice: "longlaotie_v3", name: "龙老铁", desc: "东北直率男", lang: "东北话/英文" },
-  { voice: "longshange_v3", name: "龙陕哥", desc: "原味陕北男", lang: "陕西话/英文" },
-  { voice: "longanmin_v3", name: "龙安闽", desc: "清纯萝莉女", lang: "闽南话/英文" },
-  // 出海营销（仅北京地域）
-  { voice: "loongabby_v3", name: "loongabby", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongandy_v3", name: "loongandy", desc: "美式英文男", lang: "美式英语" },
-  { voice: "loongannie_v3", name: "loongannie", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongava_v3", name: "loongava", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongbeth_v3", name: "loongbeth", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongbetty_v3", name: "loongbetty", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongcally_v3", name: "loongcally", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongcindy_v3", name: "loongcindy", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongdavid_v3", name: "loongdavid", desc: "美式英文男", lang: "美式英语" },
-  { voice: "loongdonna_v3", name: "loongdonna", desc: "美式英文女", lang: "美式英语" },
-  { voice: "loongemily_v3", name: "loongemily", desc: "英式英文女", lang: "英式英语" },
-  { voice: "loongeric_v3", name: "loongeric", desc: "英式英文男", lang: "英式英语" },
-  { voice: "loongluna_v3", name: "loongluna", desc: "英式英文女", lang: "英式英语" },
-  { voice: "loongluca_v3", name: "loongluca", desc: "英式英文男", lang: "英式英语" },
-  { voice: "loongriko_v3", name: "Riko", desc: "二次元霓虹女", lang: "日语" },
-  { voice: "loongtomoka_v3", name: "loongtomoka", desc: "日语女", lang: "日语" },
-  { voice: "loongtomoya_v3", name: "loongtomoya", desc: "日语男", lang: "日语" },
-  { voice: "loongyuuna_v3", name: "Yuuna", desc: "日语女", lang: "日语" },
-  { voice: "loongyuuma_v3", name: "Yuuma", desc: "日语男", lang: "日语" },
-  { voice: "loongkyong_v3", name: "loongkyong", desc: "韩语女", lang: "韩语" },
-  { voice: "loongjihun_v3", name: "Jihun", desc: "韩语男", lang: "韩语" },
-  { voice: "loongindah_v3", name: "loongindah", desc: "印尼女", lang: "印尼语" },
-];
-
-const MODEL_VOICES: Record<string, VoiceEntry[]> = {
-  "qwen-audio-3.1-tts-flash": QWEN_AUDIO_31_TTS_FLASH_VOICES,
-  "qwen-audio-3.1-tts-plus": QWEN_AUDIO_31_TTS_PLUS_VOICES,
-  "qwen-audio-3.0-tts-plus": QWEN_AUDIO_30_TTS_PLUS_VOICES,
-  "qwen-audio-3.0-tts-flash": QWEN_AUDIO_30_TTS_FLASH_VOICES,
-  "cosyvoice-v3-flash": COSYVOICE_V3_FLASH_VOICES,
-  "cosyvoice-v3-plus": COSYVOICE_V3_FLASH_VOICES,
-  "cosyvoice-v3.5-flash": [],
-  "cosyvoice-v3.5-plus": [],
-  "cosyvoice-v2": [],
-};
-
 /** Official voice-list docs URL for the model family. */
 function voiceDocsUrl(model: string): string {
   if (model.startsWith("qwen-audio-")) return QWEN_AUDIO_TTS_VOICE_DOC;
@@ -209,7 +56,19 @@ function outputVoiceList(
   output: CommandOutput,
   localize: (text: LocalizedText) => string,
 ): void {
-  const voices = MODEL_VOICES[model];
+  const voices =
+    model === QWEN_AUDIO_4_TTS
+      ? QWEN_AUDIO_4_VOICES.map(({ voice, name, gender }) => ({
+          voice,
+          name,
+          desc: localize(
+            gender === "female"
+              ? { "en-US": "Female", "zh-CN": "女声" }
+              : { "en-US": "Male", "zh-CN": "男声" },
+          ),
+          lang: localize({ "en-US": "Multilingual", "zh-CN": "多语种" }),
+        }))
+      : getLegacyTtsVoices(model);
   const docsUrl = voiceDocsUrl(model);
   const data = {
     model,
@@ -310,9 +169,43 @@ const SYNTHESIZE_FLAGS = {
     valueHint: "<voice>",
     description: {
       "en-US":
-        "Required for synthesis. Use --list-voices for the selected model (e.g. qwen-audio-3.1-tts-flash/plus, qwen-audio-3.0-tts-plus/flash, cosyvoice-v3-flash). For v3.5-flash use a clone/design ID",
+        "Required for synthesis. Use --list-voices for the selected model (e.g. longanlingxin_v4 for qwen-audio-4-tts). For cosyvoice-v3.5-flash use a clone/design ID",
       "zh-CN":
-        "合成语音时必填的音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-3.1-tts-flash/plus、qwen-audio-3.0-tts-plus/flash、cosyvoice-v3-flash）；使用 v3.5-flash 时需提供复刻/设计音色 ID",
+        "合成语音时必填的音色 ID。使用 --list-voices 查看所选模型的内置音色（如 qwen-audio-4-tts 的 longanlingxin_v4）。cosyvoice-v3.5-flash 需要复刻或设计音色 ID",
+    },
+  },
+  duration: {
+    type: "number",
+    valueHint: "<seconds>",
+    description: {
+      "en-US":
+        "qwen-audio-4-tts target duration before rate adjustment (0–60 seconds, decimals allowed, 0 for automatic)",
+      "zh-CN": "qwen-audio-4-tts 调整语速前的目标时长（0 至 60 秒，支持小数，0 为自动）",
+    },
+  },
+  speakerTimbre: {
+    type: "string",
+    valueHint: "<voice-id>",
+    description: {
+      "en-US": "Cloned qwen-audio-4-tts voice for timbre (defaults to --voice)",
+      "zh-CN": "指定音色特征的 qwen-audio-4-tts 复刻音色 ID（默认沿用 --voice）",
+    },
+  },
+  speakerProsody: {
+    type: "string",
+    valueHint: "<voice-id>",
+    description: {
+      "en-US": "Cloned qwen-audio-4-tts voice for prosody (defaults to --voice)",
+      "zh-CN": "指定韵律的 qwen-audio-4-tts 复刻音色 ID（默认沿用 --voice）",
+    },
+  },
+  speechMode: {
+    type: "string",
+    choices: ["prosody", "similarity"] as const,
+    valueHint: "<mode>",
+    description: {
+      "en-US": "qwen-audio-4-tts prosody (default) or similarity (cloned voices only)",
+      "zh-CN": "qwen-audio-4-tts 韵律模式，可选 prosody（默认）或 similarity（仅限复刻音色）",
     },
   },
   listVoices: {
@@ -428,6 +321,14 @@ export default defineCommand({
       "zh-CN": "# 普通 API Key",
     },
     "--list-voices --model qwen-audio-3.1-tts-flash",
+    "--list-voices --model qwen-audio-4-tts",
+    {
+      "en-US":
+        '--model qwen-audio-4-tts --voice longanlingxin_v4 --text "See you tomorrow" --duration 1.5',
+      "zh-CN":
+        '--model qwen-audio-4-tts --voice longanlingxin_v4 --text "我们明天见" --duration 1.5',
+    },
+    "--model qwen-audio-4-tts --voice <clone-a> --speaker-timbre <clone-a> --speaker-prosody <clone-b> --speech-mode similarity --text-file script.txt",
     "--list-voices --model cosyvoice-v3-flash",
     {
       "en-US":
@@ -478,6 +379,12 @@ export default defineCommand({
   notes: [
     {
       "en-US":
+        "For qwen-audio-4-tts use a regular API key and a V4 system or cloned voice. Use `<strong>...</strong>` for emphasis. Timbre and prosody mixing requires cloned voices from this model.",
+      "zh-CN":
+        "qwen-audio-4-tts 使用普通 API Key 和 V4 系统音色或复刻音色。可用 `<strong>...</strong>` 标记重音。混合音色和韵律时只能使用该模型的复刻音色。",
+    },
+    {
+      "en-US":
         "Built-in default (when --model and Profile default_speech_model are both unset) is qwen-audio-3.1-tts-flash. Voice IDs are model-specific: keep CosyVoice voices such as longanyang only with --model cosyvoice-v3-flash; for the new default use matching IDs (e.g. longanlingxin_v3.1) via --list-voices.",
       "zh-CN":
         "未传 --model 且 Profile 未配置 default_speech_model 时，内置默认为 qwen-audio-3.1-tts-flash。音色 ID 与模型绑定：继续使用 CosyVoice 旧音色（如 longanyang）时请显式加 --model cosyvoice-v3-flash；使用新默认时请用匹配音色（如 longanlingxin_v3.1，可用 --list-voices 查看）。",
@@ -512,6 +419,8 @@ export default defineCommand({
       outputVoiceList(model, ctx.output, (text) => ctx.localize(text));
       return;
     }
+    const modelIssue = validateQwenAudioModel(model, "tts", ctx.client);
+    if (modelIssue) throw new BailianError(ctx.localize(modelIssue), ExitCode.USAGE);
 
     const useStream = flags.stream === true;
     if (useStream && settings.output === "json" && !flags.out && !settings.dryRun) {
@@ -530,16 +439,6 @@ export default defineCommand({
       );
     }
 
-    // --text / --text-file presence enforced by validate; empty file content → API rejects.
-    let text = flags.text || "";
-    if (!text && flags.textFile) {
-      const filePath = flags.textFile;
-      try {
-        text = readFileSync(filePath, "utf-8").trim();
-      } catch {
-        throw new BailianError(`Cannot read text file: ${filePath}`, ExitCode.USAGE);
-      }
-    }
     const voice = flags.voice as string;
 
     const language = flags.language || undefined;
@@ -555,8 +454,12 @@ export default defineCommand({
     const body: DashScopeTTSRequest = {
       model,
       input: {
-        text: text!,
+        text: flags.text || "",
         voice,
+        duration: flags.duration,
+        speaker_timbre: flags.speakerTimbre,
+        speaker_prosody: flags.speakerProsody,
+        speech_mode: flags.speechMode,
         format: audioFormat,
         sample_rate: sampleRate,
         volume,
@@ -571,6 +474,18 @@ export default defineCommand({
 
     // Remove undefined fields from input
     stripUndefined(body.input as Record<string, unknown>);
+    const issue = validateTtsOptions(body);
+    if (issue) throw new BailianError(ctx.localize(issue), ExitCode.USAGE);
+
+    // --text / --text-file presence enforced by validate; empty file content → API rejects.
+    if (!body.input.text && flags.textFile) {
+      const filePath = flags.textFile;
+      try {
+        body.input.text = readFileSync(filePath, "utf-8").trim();
+      } catch {
+        throw new BailianError(`Cannot read text file: ${filePath}`, ExitCode.USAGE);
+      }
+    }
 
     if (settings.dryRun) {
       ctx.output.result({ request: body });

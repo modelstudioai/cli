@@ -47,7 +47,7 @@ bl file upload --file audio.wav --model qwen3-asr-flash
 ```
 
 ```bash
-bl file upload --file cat.png --model qwen-image-3.0
+bl file upload --file cat.png --model qwen-image-3.5
 ```
 
 ### `bl file url`

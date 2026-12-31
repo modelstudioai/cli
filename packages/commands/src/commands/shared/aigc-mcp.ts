@@ -118,6 +118,10 @@ const MCP_INCOMPATIBLE_FLAGS: Record<AigcMcpOperation, readonly IncompatibleFlag
     switchFlag("async", "--async"),
   ],
   tts: [
+    valueFlag("duration", "--duration"),
+    valueFlag("speakerTimbre", "--speaker-timbre"),
+    valueFlag("speakerProsody", "--speaker-prosody"),
+    valueFlag("speechMode", "--speech-mode"),
     switchFlag("listVoices", "--list-voices"),
     valueFlag("format", "--format"),
     valueFlag("sampleRate", "--sample-rate"),
@@ -131,6 +135,8 @@ const MCP_INCOMPATIBLE_FLAGS: Record<AigcMcpOperation, readonly IncompatibleFlag
     switchFlag("stream", "--stream"),
   ],
   asr: [
+    valueFlag("acousticScene", "--acoustic-scene"),
+    switchFlag("keepDialect", "--keep-dialect"),
     valueFlag("language", "--language"),
     switchFlag("diarization", "--diarization"),
     valueFlag("speakerCount", "--speaker-count"),

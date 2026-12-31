@@ -13,6 +13,15 @@ export function throwUsage(localize: LocalizeText, text: LocalizedText): never {
   throw new BailianError(localize(text), ExitCode.USAGE);
 }
 
+/** Check every reference before an edit starts any temporary uploads. */
+export function assertImageInputs(images: string[], model: string, localize: LocalizeText): void {
+  for (const image of images) {
+    if (isLocalMediaPath(image)) {
+      assertLocalImageReadable(image, model === "qwen-image-3.5" ? 10 * 1024 * 1024 : 0, localize);
+    }
+  }
+}
+
 export function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }

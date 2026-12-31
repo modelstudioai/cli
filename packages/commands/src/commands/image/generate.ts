@@ -6,16 +6,15 @@ import {
   type Settings,
   type FlagsDef,
   type ParsedFlags,
-  resolveOutputDir,
   type DashScopeImageRequest,
   type DashScopeImageSyncResponse,
   BailianError,
   ExitCode,
   type DashScopeAsyncResponse,
-  generateFilename,
   resolveBooleanFlag,
   resolveWatermark,
   resolveImageGenerateApi,
+  imageOptionsToParameters,
   ASYNC_FLAG,
   CONCURRENT_FLAG,
   bailianMcpPath,
@@ -26,8 +25,8 @@ import {
 } from "bailian-cli-core";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import { onModelError, activationNote } from "../shared/model-activation.ts";
-import { downloadFile } from "bailian-cli-runtime";
-import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
+import { saveImages } from "./results.ts";
+import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { resolveImageSize } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_IMAGE_GENERATE, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
@@ -39,8 +38,7 @@ import {
   type Localize,
 } from "../shared/aigc-mcp.ts";
 import { collectTaskImageUrls } from "../shared/task-images.ts";
-
-import { join } from "path";
+import { IMAGE_MODEL_FLAGS, resolveImageModel } from "./shared.ts";
 
 const GENERATE_FLAGS = {
   prompt: {
@@ -49,14 +47,7 @@ const GENERATE_FLAGS = {
     description: { "en-US": "Image description", "zh-CN": "图片描述" },
     required: true,
   },
-  model: {
-    type: "string",
-    valueHint: "<model>",
-    description: {
-      "en-US": "Model ID (default: qwen-image-3.0)",
-      "zh-CN": "模型 ID（默认：qwen-image-3.0）",
-    },
-  },
+  ...IMAGE_MODEL_FLAGS,
   size: {
     type: "string",
     valueHint: "<W*H>",
@@ -79,14 +70,6 @@ const GENERATE_FLAGS = {
     description: {
       "en-US": "Random seed for reproducible generation",
       "zh-CN": "用于复现生成结果的随机种子",
-    },
-  },
-  negativePrompt: {
-    type: "string",
-    valueHint: "<text>",
-    description: {
-      "en-US": "Negative prompt to exclude unwanted content",
-      "zh-CN": "负向提示词，用于排除不需要的内容",
     },
   },
   promptExtend: {
@@ -134,6 +117,12 @@ export default defineCommand({
   usageArgs: "--prompt <text> [flags]",
   flags: GENERATE_FLAGS,
   exampleArgs: [
+    {
+      "en-US":
+        '--prompt "Red mug on a transparent background" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json',
+      "zh-CN":
+        '--prompt "透明背景的红色马克杯" --force-rgba --prompt-extend-mode direct --enable-thinking false --response-format b64_json',
+    },
     {
       "en-US": '--prompt "A cat in a spacesuit on Mars"',
       "zh-CN": '--prompt "一只穿着宇航服的猫站在火星上"',
@@ -183,6 +172,12 @@ export default defineCommand({
     activationNote("Wan"),
     {
       "en-US":
+        "For qwen-image-3.5, --async returns task_ids. Use image task --task-id <id> --out-dir ./images to retrieve the result with the same Profile.",
+      "zh-CN":
+        "qwen-image-3.5 使用 --async 时返回 task_ids。用相同的 Profile 执行 image task --task-id <id> --out-dir ./images 获取结果。",
+    },
+    {
+      "en-US":
         'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.',
       "zh-CN":
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
@@ -192,14 +187,13 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
 
-    const resolvedModel = flags.model || settings.defaultImageModel;
-    if (isAutoModel(resolvedModel)) {
+    const model = resolveImageModel(flags, settings.defaultImageModel, ctx.localize);
+    if (isAutoModel(model)) {
       await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags);
       return;
     }
 
-    const model = resolvedModel || "qwen-image-3.0";
-    const route = resolveImageGenerateApi(model);
+    const route = resolveImageGenerateApi(model, flags.async);
     const defaultSize = "1:1";
     const sizeInput = flags.size || defaultSize;
     const size = resolveImageSize(sizeInput, route.sizeProfile);
@@ -218,6 +212,7 @@ export default defineCommand({
       size,
       n,
       seed: flags.seed,
+      ...imageOptionsToParameters(flags),
       prompt_extend: promptExtend,
       watermark,
     };
@@ -309,7 +304,7 @@ async function handleAutoMcpMode(
       throw new BailianError("Generation completed but no images returned.", ExitCode.GENERAL);
     }
 
-    await saveImages(imageUrls, flags, settings, commandOutput);
+    await saveImages(imageUrls, flags, settings, commandOutput, "image");
   });
 }
 
@@ -337,7 +332,7 @@ async function handleSyncMode(
     throw new BailianError("Generation completed but no images returned.", ExitCode.GENERAL);
   }
 
-  await saveImages(imageUrls, flags, settings, commandOutput);
+  await saveImages(imageUrls, flags, settings, commandOutput, "image");
 }
 
 // ---- Async mode: wan2.6-t2i / wan2.6-image / legacy text2image ----
@@ -386,53 +381,5 @@ async function handleAsyncMode(
     throw new BailianError("All tasks completed but no images returned.", ExitCode.GENERAL);
   }
 
-  await saveImages(
-    imageUrls,
-    flags,
-    settings,
-    commandOutput,
-    taskIds.length === 1 ? taskIds[0] : undefined,
-    taskIds,
-  );
-}
-
-// ---- Shared: download & save ----
-
-async function saveImages(
-  imageUrls: string[],
-  flags: GenerateFlags,
-  settings: Settings,
-  commandOutput: CommandOutput,
-  taskId?: string,
-  taskIds?: string[],
-): Promise<void> {
-  const outDir = resolveOutputDir(settings, {
-    flagDir: flags.outDir,
-    subDir: flags.outDir ? undefined : "images",
-  });
-
-  const promptText = flags.prompt || "";
-  const prefix = flags.outPrefix || generateFilename("image", promptText);
-
-  // Parallel download all images
-  const items =
-    imageUrls.length > 1
-      ? imageUrls.map((url, index) => {
-          const filename = `${prefix}_${String(index + 1).padStart(3, "0")}.png`;
-          return { url, destPath: join(outDir, filename) };
-        })
-      : [{ url: imageUrls[0], destPath: join(outDir, `${prefix}.png`) }];
-
-  const results = await downloadParallel(items, downloadFile, {
-    quiet: settings.quiet || settings.output === "json",
-  });
-
-  const output: Record<string, unknown> = {
-    urls: imageUrls,
-    saved: results,
-    total: imageUrls.length,
-  };
-  if (taskId) output.task_id = taskId;
-  if (taskIds && taskIds.length > 1) output.task_ids = taskIds;
-  commandOutput.result(output);
+  await saveImages(imageUrls, flags, settings, commandOutput, "image", taskIds);
 }

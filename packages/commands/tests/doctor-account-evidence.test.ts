@@ -162,14 +162,25 @@ test("the report window is also the window used by minute sampling", async () =>
     const api = requestUrl(url).searchParams.get("api") ?? "";
     if (api.includes("listMyWorkSpaces"))
       return Response.json({ list: [{ workspaceId: "target", tenantId: 22 }], total: 1 });
-    if (api.endsWith("getMonitorData")) {
+    if (api.endsWith("getModelMonitorDataWithOss")) {
       const data = requestData(url, init);
+      expect(data).toMatchObject({
+        models: ["fixture"],
+        workspaceId: "target",
+        step: 60,
+        metricFilters: [
+          { metricName: "model_call_count", aggMethod: "sum_pm" },
+          { metricName: "model_usage", aggMethod: "sum_pm" },
+        ],
+      });
+      expect(data).not.toHaveProperty("labelFilters");
+      expect(data).not.toHaveProperty("monitorType");
       sampleWindows.push({
         start: data.startTime as number,
         end: data.endTime as number,
       });
       return Response.json({
-        data: [
+        originData: [
           {
             aggMethod: "sum_pm",
             metricName: "model_call_count",
@@ -933,9 +944,9 @@ test.each(["visible", "visible-no-total", "partial", "absent", "ambiguous"] as c
       }
       if (api.includes("telemetry")) {
         telemetryAgents.push(data.cornerstoneParam.switchAgent);
-        if (api.endsWith("getMonitorData"))
+        if (api.endsWith("getModelMonitorDataWithOss"))
           return Response.json({
-            data: [
+            originData: [
               {
                 aggMethod: "sum_pm",
                 metricName: "model_call_count",
@@ -1302,7 +1313,7 @@ test("no measurable quota rows produce unknown counts, not exact zeroes", async 
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
     if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
-    if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
+    if (api.endsWith("getModelMonitorDataWithOss")) return Response.json({ originData: [] });
     if (url.pathname.endsWith("/models/limits"))
       return Response.json({ output: { total: 0, quotas: [] } });
     throw new Error(`unexpected request: ${api || url.pathname}`);
@@ -1420,7 +1431,7 @@ test("a temporary credential is marked as unreplayable and never enters the repo
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
     if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
-    if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
+    if (api.endsWith("getModelMonitorDataWithOss")) return Response.json({ originData: [] });
     if (url.pathname.endsWith("/models/limits"))
       return Response.json({ success: true, limits: [] });
     return rejectUnexpectedRequest(url);
@@ -1468,7 +1479,7 @@ test("a temporary credential adds a re-entry note to the text report only when i
     if (api.includes("listMyWorkSpaces")) return Response.json({ list: [], total: 0 });
     if (api.endsWith("queryFreeTierQuotaAsynV2"))
       return Response.json({ data: { data: { freeTierQuotas: [] } } });
-    if (api.endsWith("getMonitorData")) return Response.json({ data: [] });
+    if (api.endsWith("getModelMonitorDataWithOss")) return Response.json({ originData: [] });
     if (url.pathname.endsWith("/models/limits"))
       return Response.json({ success: true, limits: [] });
     return rejectUnexpectedRequest(url);
@@ -1596,9 +1607,11 @@ test("workspace prerequisite failures prevent telemetry queries and keep their o
     expect(row.evidence?.join(" ")).toContain("fixture prerequisite failure");
     expect(row.nextSteps).toEqual([expect.objectContaining({ risk: "read" })]);
   }
-  expect(requested.some((api) => api.includes("telemetry") || api.includes("getMonitorData"))).toBe(
-    false,
-  );
+  expect(
+    requested.some(
+      (api) => api.includes("telemetry") || api.includes("getModelMonitorDataWithOss"),
+    ),
+  ).toBe(false);
 });
 
 test("workspace rows exceeding the total across pages withhold visibility", async () => {

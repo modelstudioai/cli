@@ -3,7 +3,7 @@ import { expect, test } from "vite-plus/test";
 import type { Client } from "bailian-cli-core";
 import { PipelineError } from "../src/pipeline/errors.ts";
 import type { PipelineEnv } from "../src/pipeline/bl-config.ts";
-import { speechRecognize } from "../src/pipeline/steps/bl-api.ts";
+import { speechRecognize, speechSynthesize } from "../src/pipeline/steps/bl-api.ts";
 import type { StepContext } from "../src/pipeline/types.ts";
 
 type CapturedRequest = {
@@ -20,6 +20,7 @@ function makeEnv(requestJsonImpl?: (opts: CapturedRequest) => Promise<unknown>):
 } {
   const captured: CapturedRequest[] = [];
   const client = {
+    usesTokenPlanConnection: () => false,
     uploadFile: async (source: string) => source,
     requestJson: async (opts: CapturedRequest) => {
       captured.push(opts);
@@ -40,6 +41,82 @@ function makeEnv(requestJsonImpl?: (opts: CapturedRequest) => Promise<unknown>):
 function makeCtx(): StepContext {
   return { dryRun: false, signal: new AbortController().signal };
 }
+
+test("pipeline Qwen Audio 4 carries synthesis options and preserves speaker details", async () => {
+  const transcript = { text: "Hi", sentences: [{ speaker_id: 1, text: "Hi" }] };
+  const url = "https://example.com/result.mp3";
+  const { env, captured } = makeEnv(async ({ path }) =>
+    path?.endsWith("SpeechSynthesizer") ? { output: { audio: { url } } } : transcript,
+  );
+  const synthesis = {
+    text: "Hi",
+    model: "qwen-audio-4-tts",
+    voice: "clone-a",
+    duration: 1.5,
+    "speaker-timbre": "clone-a",
+    "speaker-prosody": "clone-b",
+    "speech-mode": "similarity",
+  } as const;
+  expect(await speechSynthesize(env, synthesis, makeCtx())).toMatchObject({ audio_url: url });
+  expect(captured[0]?.body).toMatchObject({
+    input: {
+      duration: 1.5,
+      speaker_timbre: "clone-a",
+      speaker_prosody: "clone-b",
+      speech_mode: "similarity",
+    },
+  });
+  const recognition = {
+    model: "qwen-audio-4-asr",
+    url,
+    diarization: true,
+    "keep-dialect": true,
+    "acoustic-scene": "near_field",
+  } as const;
+  expect(await speechRecognize(env, recognition, makeCtx())).toEqual({
+    model: recognition.model,
+    text: "Hi",
+    mode: "sync",
+    raw: transcript,
+  });
+  expect(captured[1]?.body?.parameters).toEqual({
+    format: "mp3",
+    diarization_enabled: true,
+    keep_dialect: true,
+    acoustic_scene: "near_field",
+  });
+  await expect(speechSynthesize(env, { ...synthesis, duration: 61 }, makeCtx())).rejects.toThrow(
+    "duration",
+  );
+  await expect(
+    speechRecognize(env, { ...recognition, "speaker-count": 2 }, makeCtx()),
+  ).rejects.toThrow("speaker-count");
+  expect(captured).toHaveLength(2);
+});
+
+test("pipeline rejects earlier system voices in every V4 voice field before submitting", async () => {
+  const url = "https://example.com/result.mp3";
+  const { env, captured } = makeEnv(async () => ({ output: { audio: { url } } }));
+  const input = { text: "Hi", model: "qwen-audio-4-tts", voice: "clone-a" };
+  for (const options of [
+    { voice: "longanlingxin_v3.1" },
+    { "speaker-timbre": "longanyang" },
+    { "speaker-prosody": "longanlingxin_v3.1" },
+  ]) {
+    await expect(speechSynthesize(env, { ...input, ...options }, makeCtx())).rejects.toMatchObject({
+      code: "invalid_input",
+      step: "speech/synthesize",
+      message: expect.stringContaining("--list-voices"),
+    });
+  }
+  expect(captured).toHaveLength(0);
+  const voice = "longanlingxin_v4";
+  await expect(speechSynthesize(env, { ...input, voice }, makeCtx())).resolves.toMatchObject({
+    audio_url: url,
+    voice,
+  });
+  expect(captured).toHaveLength(1);
+});
 
 test("pipeline speechRecognize routes input-audio flash to sync multimodal endpoint", async () => {
   const { env, captured } = makeEnv();

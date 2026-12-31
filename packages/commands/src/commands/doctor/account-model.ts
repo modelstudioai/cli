@@ -4,14 +4,13 @@ import {
   DoctorStatus,
   modelsLimitsPath,
   hostnameOf,
-  unwrapResponse,
   type CommandContext,
   type DoctorCheckResult,
   type ResolvedWindow,
 } from "bailian-cli-core";
 import { TOKEN_PLAN_API_VERSION } from "../token-plan/utils.ts";
 import { buildQuery } from "../shared/params.ts";
-import { pollTelemetryApi } from "../shared/telemetry.ts";
+import { readModelMinuteSeries } from "../shared/telemetry.ts";
 
 type Surface = Pick<CommandContext, "client" | "settings" | "localize">;
 type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
@@ -241,22 +240,13 @@ export async function readModelSamples(
   window: ResolvedWindow,
 ): Promise<Finding> {
   const { start, end } = window;
-  const result = await pollTelemetryApi(
+  const series = await readModelMinuteSeries(
     client,
-    "zeldaEasy.bailian-telemetry.monitor.getMonitorData",
-    {
-      monitorType: "Advanced",
-      startTime: start,
-      endTime: end,
-      labelFilters: { resourceId: model, resourceType: "model" },
-      metricFilters: [
-        { metricName: "model_call_count", aggMethod: "sum_pm" },
-        { metricName: "model_total_amount", aggMethod: "sum_pm" },
-      ],
-      ...(settings.workspaceId ? { filterWorkspaceId: settings.workspaceId } : {}),
-    },
+    model,
+    { startTime: start, endTime: end },
+    settings.workspaceId,
   );
-  if (!result) {
+  if (!series) {
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Timeout,
@@ -273,11 +263,9 @@ export async function readModelSamples(
       },
     };
   }
-  const payload = unwrapResponse(result as Record<string, unknown>) as unknown;
-  const series = Array.isArray(payload) ? payload.map(record) : [];
-  const callMetric = series.find(
-    (row) => row.metricName === "model_call_count" && row.aggMethod === "sum_pm",
-  );
+  const callMetric = series
+    .map(record)
+    .find((row) => row.metricName === "model_call_count" && row.aggMethod === "sum_pm");
   const points = Array.isArray(callMetric?.points) ? callMetric.points.map(record) : [];
   // `typeof === "number"` admits NaN and Infinity, and a NaN point is not a
   // measurement: the row used to read "1 minute sample(s)" off a payload whose only
