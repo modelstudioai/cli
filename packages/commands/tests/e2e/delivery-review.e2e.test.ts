@@ -1175,7 +1175,9 @@ describe("omni audio integrity", () => {
     const body = parseStdoutJson<{
       request?: { input?: { messages?: Array<{ content?: Array<{ image?: string }> }> } };
     }>(result.stdout);
-    expect(body.request?.input?.messages?.[0]?.content?.[0]?.image).toBe(local);
+    expect(body.request?.input?.messages?.[0]?.content?.[0]?.image).toBe(
+      `<local-file:${local};pending-upload>`,
+    );
   });
 
   test("omni --dry-run with local image audio and video makes no remote request", async () => {
