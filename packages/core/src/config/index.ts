@@ -37,6 +37,7 @@ export {
 export { makeConfigStore, type ConfigStore } from "./store.ts";
 export { ensureConfigDir, getConfigDir, getConfigPath, getCredentialsPath } from "./paths.ts";
 export {
+  DEFAULT_IMAGE_MODEL,
   getApiKeyLoginKind,
   getModelProfilePreset,
   type ApiKeyLoginKind,

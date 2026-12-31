@@ -1115,7 +1115,7 @@ describe("e2e: auth", () => {
       default_video_model: "happywan",
       default_image_to_video_model: "happywan",
       default_reference_to_video_model: "happywan",
-      default_image_model: "wan2.7-image",
+      default_image_model: "qwen-image-3.5",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
       api_key_capabilities: [
@@ -1123,6 +1123,7 @@ describe("e2e: auth", () => {
         "vision.describe",
         "image.generate",
         "image.edit",
+        "image.task",
         "speech.recognize",
         "speech.synthesize",
         "video.generate",
@@ -1133,7 +1134,7 @@ describe("e2e: auth", () => {
     });
   });
 
-  test("auth login --config token-plan 追加新版 capability preset 且不删除已有能力", async () => {
+  test("auth login --config token-plan 补齐能力且保留自定义图片模型和已有能力", async () => {
     const configDir = makeE2eOutputDir("auth-token-plan-preset-login");
     writeFileSync(
       join(configDir, "config.json"),
@@ -1186,7 +1187,7 @@ describe("e2e: auth", () => {
       default_video_model: "happywan",
       default_image_to_video_model: "happywan",
       default_reference_to_video_model: "happywan",
-      default_image_model: "wan2.7-image",
+      default_image_model: "custom-image-model",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
       api_key_capabilities: [
@@ -1195,6 +1196,7 @@ describe("e2e: auth", () => {
         "vision.describe",
         "image.generate",
         "image.edit",
+        "image.task",
         "speech.recognize",
         "speech.synthesize",
         "video.generate",
@@ -1252,6 +1254,7 @@ describe("e2e: auth", () => {
         "vision.describe",
         "image.generate",
         "image.edit",
+        "image.task",
         "speech.recognize",
         "speech.synthesize",
         "video.generate",
@@ -1298,6 +1301,7 @@ describe("e2e: auth", () => {
         "vision.describe",
         "image.generate",
         "image.edit",
+        "image.task",
         "speech.recognize",
         "speech.synthesize",
         "video.generate",
@@ -1354,6 +1358,7 @@ describe("e2e: auth", () => {
         "vision.describe",
         "image.generate",
         "image.edit",
+        "image.task",
         "speech.recognize",
         "speech.synthesize",
         "video.generate",

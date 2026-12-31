@@ -9,6 +9,7 @@ import {
   onModelError,
   taskActivationHint,
 } from "../shared/model-activation.ts";
+import { collectTaskImageUrls } from "../shared/task-images.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
@@ -51,6 +52,7 @@ export default defineCommand({
         video_url: response.output.video_url,
         output_video_url: response.output.output_video_url,
         image_url: response.output.image_url,
+        urls: response.output.choices?.length ? collectTaskImageUrls(response.output) : undefined,
         results: response.output.results,
         Success: response.output.Success,
         Code: response.output.Code,

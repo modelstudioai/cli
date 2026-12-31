@@ -9,6 +9,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { IMAGE_ROUTES } from "./topic-routes.ts";
@@ -21,7 +22,148 @@ describe("e2e: image edit", () => {
   test("image edit --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(IMAGE_ROUTES, ["image", "edit", "--help"]);
     expect(exitCode, stderr).toBe(0);
-    expect(stderr).toMatch(/edit|--image|--prompt|--async|--concurrent/i);
+    expect(stderr).toContain("--consistent-edit");
+    expect(stderr).toContain("qwen-image-3.5");
+  });
+
+  test("qwen-image-3.5 同步编辑预演保留图片顺序、比例和显式关闭改写", async () => {
+    const localImage = join(e2eFixturesDir, ".smoke-32.png");
+    const remoteImage = "https://example.com/source.png";
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "edit",
+      "--consistent-edit",
+      "--image",
+      localImage,
+      "--image",
+      remoteImage,
+      "--prompt",
+      "合成一张图",
+      "--size",
+      "16:9",
+      "--prompt-extend",
+      "false",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      mode: "sync",
+      path: "/api/v1/services/aigc/multimodal-generation/generation",
+      request: {
+        model: "qwen-image-3.5",
+        input: {
+          messages: [
+            {
+              role: "user",
+              content: [
+                { image: `<local-file:${localImage};pending-upload>` },
+                { image: remoteImage },
+                { text: "合成一张图" },
+              ],
+            },
+          ],
+        },
+        parameters: { size: "2688*1536", prompt_extend: false, consistent_edit: true },
+      },
+    });
+  });
+
+  const editArgs = ["image", "edit", "--prompt", "Change the cup", "--dry-run", "--output", "json"];
+  const image = ["--image", "https://example.com/base.png"];
+
+  test("持续编辑默认省略，显式 false 保留布尔值", async () => {
+    for (const value of [undefined, false, true]) {
+      const option = value === undefined ? [] : ["--consistent-edit", String(value)];
+      const result = await runCommandInProcess(IMAGE_ROUTES, [
+        ...editArgs,
+        ...image,
+        "--model",
+        "qwen-image-3.5",
+        ...option,
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const { request } = parseStdoutJson<{
+        request: { parameters: { consistent_edit?: boolean } };
+      }>(result.stdout);
+      expect(request.parameters.consistent_edit).toBe(value);
+    }
+  });
+
+  test.each([
+    ["--model", "qwen-image-3.0"],
+    ["--model", "auto"],
+    ["--model", "wan2.7-image"],
+    ["--negative-prompt", "blur"],
+    ["--n", "7"],
+    ["--force-rgba", "true"],
+    ["--function", "stylization_all"],
+  ])("持续编辑拒绝不兼容参数 %s %s", async (flag, value) => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      ...editArgs,
+      ...image,
+      "--consistent-edit",
+      flag,
+      value,
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain(flag === "--model" ? "--consistent-edit" : flag);
+  });
+
+  test.each([
+    { args: ["--consistent-edit"], missing: "--image" },
+    { args: [...image, "--consistent-edit", "yes"], missing: "--consistent-edit" },
+  ])("持续编辑校验 $missing", async ({ args, missing }) => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [...editArgs, ...args]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain(missing);
+  });
+
+  test("本地图片不存在时预演失败，不能把路径当作上传占位符", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      ...editArgs,
+      "--image",
+      join(e2eFixturesDir, "missing-35.png"),
+      "--consistent-edit",
+    ]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("missing-35.png");
+  });
+
+  test("3.5 Token Plan 持续编辑使用脱敏的 Data URL", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      ...editArgs,
+      "--image",
+      join(e2eFixturesDir, ".smoke-32.png"),
+      "--base-url",
+      "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      "--consistent-edit",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      request: { model: "qwen-image-3.5", parameters: { consistent_edit: true } },
+    });
+    expect(result.stdout).toContain("data:image/png;base64,<omitted>");
+  });
+
+  test("image task 预演不访问任务或下载结果", async () => {
+    const result = await runCommandInProcess(IMAGE_ROUTES, [
+      "image",
+      "task",
+      "--task-id",
+      "example",
+      "--out-dir",
+      "./images",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      task_id: "example",
+      path: "/api/v1/tasks/example",
+    });
   });
 
   test("image edit --dry-run 接受 async 模型的 --async 与 --concurrent", async () => {
@@ -195,46 +337,52 @@ describe.skipIf(!isBailianE2EMediaEnabled() || !isDashScopeE2EReady())("e2e: ima
     expect(stderr).toMatch(/--prompt|Usage:/i);
   });
 
-  test("【qwen-image-3.0】图片编辑", async () => {
-    const outDir = makeE2eOutputDir(e2eLabelFromMetaUrl(import.meta.url));
-    const gen = await runCommandE2e(IMAGE_ROUTES, [
-      "image",
-      "generate",
-      "--model",
-      "qwen-image-3.0",
-      "--prompt",
-      "一只简笔画小猫，白底",
-      "--out-dir",
-      outDir,
-      "--out-prefix",
-      "e2e-gen",
-      "--output",
-      "json",
-    ]);
-    expect(gen.exitCode, gen.stderr).toBe(0);
-    const genData = parseStdoutJson<{ urls?: string[] }>(gen.stdout);
-    const imagePath = genData.urls?.[0];
+  // Live CLI calls cross the process boundary to verify generation, editing and file output.
+  test.each(["qwen-image-3.0", "qwen-image-3.5"])(
+    "【%s】图片编辑",
+    async (model) => {
+      const outDir = makeE2eOutputDir(`${e2eLabelFromMetaUrl(import.meta.url)}-${model}`);
+      const gen = await runCommandE2e(IMAGE_ROUTES, [
+        "image",
+        "generate",
+        "--model",
+        model,
+        "--prompt",
+        "一只简笔画小猫，白底",
+        "--out-dir",
+        outDir,
+        "--out-prefix",
+        "e2e-gen",
+        "--output",
+        "json",
+      ]);
+      expect(gen.exitCode, gen.stderr).toBe(0);
+      const genData = parseStdoutJson<{ urls?: string[] }>(gen.stdout);
+      const imagePath = genData.urls?.[0];
 
-    expect(imagePath).toBeTruthy();
+      expect(imagePath).toBeTruthy();
 
-    const ed = await runCommandE2e(IMAGE_ROUTES, [
-      "image",
-      "edit",
-      "--model",
-      "qwen-image-3.0",
-      "--image",
-      imagePath!,
-      "--prompt",
-      "把背景改成浅蓝色",
-      "--out-dir",
-      outDir,
-      "--out-prefix",
-      "e2e-edit",
-      "--output",
-      "json",
-    ]);
-    expect(ed.exitCode, ed.stderr).toBe(0);
-    const edData = parseStdoutJson<{ saved?: string[] }>(ed.stdout);
-    expect(edData.saved?.length ?? 0).toBeGreaterThan(0);
-  }, 600_000);
+      const ed = await runCommandE2e(IMAGE_ROUTES, [
+        "image",
+        "edit",
+        ...(model === "qwen-image-3.5" ? ["--consistent-edit"] : []),
+        "--model",
+        model,
+        "--image",
+        imagePath!,
+        "--prompt",
+        "把背景改成浅蓝色",
+        "--out-dir",
+        outDir,
+        "--out-prefix",
+        "e2e-edit",
+        "--output",
+        "json",
+      ]);
+      expect(ed.exitCode, ed.stderr).toBe(0);
+      const edData = parseStdoutJson<{ saved?: string[] }>(ed.stdout);
+      expect(edData.saved?.length ?? 0).toBeGreaterThan(0);
+    },
+    600_000,
+  );
 });

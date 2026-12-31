@@ -20,6 +20,7 @@ export { default as batchDownload } from "./commands/batch/download.ts";
 export { default as textOmni } from "./commands/omni/chat.ts";
 export { default as omniTranslate } from "./commands/omni/translate.ts";
 export { default as imageGenerate } from "./commands/image/generate.ts";
+export { default as imageTask } from "./commands/image/task.ts";
 export { default as imageEdit } from "./commands/image/edit.ts";
 export { default as imageTranslate } from "./commands/image/translate.ts";
 export { default as musicGenerate } from "./commands/music/generate.ts";
