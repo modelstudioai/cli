@@ -1,3 +1,11 @@
+export { getLegacyTtsVoices } from "./legacy-tts-voices.ts";
+export {
+  QWEN_AUDIO_4_TTS,
+  QWEN_AUDIO_4_ASR,
+  QWEN_AUDIO_4_VOICES,
+  validateQwenAudioModel,
+  validateTtsOptions,
+} from "./qwen-audio.ts";
 export {
   SPEECH_BIASING_MODEL,
   buildVocabularyRequest,

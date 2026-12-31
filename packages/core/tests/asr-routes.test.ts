@@ -12,6 +12,16 @@ import {
 test("resolveAsrApi routes model families correctly", () => {
   const cases = [
     {
+      model: "qwen-audio-4-asr",
+      expected: {
+        kind: "sync-flash",
+        useSync: true,
+        flashFamily: "qwen-audio-4",
+        path: "/api/v1/services/aigc/multimodal-generation/generation",
+      },
+    },
+    { model: "qwen-audio-4-asr-streaming", expected: { kind: "unsupported" } },
+    {
       model: "fun-asr",
       expected: {
         kind: "async-filetrans",
@@ -80,6 +90,17 @@ test("resolveAsrApi routes model families correctly", () => {
       expect(route.unsupportedReason, model).toMatch(/realtime|streaming|WebSocket/i);
     }
   }
+});
+
+test("Qwen Audio 4 prefers full text over sentence fragments and handles speaker turns", () => {
+  const sentences = [
+    { text: "Hello", speaker_id: 0 },
+    { text: " there", speaker_id: 1 },
+  ];
+  expect(extractAsrFlashText({ text: "Full", sentences }, "qwen-audio-4")).toBe("Full");
+  expect(extractAsrFlashText({ sentences }, "qwen-audio-4")).toBe("Hello there");
+  expect(extractAsrFlashText({ sentence: { text: "one" } }, "qwen-audio-4")).toBe("one");
+  expect(extractAsrFlashText({ output: { text: "nested" } }, "qwen-audio-4")).toBe("nested");
 });
 
 test("unknown models default to async-filetrans for backward compatibility", () => {

@@ -1074,6 +1074,10 @@ export interface DashScopeTTSRequest {
   input: {
     text: string;
     voice?: string;
+    duration?: number;
+    speaker_timbre?: string;
+    speaker_prosody?: string;
+    speech_mode?: "prosody" | "similarity";
     format?: "mp3" | "pcm" | "wav" | "opus";
     sample_rate?: number;
     volume?: number;

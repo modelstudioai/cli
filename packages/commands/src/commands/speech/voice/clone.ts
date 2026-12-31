@@ -10,6 +10,7 @@ import {
   omniVoiceCliCloneTargetsHint,
   postVoiceRequest,
   speechVoiceCustomizationPath,
+  validateQwenAudioModel,
   type FlagsDef,
   type OmniVoiceCreateOutput,
   type OmniVoiceCloneMode,
@@ -235,6 +236,8 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const prefix = flags.prefix as string;
     const targetModel = flags.targetModel as string;
+    const issue = validateQwenAudioModel(targetModel, "tts", ctx.client);
+    if (issue) throw new BailianError(ctx.localize(issue), ExitCode.USAGE);
     const dryRun = settings.dryRun === true;
     const omniClone = isCliOmniVoiceCloneTarget(targetModel);
     const resolved = resolveVoiceAudioSource(flags.audio, {

@@ -10,6 +10,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { SPEECH_ROUTES } from "./topic-routes.ts";
@@ -65,6 +66,94 @@ describe("e2e: speech recognize", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/recognize|--url|model|audio/i);
+    expect(stderr).toContain("--acoustic-scene");
+    expect(stderr).toContain("--keep-dialect");
+  });
+
+  const preview = (args: string[]) =>
+    runCommandInProcess(
+      SPEECH_ROUTES,
+      [
+        "speech",
+        "recognize",
+        "--url",
+        "https://example.com/test.mp3",
+        ...args,
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      {
+        DASHSCOPE_API_KEY: "sk-test",
+        DASHSCOPE_BASE_URL: "https://test.cn-beijing.maas.aliyuncs.com",
+      },
+    );
+  const v4 = ["--model", "qwen-audio-4-asr"];
+
+  test("V4 sync combines vocabulary, context, language and speaker identification", async () => {
+    const result = await preview([
+      ...v4,
+      "--language",
+      "zh",
+      "--diarization",
+      "--keep-dialect",
+      "--acoustic-scene",
+      "near_field",
+      "--context",
+      "百炼",
+      "--vocabulary",
+      '{"百炼":4}',
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toEqual({
+      mode: "sync",
+      path: "/api/v1/services/aigc/multimodal-generation/generation",
+      request: {
+        model: "qwen-audio-4-asr",
+        input: {
+          messages: [
+            { role: "user", content: [{ type: "input_text", text: "百炼" }] },
+            {
+              role: "user",
+              content: [
+                { type: "input_audio", input_audio: { data: "https://example.com/test.mp3" } },
+              ],
+            },
+          ],
+        },
+        parameters: {
+          format: "mp3",
+          language_hints: ["zh"],
+          vocabulary: { 百炼: 4 },
+          diarization_enabled: true,
+          acoustic_scene: "near_field",
+          keep_dialect: true,
+        },
+      },
+    });
+  });
+
+  test.each([
+    { args: ["--model", "qwen-audio-4-tts"], message: "qwen-audio-4-asr" },
+    { args: [...v4, "--url", "https://example.com/b.wav"], message: "--url" },
+    { args: [...v4, "--async"], message: "--async" },
+    { args: [...v4, "--poll-interval", "2"], message: "--poll-interval" },
+    { args: [...v4, "--diarization", "--speaker-count", "2"], message: "--speaker-count" },
+    { args: [...v4, "--channel-id", "0"], message: "--channel-id" },
+    { args: [...v4, "--acoustic-scene", "unknown"], message: "--acoustic-scene" },
+    {
+      args: [...v4, "--base-url", "https://token-plan.cn-beijing.maas.aliyuncs.com"],
+      message: "Token Plan",
+    },
+    { args: ["--model", "qwen-audio-4-asr-streaming"], message: "WebSocket" },
+    ...["auto", "fun-asr"].map((model) => ({
+      args: ["--model", model, "--keep-dialect"],
+      message: "--keep-dialect",
+    })),
+  ])("rejects incompatible ASR arguments $args", async ({ args, message }) => {
+    const result = await preview(args);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain(message);
   });
 
   test("Token Plan 未显式传 model 时默认使用 qwen-audio ASR", async () => {
@@ -441,6 +530,46 @@ describe.skipIf(!isBailianE2EMediaEnabled() || !isDashScopeE2EReady())(
       expect(exitCode).toBe(2);
       expect(stderr).toMatch(/--url|Usage:/i);
     });
+
+    // Live subprocesses verify the downloaded audio survives a separate CLI invocation.
+    test("Qwen Audio 4 synthesis → local file → synchronous recognition", async () => {
+      const audio = join(makeE2eOutputDir("audio-4-roundtrip"), "speech.mp3");
+      const synthesis = await runCommandE2e(SPEECH_ROUTES, [
+        "speech",
+        "synthesize",
+        "--model",
+        "qwen-audio-4-tts",
+        "--voice",
+        "longanlingxin_v4",
+        "--text",
+        "欢迎使用百炼语音识别。",
+        "--duration",
+        "2.5",
+        "--out",
+        audio,
+        "--output",
+        "json",
+      ]);
+      expect(synthesis.exitCode, synthesis.stderr).toBe(0);
+      expect(readFileSync(audio).length).toBeGreaterThan(0);
+      const recognition = await runCommandE2e(SPEECH_ROUTES, [
+        "speech",
+        "recognize",
+        "--model",
+        "qwen-audio-4-asr",
+        "--url",
+        audio,
+        "--diarization",
+        "--language",
+        "zh",
+        "--output",
+        "json",
+      ]);
+      expect(recognition.exitCode, recognition.stderr).toBe(0);
+      const response = parseStdoutJson<{ text: string; sentences: unknown[] }>(recognition.stdout);
+      expect(response.text).toContain("语音识别");
+      expect(response.sentences.length).toBeGreaterThan(0);
+    }, 300_000);
 
     test("【fun-asr】语音识别", async () => {
       const outDir = makeE2eOutputDir(e2eLabelFromMetaUrl(import.meta.url));

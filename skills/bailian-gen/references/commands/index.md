@@ -22,7 +22,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl omni`                     | API Key        | Multimodal chat with text + audio output (Qwen-Omni)                                                                  | [omni.md](omni.md)     |
 | `bl omni translate`           | API Key        | Translate a document, image or audio file (Qwen-MT-Uni)                                                               | [omni.md](omni.md)     |
 | `bl speech generate`          | API Key        | Generate podcast/dialogue audio content from a text prompt                                                            | [speech.md](speech.md) |
-| `bl speech recognize`         | API Key        | Recognize speech from audio files (FunAudio-ASR / Qwen-ASR Flash)                                                     | [speech.md](speech.md) |
+| `bl speech recognize`         | API Key        | Recognize speech from audio files (FunAudio-ASR / Qwen-Audio-ASR / Qwen3-ASR)                                         | [speech.md](speech.md) |
 | `bl speech synthesize`        | API Key        | Synthesize speech from text                                                                                           | [speech.md](speech.md) |
 | `bl speech vocabulary create` | API Key        | Create a precompiled hot-word vocabulary for ASR                                                                      | [speech.md](speech.md) |
 | `bl speech vocabulary delete` | API Key        | Delete a precompiled hot-word vocabulary                                                                              | [speech.md](speech.md) |

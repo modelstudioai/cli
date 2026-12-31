@@ -350,6 +350,29 @@ test.each([false, true])(
     expect(error.message).not.toContain("missing.txt");
   },
 );
+test.each([false, true])("V4 audio is saved with stream=%s", async (stream) => {
+  const out = join(directory, stream ? "sample.pcm" : "sample.mp3");
+  const input = {
+    ...flags,
+    model: "qwen-audio-4-tts",
+    voice: "Claire_v4",
+    duration: 1.5,
+    stream,
+    out,
+  };
+  const result = await invoke(input, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(readFileSync(out)).toEqual(audio);
+  expect(requests[0]).toMatchObject({
+    path: "/api/v1/services/audio/tts/SpeechSynthesizer",
+    stream,
+    body: {
+      model: input.model,
+      input: { voice: input.voice, duration: 1.5, format: stream ? "pcm" : "mp3" },
+    },
+  });
+});
+
 test("stream dry-run still allows JSON preview without --out", async () => {
   const result = await invoke(
     { ...flags, stream: true },

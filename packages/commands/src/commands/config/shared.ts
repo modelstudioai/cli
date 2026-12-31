@@ -153,12 +153,14 @@ export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
   ],
   default_speech_model: [
     { id: "qwen-audio-3.1-tts-flash", role: "speech/synthesize (TTS) default · not Token Plan" },
+    { id: "qwen-audio-4-tts", role: "speech/synthesize (TTS) · V4 · not Token Plan" },
     { id: "qwen-audio-3.1-tts-plus", role: "speech/synthesize (TTS) · not Token Plan" },
     { id: "cosyvoice-v3-flash", role: "speech/synthesize (TTS) · not Token Plan" },
     { id: "qwen-audio-3.0-tts-plus", role: "Token Plan speech/synthesize (TTS) only" },
   ],
   default_speech_recognition_model: [
     { id: "fun-asr", role: "speech/recognize (ASR) default" },
+    { id: "qwen-audio-4-asr", role: "speech/recognize (ASR) · sync ≤5 min · not Token Plan" },
     { id: "qwen-audio-3.0-asr-flash", role: "Token Plan speech/recognize (ASR)" },
   ],
   default_omni_model: [
