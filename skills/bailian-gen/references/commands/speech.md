@@ -279,22 +279,22 @@ bl speech synthesize --text "Hello" --voice <voice_id> --stream | ffplay -nodisp
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                                                                                                                                                                                                                    |
-| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--model <model>`     | string | yes      | ASR model this vocabulary is built for (required). Must exactly match the --model passed to `speech recognize` later, otherwise the vocabulary is silently ignored                                                                                                             |
-| `--prefix <prefix>`   | string | yes      | Custom vocabulary prefix (required). Digits and lowercase letters only, max 10 chars                                                                                                                                                                                           |
-| `--words <json>`      | string | no       | Hot words as JSON object of word→weight, e.g. '{"Fendouzhe":4}'; or the API entry array for per-entry lang. Weight 1-5 (4 recommended); when the vocabulary target_model is a Qwen-Audio-3.0-ASR-Flash series model, 50 is also allowed as super hot word. Or use --words-file |
-| `--words-file <path>` | string | no       | JSON file with the hot words (use - for stdin)                                                                                                                                                                                                                                 |
-| `--lang <code>`       | string | no       | Language code applied to every hot word when using object form (optional; ignored for array form). Paraformer: zh/en/ja/yue/ko/de/fr/ru; Fun-ASR: zh/en/ja                                                                                                                     |
-| `--api-key <key>`     | string | no       | API key                                                                                                                                                                                                                                                                        |
-| `--base-url <url>`    | string | no       | API base URL                                                                                                                                                                                                                                                                   |
+| Flag                  | Type   | Required | Description                                                                                                                                                                                                                     |
+| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <model>`     | string | yes      | ASR model this vocabulary is built for (required). Must exactly match the --model passed to `speech recognize` later, otherwise the vocabulary is silently ignored                                                              |
+| `--prefix <prefix>`   | string | yes      | Custom vocabulary prefix (required). Digits and lowercase letters only, max 10 chars                                                                                                                                            |
+| `--words <json>`      | string | no       | JSON word-to-weight map, e.g. '{"Fendouzhe":4}', or an API entry array for per-entry lang. Use weights 1–5 (4 recommended) or weight 50 for super hot words on supported Qwen-Audio-ASR models. Alternatively, use --words-file |
+| `--words-file <path>` | string | no       | JSON file with the hot words (use - for stdin)                                                                                                                                                                                  |
+| `--lang <code>`       | string | no       | Language code applied to every hot word when using object form (optional; ignored for array form). Paraformer: zh/en/ja/yue/ko/de/fr/ru; Fun-ASR: zh/en/ja                                                                      |
+| `--api-key <key>`     | string | no       | API key                                                                                                                                                                                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                                                                                                                                                                                    |
 
 #### Notes
 
 - The --model must exactly match the --model used later with `speech recognize --vocabulary-id`; a mismatch causes silent failure with no error.
-- Each account may have at most 10 vocabularies; updates must be at least 5 minutes apart. See improve-asr-accuracy for full limits.
+- Each account can have up to 50 precompiled vocabularies across all models. Wait at least 5 minutes between updates. See improve-asr-accuracy for full limits.
 - Hot-word vocabularies are not supported in Singapore sub-workspaces; the server error is passed through as-is.
-- Weight 1-5 (4 recommended); when the vocabulary target_model is a Qwen-Audio-3.0-ASR-Flash series model, 50 is also allowed as super hot word.
+- Each vocabulary can contain up to 50 super hot words (weight 50). Check precompiled vocabulary support for your model and region. For qwen-audio-4-asr, use instant hot words with speech recognize --vocabulary.
 
 #### Examples
 
@@ -435,22 +435,22 @@ bl speech vocabulary list --page 2 --page-size 20
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                                                                                                                                                                                                                    |
-| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--id <id>`           | string | yes      | Hot-word vocabulary ID (required)                                                                                                                                                                                                                                              |
-| `--words <json>`      | string | no       | Hot words as JSON object of word→weight, e.g. '{"Fendouzhe":4}'; or the API entry array for per-entry lang. Weight 1-5 (4 recommended); when the vocabulary target_model is a Qwen-Audio-3.0-ASR-Flash series model, 50 is also allowed as super hot word. Or use --words-file |
-| `--words-file <path>` | string | no       | JSON file with the hot words (use - for stdin)                                                                                                                                                                                                                                 |
-| `--lang <code>`       | string | no       | Language code applied to every hot word when using object form (optional; ignored for array form). Paraformer: zh/en/ja/yue/ko/de/fr/ru; Fun-ASR: zh/en/ja                                                                                                                     |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                                                                                                                                                                                                               |
-| `--api-key <key>`     | string | no       | API key                                                                                                                                                                                                                                                                        |
-| `--base-url <url>`    | string | no       | API base URL                                                                                                                                                                                                                                                                   |
+| Flag                  | Type   | Required | Description                                                                                                                                                                                                                     |
+| --------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`           | string | yes      | Hot-word vocabulary ID (required)                                                                                                                                                                                               |
+| `--words <json>`      | string | no       | JSON word-to-weight map, e.g. '{"Fendouzhe":4}', or an API entry array for per-entry lang. Use weights 1–5 (4 recommended) or weight 50 for super hot words on supported Qwen-Audio-ASR models. Alternatively, use --words-file |
+| `--words-file <path>` | string | no       | JSON file with the hot words (use - for stdin)                                                                                                                                                                                  |
+| `--lang <code>`       | string | no       | Language code applied to every hot word when using object form (optional; ignored for array form). Paraformer: zh/en/ja/yue/ko/de/fr/ru; Fun-ASR: zh/en/ja                                                                      |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                                                                                                                                                                |
+| `--api-key <key>`     | string | no       | API key                                                                                                                                                                                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                                                                                                                                                                                    |
 
 #### Notes
 
 - update is a full replace, not an append. Prefer --dry-run first to preview the complete vocabulary that will be written.
-- Each account may have at most 10 vocabularies; updates must be at least 5 minutes apart. See improve-asr-accuracy for full limits.
+- Each account can have up to 50 precompiled vocabularies across all models. Wait at least 5 minutes between updates. See improve-asr-accuracy for full limits.
 - Hot-word vocabularies are not supported in Singapore sub-workspaces; the server error is passed through as-is.
-- Weight 1-5 (4 recommended); when the vocabulary target_model is a Qwen-Audio-3.0-ASR-Flash series model, 50 is also allowed as super hot word.
+- Each vocabulary can contain up to 50 super hot words (weight 50). Check precompiled vocabulary support for your model and region. For qwen-audio-4-asr, use instant hot words with speech recognize --vocabulary.
 
 #### Examples
 
@@ -563,18 +563,18 @@ bl speech voice delete --id qwen-omni-vc-guanyu-voice-… --dry-run --output jso
 
 #### Flags
 
-| Flag                     | Type   | Required | Description                                                                              |
-| ------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
-| `--prompt <text>`        | string | yes      | Voice description (up to 500 characters)                                                 |
-| `--preview-text <text>`  | string | yes      | Preview text spoken in the design sample (15-200 characters)                             |
-| `--prefix <text>`        | string | yes      | Custom voice prefix. Digits and letters only, 1-10 characters                            |
-| `--target-model <model>` | string | yes      | Target TTS model for this voice (required). Must match later `speech synthesize --model` |
-| `--language-hint <code>` | array  | no       | Language hint (zh/en; at most one; server default: zh)                                   |
-| `--sample-rate <hz>`     | number | no       | Preview sample rate: 16000 / 24000 / 48000 (server default: 24000)                       |
-| `--format <fmt>`         | string | no       | Preview format: pcm / wav / mp3 (server default: wav)                                    |
-| `--out <path>`           | string | no       | Local path for the preview audio (optional; defaults under the audio output dir)         |
-| `--api-key <key>`        | string | no       | API key                                                                                  |
-| `--base-url <url>`       | string | no       | API base URL                                                                             |
+| Flag                     | Type   | Required | Description                                                                                                            |
+| ------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--prompt <text>`        | string | yes      | Voice description (up to 500 characters)                                                                               |
+| `--preview-text <text>`  | string | yes      | Preview text spoken in the design sample (15-200 characters)                                                           |
+| `--prefix <text>`        | string | yes      | Custom voice prefix. Digits and letters only, 1-10 characters                                                          |
+| `--target-model <model>` | string | yes      | Target TTS model (required). Must match `speech synthesize --model`. Qwen Audio 4 and Omni do not support voice design |
+| `--language-hint <code>` | array  | no       | Language hint (zh/en; at most one; server default: zh)                                                                 |
+| `--sample-rate <hz>`     | number | no       | Preview sample rate: 16000 / 24000 / 48000 (server default: 24000)                                                     |
+| `--format <fmt>`         | string | no       | Preview format: pcm / wav / mp3 (server default: wav)                                                                  |
+| `--out <path>`           | string | no       | Local path for the preview audio (optional; defaults under the audio output dir)                                       |
+| `--api-key <key>`        | string | no       | API key                                                                                                                |
+| `--base-url <url>`       | string | no       | API base URL                                                                                                           |
 
 #### Notes
 

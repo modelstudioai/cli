@@ -1,6 +1,7 @@
 import type { LocalizedText } from "../types/command.ts";
 import type { DashScopeTTSRequest } from "../types/api.ts";
 import type { Client } from "../client/client.ts";
+import { isLegacyTtsVoice } from "./legacy-tts-voices.ts";
 
 export const QWEN_AUDIO_4_TTS = "qwen-audio-4-tts";
 export const QWEN_AUDIO_4_ASR = "qwen-audio-4-asr";
@@ -105,6 +106,13 @@ export function validateTtsOptions({ model, input }: DashScopeTTSRequest): Speec
       "en-US": "Provide --voice for qwen-audio-4-tts.",
       "zh-CN": "qwen-audio-4-tts 需要指定 --voice。",
     };
+  if ([voice, timbre, prosody].some((id) => id !== undefined && isLegacyTtsVoice(id))) {
+    return {
+      "en-US":
+        "This system voice belongs to an earlier model. Choose a V4 voice with --list-voices --model qwen-audio-4-tts.",
+      "zh-CN": "该系统音色属于旧模型。请用 --list-voices --model qwen-audio-4-tts 选择 V4 音色。",
+    };
+  }
   if (duration !== undefined && (!Number.isFinite(duration) || duration < 0 || duration > 60)) {
     return {
       "en-US": "--duration must be between 0 and 60 seconds.",

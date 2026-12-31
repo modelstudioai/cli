@@ -62,7 +62,9 @@ describe("e2e: speech vocabulary", () => {
     expect(stderr).toMatch(/--words/i);
     expect(stderr).toMatch(/--words-file/i);
     expect(stderr).toMatch(/silently ignored|静默失效/i);
-    expect(stderr).toMatch(/50/);
+    expect(stderr).toMatch(/Qwen-Audio-ASR/);
+    expect(stderr).toMatch(/weight 50|权重 50/i);
+    expect(stderr).toContain("speech recognize --vocabulary");
   });
 
   test("delete --help 展示 Risk 与 --yes", async () => {
@@ -88,6 +90,9 @@ describe("e2e: speech vocabulary", () => {
     expect(stderr).toMatch(/--yes/i);
     expect(stderr).toMatch(/Risk|风险/i);
     expect(stderr).toMatch(/replaces|替换/i);
+    expect(stderr).toMatch(/Qwen-Audio-ASR/);
+    expect(stderr).toMatch(/weight 50|权重 50/i);
+    expect(stderr).toContain("speech recognize --vocabulary");
   });
 
   test("create 缺少 --model 时退出为用法错误 (2)", async () => {

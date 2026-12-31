@@ -60,6 +60,36 @@ describe("e2e: speech voice design help / validation", () => {
     expect(exitCode).toBe(2);
   });
 
+  test.each(["qwen-audio-4-tts", "qwen-audio-4-asr"])(
+    "rejects voice design for %s with regular and Token Plan credentials",
+    async (model) => {
+      for (const apiKey of ["sk-test", "sk-sp-test"]) {
+        const result = await runCommandInProcess(
+          SPEECH_VOICE_ROUTES,
+          [
+            "speech",
+            "voice",
+            "design",
+            "--target-model",
+            model,
+            "--prompt",
+            "沉稳温暖的中文播音员",
+            "--preview-text",
+            VALID_PREVIEW_TEXT,
+            "--prefix",
+            "demo",
+            "--dry-run",
+            "--quiet",
+          ],
+          { DASHSCOPE_API_KEY: apiKey },
+        );
+        expect(result.exitCode, result.stderr).toBe(2);
+        expect(result.stderr).toContain(model);
+        expect(result.stdout).toBe("");
+      }
+    },
+  );
+
   test("prompt/preview-text length bounds", async () => {
     const tooLongPrompt = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
       "speech",

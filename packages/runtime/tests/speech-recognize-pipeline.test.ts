@@ -94,6 +94,30 @@ test("pipeline Qwen Audio 4 carries synthesis options and preserves speaker deta
   expect(captured).toHaveLength(2);
 });
 
+test("pipeline rejects earlier system voices in every V4 voice field before submitting", async () => {
+  const url = "https://example.com/result.mp3";
+  const { env, captured } = makeEnv(async () => ({ output: { audio: { url } } }));
+  const input = { text: "Hi", model: "qwen-audio-4-tts", voice: "clone-a" };
+  for (const options of [
+    { voice: "longanlingxin_v3.1" },
+    { "speaker-timbre": "longanyang" },
+    { "speaker-prosody": "longanlingxin_v3.1" },
+  ]) {
+    await expect(speechSynthesize(env, { ...input, ...options }, makeCtx())).rejects.toMatchObject({
+      code: "invalid_input",
+      step: "speech/synthesize",
+      message: expect.stringContaining("--list-voices"),
+    });
+  }
+  expect(captured).toHaveLength(0);
+  const voice = "longanlingxin_v4";
+  await expect(speechSynthesize(env, { ...input, voice }, makeCtx())).resolves.toMatchObject({
+    audio_url: url,
+    voice,
+  });
+  expect(captured).toHaveLength(1);
+});
+
 test("pipeline speechRecognize routes input-audio flash to sync multimodal endpoint", async () => {
   const { env, captured } = makeEnv();
   const result = (await speechRecognize(

@@ -1,3 +1,4 @@
+export { getLegacyTtsVoices } from "./legacy-tts-voices.ts";
 export {
   QWEN_AUDIO_4_TTS,
   QWEN_AUDIO_4_ASR,
