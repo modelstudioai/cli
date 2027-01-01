@@ -301,15 +301,34 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
               if (!body || typeof body !== "object" || Array.isArray(body))
                 throw new Error("Invalid connection data. / 连接配置格式不正确。");
               const input = body as Record<string, unknown>;
-              if (
-                typeof input.workspaceId !== "string" ||
-                (input.apiKey !== undefined && typeof input.apiKey !== "string")
-              )
-                throw new Error("Invalid connection data. / 连接配置格式不正确。");
-              await updateConnection({
-                apiKey: input.apiKey as string | undefined,
-                workspaceId: input.workspaceId,
-              });
+              if (input.source === "cli") {
+                const seed = readBlCliConfig();
+                if (!seed.apiKey || !seed.workspaceId)
+                  throw new Error(
+                    "No compatible Beijing connection in the active bl profile. / 当前 bl 配置中没有可导入的北京连接。",
+                  );
+                const workspace = workspaceFromConfig();
+                const key = (await ctx.credentials.resolve(credentialRef("BAILIAN_KB_API_KEY")))
+                  ?.value;
+                if ((workspace && workspace !== seed.workspaceId) || (key && key !== seed.apiKey))
+                  throw new Error(
+                    "The bl connection conflicts with existing plugin settings. / bl 连接与当前插件配置冲突，未导入。",
+                  );
+                await updateConnection({
+                  workspaceId: seed.workspaceId,
+                  apiKey: key ? undefined : seed.apiKey,
+                });
+              } else {
+                if (
+                  typeof input.workspaceId !== "string" ||
+                  (input.apiKey !== undefined && typeof input.apiKey !== "string")
+                )
+                  throw new Error("Invalid connection data. / 连接配置格式不正确。");
+                await updateConnection({
+                  apiKey: input.apiKey as string | undefined,
+                  workspaceId: input.workspaceId,
+                });
+              }
               sendJson(res, 200, { saved: true });
             } catch (error) {
               sendJson(res, 400, {

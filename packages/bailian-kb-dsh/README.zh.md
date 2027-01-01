@@ -64,6 +64,8 @@ dsh plugin --profile web remove bailian-kb-dsh
 
 首次初始化时，插件优先保留 dsh 的设置与凭据，并迁移旧版插件的工作空间和默认服务。若尚未配置工作空间和 Key，可从 `~/.bailian/config.json` 当前激活的 Profile 一起导入普通 Key 和北京工作空间专属地址。旧版北京配置若未填地址或保存了北京公共地址，也可使用同一 Profile 的普通 Key 和 `workspace_id`。初始化完成后，清空的字段不会在下次启动时自动填回。
 
+如果升级后仍缺少 API Key 或工作空间，请在插件设置中点击**从 CLI 重新导入**。插件会先验证当前 `bl` 配置，遇到冲突时保留已有设置。为兼容旧版 `bl`，`kb_manage` 会同时传入工作空间 ID 和对应的专属地址。
+
 初始化完成后，业务字段只读 dsh 插件配置，不再读取 bl 或旧凭据字段。清空 Workspace 后，调用会报缺配置。控制台登录把 Key 保存到 dsh credentials，把 Workspace 保存到 dsh 设置。kb 不创建 `personal-kb/config.json`。
 
 连接区域支持在密码输入框中填写新 API Key，留空表示保留当前 Key。点击**验证并保存**会先验证 Key 与 Workspace 的组合，再保存；验证失败不修改配置，设置写入失败时尝试恢复原配置。旧 Key 不回显，保存成功后清空输入框。知识库和记忆插件各自使用独立的 Key 与 Workspace，修改互不影响。来自启动环境的 Key 需要在启动环境中修改。

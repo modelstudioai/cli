@@ -8,6 +8,7 @@ export const MEMO_SETTINGS_FIELDS = [
 
 export type MemoryDisplayState =
   | "setupRequired"
+  | "connectionIncomplete"
   | "initializing"
   | "active"
   | "paused"
@@ -54,6 +55,7 @@ export function projectMemoryDisplayState(
   automaticEnabled: boolean,
 ): MemoryDisplayState {
   if (!personal || personal.status === "unconfigured") return "setupRequired";
+  if (personal.status === "connection_incomplete") return "connectionIncomplete";
   if (personal.status === "initializing") return "initializing";
   if (personal.status === "paused") return "paused";
   return automaticEnabled ? "active" : "automaticDisabled";

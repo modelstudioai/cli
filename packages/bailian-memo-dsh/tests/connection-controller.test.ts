@@ -32,6 +32,7 @@ vi.mock("@deepseek-ai/dsh-client-ui-primitives", () => ({
 it("keeps connection secrets out of the native form and clears them after success and disposal", async () => {
   const mutate = vi.fn(async () => true);
   const requests: Array<{ path: unknown; body: unknown }> = [];
+  let configured = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: unknown, init?: RequestInit) => {
@@ -40,7 +41,8 @@ it("keeps connection secrets out of the native form and clears them after succes
         ok: true,
         json: async () => ({
           plugin: { workspaceId: "bound" },
-          apiKey: { configured: true, writable: true },
+          apiKey: { configured, writable: true },
+          personal: { status: configured ? "active" : "connection_incomplete" },
         }),
       };
     }),
@@ -73,6 +75,24 @@ it("keeps connection secrets out of the native form and clears them after succes
       requests.find((request) => request.path === "/plugins/bailian-memo-dsh/credentials")?.body,
     ).toBe(JSON.stringify({ workspaceId: "bound", apiKey: "new-secret" }));
     expect(face.hooks.memoCard.getSnapshot().apiKeyDraft).toBe("");
+    configured = false;
+    await controller.refresh();
+    expect(face.hooks.memoCard.getSnapshot()).toMatchObject({
+      canImport: true,
+      memoryState: "connectionIncomplete",
+    });
+    controller.setApiKeyDraft("unsaved-key");
+    configured = true;
+    await face.importFromCli();
+    expect(
+      requests.filter((request) => request.path === "/plugins/bailian-memo-dsh/credentials").at(-1)
+        ?.body,
+    ).toBe('{"source":"cli"}');
+    expect(face.hooks.memoCard.getSnapshot()).toMatchObject({
+      canImport: false,
+      memoryState: "active",
+      apiKeyDraft: "",
+    });
     controller.setApiKeyDraft("another-secret");
     controller.dispose();
     expect(face.hooks.memoCard.getSnapshot().apiKeyDraft).toBe("");

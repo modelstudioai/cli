@@ -11,7 +11,7 @@ describe("KB management configuration isolation", () => {
     const execute = vi.fn(async (args: string[], env: NodeJS.ProcessEnv) => {
       expect(args).toEqual(["knowledge", "list"]);
       expect(env.DASHSCOPE_API_KEY).toBe("dsh-key");
-      expect(env.BAILIAN_WORKSPACE_ID).toBeUndefined();
+      expect(env.BAILIAN_WORKSPACE_ID).toBe("dsh-ws");
       expect(env.DASHSCOPE_BASE_URL).toBe("https://dsh-ws.cn-beijing.maas.aliyuncs.com");
       expect(env.BAILIAN_CONFIG_DIR).not.toBe("/user/bl");
       configDirectory = env.BAILIAN_CONFIG_DIR!;
@@ -23,6 +23,7 @@ describe("KB management configuration isolation", () => {
       execute,
       environment: {
         BAILIAN_CONFIG_DIR: "/user/bl",
+        BAILIAN_WORKSPACE_ID: "unrelated",
         DASHSCOPE_API_KEY: "bl-key",
         DASHSCOPE_BASE_URL: "https://other",
       },
@@ -31,6 +32,7 @@ describe("KB management configuration isolation", () => {
     resolveConfiguration.mockResolvedValue({ apiKey: "new-key", workspaceId: "new-ws" });
     const nextExecute = vi.fn(async (_args: string[], env: NodeJS.ProcessEnv) => {
       expect(env.DASHSCOPE_API_KEY).toBe("new-key");
+      expect(env.BAILIAN_WORKSPACE_ID).toBe("new-ws");
       expect(env.DASHSCOPE_BASE_URL).toBe("https://new-ws.cn-beijing.maas.aliyuncs.com");
       return { stdout: "", stderr: "", exitCode: 0 };
     });

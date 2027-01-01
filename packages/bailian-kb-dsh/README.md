@@ -64,6 +64,8 @@ The endpoint is fixed to `cn-beijing.maas.aliyuncs.com`. There is no endpoint se
 
 On first setup, the plugin preserves existing dsh settings and credentials and migrates the previous workspace and service defaults. When both workspace and key are missing, it can import an ordinary key and its Beijing workspace endpoint together from the active profile in `~/.bailian/config.json`. Older Beijing profiles with no URL or the Beijing public default can also supply an ordinary key and `workspace_id` from the same profile. Cleared fields stay empty after restart.
 
+If a previous version failed to import the key or workspace, select **Re-import from CLI** in the plugin settings. The plugin verifies the active `bl` connection before saving it and leaves conflicting settings intact. For older versions of `bl`, `kb_manage` passes the workspace ID alongside the matching endpoint.
+
 After initialization, business fields are read only from dsh plugin settings, never from bl or legacy credential fields. Clearing Workspace makes calls fail until it is configured again. Console login saves the key in dsh credentials and Workspace in dsh settings. KB does not create a `personal-kb/config.json` file.
 
 The connection panel also accepts a new API key in a password field. Leave it blank to retain the current key, then use **Verify and save** to validate the key/Workspace pair before saving. Failed validation changes neither value; a settings-write failure attempts to restore the previous pair. The key is never read back and the input is cleared after success. Each plugin keeps its own API key and Workspace; editing one plugin does not affect the other. A key supplied by the launch environment must be changed there.

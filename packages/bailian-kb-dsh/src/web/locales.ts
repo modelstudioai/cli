@@ -11,6 +11,7 @@ export type BailianKbLocaleKey =
   | "privateKeyHint"
   | "connectionHint"
   | "saveConnection"
+  | "importFromCli"
   | "overviewTitle"
   | "overviewHint"
   | "overviewBody"
@@ -84,6 +85,7 @@ export const en: Record<BailianKbLocaleKey, string> = {
   connectionHint:
     "Save Workspace and API Key together after verifying access. Other plugin Workspaces are unchanged.",
   saveConnection: "Verify and save",
+  importFromCli: "Re-import from CLI",
   overviewTitle: "Knowledge base",
   overviewHint: "One status shows whether retrieval and Q&A can run.",
   overviewBody:
@@ -179,6 +181,7 @@ export const zh: Record<BailianKbLocaleKey, string> = {
     "此 API Key 和工作空间仅用于当前插件，修改不会影响另一个插件；已保存的 Key 不会回显。",
   connectionHint: "验证访问权限后一起保存 Workspace 和 API Key；不会修改另一插件的 Workspace。",
   saveConnection: "验证并保存",
+  importFromCli: "从 CLI 重新导入",
   overviewTitle: "知识库",
   overviewHint: "用一个状态表示检索和问答是否已经可以调用。",
   overviewBody:

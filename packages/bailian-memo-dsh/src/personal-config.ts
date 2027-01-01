@@ -252,6 +252,19 @@ export function assertWorkspaceBinding(workspaceId: string, boundWorkspace: stri
   }
 }
 
+/** Project the live dsh connection without changing the shared consent file. */
+export function effectiveMemoryStatus(
+  personal: PersonalMemoryConfig,
+  workspaceId: string | undefined,
+  keyConfigured: boolean,
+): PersonalMemoryStatus | "connection_incomplete" {
+  if (personal.status !== "active") return personal.status;
+  const workspace = workspaceId?.trim();
+  return keyConfigured && workspace && workspace === personal.workspace_id
+    ? "active"
+    : "connection_incomplete";
+}
+
 export function resolveMemoryWorkspace(
   workspaceId: string | undefined,
   boundWorkspace: string | null,

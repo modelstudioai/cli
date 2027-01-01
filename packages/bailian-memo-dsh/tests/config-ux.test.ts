@@ -55,6 +55,12 @@ describe("memo configuration UX", () => {
   });
 
   it("projects personal and volatile state into one user-facing status", () => {
+    expect(projectMemoryDisplayState({ status: "connection_incomplete" }, true)).toBe(
+      "connectionIncomplete",
+    );
+    expect(projectMemoryDisplayState({ status: "connection_incomplete" }, false)).toBe(
+      "connectionIncomplete",
+    );
     const personal = {
       status: "active",
     };

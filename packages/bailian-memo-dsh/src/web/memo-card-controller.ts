@@ -97,6 +97,7 @@ export interface MemoCardState extends SettingsFormShell {
   recallTopK: SettingsFieldState;
   minScore: SettingsFieldState;
   memoryState: MemoryDisplayState;
+  canImport: boolean;
   personal: PersonalStatus | null;
   recentTasks: RecentTaskStatus[];
   apiKey: ApiKeyStatus;
@@ -117,6 +118,7 @@ export interface MemoCardFace extends SettingsFormActions {
   setWorkspaceDraft: (text: string) => void;
   setApiKeyDraft: (text: string) => void;
   saveConnection: () => Promise<void>;
+  importFromCli: () => Promise<void>;
   refreshProfileSchemas: () => Promise<void>;
 }
 
@@ -130,6 +132,7 @@ export class MemoCardController {
   private workspaceDraft = "";
   private apiKeyDraft = "";
   private connectionDirty = false;
+  private canImport = false;
   private busy = false;
   private message: string | null = null;
   private profileSchemas: Array<{ id: string; name: string }> = [];
@@ -178,6 +181,7 @@ export class MemoCardController {
       recallTopK: this.form.field("recallTopK"),
       minScore: this.form.field("minScore"),
       memoryState: projectMemoryDisplayState(this.personal, enabled.text !== "false"),
+      canImport: this.canImport,
       personal: this.personal,
       recentTasks: this.recentTasks,
       apiKey: this.apiKey,
@@ -205,13 +209,16 @@ export class MemoCardController {
     this.publish();
   }
 
-  async saveConnection(): Promise<void> {
+  async saveConnection(source: "manual" | "cli" = "manual"): Promise<void> {
+    if (this.busy) return;
     await this.post(
       "/plugins/bailian-memo-dsh/credentials",
-      {
-        workspaceId: this.workspaceDraft.trim(),
-        apiKey: this.apiKeyDraft,
-      },
+      source === "cli"
+        ? { source }
+        : {
+            workspaceId: this.workspaceDraft.trim(),
+            apiKey: this.apiKeyDraft,
+          },
       () => {
         this.apiKeyDraft = "";
         this.connectionDirty = false;
@@ -238,6 +245,7 @@ export class MemoCardController {
       this.personal = body.personal ?? null;
       this.recentTasks = body.recentTasks ?? [];
       this.apiKey = body.apiKey ?? { configured: false, writable: true };
+      this.canImport = !this.apiKey.configured || !body.plugin?.workspaceId?.trim();
       this.loginStatus = body.consoleLogin ?? null;
       this.publish();
       this.scheduleLoginPoll();
@@ -362,6 +370,7 @@ export class MemoCardController {
       setWorkspaceDraft: (text) => this.setWorkspaceDraft(text),
       setApiKeyDraft: (text) => this.setApiKeyDraft(text),
       saveConnection: () => this.saveConnection(),
+      importFromCli: () => this.saveConnection("cli"),
     };
   }
 

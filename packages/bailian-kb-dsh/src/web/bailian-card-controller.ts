@@ -82,6 +82,7 @@ export interface BailianCardState extends SettingsFormShell {
   workspaceDraft: string;
   apiKeyDraft: string;
   connectionBusy: boolean;
+  canImport: boolean;
   defaultRetrieveAgentId: SettingsFieldState;
   defaultChatAgentId: SettingsFieldState;
   apiKey: ApiKeyStatus;
@@ -95,6 +96,7 @@ export interface BailianCardFace extends SettingsFormActions {
   setWorkspaceDraft: (value: string) => void;
   setApiKeyDraft: (value: string) => void;
   saveConnection: () => Promise<void>;
+  importFromCli: () => Promise<void>;
   beginConsoleLogin: () => Promise<void>;
   refreshServices: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -122,6 +124,7 @@ export class BailianCardController {
   private apiKeyDraft = "";
   private connectionEdited = false;
   private connectionBusy = false;
+  private canImport = false;
   private disposed = false;
   private apiKey: ApiKeyStatus = { configured: false, writable: true };
   private consoleLogin: ConsoleLoginStatus | null = null;
@@ -154,6 +157,7 @@ export class BailianCardController {
       workspaceDraft: this.workspaceDraft,
       apiKeyDraft: this.apiKeyDraft,
       connectionBusy: this.connectionBusy,
+      canImport: this.canImport,
       defaultRetrieveAgentId: this.form.field("defaultRetrieveAgentId"),
       defaultChatAgentId: this.form.field("defaultChatAgentId"),
       apiKey: this.apiKey,
@@ -183,6 +187,7 @@ export class BailianCardController {
       };
       if (!this.connectionEdited) this.workspaceDraft = body.workspaceId ?? "";
       this.apiKey = body.apiKey ?? { configured: false, writable: true };
+      this.canImport = !this.apiKey.configured || !body.workspaceId?.trim();
       this.consoleLogin = body.consoleLogin ?? null;
       this.publish();
     } catch {
@@ -250,7 +255,7 @@ export class BailianCardController {
     this.publish();
   }
 
-  async saveConnection(): Promise<void> {
+  async saveConnection(source: "manual" | "cli" = "manual"): Promise<void> {
     if (this.connectionBusy) return;
     this.connectionBusy = true;
     this.message = null;
@@ -260,7 +265,9 @@ export class BailianCardController {
       const response = await fetch("/bailian-kb/credentials", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ apiKey, workspaceId: this.workspaceDraft }),
+        body: JSON.stringify(
+          source === "cli" ? { source } : { apiKey, workspaceId: this.workspaceDraft },
+        ),
       });
       const result = await readHostResponse(response);
       if (result.saved !== true) {
@@ -366,6 +373,7 @@ export class BailianCardController {
       setWorkspaceDraft: (value) => this.setWorkspaceDraft(value),
       setApiKeyDraft: (value) => this.setApiKeyDraft(value),
       saveConnection: () => this.saveConnection(),
+      importFromCli: () => this.saveConnection("cli"),
       beginConsoleLogin: () => this.beginConsoleLogin(),
       refreshServices: () => this.refreshServices(true),
       refresh: () => this.refresh(),

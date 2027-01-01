@@ -104,6 +104,21 @@ export function BailianCard(props: BailianCardProps) {
           </div>
         </div>
         <div className={css.autofillRow}>
+          {state.canImport && (
+            <button
+              type="button"
+              className={css.discard}
+              disabled={
+                !state.writable ||
+                state.connectionBusy ||
+                login?.phase === "waiting" ||
+                login?.phase === "awaitingLogin"
+              }
+              onClick={() => void props.importFromCli()}
+            >
+              {t("importFromCli")}
+            </button>
+          )}
           <button
             type="button"
             className={css.discard}

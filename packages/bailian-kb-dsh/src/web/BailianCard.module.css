@@ -111,6 +111,7 @@
 /* Autofill control between the intro and the form: button + one-line status. */
 .autofillRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }

@@ -86,6 +86,20 @@ it("clears write-only drafts after manual save, automatic login, and disposal", 
     await vi.advanceTimersByTimeAsync(1500);
     expect(face.hooks.bailianCard.getSnapshot().apiKeyDraft).toBe("");
     expect(face.hooks.bailianCard.getSnapshot().workspaceDraft).toBe("login-workspace");
+    workspace = "";
+    await controller.refresh();
+    expect(face.hooks.bailianCard.getSnapshot().canImport).toBe(true);
+    controller.setApiKeyDraft("unsaved-key");
+    workspace = "imported-workspace";
+    await face.importFromCli();
+    expect(
+      requests.filter((request) => request.path === "/bailian-kb/credentials").at(-1)?.body,
+    ).toBe('{"source":"cli"}');
+    expect(face.hooks.bailianCard.getSnapshot()).toMatchObject({
+      canImport: false,
+      apiKeyDraft: "",
+      workspaceDraft: "imported-workspace",
+    });
     controller.setApiKeyDraft("another-secret");
     controller.dispose();
     expect(face.hooks.bailianCard.getSnapshot().apiKeyDraft).toBe("");

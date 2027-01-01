@@ -82,6 +82,8 @@ export async function runManagement(
     )(["knowledge", ...args], {
       ...environment,
       BAILIAN_CONFIG_DIR: directory,
+      // Older bl versions still require the ID even with an explicit endpoint.
+      BAILIAN_WORKSPACE_ID: workspaceId,
       DASHSCOPE_BASE_URL: kbEndpoint(KB_ENDPOINT_HOST, workspaceId, ""),
       DASHSCOPE_API_KEY: config.apiKey,
     });

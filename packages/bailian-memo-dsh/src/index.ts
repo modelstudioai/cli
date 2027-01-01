@@ -24,6 +24,7 @@ import {
   readPersonalMemoryConfig,
   assertWorkspaceBinding,
   resolveMemoryWorkspace,
+  effectiveMemoryStatus,
   type PersonalMemoryConfig,
 } from "./personal-config.js";
 import { ensureInitialized, resumeAndEnsure } from "./initialize.js";
@@ -251,13 +252,26 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
               });
             }
             try {
-              const fields = await applyConnectionSettings(
-                {
-                  apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
-                  workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : undefined,
-                },
-                credentialDependencies(),
-              );
+              const dependencies = credentialDependencies();
+              let input = {
+                apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+                workspaceId: typeof body.workspaceId === "string" ? body.workspaceId : undefined,
+              };
+              if (body.source === "cli") {
+                const seed = readBlCliConfig();
+                if (!seed.apiKey || !seed.workspaceId)
+                  throw new Error(
+                    "No compatible Beijing connection in the active bl profile. / 当前 bl 配置中没有可导入的北京连接。",
+                  );
+                const workspace = dependencies.readWorkspace()?.trim();
+                const key = (await dependencies.resolveApiKey())?.value;
+                if ((workspace && workspace !== seed.workspaceId) || (key && key !== seed.apiKey))
+                  throw new Error(
+                    "The bl connection conflicts with existing plugin settings. / bl 连接与当前插件配置冲突，未导入。",
+                  );
+                input = { workspaceId: seed.workspaceId, apiKey: key ? undefined : seed.apiKey };
+              }
+              const fields = await applyConnectionSettings(input, dependencies);
               json(response, 200, { updated: fields });
             } catch (error) {
               json(response, 400, {
@@ -307,15 +321,19 @@ async function activate(ctx: Context, config: Config, isActive: () => boolean): 
             const personal = await readPersonalMemoryConfig();
             const apiKey = await ctx.credentials.describe(credentialRef("BAILIAN_MEMO_API_KEY"));
             const recent = await store.listRecent(10);
+            const plugin = resolved();
             json(response, 200, {
-              personal,
+              personal: {
+                ...personal,
+                status: effectiveMemoryStatus(personal, plugin.workspaceId, apiKey.configured),
+              },
               apiKey: {
                 configured: apiKey.configured,
                 source: credentialSourceCategory(apiKey.source),
                 writable: apiKey.writable,
               },
               consoleLogin: consoleLoginState(),
-              plugin: resolved(),
+              plugin,
               recentTasks: recent,
             });
           },

@@ -222,7 +222,25 @@ it("manual credential route validates, persists the pair, rejects mismatches and
     expect(rejected.result).not.toContain("new-secret");
     expect(setKey).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+    expect(state.readBl).not.toHaveBeenCalled();
+    // Keep the personal binding even when an old beta left dsh unconfigured.
+    key = "";
+    workspace = "";
+    expect((await invoke({ source: "cli" })).status).toBe(400);
+    expect(setKey).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    state.seed.workspaceId = "bound";
+    const imported = await invoke({ source: "cli" });
+    expect(imported.status).toBe(200);
+    expect(imported.result).not.toContain("bl-key");
+    expect(key).toBe("bl-key");
+    expect(workspace).toBe("bound");
+    state.seed.apiKey = "different";
+    expect((await invoke({ source: "cli" })).status).toBe(400);
+    expect(key).toBe("bl-key");
+    expect(setKey).toHaveBeenCalledTimes(1);
   } finally {
+    state.seed = { workspaceId: "bl-workspace", apiKey: "bl-key" };
     verify.mockRestore();
     await fiber.dispose();
   }

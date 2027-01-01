@@ -3,11 +3,13 @@
  */
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { credentialRef } from "@deepseek-ai/dsh-credentials";
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-user-approval";
 import type { MemoryClient, MemorySearchInput } from "./memory-client.js";
 import {
   isAutomaticOpsAllowed,
+  effectiveMemoryStatus,
   markPaused,
   readPersonalMemoryConfig,
   type PersonalMemoryConfig,
@@ -119,11 +121,13 @@ export function createMemoTools(deps: MemoToolDeps) {
     async execute() {
       const config = await readPersonalMemoryConfig();
       const recent = await store.listRecent(10);
+      const plugin = deps.resolveConfig();
+      const apiKey = await ctx.credentials.describe(credentialRef("BAILIAN_MEMO_API_KEY"));
       const summary = {
-        status: config.status,
+        status: effectiveMemoryStatus(config, plugin.workspaceId, apiKey.configured),
         workspace_id: config.workspace_id,
         user_id: config.user_id,
-        extract_profile: deps.resolveConfig().extractProfile,
+        extract_profile: plugin.extractProfile,
         consented_at: config.consented_at,
         last_error: config.last_error ?? null,
         recent_tasks: recent.map((task) => ({

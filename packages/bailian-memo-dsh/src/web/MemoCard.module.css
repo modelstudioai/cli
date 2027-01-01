@@ -53,6 +53,7 @@
 }
 
 .setupRequired,
+.connectionIncomplete,
 .initializing,
 .automaticDisabled {
   color: #8a5700;
@@ -140,6 +141,7 @@
 
 .autofillRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }

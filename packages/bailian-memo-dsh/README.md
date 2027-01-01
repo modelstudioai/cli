@@ -40,6 +40,10 @@ The installed bundle row also exposes **Configure** for `bailian-memo-dsh#tool-b
 
 On first startup, the plugin preserves dsh settings and honors the personal workspace binding. It can import an ordinary key and its Beijing workspace endpoint from the active `bl` profile together if they agree with any existing binding. Older Beijing profiles with no URL or the Beijing public default can also supply an ordinary key and `workspace_id` from the same profile. Cleared fields stay empty after restart.
 
+If a previous version failed to import the key or workspace, select **Re-import from CLI** in the plugin settings. The plugin verifies the connection before saving it and preserves existing credentials and identity bindings. Enable memory separately if you have not already done so.
+
+If an active identity lacks a key or its linked workspace, the settings page shows **Connection incomplete** and `bailian_memo_status` reports `connection_incomplete`. Restoring the connection preserves your identity and consent.
+
 The personal file stores identity, consent, status, and its workspace binding; the request Workspace always comes from dsh. A different Workspace is rejected before requests or credential autofill; restore the original binding in dsh settings. Enabling and autofill write connection settings to dsh, never silently rebind an existing identity.
 
 Enter a new API key in the password field and select **Verify and save** to update it together with the Workspace. Leave the key blank to retain the effective credential. The key and Workspace belong only to Memory; replacing them does not affect Bailian Knowledge Base. The page never displays the stored key; drafts remain only in memory and are cleared after a successful save or when the page closes. Connection edits are saved separately from automatic behavior.

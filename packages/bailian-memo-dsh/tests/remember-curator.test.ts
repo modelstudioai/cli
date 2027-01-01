@@ -85,6 +85,29 @@ beforeEach(() => {
     readConfig: async () => personal,
   });
 });
+it("reports missing credentials or a mismatched workspace without changing consent", async () => {
+  let configured = false;
+  let workspaceId = "test-workspace";
+  const statusTool = createMemoTools({
+    ctx: { credentials: { describe: async () => ({ configured }) } } as unknown as Context,
+    client,
+    store,
+    resolveConfig: () => ({ ...config, workspaceId }),
+  }).status;
+  const status = async () => {
+    const output = (await statusTool.execute({}, {} as never)) as { message: string };
+    return JSON.parse(output.message).status;
+  };
+  expect(await status()).toBe("connection_incomplete");
+  configured = true;
+  expect(await status()).toBe("active");
+  workspaceId = "";
+  expect(await status()).toBe("connection_incomplete");
+  workspaceId = "other";
+  expect(await status()).toBe("connection_incomplete");
+  expect(personal.status).toBe("active");
+});
+
 async function remember() {
   const tool = createMemoTools({
     ctx: context,

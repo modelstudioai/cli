@@ -104,6 +104,11 @@ export function MemoCard(props: MemoCardProps) {
           <span className={`${css.status} ${css[state.memoryState]}`}>{t(state.memoryState)}</span>
         </div>
         <p className={css.consent}>{t("consent")}</p>
+        {state.memoryState === "connectionIncomplete" && (
+          <div className={css.message} role="alert">
+            {t("repairConnection")}
+          </div>
+        )}
         {personal?.last_error ? (
           <div className={css.message} role="alert">
             {t("lastError")}: {personal.last_error}
@@ -130,6 +135,16 @@ export function MemoCard(props: MemoCardProps) {
           </button>
         </div>
         <div className={css.autofillRow}>
+          {state.canImport && (
+            <button
+              type="button"
+              className={css.secondaryButton}
+              disabled={!state.writable || state.busy || loginWaiting}
+              onClick={() => void props.importFromCli()}
+            >
+              {t("importFromCli")}
+            </button>
+          )}
           <button
             type="button"
             className={css.secondaryButton}
@@ -208,7 +223,12 @@ export function MemoCard(props: MemoCardProps) {
             <button
               type="button"
               className={css.secondaryButton}
-              disabled={state.busy || !state.workspaceDraft.trim() || Boolean(state.apiKeyDraft)}
+              disabled={
+                state.busy ||
+                !state.apiKey.configured ||
+                !state.workspaceDraft.trim() ||
+                Boolean(state.apiKeyDraft)
+              }
               onClick={() => void props.enable()}
             >
               {t("enable")}

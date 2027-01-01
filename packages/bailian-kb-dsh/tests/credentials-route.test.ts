@@ -4,7 +4,10 @@ import { Readable } from "node:stream";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { apply, type Config } from "../src/index.js";
 
-vi.mock("../src/bl-cli.js", () => ({ readBlCliConfig: () => ({}) }));
+const readSeed = vi.hoisted(() =>
+  vi.fn(() => ({ apiKey: "new-key", workspaceId: "new-workspace" })),
+);
+vi.mock("../src/bl-cli.js", () => ({ readBlCliConfig: readSeed }));
 vi.mock("../src/skill.js", () => ({ registerSkill: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
@@ -95,6 +98,29 @@ it("guards the route and saves a verified pair without echoing secrets", async (
     const malformed = await request("new-key");
     expect(malformed.status).toBe(400);
     expect(malformed.body).not.toContain("new-key");
+    const importRequest = '{"source":"cli"}';
+    expect(readSeed).not.toHaveBeenCalled();
+    // An older beta finished initialization without importing either field.
+    values.workspaceId = "";
+    key = "";
+    rejected = 403;
+    expect((await request(importRequest)).status).toBe(403);
+    expect(readSeed).not.toHaveBeenCalled();
+    rejected = undefined;
+    fetchMock.mockRejectedValueOnce(new Error("bad new-key"));
+    const failed = await request(importRequest);
+    expect(failed.status).toBe(400);
+    expect(failed.body).not.toContain("new-key");
+    expect(key).toBe("");
+    expect(values.workspaceId).toBe("");
+    fetchMock.mockResolvedValueOnce(Response.json({ data: { rows: [] } }));
+    expect(await request(importRequest)).toEqual({ status: 200, body: '{"saved":true}' });
+    expect(key).toBe("new-key");
+    expect(values.workspaceId).toBe("new-workspace");
+    key = "different-key";
+    expect((await request(importRequest)).status).toBe(400);
+    expect(key).toBe("different-key");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   } finally {
     await plugin.dispose();
   }
