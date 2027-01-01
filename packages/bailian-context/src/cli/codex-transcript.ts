@@ -85,7 +85,7 @@ export function verifyHeader(line: string, id: string, cwd: string, required: bo
 }
 
 export function injected(text: string) {
-  return /<(?:system|developer|environment_context|instructions|tool_result|pctx_bootstrap|turn_aborted|permissions|user_instructions|skill|collaboration_mode|subagent_notification|user_action|context|image|app-context)|^# AGENTS\.md|^You are working inside Orca, a multi-agent IDE|^\[Agent mail\.|^──── From: ORCA_SESSION_ID:/imu.test(
+  return /<(?:system|developer|environment_context|instructions|tool_result|pctx_bootstrap|turn_aborted|permissions|user_instructions|skill|collaboration_mode|subagent_notification|user_action|context|image|app-context)|^# AGENTS\.md|^You are working inside Orca,\s*a multi-agent IDE|^\[Agent mail\.|^──── From: (?:ORCA_SESSION_ID:|[^\r\n]+ \((?:worker_done|handoff|status|escalation|question|reply|task_update|check_in)\) ────)/imu.test(
     text,
   );
 }

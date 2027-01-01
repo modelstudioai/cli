@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import {
+  assertEvalIsolation,
   ConfigSchema,
   createDefaultConfig,
   createDefaultInbox,
@@ -32,12 +33,14 @@ export class StateStore {
 
   loadConfig(): PctxConfig {
     const raw = readJsonSafe<unknown>(this.paths.config);
-    if (!raw) return createDefaultConfig();
-    return ConfigSchema.parse(raw);
+    const parsed = raw ? ConfigSchema.parse(raw) : createDefaultConfig();
+    assertEvalIsolation({ targetHome: this.paths.home, config: parsed });
+    return parsed;
   }
 
   saveConfig(config: PctxConfig): void {
     const valid = ConfigSchema.parse(config);
+    assertEvalIsolation({ targetHome: this.paths.home, config: valid });
     // Enforce 0o600 permissions whenever config.json stores an API key
     const mode = valid.bailian.apiKey || valid.controls?.sensitiveTerms?.length ? 0o600 : undefined;
     writeJsonAtomic(this.paths.config, valid, { mode });

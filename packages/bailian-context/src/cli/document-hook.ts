@@ -3,15 +3,23 @@ import { realpathSync } from "node:fs";
 import { Catalog } from "../v3/store.ts";
 import { recordDocument, deliveryWatch } from "../v3/originals.ts";
 import { documentAuto } from "../v3/permissions.ts";
-import type { PctxConfig } from "../shared/index.ts";
+import {
+  isAutomatedHookPayload,
+  isAutomatedSessionEnv,
+  isCaptureDisabledByEnv,
+  isExcludedCapturePath,
+  type PctxConfig,
+} from "../shared/index.ts";
 import { canonical, policy } from "./agents.ts";
 type Obj = Record<string, unknown>;
 const obj = (value: unknown): Obj =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
 export function documentEvent(input: unknown, host: string) {
+  if (isCaptureDisabledByEnv() || isAutomatedSessionEnv()) return;
   const p = obj(input),
     cwd = p.cwd;
   if (
+    isAutomatedHookPayload(p) ||
     typeof cwd !== "string" ||
     !isAbsolute(cwd) ||
     (p.hook_event_name ?? p.hookEventName) !== "PostToolUse" ||
@@ -121,6 +129,8 @@ export function enqueueDocuments(
   explicitHost?: string,
   watch?: "watch" | "unwatch",
 ) {
+  if (!watch && (isCaptureDisabledByEnv() || isAutomatedSessionEnv())) return 0;
+  if (!watch && isExcludedCapturePath(cwd, cfg, { storeHome: home })) return 0;
   if (!cfg.v3 || (watch !== "unwatch" && !documentAuto(cfg, "agent"))) return 0;
   const catalog = new Catalog(home, cfg.v3.tenant, cfg.v3.principal);
   let queued = 0;

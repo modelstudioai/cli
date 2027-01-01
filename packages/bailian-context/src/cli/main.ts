@@ -31,6 +31,7 @@ import {
   probeDaemonHealth,
   readPidFile,
   removePidFile,
+  runIsolatedNoopMcpStdio,
   runMcpStdio,
   startBackgroundDaemon,
   startDaemonServer,
@@ -53,9 +54,15 @@ import {
   formatDateYmd,
   formatLogLineHuman,
   getPctxPaths,
+  hasExplicitNonDefaultPctxHome,
+  isCaptureDisabledByEnv,
+  isDefaultProductionHome,
+  isEvalMode,
   isLogLevelAtLeast,
+  isTruthyEnv,
   LogLevelSchema,
   LogRecordSchema,
+  shouldSkipHookForHome,
   type LogLevel,
   type LogRecord,
   type PctxInbox,
@@ -642,7 +649,23 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     return 0;
   }
 
+  // Eval mode automatically disables automatic capture for this process and any spawned child processes.
+  if (isEvalMode() && process.env["PCTX_DISABLE_CAPTURE"] === undefined) {
+    process.env["PCTX_DISABLE_CAPTURE"] = "1";
+  }
+
   const managedHook = command === "hook" && restPos[0] === "agent";
+  if (managedHook) {
+    const rawStoreFlag = strFlag(parsed.flags, "store");
+    const decodedHookHome = rawStoreFlag ? Buffer.from(rawStoreFlag, "base64url").toString() : home;
+    if (shouldSkipHookForHome(decodedHookHome)) {
+      if (typeof process.stdin?.resume === "function" && !process.stdin.isTTY) {
+        process.stdin.resume();
+      }
+      process.stdout.write("{}\n");
+      return 0;
+    }
+  }
   if (
     managedHook ||
     command === "privacy" ||
@@ -983,6 +1006,13 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
 
   if (command === "deliver" || (command === "hook" && restPos[0] === "document")) {
     const hook = command === "hook";
+    if (hook && shouldSkipHookForHome(home)) {
+      if (typeof process.stdin?.resume === "function" && !process.stdin.isTTY) {
+        process.stdin.resume();
+      }
+      process.stdout.write("{}\n");
+      return 0;
+    }
     let queued = 0;
     try {
       const { fromStdin, enqueueDocuments } = await import("./document-hook.ts");
@@ -1044,6 +1074,23 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     // Drain piped stdin non-blockingly so host runners (e.g. Antigravity hooks.json) never see EPIPE
     if (typeof process.stdin?.resume === "function" && !process.stdin.isTTY) {
       process.stdin.resume();
+    }
+    if (
+      [
+        "agy-session-start",
+        "codex-session-start",
+        "claude-session-start",
+        "agy-stop",
+        "stop",
+      ].includes(hookEvent ?? "") &&
+      shouldSkipHookForHome(home)
+    ) {
+      if (hookEvent === "agy-session-start") {
+        process.stdout.write("{}\n");
+      } else if (hookEvent === "agy-stop") {
+        process.stdout.write(`${JSON.stringify({ decision: "" })}\n`);
+      }
+      return 0;
     }
 
     const paths = getPctxPaths(home);
@@ -1174,6 +1221,16 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       "Usage: pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>]",
       400,
     );
+  }
+
+  if (
+    command === "mcp-stdio" &&
+    home &&
+    (hasExplicitNonDefaultPctxHome() || isTruthyEnv(process.env["PCTX_ISOLATED"])) &&
+    isDefaultProductionHome(home)
+  ) {
+    await runIsolatedNoopMcpStdio(pkg.version);
+    return 0;
   }
 
   const bundle = hooks.createBundle
@@ -2167,6 +2224,13 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           );
     }
     await runMcpStdio(engine, pkg.version, (name, args) => {
+      if (isCaptureDisabledByEnv() && (name === "context_curate" || name === "context_deliver")) {
+        throw new ContextError(
+          "SCOPE_DENIED",
+          "Capture disabled in isolated/eval environment / 当前隔离环境已禁用采集写入",
+          403,
+        );
+      }
       guard?.(name, args);
       if (forceLocal && name === "context_recall") {
         if (args.cloud !== undefined && args.cloud !== false)

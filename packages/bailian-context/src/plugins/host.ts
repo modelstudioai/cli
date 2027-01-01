@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import {
   assertPathWithinDir,
   ContextError,
+  isCaptureDisabledByEnv,
   isScopeAllowed,
   slugify,
   sha256Text,
@@ -141,6 +142,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   }
 
   async startAll(): Promise<void> {
+    if (isCaptureDisabledByEnv()) return;
     const cfg = this.engine.getConfig();
     for (const [id, entry] of Object.entries(cfg.plugins)) {
       if (!entry.enabled) continue;
@@ -371,6 +373,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   }
 
   async flushBucket(pluginId: string, bucketId: string): Promise<void> {
+    if (isCaptureDisabledByEnv()) return;
     const rt = this.active.get(pluginId);
     if (!rt || !rt.plugin.pullMessages) return;
 

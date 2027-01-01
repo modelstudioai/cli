@@ -3,11 +3,14 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { ContextError } from "./errors.ts";
+import { assertEvalIsolation, assertNonDefaultHomeIsolation } from "./isolation.ts";
 
 export function resolvePctxHome(override?: string): string {
   const raw = override?.trim() || process.env["PCTX_HOME"]?.trim();
-  if (raw) return resolve(raw);
-  return join(homedir(), ".bailian-context");
+  const resolvedHome = raw ? resolve(raw) : join(homedir(), ".bailian-context");
+  assertNonDefaultHomeIsolation(resolvedHome);
+  assertEvalIsolation({ targetHome: resolvedHome });
+  return resolvedHome;
 }
 
 export interface PctxPaths {

@@ -6,6 +6,7 @@ import { digest } from "../v3/store.ts";
 import { externalChatReference } from "../v3/privacy.ts";
 import {
   estimateTokens,
+  isCaptureDisabledByEnv,
   ScopeSchema,
   type DreamOperation,
   type InboxItem,
@@ -155,7 +156,7 @@ export class DreamEngine {
     const now = options.now ?? new Date();
     const nowMs = now.getTime();
     const cfg = this.engine.getConfig();
-    if (!cfg.dream.enabled || cfg.v3?.mode === "readonly") {
+    if (isCaptureDisabledByEnv() || !cfg.dream.enabled || cfg.v3?.mode === "readonly") {
       return { due: false, reason: "disabled" };
     }
     const cloud = this.archive?.cloudDream;

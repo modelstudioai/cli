@@ -4,8 +4,9 @@ import { realpathSync, lstatSync, readdirSync } from "node:fs";
 import { keyOf, type Catalog } from "./store.ts";
 import { agentSource, access, pathScopes, scopeId, readPolicy } from "./source-policy.ts";
 import { policy } from "./host-policy.ts";
-import type { PctxConfig } from "../shared/index.ts";
+import { isCaptureDisabledByEnv, isExcludedCapturePath, type PctxConfig } from "../shared/index.ts";
 import { byteLimit, eligibleName } from "./document-check.ts";
+import { isOrcaDispatchedWorkerSession } from "../cli/orca-origin.ts";
 
 const directory = () => join(homedir(), "Library/Application Support/Orca");
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
@@ -49,6 +50,7 @@ export function claimParents(store: Catalog, claim: Claim) {
 // The comment is never a path source. A host-generated upload UUID determines
 // the sole directory that may be inspected, after matching the local bot event.
 export function claims(store: Catalog, cfg: PctxConfig, since: number, only?: string) {
+  if (isCaptureDisabledByEnv()) return [];
   const found: Claim[] = [];
   const journal = open("agent-session-domain.db");
   try {
@@ -82,6 +84,8 @@ export function claims(store: Catalog, cfg: PctxConfig, since: number, only?: st
             !["codex", "antigravity", "qoder", "claude", "cursor"].includes(host) ||
             !project.startsWith(join(homedir(), ".orca/bots") + "/") ||
             realpathSync(project) !== project ||
+            isExcludedCapturePath(project, cfg, { storeHome: store.home }) ||
+            isOrcaDispatchedWorkerSession(host, chat, chat) ||
             cfg.scopes.default === "private"
           )
             continue;

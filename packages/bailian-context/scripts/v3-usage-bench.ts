@@ -1,9 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertEvalIsolation } from "../src/shared/isolation.ts";
 import { Catalog } from "../src/v3/store.ts";
 import { UsageLedger, pctxWriter } from "../src/v3/usage.ts";
+process.env["PCTX_DISABLE_CAPTURE"] ??= "1";
 const home = mkdtempSync(join(tmpdir(), "pctx-bench-"));
+assertEvalIsolation({ forceEval: true, targetHome: home });
 const start = Date.UTC(2026, 11, 20);
 const store = new Catalog(home, "synthetic", "benchmark", () => start);
 const ledger = new UsageLedger(store);

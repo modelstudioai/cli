@@ -2,6 +2,7 @@ import { BudgetDenied } from "./budget.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PctxConfig } from "../shared/index.ts";
 import { ContextError } from "../shared/errors.ts";
+import { isCaptureDisabledByEnv } from "../shared/isolation.ts";
 import { Catalog, digest, id, keyOf } from "./store.ts";
 import { Registry, type Grant, type Evidence, type Source } from "./registry.ts";
 import { Jobs, type Job } from "./jobs.ts";
@@ -282,6 +283,7 @@ export class Archive {
   private checkedReconcile = false;
   async maintain() {
     this.vault?.sweep();
+    if (isCaptureDisabledByEnv()) return;
     if (this.store.get("mode", "writer") === "readonly" || this.options.scopeValid?.() === false)
       return;
     this.delivery?.rescan();

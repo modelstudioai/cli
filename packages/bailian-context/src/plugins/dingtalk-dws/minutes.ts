@@ -237,7 +237,18 @@ export class DwsMinutes {
     let scanFailed = false;
     if (scanAccount && now - (this.state.lastScan ?? 0) >= scanInterval) {
       try {
-        const start = new Date(Math.min(now, this.state.lastScan ?? now) - week).toISOString();
+        const pluginState = this.host.getState<{
+          history?: { since?: string };
+          historyStart?: { since?: string };
+        }>();
+        const floorMs = Date.parse(
+          pluginState.history?.since ?? pluginState.historyStart?.since ?? "",
+        );
+        const lookbackStartMs = Math.min(now, this.state.lastScan ?? now) - week;
+        const clampedStartMs = Number.isFinite(floorMs)
+          ? Math.max(floorMs, lookbackStartMs)
+          : lookbackStartMs;
+        const start = new Date(Math.min(clampedStartMs, now)).toISOString();
         const result = await this.read([
           "+search",
           "--scope",

@@ -2,7 +2,10 @@
 // the host serializes it as a user turn.
 export function originalTurn(raw: string) {
   const body = raw
-    .replace(/^(?:\[Agent mail\.|──── From: ORCA_SESSION_ID:)[\s\S]*$/imu, "")
+    .replace(
+      /^(?:\[Agent mail\.|──── From: (?:ORCA_SESSION_ID:|[^\r\n]+ \((?:worker_done|handoff|status|escalation|question|reply|task_update|check_in)\) ────))[\s\S]*$/imu,
+      "",
+    )
     .replace(/<(SOUL|MEMORY|soul_context|memory_context)\b[^>]*>[\s\S]*?<\/\1>/giu, "\n")
     .replace(
       /^#{1,4}\s+(?:SOUL|MEMORY)\.md\b[^\n]*\n[\s\S]*?(?=^#{1,4}\s+(?:User request|用户问题|用户请求)\s*$|(?![\s\S]))/gimu,
@@ -13,7 +16,7 @@ export function originalTurn(raw: string) {
       "\n",
     )
     .replace(
-      /^You are working inside Orca, a multi-agent IDE\. You are a dispatched worker\.[\s\S]*$/mu,
+      /^You are working inside Orca,\s*a multi-agent IDE\.(?:\s*You are a dispatched worker\.|[\s\S]{0,800}?\bYour (?:task|Orca session|coordinator's Orca session) ID is:)[\s\S]*$/imu,
       "",
     )
     .replace(

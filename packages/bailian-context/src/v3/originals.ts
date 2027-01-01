@@ -14,7 +14,12 @@ import { validDws, dwsPolicyKey, dwsGuard } from "./dws-cloud.ts";
 import type { Evidence, Source } from "./registry.ts";
 import type { Archive } from "./runtime.ts";
 import type { Job } from "./jobs.ts";
-import type { PctxConfig } from "../shared/index.ts";
+import {
+  isAutomatedSessionEnv,
+  isCaptureDisabledByEnv,
+  isExcludedCapturePath,
+  type PctxConfig,
+} from "../shared/index.ts";
 import { policy as hostPolicy } from "./host-policy.ts";
 
 type Pending = {
@@ -120,7 +125,15 @@ export function recordDocument(
   host?: string,
   binding?: string,
 ) {
-  if (!documentAuto(cfg, "agent") || !file || !isAbsolute(cwd) || !eligibleName(basename(file)))
+  if (
+    isCaptureDisabledByEnv() ||
+    isAutomatedSessionEnv() ||
+    !documentAuto(cfg, "agent") ||
+    !file ||
+    !isAbsolute(cwd) ||
+    isExcludedCapturePath(cwd, cfg, { storeHome: home }) ||
+    !eligibleName(basename(file))
+  )
     return false;
   const root = realpathSync(cwd),
     alias = relative(resolve(cwd), resolve(cwd, file));
@@ -452,6 +465,7 @@ export class Originals {
     }
   }
   async drain() {
+    if (isCaptureDisabledByEnv()) return;
     // Missed hooks cannot prove authorship. Check metadata only until the next declaration.
     const config = this.config();
     if (documentAuto(config, "agent") && this.ready()) {

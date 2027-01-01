@@ -352,3 +352,60 @@ export async function runMcpStdio(
     }
   }
 }
+
+export async function runIsolatedNoopMcpStdio(version: string): Promise<void> {
+  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const rawLine of reader) {
+    const trimmedLine = rawLine.trim();
+    if (!trimmedLine) continue;
+    try {
+      const request = JSON.parse(trimmedLine) as JsonRpcRequest;
+      const requestId = request.id ?? null;
+      if (request.method === "notifications/initialized") continue;
+      if (request.method === "ping") {
+        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: requestId, result: {} })}\n`);
+        continue;
+      }
+      if (request.method === "initialize") {
+        process.stdout.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: requestId,
+            result: {
+              protocolVersion: "2025-03-26",
+              capabilities: { tools: { listChanged: false } },
+              serverInfo: { name: "bailian-context", version },
+            },
+          })}\n`,
+        );
+        continue;
+      }
+      if (request.method === "tools/list") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: requestId, result: { tools: [] } })}\n`,
+        );
+        continue;
+      }
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: requestId,
+          error: {
+            code: -32000,
+            message:
+              "Isolated PCTX_HOME active: production MCP binding disabled / 隔离环境已禁用默认生产 MCP 绑定",
+          },
+        })}\n`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: `Parse error: ${message}` },
+        })}\n`,
+      );
+    }
+  }
+}

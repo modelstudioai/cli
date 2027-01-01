@@ -5,6 +5,7 @@ import { Catalog, keyOf, digest } from "./store.ts";
 import { automation, parseMode, documentAuto, targetOf, resources } from "./permissions.ts";
 import type { PctxConfig } from "../shared/index.ts";
 import { archiveRestriction, externalChatReference } from "./privacy.ts";
+import { isAutomatedTurnText, isCaptureDisabledByEnv } from "../shared/isolation.ts";
 import type { Archive } from "./runtime.ts";
 import type { ManualArchive } from "./manual.ts";
 import type { Evidence } from "./registry.ts";
@@ -158,14 +159,22 @@ export function hostGrant(
 }
 type Ticket = { object: string; grant: string };
 export async function drainHost(archive: Archive, manual: ManualArchive, live: () => PctxConfig) {
+  if (isCaptureDisabledByEnv()) return;
   const store = archive.store;
   for (const ticket of store.all<Ticket>("hostQueue").slice(0, 8)) {
     const { object, grant } = ticket;
-    const row = store.get<{ host: string; text: string; evidence: string; parents?: string[] }>(
-      "hostMessage",
-      object,
-    );
+    const row = store.get<{
+      host: string;
+      text: string;
+      evidence: string;
+      parents?: string[];
+      traceOnly?: boolean;
+    }>("hostMessage", object);
     if (!row) continue;
+    if (row.traceOnly || isAutomatedTurnText(row.text)) {
+      store.drop("hostQueue", object);
+      continue;
+    }
     const valid = () => {
       if (hostGrant(store, live(), row.host, row.text) !== grant) return false;
       const proof = store.require<Evidence>("evidence", row.evidence);

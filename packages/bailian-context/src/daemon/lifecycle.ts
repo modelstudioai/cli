@@ -1,8 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import {
+  buildEvalChildEnv,
   ContextError,
   getPctxPaths,
+  isEvalMode,
   rotateDaemonLogIfOversized,
   sha256Text,
   writeFileAtomic,
@@ -262,10 +264,13 @@ export async function startBackgroundDaemon(options: {
 
   let childPid: number | undefined;
   try {
+    const childEnv = isEvalMode()
+      ? buildEvalChildEnv(process.env, { PCTX_HOME: paths.home })
+      : { ...process.env, PCTX_HOME: paths.home };
     const child = spawn(options.spawnCommand.cmd, options.spawnCommand.args, {
       detached: true,
       stdio: ["ignore", logFd, logFd],
-      env: { ...process.env, PCTX_HOME: paths.home },
+      env: childEnv,
     });
     childPid = child.pid;
     child.unref();

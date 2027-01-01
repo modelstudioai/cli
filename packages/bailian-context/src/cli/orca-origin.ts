@@ -93,3 +93,65 @@ export function ownerSubmission(
     return false;
   }
 }
+
+/**
+ * Checks the local Orca session journal to determine if `thread` (native conversation/thread ID)
+ * or `orcaSessionId` is a machine-dispatched background Worker session (i.e. has accepted agent/host
+ * dispatch attempts and zero `admitted_personal = 1` human owner turns).
+ * Human coordinator chats always have `admitted_personal = 1` entries and return `false`.
+ */
+export function isOrcaDispatchedWorkerSession(
+  host: string,
+  thread: string,
+  orcaSessionId?: string,
+): boolean {
+  const file = join(homedir(), "Library/Application Support/Orca/agent-session-domain.db");
+  try {
+    const stat = lstatSync(file);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      realpathSync(file) !== file ||
+      stat.uid !== process.getuid?.() ||
+      stat.mode & 0o022
+    ) {
+      return false;
+    }
+    const sqlite = process.getBuiltinModule("node:sqlite");
+    const database = new sqlite.DatabaseSync(file, { readOnly: true, allowExtension: false });
+    try {
+      const row = database
+        .prepare(`SELECT
+          SUM(CASE WHEN attempt.admitted_personal=1 THEN 1 ELSE 0 END) AS personal_count,
+          SUM(CASE WHEN attempt.admitted_personal=0 AND (
+            json_extract(attempt.payload_json,'$.source.kind')='agent'
+            OR (attempt.submitted_sequence=1 AND json_extract(attempt.payload_json,'$.origin')='host')
+          ) THEN 1 ELSE 0 END) AS agent_dispatch_count
+          FROM agent_session_records session
+          JOIN journal_submission_attempts attempt ON attempt.session_id=session.session_id
+          WHERE (? IS NOT NULL AND session.session_id=?)
+             OR (json_extract(session.record_json,'$.provider')=? AND (
+               (?='codex' AND attempt.codex_thread_id=?)
+               OR (?<>'codex' AND json_extract(session.record_json,'$.providerHandleChain[#-1].handle.agent')=?
+                   AND json_extract(session.record_json,'$.providerHandleChain[#-1].handle.nativeId')=?)
+             ))`)
+        .get(
+          orcaSessionId ?? null,
+          orcaSessionId ?? null,
+          host,
+          host,
+          thread,
+          host,
+          host,
+          thread,
+        ) as { personal_count?: number | null; agent_dispatch_count?: number | null } | undefined;
+      const personalCount = Number(row?.personal_count ?? 0);
+      const agentDispatchCount = Number(row?.agent_dispatch_count ?? 0);
+      return personalCount === 0 && agentDispatchCount > 0;
+    } finally {
+      database.close();
+    }
+  } catch {
+    return false;
+  }
+}

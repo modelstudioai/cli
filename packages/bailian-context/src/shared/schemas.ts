@@ -102,7 +102,16 @@ export const ArchiveControlsSchema = z
   })
   .strict();
 export type ArchiveControls = z.infer<typeof ArchiveControlsSchema>;
+export const CaptureConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    excludePaths: z.array(z.string().trim().min(1).max(512)).max(256).default([]),
+  })
+  .strict();
+export type CaptureConfig = z.infer<typeof CaptureConfigSchema>;
+
 export const ConfigSchema = z.object({
+  capture: CaptureConfigSchema.optional(),
   controls: ArchiveControlsSchema.optional(),
   version: z.literal(1).default(1),
   documents: z

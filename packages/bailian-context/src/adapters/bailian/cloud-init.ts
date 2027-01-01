@@ -15,6 +15,7 @@ import {
   type RagListCategoryResponse,
 } from "bailian-cli-core";
 import {
+  assertEvalIsolation,
   ContextError,
   maskSecret,
   sha256Text,
@@ -391,6 +392,7 @@ export async function runCloudInit(
   const dryRun = options.dryRun ?? false;
 
   const cfg = stateStore.loadConfig();
+  assertEvalIsolation({ targetHome: stateStore.paths.home, config: cfg });
   const original = JSON.stringify(cfg);
   if (
     cfg.v3 &&

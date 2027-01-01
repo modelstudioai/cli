@@ -24,7 +24,12 @@ import {
   type BailianHttpRequest,
 } from "../adapters/bailian/index.ts";
 import type { ContextEngine, StashedFullItem } from "../engine/index.ts";
-import { ContextError, type PctxConfig } from "../shared/index.ts";
+import {
+  assertEvalIsolation,
+  ContextError,
+  isCaptureDisabledByEnv,
+  type PctxConfig,
+} from "../shared/index.ts";
 import type { ManualArchive } from "./manual.ts";
 import { keyOf, digest } from "./store.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -60,6 +65,7 @@ export function manualBridge(
 ) {
   const { memory, knowledge, workspaceId } = initial.bailian;
   if (!workspaceId || !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(workspaceId)) return;
+  assertEvalIsolation({ targetHome: engine.stateStore.paths.home, config: initial });
   const target = targetOf(initial);
   const mode = automation(initial);
   const recallLimit = new AsyncLocalStorage<{ until: number; valid: () => boolean }>();
@@ -79,6 +85,7 @@ export function manualBridge(
     );
   };
   const check = () => {
+    assertEvalIsolation({ targetHome: engine.stateStore.paths.home, config: engine.getConfig() });
     if (!current() || dwsGuard.getStore()?.() === false) throw denied();
   };
   // Keep errors, service bodies and signed upload URLs out of app logs.
@@ -375,6 +382,7 @@ export function manualBridge(
             await drainHost(archive, manual, () => engine.stateStore.loadConfig());
         };
         engine.recordWiki = async (text, unchanged, host) => {
+          if (isCaptureDisabledByEnv()) return;
           const valid = () =>
             current() &&
             !!apiKey() &&
@@ -402,6 +410,7 @@ export function manualBridge(
         };
       }
       engine.recordDaily = async (journal, segment, text, self, host) => {
+        if (isCaptureDisabledByEnv()) return;
         try {
           if (!current() || mode === "search" || engine.getConfig().scopes.default === "private")
             return;

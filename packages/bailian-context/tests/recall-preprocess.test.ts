@@ -192,7 +192,7 @@ describe("noise classification positive and negative cases", () => {
     }
   });
 
-  it("marks noise as trace-only at write time, excludes it from automatic recall, preserves raw record for citation, and applies lazily to historical data", () => {
+  it("filters automation noise at ingress without poisoning subsequent human turns, and lazily marks historical noise rows as trace-only", () => {
     const { store, cfg, cwd, host, send } = createIsolatedFixture();
 
     const noisePrompt =
@@ -201,16 +201,26 @@ describe("noise classification positive and negative cases", () => {
     send("UserPromptSubmit", noisePrompt);
     send("UserPromptSubmit", validPrompt);
 
-    // Original data is preserved with traceOnly metadata.
+    // Live ingress drops automation noise before hostMessage while keeping subsequent human turns in the same session.
     const storedMessages = store.all<{ text: string; traceOnly?: boolean; noiseCategory?: string }>(
       "hostMessage",
     );
-    expect(storedMessages).toHaveLength(2);
-    const noiseRow = storedMessages.find((item) => item.text.includes("Do not call any tools"));
-    expect(noiseRow?.traceOnly).toBe(true);
-    expect(noiseRow?.noiseCategory).toBe("automation_prompt");
+    expect(storedMessages).toHaveLength(1);
+    expect(storedMessages[0]?.text).toBe(validPrompt);
 
-    // Automatic recall excludes the noise record and returns only the valid message.
+    // Pre-existing historical DB rows with noise text are lazily marked traceOnly on query and remain traceable by direct citation.
+    const legacyNoise = insertDirectHostMessage(
+      store,
+      cwd,
+      host,
+      "session-prep-1",
+      noisePrompt,
+      "legacy-noise-v0",
+    );
+    store.db.exec(
+      "DELETE FROM recall_prepared; DELETE FROM recall_terms; DELETE FROM recall_prep_state;",
+    );
+
     send("SessionStart", "", "session-recall-check");
     const turn = send("UserPromptSubmit", "Nebula 怎么压测", "session-recall-check");
     expect(turn?.recall).toContain("50 并发");
@@ -218,20 +228,17 @@ describe("noise classification positive and negative cases", () => {
     const latestStats = recallStats(store, host).recent[0];
     expect(latestStats.metrics?.noiseExcluded).toBe(1);
 
-    // Original noise record remains traceable via explicit active citation lookup.
-    const noiseProofKey = store
-      .all<{ text: string; evidence: string }>("hostMessage")
-      .find((row) => row.text.includes("Do not call any tools"))!.evidence;
+    // Historical noise record remains traceable via explicit active citation lookup.
     const traced = prepareRecall(store, cfg, {
       host,
       cwd,
-      prompt: "pctx-ref-" + noiseProofKey,
+      prompt: "pctx-ref-" + legacyNoise.proof.key,
       cloud: false,
     }).finish();
     expect(traced.response.items).toHaveLength(1);
-    expect(traced.response.items[0].id).toBe("pctx-ref-" + noiseProofKey);
+    expect(traced.response.items[0].id).toBe("pctx-ref-" + legacyNoise.proof.key);
 
-    // Pre-existing historical DB without recall_prepared rows gets lazily marked on query.
+    // Additional pre-existing historical DB row without recall_prepared rows also gets lazily marked on query.
     insertDirectHostMessage(
       store,
       cwd,
@@ -254,8 +261,8 @@ describe("noise classification positive and negative cases", () => {
     expect(recallStats(store, host).recent[0].metrics?.noiseExcluded).toBe(2);
   });
 
-  it("still enqueues noise messages into hostQueue and dreamHostQueue while excluding them from automatic recall", () => {
-    const { store, cfg, host, send } = createIsolatedFixture();
+  it("blocks automation noise from entering hostMessage, hostQueue, and dreamHostQueue while queueing valid human turns", () => {
+    const { store, cfg, send } = createIsolatedFixture();
     Object.assign(cfg.bailian, {
       enabled: true,
       workspaceId: "sandbox-ws",
@@ -278,26 +285,23 @@ describe("noise classification positive and negative cases", () => {
     const hostMessages = store.db
       .prepare("SELECT id, value FROM records WHERE kind='hostMessage'")
       .all() as Array<{ id: string; value: string }>;
-    const noiseEntry = hostMessages.find((entry) =>
-      String(entry.value).includes("Do not call any tools"),
-    )!;
-    const parsedNoise = JSON.parse(String(noiseEntry.value)) as {
-      traceOnly?: boolean;
-      noiseCategory?: string;
-    };
-    expect(parsedNoise.traceOnly).toBe(true);
-    expect(parsedNoise.noiseCategory).toBe("automation_prompt");
+    expect(hostMessages).toHaveLength(1);
+    expect(
+      hostMessages.some((entry) => String(entry.value).includes("Do not call any tools")),
+    ).toBe(false);
+    const validEntry = hostMessages[0]!;
 
-    // Both real-time archiving (hostQueue) and Dream (dreamHostQueue) keep original enqueue behavior.
-    expect(store.get("hostQueue", String(noiseEntry.id))).toBeDefined();
-    expect(store.get("dreamHostQueue", String(noiseEntry.id))).toBeDefined();
+    // Only the valid human turn enters real-time archiving (hostQueue) and Dream (dreamHostQueue).
+    expect(store.all("hostQueue")).toHaveLength(1);
+    expect(store.all("dreamHostQueue")).toHaveLength(1);
+    expect(store.get("hostQueue", String(validEntry.id))).toBeDefined();
+    expect(store.get("dreamHostQueue", String(validEntry.id))).toBeDefined();
 
-    // Automatic recall still excludes the noise message and returns only the valid record.
+    // Automatic recall returns the valid human record cleanly.
     send("SessionStart", "", "session-queue-check");
     const turn = send("UserPromptSubmit", "Orion 怎么压测", "session-queue-check");
     expect(turn?.recall).toContain("60 并发");
     expect(turn?.recall).not.toContain("Do not call any tools");
-    expect(recallStats(store, host).recent[0].metrics?.noiseExcluded).toBe(1);
   });
 });
 
@@ -651,9 +655,16 @@ describe("staged timing metrics and same-turn follow-up tracking", () => {
       "说明背景段落。".repeat(130) +
       "\n\n## 执行步骤\n\n" +
       "北斗服务压测默认采用 50 并发、持续 30 秒，限流阈值固定 220 QPS。";
-    send(
-      "UserPromptSubmit",
-      "Do not call any tools and do not continue the task. Write the message the user is most likely to send you next.",
+    insertDirectHostMessage(
+      store,
+      cwd,
+      host,
+      "session-prep-1",
+      "Do not call any tools and do not continue the task. Write the message the user is most likely to send you next. 北斗服务压测 999。",
+      "legacy-stage-noise-v1",
+    );
+    store.db.exec(
+      "DELETE FROM recall_prepared; DELETE FROM recall_terms; DELETE FROM recall_prep_state;",
     );
     send("UserPromptSubmit", longDoc);
 

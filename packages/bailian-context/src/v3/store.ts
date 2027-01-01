@@ -2,6 +2,7 @@ import { hash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { assertEvalIsolation, assertNonDefaultHomeIsolation } from "../shared/isolation.ts";
 
 export const keyOf = (...parts: unknown[]) => hash("sha256", JSON.stringify(parts));
 export const digest = (data: string | Uint8Array) => hash("sha256", data);
@@ -55,6 +56,7 @@ export class Catalog {
   private bumpExtrasRevStmt?: import("node:sqlite").StatementSync;
   private readExtrasRevStmt?: import("node:sqlite").StatementSync;
   readonly scope: string;
+  readonly home: string;
   constructor(
     home: string,
     tenant: string,
@@ -62,6 +64,9 @@ export class Catalog {
     readonly now = () => Date.now(),
   ) {
     if (!home || !tenant || !principal) throw Error("missing_scope");
+    assertNonDefaultHomeIsolation(home);
+    assertEvalIsolation({ targetHome: home });
+    this.home = home;
     this.scope = keyOf(tenant, principal);
     const dir = join(home, "v3", this.scope);
     mkdirSync(dir, { recursive: true, mode: 0o700 });

@@ -260,7 +260,11 @@ export function stripLeadingHostPrefixes(raw: string): {
 
     const bracketEnd = consumeLeadingBracketBlock(raw.slice(0, end), cursor);
     if (bracketEnd > cursor) {
+      const consumedHeader = raw.slice(cursor, bracketEnd);
       cursor = bracketEnd;
+      if (/^\[The skills from your linked projects\b/iu.test(consumedHeader)) {
+        cursor = consumeLinkedProjectsSkillCatalog(raw, cursor, end);
+      }
       continue;
     }
 
@@ -273,6 +277,42 @@ export function stripLeadingHostPrefixes(raw: string): {
     end,
     body: cursor < end ? raw.slice(cursor, end) : "",
   };
+}
+
+function consumeLinkedProjectsSkillCatalog(
+  raw: string,
+  startCursor: number,
+  endLimit: number,
+): number {
+  let probe = startCursor;
+  while (probe < endLimit && /\s/u.test(raw[probe]!)) probe++;
+  if (!raw.slice(probe, endLimit).startsWith("## Skills from linked projects")) {
+    return startCursor;
+  }
+  const headingLineEnd = raw.indexOf("\n", probe);
+  if (headingLineEnd < 0 || headingLineEnd >= endLimit) {
+    return endLimit;
+  }
+  probe = headingLineEnd + 1;
+  while (probe < endLimit) {
+    const nextNewline = raw.indexOf("\n", probe);
+    const lineEnd = nextNewline < 0 || nextNewline > endLimit ? endLimit : nextNewline;
+    const line = raw.slice(probe, lineEnd).replace(/\r$/u, "");
+    const trimmedLine = line.trim();
+    if (
+      !trimmedLine ||
+      /^Skills from\b/u.test(trimmedLine) ||
+      trimmedLine.startsWith("These are not loaded as your skills.") ||
+      /^-\s+\S.*:\s*$/u.test(trimmedLine) ||
+      /^\s{2,}-\s+[\w.-]+:/u.test(line)
+    ) {
+      if (lineEnd >= endLimit) return endLimit;
+      probe = lineEnd + 1;
+      continue;
+    }
+    break;
+  }
+  return probe;
 }
 
 /**
@@ -337,6 +377,9 @@ export function classifyNoise(raw: string): NoiseClassification {
     candidateReceipt.startsWith(
       "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.",
     ) ||
+    /^You are working inside Orca,\s*a multi-agent IDE\.[\s\S]{0,800}?\bYour (?:task|Orca session|coordinator's Orca session) ID is:\s*(?:task_[a-z0-9]+|orca_session_id:[a-f0-9-]{36})/iu.test(
+      candidateReceipt,
+    ) ||
     (/(?:=== CLI COMMANDS ===|=== AFTER YOU SEND worker_done ===|=== SUB-DISPATCH ===)/u.test(
       candidateReceipt,
     ) &&
@@ -355,6 +398,9 @@ export function classifyNoise(raw: string): NoiseClassification {
 
   // 3. Agent mail envelopes (must start with the envelope header after host prefixes)
   if (
+    /^──── From: [^\r\n]+ \((?:worker_done|handoff|status|escalation|question|reply|task_update|check_in)\) ────(?:\r?\n|$)/iu.test(
+      candidateReceipt,
+    ) ||
     (/^──── From: [^\n]+ ────(?:\r?\n|$)/u.test(candidateReceipt) &&
       /^(?:Subject:|\[Agent mail\.|\[Reply: orca orchestration reply\b|\[Payload: |─{10,})/mu.test(
         candidateReceipt,
@@ -371,6 +417,9 @@ export function classifyNoise(raw: string): NoiseClassification {
       candidateReceipt,
     ) ||
     /^Look around: find what is waiting on your owner and suggest up to \d+ next steps\b/iu.test(
+      candidateReceipt,
+    ) ||
+    /^Continue where you left off\. Retry with the same models you were using, including for subagents\.?$/iu.test(
       candidateReceipt,
     ) ||
     /^Generate a short git branch name that summarizes the coding task described below\./iu.test(

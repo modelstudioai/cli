@@ -19,11 +19,19 @@ import {
   readPreparedState,
   writePreparedHostMessage,
 } from "../v3/recall-preprocess.ts";
-import { ownerSubmission } from "./orca-origin.ts";
+import { isOrcaDispatchedWorkerSession, ownerSubmission } from "./orca-origin.ts";
 import { originalTurn } from "../v3/origin.ts";
 import { queryBoundary } from "../v3/query-boundary.ts";
 import { recordDocument } from "../v3/originals.ts";
-import type { PctxConfig } from "../shared/index.ts";
+import {
+  isAutomatedHookPayload,
+  isAutomatedSessionEnv,
+  isAutomatedTurnText,
+  isCaptureDisabledByEnv,
+  isExcludedCapturePath,
+  isWorkerSessionDispatchText,
+  type PctxConfig,
+} from "../shared/index.ts";
 import { agentSource, access, scopeId, pathScopes, rememberObject } from "../v3/source-policy.ts";
 import { policy, hostGrant } from "../v3/host-policy.ts";
 import { targetOf } from "../v3/permissions.ts";
@@ -41,6 +49,10 @@ import {
 
 type Data = Record<string, unknown>;
 type Session = {
+  automated?: boolean;
+  automatedEventTurn?: boolean;
+  automatedLogTurn?: boolean;
+  checkedTranscriptOrigin?: boolean;
   restriction?: { binding: string; hashes: string[]; at: number };
   proposal?: { object: string; grant: string; at: number };
   initialPrompt?: string;
@@ -94,6 +106,88 @@ function citedBlock(block: Data) {
     (typeof origin === "string" &&
       /^(?:dws|dingtalk|dingdoc|alidocs|钉钉)(?:$|[.:/])/iu.test(origin))
   );
+}
+function inspectTranscriptOrigin(headChunk: string, host: string): "worker" | "human" | "pending" {
+  const lines = headChunk.split("\n");
+  // Drop a potentially truncated trailing line when headChunk hit the byte cap.
+  if (!headChunk.endsWith("\n")) lines.pop();
+  for (const rawLine of lines) {
+    const trimmedLine = rawLine.trim();
+    if (!trimmedLine) continue;
+    let parsedRow: Data;
+    try {
+      parsedRow = JSON.parse(trimmedLine) as Data;
+    } catch {
+      continue;
+    }
+    if (host === "codex") {
+      const payload = parsedRow.payload as Data | undefined;
+      if (!payload || typeof payload !== "object") continue;
+      let userBody: string | undefined;
+      if (
+        parsedRow.type === "event_msg" &&
+        payload.type === "user_message" &&
+        typeof payload.message === "string"
+      ) {
+        userBody = payload.message;
+      } else if (
+        parsedRow.type === "event_msg" &&
+        payload.type === "item_completed" &&
+        (payload.item as Data | undefined)?.type === "UserMessage"
+      ) {
+        const parts = (payload.item as Data).content;
+        if (Array.isArray(parts)) {
+          userBody = parts
+            .filter((part) => part && typeof part.text === "string")
+            .map((part) => String(part.text))
+            .join("");
+        }
+      } else if (
+        parsedRow.type === "response_item" &&
+        payload.type === "message" &&
+        payload.role === "user" &&
+        Array.isArray(payload.content)
+      ) {
+        userBody = payload.content
+          .filter((part) => part && typeof part.text === "string")
+          .map((part) => String(part.text))
+          .join("");
+      }
+      if (userBody && userBody.trim()) {
+        if (isWorkerSessionDispatchText(userBody)) return "worker";
+        // Ignore pure system/environment wrapper blocks before the first actual turn.
+        if (
+          !/^<(?:environment_context|permissions|user_instructions|system|developer)\b/iu.test(
+            userBody.trim(),
+          )
+        ) {
+          return "human";
+        }
+      }
+    } else if (
+      (host === "claude" || host === "qoder") &&
+      parsedRow.type === "user" &&
+      !parsedRow.toolUseResult &&
+      !parsedRow.isCompactSummary
+    ) {
+      const message = parsedRow.message as Data | undefined;
+      if (message?.role !== "user") continue;
+      const content = message.content;
+      const userBody =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content
+                .filter((part) => part?.type === "text" && typeof part.text === "string")
+                .map((part) => String(part.text))
+                .join("\n")
+            : "";
+      if (userBody.trim()) {
+        return isWorkerSessionDispatchText(userBody) ? "worker" : "human";
+      }
+    }
+  }
+  return "pending";
 }
 function tail(
   session: Session,
@@ -171,6 +265,30 @@ function tail(
     const anchor = (end: number) => digest(bytes(Math.max(0, end - 128), end));
     let offset = session.offset ?? 0;
     const replaced = !!session.file && (moved || session.identity !== identity);
+    if (replaced) delete session.checkedTranscriptOrigin;
+    if (!session.checkedTranscriptOrigin && stat.size > 0) {
+      const headVerdict = inspectTranscriptOrigin(
+        bytes(0, Math.min(stat.size, 262144)).toString("utf-8"),
+        host,
+      );
+      if (headVerdict === "worker") {
+        session.automated = true;
+        session.checkedTranscriptOrigin = true;
+        offset = stat.size;
+        session.pending = false;
+        Object.assign(session, {
+          file: path,
+          offset,
+          identity,
+          anchor: anchor(offset),
+          enabled: false,
+        });
+        return;
+      }
+      if (headVerdict === "human") {
+        session.checkedTranscriptOrigin = true;
+      }
+    }
     const continuous = offset <= stat.size && session.anchor === anchor(offset);
     if (
       codex &&
@@ -309,11 +427,13 @@ function tail(
               delete session.completion;
               if (typeof explicit !== "string" || !explicit) {
                 delete session.logTurn;
+                delete session.automatedLogTurn;
                 continue;
               }
               if (session.logTurn !== explicit) {
                 delete session.logUser;
                 delete session.logFinal;
+                delete session.automatedLogTurn;
               }
               session.logTurn = explicit;
               continue;
@@ -323,6 +443,7 @@ function tail(
               delete session.completion;
               delete session.logTurn;
               delete session.logUser;
+              delete session.automatedLogTurn;
               continue;
             }
             if (event && payload.type === "task_complete") {
@@ -414,8 +535,35 @@ function tail(
               role = "assistant";
               body = payload.last_agent_message;
             } else continue;
+            if (typeof body !== "string") continue;
+            if (role === "user" && isWorkerSessionDispatchText(body)) {
+              session.automated = true;
+              delete session.unmatched;
+              delete session.completion;
+              delete session.logTurn;
+              delete session.logUser;
+              delete session.automatedLogTurn;
+              offset = stat.size;
+              start = 0;
+              session.skip = false;
+              break;
+            }
+            if (role === "user" && (isAutomatedTurnText(body) || classifyNoise(body).traceOnly)) {
+              session.automatedLogTurn = true;
+              session.logFinal = true;
+              if (typeof turn === "string" && turn) session.logTurn = turn;
+              continue;
+            }
             if (
-              typeof body !== "string" ||
+              role === "assistant" &&
+              (session.automatedLogTurn ||
+                isAutomatedTurnText(body) ||
+                classifyNoise(body).traceOnly)
+            ) {
+              session.logFinal = true;
+              continue;
+            }
+            if (
               injected(originalTurn(body)) ||
               hardRestriction(body) ||
               externalChatReference(body) ||
@@ -474,6 +622,36 @@ function tail(
             if (citedBlock(message) || citedBlock(row)) continue;
             const content = message.content;
             const version = typeof row.uuid === "string" ? keyOf(row.uuid) : keyOf(line);
+            const rawVisibleText =
+              typeof content === "string"
+                ? content
+                : Array.isArray(content)
+                  ? content
+                      .filter((part) => part?.type === "text" && typeof part.text === "string")
+                      .map((part) => String(part.text))
+                      .join("\n")
+                  : "";
+            if (row.type === "user") {
+              if (isWorkerSessionDispatchText(rawVisibleText)) {
+                session.automated = true;
+                delete session.automatedLogTurn;
+                offset = stat.size;
+                start = 0;
+                session.skip = false;
+                break;
+              }
+              if (isAutomatedTurnText(rawVisibleText) || classifyNoise(rawVisibleText).traceOnly) {
+                session.automatedLogTurn = true;
+                continue;
+              }
+              delete session.automatedLogTurn;
+            } else if (
+              session.automatedLogTurn ||
+              isAutomatedTurnText(rawVisibleText) ||
+              classifyNoise(rawVisibleText).traceOnly
+            ) {
+              continue;
+            }
             if (typeof content === "string" && (host === "claude" || row.type === "user")) {
               session.verifiedLog = true;
               save(row.type, content, version);
@@ -574,6 +752,9 @@ export function receive(
   working = process.cwd(),
   deferRecall = false,
 ) {
+  if (isCaptureDisabledByEnv() || isAutomatedSessionEnv() || isAutomatedHookPayload(input)) {
+    return;
+  }
   return store.atomic(() => {
     const install = store.get<Install>("hostInstall", host);
     const id =
@@ -626,6 +807,18 @@ export function receive(
       )
     )
       return;
+    if (
+      isExcludedCapturePath(cwd, cfg, { storeHome: store.home }) ||
+      (Array.isArray(roots) &&
+        roots.some(
+          (rootEntry) =>
+            typeof rootEntry === "string" &&
+            isAbsolute(rootEntry) &&
+            isExcludedCapturePath(rootEntry, cfg, { storeHome: store.home }),
+        ))
+    ) {
+      return;
+    }
     const start =
       host === "cursor"
         ? event === "sessionStart"
@@ -633,6 +826,17 @@ export function receive(
     const key = keyOf(host, binding, id, cfg.v3?.epoch, store.get("hostGeneration", host));
     const prior = store.get<Session>("hostSession", key);
     if ((!prior && !start) || (prior && prior.cwd !== cwd)) return;
+    if (prior?.automated) return;
+    const rawEventInput = host === "antigravity" ? input.lastUserInput : input.prompt;
+    if (
+      isWorkerSessionDispatchText(rawEventInput) ||
+      (!prior && start && isOrcaDispatchedWorkerSession(host, id))
+    ) {
+      if (prior) {
+        store.put("hostSession", key, { cwd, since: prior.since, automated: true });
+      }
+      return;
+    }
     const submit = ["beforeSubmitPrompt", "UserPromptSubmit", "PreInvocation"].includes(event);
     if (input.private || input.scope === "private" || cfg.scopes.default === "private") {
       if (submit) recordSkip(store, host, "privacy");
@@ -737,6 +941,10 @@ export function receive(
         return;
       if (
         !text.trim() ||
+        session.automated ||
+        isAutomatedTurnText(raw) ||
+        classifyNoise(raw).traceOnly ||
+        classifyNoise(text).traceOnly ||
         /<(?:system|developer|instructions|tool_result|environment_context|pctx_bootstrap)|^# AGENTS.md/iu.test(
           text,
         )
@@ -980,23 +1188,46 @@ export function receive(
       const envelope = typeof raw === "string" && raw.trimStart().startsWith("────");
       if (agy && event === "Stop" && input.fullyIdle !== false && session.agyInput === keyOf(raw))
         session.agyClosed = true;
-      const prompt = agy
-        ? ((start && !prior) || event === "PreInvocation") &&
-          question &&
-          (asksForKnowledge(question) ||
-            (!start && !envelope && session.initialPrompt !== keyOf(raw)))
-          ? question
-          : undefined
+      const rawCandidatePrompt = agy
+        ? raw
         : event === (cursor ? "beforeSubmitPrompt" : "UserPromptSubmit")
           ? input.prompt
           : undefined;
-      const reply = cursor
-        ? event === "afterAgentResponse"
-          ? input.text
-          : undefined
-        : !agy && event === "Stop"
-          ? input.last_assistant_message
-          : undefined;
+      const isAgyQuestionEnvelope = Boolean(agy && envelope && question);
+      const isAutomatedEventInput =
+        typeof rawCandidatePrompt === "string" &&
+        rawCandidatePrompt.trim().length > 0 &&
+        !isAgyQuestionEnvelope &&
+        (isAutomatedTurnText(rawCandidatePrompt) || classifyNoise(rawCandidatePrompt).traceOnly);
+      if (isAutomatedEventInput) {
+        session.automatedEventTurn = true;
+        delete session.turn;
+        delete session.proposal;
+      }
+      const prompt = isAutomatedEventInput
+        ? undefined
+        : agy
+          ? ((start && !prior) || event === "PreInvocation") &&
+            question &&
+            (asksForKnowledge(question) ||
+              (!start && !envelope && session.initialPrompt !== keyOf(raw)))
+            ? question
+            : undefined
+          : event === (cursor ? "beforeSubmitPrompt" : "UserPromptSubmit")
+            ? input.prompt
+            : undefined;
+      const reply = session.automatedEventTurn
+        ? undefined
+        : cursor
+          ? event === "afterAgentResponse"
+            ? input.text
+            : undefined
+          : !agy && event === "Stop"
+            ? input.last_assistant_message
+            : undefined;
+      if (typeof prompt === "string" && prompt.trim()) {
+        delete session.automatedEventTurn;
+      }
       const turn = input.generation_id ?? input.turn_id ?? input.prompt_id;
       const waitingForPrompt =
         codex &&
@@ -1095,6 +1326,10 @@ export function receive(
           tail(session, install, host, id, file, accessHost.chat, save, (text) =>
             store.hasDwsRevision(digest(text.trim())),
           );
+          if (session.automated) {
+            store.put("hostSession", key, { cwd, since: session.since, automated: true });
+            return;
+          }
           if (codex) {
             delete session.delayed;
             if (waitingForPrompt && store.get("codexTurn", keyOf(key, "user", turn))) {

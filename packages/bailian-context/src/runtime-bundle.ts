@@ -18,7 +18,7 @@ import { prepareRecall, recordFollowUpLookup, report } from "./v3/recall.ts";
 import { recordMaterial, readMaterials } from "./v3/recall-material.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
 import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
-import { ContextError } from "./shared/index.ts";
+import { assertEvalIsolation, ContextError, isCaptureDisabledByEnv } from "./shared/index.ts";
 import { Archive, type ArchiveOptions } from "./v3/runtime.ts";
 import { PctxMeter } from "./v3/meter.ts";
 import { automation } from "./v3/permissions.ts";
@@ -66,6 +66,7 @@ import { budgetTransport } from "./v3/budget.ts";
 export function createRuntimeBundle(options: RuntimeBundleOptions = {}): RuntimeBundle {
   const engine = new ContextEngine({ home: options.home });
   const initial = engine.getConfig();
+  assertEvalIsolation({ targetHome: engine.stateStore.paths.home, config: initial });
   const scope = initial.v3;
   const writable = scope?.mode === "shadow";
   const getAuth = () => resolveBailianAuth(engine.getConfig(), options.blConfigPath);
@@ -147,6 +148,7 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     : undefined;
   if (archive)
     engine.allowCapture = (kind, host) =>
+      !(host && isCaptureDisabledByEnv()) &&
       archive.registry.scopeValid() &&
       access(archive.store, kind === "wiki" ? "wiki" : host ? agentSource(host) : "daily")
         .collect &&
