@@ -74,8 +74,12 @@ describe("e2e: knowledge kb delete", () => {
       error: {
         code: 7,
         type: "requires_confirmation",
-        target: { base_url: null, resource_id: "idx_test" },
-        notices: [{ code: "MODEL_WORKSPACE_ID_DEPRECATED" }],
+        target: {
+          base_url: "https://ws_test.cn-beijing.maas.aliyuncs.com",
+          api_key_source: "flag",
+          resource_id: "idx_test",
+        },
+        notices: [{ code: "LEGACY_WORKSPACE_ENDPOINT" }],
         hint: expect.stringContaining("--yes"),
       },
     });

@@ -290,7 +290,7 @@ export function assertRequiredFlags(
   }
 }
 
-/** CLI and in-process tools must discard retired options before validation or auth. */
+/** Retired options never enter the command flags or Console scope. */
 export function splitCommandFlags(
   parsed: Record<string, unknown>,
   credentials: FlagsDef,
@@ -299,11 +299,14 @@ export function splitCommandFlags(
   const globalFlags: Record<string, unknown> = {};
   const ownFlags: Record<string, unknown> = {};
   const warnings: OutputDiagnostic[] = [];
+  let legacyWorkspaceFlag: string | undefined;
   for (const [key, value] of Object.entries(parsed)) {
     if (Object.hasOwn(GLOBAL_FLAGS, key) || Object.hasOwn(credentials, key)) {
       globalFlags[key] = value;
     } else if (Object.hasOwn(commandFlags, key)) {
       const flag = commandFlags[key]!;
+      if (flag.type === "string" && flag.legacyWorkspace && typeof value === "string")
+        legacyWorkspaceFlag = value;
       if (flag.type !== "switch" && flag.ignoredWarningCode) {
         warnings.push({ code: flag.ignoredWarningCode, message: flag.description });
       } else {
@@ -313,6 +316,7 @@ export function splitCommandFlags(
   }
   return {
     globalFlags: globalFlags as Partial<SourceFlags>,
+    legacyWorkspaceFlag,
     ownFlags: ownFlags as ParsedFlags<FlagsDef>,
     warnings,
   };

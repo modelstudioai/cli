@@ -14,6 +14,7 @@ export {
   resolveModelConnectionProvenance,
   isModelConnectionSourceMismatch,
   legacyModelWorkspaceId,
+  withLegacyModelWorkspace,
 } from "./resolver.ts";
 export { makeAuthStore, type AuthStore, type AuthPersistPatch } from "./store.ts";
 export {

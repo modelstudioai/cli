@@ -156,6 +156,7 @@ export async function invokeCommandInProcess(
     globalFlags,
     ownFlags,
     warnings: flagWarnings,
+    legacyWorkspaceFlag,
   } = splitCommandFlags(parsedFlags, credDefs, command.flags);
   const invalid = await command.validate?.(ownFlags);
   if (invalid) {
@@ -203,6 +204,7 @@ export async function invokeCommandInProcess(
     command,
     flags: ownFlags,
     flagWarnings,
+    legacyWorkspaceFlag,
     positionals: options.positionals ?? {},
     confirmed: true,
     localize,

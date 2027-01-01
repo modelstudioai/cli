@@ -388,6 +388,8 @@ Pass ordinary keys with `--api-key` and `--base-url` together. For scripts, set 
 
 **Upgrading an older Profile** — Commands that previously used a workspace, including Knowledge and Memory, can reuse a saved ordinary key with a missing URL or an old public default. They prefer the key’s bound endpoint, then derive an endpoint from the same Profile’s `workspace_id`. The CLI reports the compatibility address and keeps your settings unchanged. A key alone still uses regional trial. Save the key’s workspace Base URL to pin the destination.
 
+**Older scripts** — Commands that previously selected a workspace still accept `--api-key` with `--workspace-id`, or `DASHSCOPE_API_KEY` with `BAILIAN_WORKSPACE_ID`. The CLI derives the endpoint from the command’s region, defaulting to Beijing. Replace the ID with a Base URL from the same source, especially for other regions. Ordinary chat and login still require a URL with an ordinary key.
+
 In `bl config show`, `base_url` is the stored value and `effective_base_url` is the general model endpoint, or `null` for incomplete credentials. Check the command’s migration notice for the actual workspace endpoint. Requests never retry on another gateway.
 
 Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` to see a Session's lifetime totals. Omit `--base-url` to use the endpoint saved with your key. Use `bl managed-agent usage trend --help` for workspace and Agent trends.

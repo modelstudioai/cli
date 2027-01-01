@@ -68,10 +68,19 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
 }
 
 /** Only the old workspace commands may recover a destination from the Key's own source. */
-export function legacyModelWorkspaceId(sources: ResolutionSources): string | undefined {
+export function legacyModelWorkspaceId(
+  sources: ResolutionSources,
+  workspaceFlag?: string,
+): string | undefined {
   const { flags, env, file } = sources;
-  if (flags.baseUrl !== undefined || env.DASHSCOPE_BASE_URL?.trim()) return;
-  if (flags.apiKey !== undefined || env.DASHSCOPE_API_KEY?.trim()) return;
+  if (env.DASHSCOPE_BASE_URL?.trim()) return;
+  const key = flags.apiKey ?? env.DASHSCOPE_API_KEY?.trim();
+  if (key) {
+    if (getApiKeyLoginKind(key) !== "ordinary") return;
+    if (flags.apiKey) return flags.baseUrl === undefined ? workspaceFlag?.trim() : undefined;
+    return env.BAILIAN_WORKSPACE_ID?.trim();
+  }
+  if (flags.baseUrl !== undefined) return;
   if (!file.api_key || getApiKeyLoginKind(file.api_key) === "token-plan") return;
   if (Object.hasOwn(file, "base_url")) {
     // Older login versions persisted public defaults. Never reinterpret a proxy or invalid URL.
@@ -80,6 +89,33 @@ export function legacyModelWorkspaceId(sources: ResolutionSources): string | und
     return; // Normal resolution already uses the registered endpoint.
   }
   return file._model_key_origin?.workspaceId ?? file.workspace_id?.trim();
+}
+
+/** Materialize a script's same-source pair locally, before normal credential validation. */
+export function withLegacyModelWorkspace(
+  sources: ResolutionSources,
+  legacyWorkspaceId: string,
+): ResolutionSources {
+  const selected = { ...sources, legacyWorkspaceId };
+  const source = resolveApiKeySource(sources);
+  if (source === "flag" || source === "env") {
+    // A local Profile may belong to a different account, including its region and proxy.
+    const baseUrl = resolveGatewayOrigin({
+      workspaceId: legacyWorkspaceId,
+      region: sources.modelRegion,
+    });
+    if (source === "flag") selected.flags = { ...sources.flags, baseUrl };
+    else {
+      // Generated follow-up commands pin the endpoint. Only fold an identical origin
+      // into the environment pair. A different override still requires an explicit pair.
+      if (sources.flags.baseUrl !== undefined) {
+        if (sources.flags.baseUrl !== baseUrl.toLowerCase()) return sources;
+        selected.flags = { ...sources.flags, baseUrl: undefined };
+      }
+      selected.env = { ...sources.env, DASHSCOPE_BASE_URL: baseUrl };
+    }
+  }
+  return selected;
 }
 
 /**
@@ -99,7 +135,8 @@ export function resolveModelBaseUrlState(
   const { flags, env, file } = sources;
   const endpoint = configuredModelEndpoint(sources);
   if (endpoint && !endpoint.url) throw new InvalidModelBaseUrlError();
-  const configuredBaseUrl = sources.legacyWorkspaceId ? undefined : endpoint?.url;
+  const configuredBaseUrl =
+    sources.legacyWorkspaceId && endpoint?.source === "config" ? undefined : endpoint?.url;
   const bound = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() ? undefined : file._model_key_origin;
   const key = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() || file.api_key;
   const plan =

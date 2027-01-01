@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { runCommandInProcess } from "./helpers.ts";
 import {
   CONNECTOR_ROUTES,
+  KNOWLEDGE_INIT_ROUTES,
   KNOWLEDGE_KB_DELETE_ROUTES,
   KNOWLEDGE_SEARCH_ROUTES,
   MEMORY_SEARCH_ROUTES,
@@ -54,6 +55,153 @@ async function run(
 }
 
 const search = ["knowledge", "search", "--query", "test", "--agent-id", "aid_test", "--dry-run"];
+const scriptEndpoint = "https://ws-script.cn-beijing.maas.aliyuncs.com";
+const scriptFlags = ["--api-key", "sk-script", "--workspace-id", "ws-script"];
+const scriptEnv = { DASHSCOPE_API_KEY: "sk-script", BAILIAN_WORKSPACE_ID: "ws-script" };
+
+test("old command-line and environment pairs ignore unrelated saved endpoints and Console regions", async () => {
+  for (const base_url of [
+    "https://proxy.example.test",
+    "https://dashscope-intl.aliyuncs.com",
+    "invalid",
+  ]) {
+    const saved = { ...profile, base_url, console_region: "ap-southeast-1" };
+    for (const result of [
+      await run(KNOWLEDGE_SEARCH_ROUTES, [...search, ...scriptFlags], saved, {
+        BAILIAN_WORKSPACE_ID: "ws-other",
+      }),
+      await run(KNOWLEDGE_SEARCH_ROUTES, search, saved, scriptEnv),
+    ]) {
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain(scriptEndpoint);
+      expect(result.stderr.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(result.stderr).warning.code).toBe("LEGACY_WORKSPACE_ENDPOINT");
+      expect(result.stderr).toContain(scriptEndpoint);
+      expect(result.stderr + result.stdout).not.toMatch(
+        /sk-script|ws-other|ws-profile|proxy\.example/,
+      );
+    }
+  }
+});
+
+test("temporary workspace hints tell scripts how to migrate the matching source", async () => {
+  const byFlag = await run(KNOWLEDGE_SEARCH_ROUTES, [...search, ...scriptFlags], {});
+  const byEnv = await run(KNOWLEDGE_SEARCH_ROUTES, search, {}, scriptEnv);
+  expect(byFlag.stderr).toContain("--base-url");
+  expect(byFlag.stderr).not.toContain("DASHSCOPE_BASE_URL");
+  expect(byEnv.stderr).toContain("DASHSCOPE_BASE_URL");
+  expect(byEnv.stderr).not.toContain("--base-url");
+});
+
+test("the workspace URL pinned in knowledge follow-ups must match the legacy environment pair", async () => {
+  const suggested = [...search, "--config", "default", "--base-url", scriptEndpoint];
+  const result = await run(KNOWLEDGE_SEARCH_ROUTES, suggested, profile, scriptEnv);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toContain(scriptEndpoint);
+  expect(result.stderr).not.toMatch(/sk-script|API_KEY_BASE_URL_SOURCE_MISMATCH/);
+  const conflict = await run(
+    KNOWLEDGE_INIT_ROUTES,
+    ["knowledge", "init", "--workspace-id", "ws-unrelated", "--dry-run"],
+    profile,
+    scriptEnv,
+  );
+  expect(conflict.exitCode, conflict.stderr).toBe(2);
+  expect(conflict.stderr).toMatch(/conflicts|不一致/);
+});
+
+test("an unknown key format is never routed to a generated public hostname", async () => {
+  const result = await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, {
+    ...scriptEnv,
+    DASHSCOPE_API_KEY: "proxy-secret",
+  });
+  expect(result.exitCode, result.stderr).toBe(3);
+  expect(result.stderr).not.toMatch(/LEGACY_WORKSPACE_ENDPOINT|proxy-secret/);
+});
+
+test("explicit URLs take priority and workspace-only hints never select a different account", async () => {
+  const explicit = "https://ws-explicit.ap-southeast-1.maas.aliyuncs.com";
+  for (const result of [
+    await run(
+      KNOWLEDGE_SEARCH_ROUTES,
+      [...search, ...scriptFlags, "--base-url", explicit],
+      profile,
+    ),
+    await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, {
+      ...scriptEnv,
+      DASHSCOPE_BASE_URL: explicit,
+    }),
+  ]) {
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain(explicit);
+    expect(result.stderr).not.toContain("LEGACY_WORKSPACE_ENDPOINT");
+  }
+  for (const result of [
+    await run(KNOWLEDGE_SEARCH_ROUTES, [...search, "--api-key", "sk-script"], profile, {
+      BAILIAN_WORKSPACE_ID: "ws-script",
+    }),
+    await run(KNOWLEDGE_SEARCH_ROUTES, [...search, "--workspace-id", "ws-script"], profile, {
+      DASHSCOPE_API_KEY: "sk-script",
+    }),
+    await run(KNOWLEDGE_SEARCH_ROUTES, [...search, ...scriptFlags], profile, {
+      DASHSCOPE_BASE_URL: explicit,
+    }),
+    await run(KNOWLEDGE_SEARCH_ROUTES, [...search, "--base-url", explicit], profile, scriptEnv),
+  ]) {
+    expect(result.exitCode, result.stderr).toBe(3);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).not.toMatch(/LEGACY_WORKSPACE_ENDPOINT|sk-script/);
+  }
+});
+
+test("legacy script compatibility is limited to ordinary keys on eligible commands and modes", async () => {
+  const args = ["text", "chat", "--message", "test", "--model", "qwen-plus", "--dry-run"];
+  for (const result of [
+    await run(TEXT_CHAT_ROUTES, [...args, ...scriptFlags], profile),
+    await run(TEXT_CHAT_ROUTES, args, profile, scriptEnv),
+  ]) {
+    expect(result.exitCode, result.stderr).toBe(3);
+    expect(result.stderr).not.toContain("LEGACY_WORKSPACE_ENDPOINT");
+  }
+  const prime = await run(TEXT_CHAT_ROUTES, [...args, "--prime", ...scriptFlags], profile);
+  expect(prime.exitCode, prime.stderr).toBe(0);
+  expect(prime.stdout).toContain(scriptEndpoint);
+  for (const result of [
+    await run(
+      KNOWLEDGE_SEARCH_ROUTES,
+      [...search, "--api-key", "sk-sp-plan", "--workspace-id", "ws-script"],
+      profile,
+    ),
+    await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, {
+      ...scriptEnv,
+      DASHSCOPE_API_KEY: "sk-sp-plan",
+    }),
+  ]) {
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain("https://token-plan.cn-beijing.maas.aliyuncs.com");
+    expect(result.stderr).not.toContain("LEGACY_WORKSPACE_ENDPOINT");
+  }
+});
+
+test("script workspace validation rejects invalid and reserved endpoint labels", async () => {
+  for (const invalid of ["ws.example/path", "trial", "token-plan"]) {
+    for (const result of [
+      await run(
+        KNOWLEDGE_SEARCH_ROUTES,
+        [...search, "--api-key", "sk-script", "--workspace-id", invalid],
+        profile,
+      ),
+      await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, {
+        ...scriptEnv,
+        BAILIAN_WORKSPACE_ID: invalid,
+      }),
+    ]) {
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).not.toMatch(/LEGACY_WORKSPACE_ENDPOINT|sk-script/);
+    }
+  }
+});
+
 test.each([
   [KNOWLEDGE_SEARCH_ROUTES, search],
   [
@@ -159,6 +307,17 @@ test("pre-release derives only from its own profile and applies the host rewrite
   const result = await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, { BAILIAN_PRE: "1" });
   expect(result.exitCode, result.stderr).toBe(0);
   expect(result.stdout).toContain("https://ws-pre.cn-beijing.pre-maas.aliyuncs.com/");
+  const byFlag = await run(KNOWLEDGE_SEARCH_ROUTES, [...search, ...scriptFlags], profile, {
+    BAILIAN_PRE: "1",
+  });
+  expect(byFlag.exitCode, byFlag.stderr).toBe(0);
+  expect(byFlag.stdout).toContain("https://ws-script.cn-beijing.pre-maas.aliyuncs.com/");
+  const byEnv = await run(KNOWLEDGE_SEARCH_ROUTES, search, profile, {
+    ...scriptEnv,
+    BAILIAN_PRE: "1",
+  });
+  expect(byEnv.exitCode, byEnv.stderr).toBe(3);
+  expect(byEnv.stderr).not.toContain("LEGACY_WORKSPACE_ENDPOINT");
   expect(readFileSync(path, "utf8")).toBe(original);
 });
 
@@ -222,22 +381,22 @@ test("doctor ask can use its previous decision endpoint without changing credent
 });
 
 test("a legacy workspace uses the service region when no endpoint is stored", async () => {
-  const result = await run(
-    DECISION_ROUTES,
-    [
-      "decision",
-      "--region",
-      "ap-southeast-1",
-      "--state",
-      "x",
-      "--questions",
-      JSON.stringify({ refund: { type: "noul", instructions: "Refund?" } }),
-      "--dry-run",
-    ],
-    profile,
-  );
+  const args = [
+    "decision",
+    "--region",
+    "ap-southeast-1",
+    "--state",
+    "x",
+    "--questions",
+    JSON.stringify({ refund: { type: "noul", instructions: "Refund?" } }),
+    "--dry-run",
+  ];
+  const result = await run(DECISION_ROUTES, args, profile);
   expect(result.exitCode, result.stderr).toBe(0);
   expect(result.stdout).toContain("https://ws-profile.ap-southeast-1.maas.aliyuncs.com/");
+  const script = await run(DECISION_ROUTES, [...args, ...scriptFlags], profile);
+  expect(script.exitCode, script.stderr).toBe(0);
+  expect(script.stdout).toContain("https://ws-script.ap-southeast-1.maas.aliyuncs.com/");
 });
 
 test("compatibility follows the selected Profile, never a different account's environment", async () => {

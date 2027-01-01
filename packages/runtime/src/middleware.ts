@@ -31,6 +31,7 @@ import {
   ensureModelApiKey,
   isModelConnectionSourceMismatch,
   legacyModelWorkspaceId,
+  withLegacyModelWorkspace,
   resolveApiKey,
   resolveConsole,
   createOpenApiCredentialProvider,
@@ -86,6 +87,8 @@ export interface RunContext {
   flags: ParsedFlags<FlagsDef>;
   /** Hold warnings for the confirmation envelope until auth and preparation succeed. */
   flagWarnings?: readonly OutputDiagnostic[];
+  /** Explicit old script option, isolated from the Console workspace and saved Profile. */
+  legacyWorkspaceFlag?: string;
   /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
   positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
@@ -157,12 +160,13 @@ function connectionWarning(ctx: RunContext, warning: OutputDiagnostic): void {
   } else ctx.output.warning(warning);
 }
 
-function legacyWorkspaceNotice(baseUrl: string): OutputDiagnostic {
+function legacyWorkspaceNotice(baseUrl: string, source?: CredentialSource): OutputDiagnostic {
+  const option = source === "env" ? "DASHSCOPE_BASE_URL" : "--base-url";
   return {
     code: "LEGACY_WORKSPACE_ENDPOINT",
     message: {
-      "en-US": `Using ${baseUrl} from the legacy workspace configuration. Save the workspace Base URL or pass --base-url explicitly.`,
-      "zh-CN": `本次按旧配置使用工作空间专属地址 ${baseUrl}。请更新配置中的 Base URL，或通过 --base-url 显式指定。`,
+      "en-US": `Using ${baseUrl} from the legacy workspace ID. Set ${option} to this address for future requests.`,
+      "zh-CN": `本次按工作空间 ID 使用专属地址 ${baseUrl}。请将 ${option} 设置为该地址。`,
     },
   };
 }
@@ -288,13 +292,20 @@ function selectLocalApiKeyTarget(ctx: RunContext) {
   }
   if (command.modelRegion)
     selection.sources = { ...selection.sources, modelRegion: command.modelRegion(ctx.flags) };
-  const legacyWorkspaceId = !fixedOrigin && legacyModelWorkspaceId(selection.sources);
+  const legacyWorkspaceId =
+    !fixedOrigin && legacyModelWorkspaceId(selection.sources, ctx.legacyWorkspaceFlag);
   if (legacyWorkspaceId) {
     const enabled =
       typeof command.legacyWorkspace === "function"
         ? command.legacyWorkspace(ctx)
         : (command.legacyWorkspace ?? command.flags?.workspaceId?.legacyWorkspace);
-    if (enabled) selection.sources = { ...selection.sources, legacyWorkspaceId };
+    if (enabled) {
+      selection.sources = withLegacyModelWorkspace(selection.sources, legacyWorkspaceId);
+      // The endpoint notice replaces "ignored" only when this exact flag supplied the address.
+      const ignored = command.flags?.workspaceId?.ignoredWarningCode;
+      if (ignored && sources.flags.apiKey && ctx.legacyWorkspaceFlag)
+        ctx.flagWarnings = ctx.flagWarnings?.filter(({ code }) => code !== ignored);
+    }
   }
   return { fixedOrigin, selection, apiKeyRequirement };
 }
@@ -559,7 +570,7 @@ async function resolveCommandAuth(ctx: RunContext): Promise<void> {
       );
     }
     if (apiSources.legacyWorkspaceId && modelEndpoint.baseUrl) {
-      connectionWarning(ctx, legacyWorkspaceNotice(modelEndpoint.baseUrl));
+      connectionWarning(ctx, legacyWorkspaceNotice(modelEndpoint.baseUrl, cred?.source));
       ctx.setRecoveryConfigName?.(apiSources.configName ?? "default", apiSources);
     }
     // A diagnostic must never pay for a credential it is only probing: under
@@ -827,7 +838,7 @@ export const confirmationStage: Middleware = async (ctx, next) => {
   const target = confirmationTarget(ctx, selection?.sources, local?.fixedOrigin);
   const warnings = [...(ctx.flagWarnings ?? [])];
   if (selection?.sources.legacyWorkspaceId && target?.base_url)
-    warnings.push(legacyWorkspaceNotice(target.base_url));
+    warnings.push(legacyWorkspaceNotice(target.base_url, target.api_key_source));
   if (selection?.fallbackFrom)
     warnings.push(apiKeyFallbackNotice(ctx, selection.fallbackFrom, !!local?.fixedOrigin));
   throw new ConfirmationRequiredError({

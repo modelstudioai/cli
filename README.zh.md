@@ -387,6 +387,8 @@ bl auth login --api-key "sk-sp-..."
 
 **旧配置升级**　知识库、记忆库等原先按空间选址的命令，遇到未填地址或保存了旧公共地址的普通 Key 时，优先使用 Key 绑定的专属地址，其次使用同一 Profile 的 `workspace_id` 推导专属地址。CLI 会提示迁移，保留原配置。只存普通 Key 时沿用地域 trial。要固定地址，请在配置中保存与 Key 配套的专属地址。
 
+**旧脚本**　原先按空间选址的命令仍接受同一次传入的 `--api-key` 和 `--workspace-id`，或同时设置的 `DASHSCOPE_API_KEY` 和 `BAILIAN_WORKSPACE_ID`。CLI 按命令指定的地域生成专属地址，默认北京。建议将空间 ID 换成同一来源的 Base URL，其他地域请明确指定地址。普通对话和登录仍需要 Key 和 Base URL。
+
 `bl config show` 的 `base_url` 是保存值，`effective_base_url` 是通用模型地址，凭证不全时为 `null`。兼容场景以命令提示的地址为准。请求失败后不会切换网关重试。
 
 托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --base-url <workspace-endpoint> --dimension session --session-id <id>` 查询单个 Session 的累计用量。省略 `--base-url` 时沿用与 Key 一起保存的地址。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。

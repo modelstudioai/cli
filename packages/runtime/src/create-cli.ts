@@ -368,7 +368,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
       case "run": {
         const { parsedFlags } = res;
-        const { globalFlags, ownFlags, warnings } = splitCommandFlags(
+        const { globalFlags, ownFlags, warnings, legacyWorkspaceFlag } = splitCommandFlags(
           parsedFlags,
           credentialFlagDefs(res.command),
           res.command.flags,
@@ -430,6 +430,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
           flags: ownFlags,
           flagWarnings: warnings,
+          legacyWorkspaceFlag,
           positionals: res.positionals,
           confirmed: parsedFlags.yes === true,
           localize,
