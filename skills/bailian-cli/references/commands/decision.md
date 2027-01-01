@@ -34,7 +34,7 @@ Index: [index.md](index.md)
 | `--questions <json>`                    | string | no       | Question table JSON, keyed by question ID                                                                                                       |
 | `--questions-file <path>`               | string | no       | Read the question table from a JSON file ({...} or {"questions":{...}})                                                                         |
 | `--request-file <path>`                 | string | no       | Full request JSON {state, questions}; label/target are stripped                                                                                 |
-| `--workspace-id <id>`                   | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                          |
+| `--workspace-id <id>`                   | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.                                                                      |
 | `--region <cn-beijing\|ap-southeast-1>` | string | no       | A configured Base URL takes precedence. This region (cn-beijing, ap-southeast-1) only sets the default endpoint. Use --base-url to override it. |
 | `--api-key <key>`                       | string | no       | API key                                                                                                                                         |
 | `--base-url <url>`                      | string | no       | API base URL                                                                                                                                    |

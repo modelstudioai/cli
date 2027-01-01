@@ -25,23 +25,23 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                                                                 | Type   | Required | Description                                                                            |
-| -------------------------------------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                                                | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--page <n>`                                                         | number | no       | Page number (default: 1)                                                               |
-| `--page-size <n>`                                                    | number | no       | Results per page (default: 20)                                                         |
-| `--risk-level <high\|medium\|low>`                                   | string | no       | Filter by risk level: high, medium, low                                                |
-| `--risk-name <text>`                                                 | string | no       | Filter by risk name                                                                    |
-| `--status <status>`                                                  | string | no       | Filter by handling status                                                              |
-| `--status-list <status>`                                             | array  | no       | Filter by multiple statuses (repeatable)                                               |
-| `--app-name <name>`                                                  | string | no       | Filter by application name                                                             |
-| `--asset-type <agent\|tool\|skill\|knowledge_base\|memory\|channel>` | string | no       | Filter by asset type: agent, tool, skill, knowledge_base, memory, channel              |
-| `--vendor <vendor>`                                                  | string | no       | Filter by vendor                                                                       |
-| `--order-by <field>`                                                 | string | no       | Sort field (default: check_time)                                                       |
-| `--order <asc\|desc>`                                                | string | no       | Sort direction: asc, desc (default: desc)                                              |
-| `--lang <zh\|en>`                                                    | string | no       | Response language: zh, en                                                              |
-| `--api-key <key>`                                                    | string | no       | API key                                                                                |
-| `--base-url <url>`                                                   | string | no       | API base URL                                                                           |
+| Flag                                                                 | Type   | Required | Description                                                                |
+| -------------------------------------------------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>`                                                | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--page <n>`                                                         | number | no       | Page number (default: 1)                                                   |
+| `--page-size <n>`                                                    | number | no       | Results per page (default: 20)                                             |
+| `--risk-level <high\|medium\|low>`                                   | string | no       | Filter by risk level: high, medium, low                                    |
+| `--risk-name <text>`                                                 | string | no       | Filter by risk name                                                        |
+| `--status <status>`                                                  | string | no       | Filter by handling status                                                  |
+| `--status-list <status>`                                             | array  | no       | Filter by multiple statuses (repeatable)                                   |
+| `--app-name <name>`                                                  | string | no       | Filter by application name                                                 |
+| `--asset-type <agent\|tool\|skill\|knowledge_base\|memory\|channel>` | string | no       | Filter by asset type: agent, tool, skill, knowledge_base, memory, channel  |
+| `--vendor <vendor>`                                                  | string | no       | Filter by vendor                                                           |
+| `--order-by <field>`                                                 | string | no       | Sort field (default: check_time)                                           |
+| `--order <asc\|desc>`                                                | string | no       | Sort direction: asc, desc (default: desc)                                  |
+| `--lang <zh\|en>`                                                    | string | no       | Response language: zh, en                                                  |
+| `--api-key <key>`                                                    | string | no       | API key                                                                    |
+| `--base-url <url>`                                                   | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -78,11 +78,11 @@ bl agents security alerts --status-list unhandled --status-list handling
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 

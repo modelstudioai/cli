@@ -261,8 +261,10 @@ describe("e2e: managed-agent usage", () => {
       BAILIAN_CONFIG_DIR: directory,
     });
     expect(english.stderr).toContain("Authentication: API Key");
-    expect(english.stderr).toContain("deprecated and ignored");
-    expect(chinese.stderr).toContain("传入的值会被忽略");
+    expect(english.stderr).toContain("deprecated");
+    expect(english.stderr).not.toContain("deprecated and ignored");
+    expect(chinese.stderr).toContain("已废弃");
+    expect(chinese.stderr).not.toContain("传入的值会被忽略");
     expect(english.stderr).toContain("--base-url");
     expect(english.stderr).not.toContain("--workspace-id ws-example");
     expect(chinese.stderr).toContain("鉴权方式：");

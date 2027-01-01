@@ -20,9 +20,8 @@ export const WORKSPACE_FLAG = {
     ignoredWarningCode: "MODEL_WORKSPACE_ID_DEPRECATED",
     legacyWorkspace: true,
     description: {
-      "en-US":
-        "--workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.",
-      "zh-CN": "--workspace-id 已废弃，传入的值会被忽略。请用 --base-url 指定模型地址。",
+      "en-US": "--workspace-id is deprecated. Use --base-url to select the model endpoint.",
+      "zh-CN": "--workspace-id 已废弃。请用 --base-url 指定模型地址。",
     },
   },
 } satisfies FlagsDef;

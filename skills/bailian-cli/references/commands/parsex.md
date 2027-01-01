@@ -29,16 +29,16 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                       | Type   | Required | Description                                                                            |
-| -------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--biz-id <id>`            | string | yes      | biz_id returned by the matching submit command                                         |
-| `--follow`                 | switch | no       | Poll until success or failed (Ctrl-C stops local polling only)                         |
-| `--interval <seconds>`     | number | no       | Polling interval, 1–3600 seconds (default: 2; --follow only)                           |
-| `--poll-timeout <seconds>` | number | no       | Total polling deadline, 1–86400 seconds (default: 600; --follow only)                  |
-| `--oss-config-file <path>` | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint               |
-| `--workspace-id <id>`      | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--api-key <key>`          | string | no       | API key                                                                                |
-| `--base-url <url>`         | string | no       | API base URL                                                                           |
+| Flag                       | Type   | Required | Description                                                                |
+| -------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--biz-id <id>`            | string | yes      | biz_id returned by the matching submit command                             |
+| `--follow`                 | switch | no       | Poll until success or failed (Ctrl-C stops local polling only)             |
+| `--interval <seconds>`     | number | no       | Polling interval, 1–3600 seconds (default: 2; --follow only)               |
+| `--poll-timeout <seconds>` | number | no       | Total polling deadline, 1–86400 seconds (default: 600; --follow only)      |
+| `--oss-config-file <path>` | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint   |
+| `--workspace-id <id>`      | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--api-key <key>`          | string | no       | API key                                                                    |
+| `--base-url <url>`         | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -66,25 +66,25 @@ bl parsex extract result --biz-id biz-example --follow --poll-timeout 600 --outp
 
 #### Flags
 
-| Flag                                | Type    | Required | Description                                                                            |
-| ----------------------------------- | ------- | -------- | -------------------------------------------------------------------------------------- |
-| `--file-url <url-or-path>`          | string  | no       | HTTP(S) URL or local path (upload requires Console access)                             |
-| `--file-name <name>`                | string  | no       | File name (alternative to --file-name-extension)                                       |
-| `--file-name-extension <extension>` | string  | no       | File extension, e.g. pdf                                                               |
-| `--config-id <id>`                  | string  | no       | Saved ParseX configuration ID                                                          |
-| `--processing-file <path>`          | string  | no       | JSON object for the API processing field                                               |
-| `--oss-config-file <path>`          | string  | no       | JSON file with OSS credentials; submit also requires bucket and endpoint               |
-| `--workspace-id <id>`               | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--parsed-file-biz-id <id>`         | string  | no       | Completed parsing task to reuse (alternative to --file-url)                            |
-| `--schema-file <path>`              | string  | no       | JSON Schema object file (alternative to --processing-file)                             |
-| `--user-prompt <text>`              | string  | no       | Extraction instruction (with --schema-file)                                            |
-| `--citation-required <boolean>`     | boolean | no       | Include citations (with --schema-file; service default: true)                          |
-| `--allow-inference <boolean>`       | boolean | no       | Allow inference (with --schema-file; service default: false)                           |
-| `--api-key <key>`                   | string  | no       | API key                                                                                |
-| `--base-url <url>`                  | string  | no       | API base URL                                                                           |
-| `--console-region <region>`         | string  | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                               |
-| `--console-site <site>`             | string  | no       | Console site: domestic, international                                                  |
-| `--console-switch-agent <uid>`      | number  | no       | Switch agent UID for delegated access                                                  |
+| Flag                                | Type    | Required | Description                                                                |
+| ----------------------------------- | ------- | -------- | -------------------------------------------------------------------------- |
+| `--file-url <url-or-path>`          | string  | no       | HTTP(S) URL or local path (upload requires Console access)                 |
+| `--file-name <name>`                | string  | no       | File name (alternative to --file-name-extension)                           |
+| `--file-name-extension <extension>` | string  | no       | File extension, e.g. pdf                                                   |
+| `--config-id <id>`                  | string  | no       | Saved ParseX configuration ID                                              |
+| `--processing-file <path>`          | string  | no       | JSON object for the API processing field                                   |
+| `--oss-config-file <path>`          | string  | no       | JSON file with OSS credentials; submit also requires bucket and endpoint   |
+| `--workspace-id <id>`               | string  | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--parsed-file-biz-id <id>`         | string  | no       | Completed parsing task to reuse (alternative to --file-url)                |
+| `--schema-file <path>`              | string  | no       | JSON Schema object file (alternative to --processing-file)                 |
+| `--user-prompt <text>`              | string  | no       | Extraction instruction (with --schema-file)                                |
+| `--citation-required <boolean>`     | boolean | no       | Include citations (with --schema-file; service default: true)              |
+| `--allow-inference <boolean>`       | boolean | no       | Allow inference (with --schema-file; service default: false)               |
+| `--api-key <key>`                   | string  | no       | API key                                                                    |
+| `--base-url <url>`                  | string  | no       | API base URL                                                               |
+| `--console-region <region>`         | string  | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                   |
+| `--console-site <site>`             | string  | no       | Console site: domestic, international                                      |
+| `--console-switch-agent <uid>`      | number  | no       | Switch agent UID for delegated access                                      |
 
 #### Notes
 
@@ -121,18 +121,18 @@ bl parsex extract submit --file-url "https://example.com/contract.pdf" --config-
 
 #### Flags
 
-| Flag                       | Type   | Required | Description                                                                            |
-| -------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--biz-id <id>`            | string | yes      | biz_id returned by the matching submit command                                         |
-| `--follow`                 | switch | no       | Poll until success or failed (Ctrl-C stops local polling only)                         |
-| `--interval <seconds>`     | number | no       | Polling interval, 1–3600 seconds (default: 2; --follow only)                           |
-| `--poll-timeout <seconds>` | number | no       | Total polling deadline, 1–86400 seconds (default: 600; --follow only)                  |
-| `--oss-config-file <path>` | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint               |
-| `--workspace-id <id>`      | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--step-start <n>`         | number | no       | Slice offset for layouts or media segments (service default: 0)                        |
-| `--step-size <n>`          | number | no       | Slice size (service default: 0)                                                        |
-| `--api-key <key>`          | string | no       | API key                                                                                |
-| `--base-url <url>`         | string | no       | API base URL                                                                           |
+| Flag                       | Type   | Required | Description                                                                |
+| -------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--biz-id <id>`            | string | yes      | biz_id returned by the matching submit command                             |
+| `--follow`                 | switch | no       | Poll until success or failed (Ctrl-C stops local polling only)             |
+| `--interval <seconds>`     | number | no       | Polling interval, 1–3600 seconds (default: 2; --follow only)               |
+| `--poll-timeout <seconds>` | number | no       | Total polling deadline, 1–86400 seconds (default: 600; --follow only)      |
+| `--oss-config-file <path>` | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint   |
+| `--workspace-id <id>`      | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--step-start <n>`         | number | no       | Slice offset for layouts or media segments (service default: 0)            |
+| `--step-size <n>`          | number | no       | Slice size (service default: 0)                                            |
+| `--api-key <key>`          | string | no       | API key                                                                    |
+| `--base-url <url>`         | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -161,22 +161,22 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 
 #### Flags
 
-| Flag                                     | Type   | Required | Description                                                                            |
-| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--file-url <url-or-path>`               | string | yes      | HTTP(S) URL or local path (upload requires Console access)                             |
-| `--file-name <name>`                     | string | no       | File name (alternative to --file-name-extension)                                       |
-| `--file-name-extension <extension>`      | string | no       | File extension, e.g. pdf                                                               |
-| `--config-id <id>`                       | string | no       | Saved ParseX configuration ID                                                          |
-| `--processing-file <path>`               | string | no       | JSON object for the API processing field                                               |
-| `--oss-config-file <path>`               | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint               |
-| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--output-file-format <markdown>`        | array  | no       | Result file format (markdown)                                                          |
-| `--layout-table-format <markdown\|html>` | string | no       | Table format inside Markdown results                                                   |
-| `--api-key <key>`                        | string | no       | API key                                                                                |
-| `--base-url <url>`                       | string | no       | API base URL                                                                           |
-| `--console-region <region>`              | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                               |
-| `--console-site <site>`                  | string | no       | Console site: domestic, international                                                  |
-| `--console-switch-agent <uid>`           | number | no       | Switch agent UID for delegated access                                                  |
+| Flag                                     | Type   | Required | Description                                                                |
+| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--file-url <url-or-path>`               | string | yes      | HTTP(S) URL or local path (upload requires Console access)                 |
+| `--file-name <name>`                     | string | no       | File name (alternative to --file-name-extension)                           |
+| `--file-name-extension <extension>`      | string | no       | File extension, e.g. pdf                                                   |
+| `--config-id <id>`                       | string | no       | Saved ParseX configuration ID                                              |
+| `--processing-file <path>`               | string | no       | JSON object for the API processing field                                   |
+| `--oss-config-file <path>`               | string | no       | JSON file with OSS credentials; submit also requires bucket and endpoint   |
+| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--output-file-format <markdown>`        | array  | no       | Result file format (markdown)                                              |
+| `--layout-table-format <markdown\|html>` | string | no       | Table format inside Markdown results                                       |
+| `--api-key <key>`                        | string | no       | API key                                                                    |
+| `--base-url <url>`                       | string | no       | API base URL                                                               |
+| `--console-region <region>`              | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                   |
+| `--console-site <site>`                  | string | no       | Console site: domestic, international                                      |
+| `--console-switch-agent <uid>`           | number | no       | Switch agent UID for delegated access                                      |
 
 #### Notes
 

@@ -37,13 +37,13 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code,...>` | string | yes      | Comma-separated server codes (up to 30 distinct servers)                               |
-| `--no-browser`        | switch | no       | Print the console link without opening it when manual setup is required                |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code,...>` | string | yes      | Comma-separated server codes (up to 30 distinct servers)                   |
+| `--no-browser`        | switch | no       | Print the console link without opening it when manual setup is required    |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -107,7 +107,7 @@ bl mcp call --target market-cmapi00073529.SmartFundSelection --arg riskLevel=R3 
 
 | Flag                                                                                                                                                   | Type    | Required | Description                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                                                                                                                                  | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.                                                                              |
+| `--workspace-id <id>`                                                                                                                                  | string  | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.                                                                                          |
 | `--server <code>`                                                                                                                                      | string  | yes      | Bailian MCP server code                                                                                                                                             |
 | `--agent <codex\|claude-code\|cursor\|qoder\|qoderwork\|qwenwork\|qwen-code\|gemini\|opencode\|openclaw\|deepseek-harness\|zcode\|workbuddy\|pi\|all>` | string  | yes      | Target Agent: codex, claude-code, cursor, qoder, qoderwork, qwenwork, qwen-code, gemini, opencode, openclaw, deepseek-harness, zcode, workbuddy, pi, all            |
 | `--scope <user\|project>`                                                                                                                              | string  | no       | Registration scope (default user). Run project scope in the project root. Supported: codex, claude-code, cursor, qoder, qwen-code, gemini, opencode, workbuddy, pi. |
@@ -142,15 +142,15 @@ bl mcp connect --server mcp-example --transport sse --agent claude-code --scope 
 
 #### Flags
 
-| Flag                                     | Type   | Required | Description                                                                            |
-| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--name <text>`                          | string | yes      | Server name                                                                            |
-| `--description <text>`                   | string | yes      | Server description                                                                     |
-| `--mcp-type <stdio\|http\|sse\|openapi>` | string | yes      | MCP type (case-insensitive)                                                            |
-| `--mcp-config <json\|path>`              | string | yes      | Complete MCP configuration as a JSON object or JSON file path                          |
-| `--api-key <key>`                        | string | no       | API key                                                                                |
-| `--base-url <url>`                       | string | no       | API base URL                                                                           |
+| Flag                                     | Type   | Required | Description                                                                |
+| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--name <text>`                          | string | yes      | Server name                                                                |
+| `--description <text>`                   | string | yes      | Server description                                                         |
+| `--mcp-type <stdio\|http\|sse\|openapi>` | string | yes      | MCP type (case-insensitive)                                                |
+| `--mcp-config <json\|path>`              | string | yes      | Complete MCP configuration as a JSON object or JSON file path              |
+| `--api-key <key>`                        | string | no       | API key                                                                    |
+| `--base-url <url>`                       | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -177,12 +177,12 @@ bl mcp create --name weather --description "Weather lookup" --mcp-type http --mc
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code,...>` | string | yes      | Comma-separated server codes (up to 30 distinct servers)                               |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code,...>` | string | yes      | Comma-separated server codes (up to 30 distinct servers)                   |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -213,13 +213,13 @@ bl mcp deactivate --server mcp-example
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code>`     | string | yes      | Custom MCP server code                                                                 |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code>`     | string | yes      | Custom MCP server code                                                     |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                           |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -278,12 +278,12 @@ bl mcp disconnect --server mcp-example --agent all
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code>`     | string | yes      | Official or custom MCP server code                                                     |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code>`     | string | yes      | Official or custom MCP server code                                         |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -310,15 +310,15 @@ bl mcp get --server mcp-example --dry-run
 
 #### Flags
 
-| Flag                         | Type   | Required | Description                                                                            |
-| ---------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`        | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--name <text>`              | string | no       | Filter by server name (substring match)                                                |
-| `--type <official\|private>` | string | no       | Ownership type (default official, case-insensitive)                                    |
-| `--page <n>`                 | number | no       | Page of matching servers (default 1)                                                   |
-| `--page-size <n>`            | number | no       | Matching servers per page (1–100, default 30)                                          |
-| `--api-key <key>`            | string | no       | API key                                                                                |
-| `--base-url <url>`           | string | no       | API base URL                                                                           |
+| Flag                         | Type   | Required | Description                                                                |
+| ---------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>`        | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--name <text>`              | string | no       | Filter by server name (substring match)                                    |
+| `--type <official\|private>` | string | no       | Ownership type (default official, case-insensitive)                        |
+| `--page <n>`                 | number | no       | Page of matching servers (default 1)                                       |
+| `--page-size <n>`            | number | no       | Matching servers per page (1–100, default 30)                              |
+| `--api-key <key>`            | string | no       | API key                                                                    |
+| `--base-url <url>`           | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -352,7 +352,7 @@ bl mcp list --type private --page 2 --page-size 10
 
 | Flag                  | Type   | Required | Description                                                                                    |
 | --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint.         |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.                     |
 | `--server <code>`     | string | yes      | Official or custom MCP server code                                                             |
 | `--tool <name>`       | string | yes      | Tool name returned by tool list or tool search                                                 |
 | `--json <obj>`        | string | no       | Base tool arguments as a JSON object                                                           |
@@ -386,12 +386,12 @@ bl mcp tool call --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --se
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code>`     | string | yes      | Official or custom MCP server code                                                     |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code>`     | string | yes      | Official or custom MCP server code                                         |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -418,13 +418,13 @@ bl mcp tool list --server mcp-example --dry-run
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--query <text>`      | string | yes      | Describe what you want the tool to do                                                  |
-| `--limit <n>`         | number | no       | Maximum results to show (default 10)                                                   |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--query <text>`      | string | yes      | Describe what you want the tool to do                                      |
+| `--limit <n>`         | number | no       | Maximum results to show (default 10)                                       |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -483,16 +483,16 @@ bl mcp tools --server my-server --url https://example.com/mcp
 
 #### Flags
 
-| Flag                                     | Type   | Required | Description                                                                            |
-| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--server <code>`                        | string | yes      | Custom MCP server code                                                                 |
-| `--name <text>`                          | string | no       | Server name                                                                            |
-| `--description <text>`                   | string | no       | Server description                                                                     |
-| `--mcp-type <stdio\|http\|sse\|openapi>` | string | no       | MCP type (case-insensitive)                                                            |
-| `--mcp-config <json\|path>`              | string | no       | Complete MCP configuration as a JSON object or JSON file path                          |
-| `--api-key <key>`                        | string | no       | API key                                                                                |
-| `--base-url <url>`                       | string | no       | API base URL                                                                           |
+| Flag                                     | Type   | Required | Description                                                                |
+| ---------------------------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>`                    | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--server <code>`                        | string | yes      | Custom MCP server code                                                     |
+| `--name <text>`                          | string | no       | Server name                                                                |
+| `--description <text>`                   | string | no       | Server description                                                         |
+| `--mcp-type <stdio\|http\|sse\|openapi>` | string | no       | MCP type (case-insensitive)                                                |
+| `--mcp-config <json\|path>`              | string | no       | Complete MCP configuration as a JSON object or JSON file path              |
+| `--api-key <key>`                        | string | no       | API key                                                                    |
+| `--base-url <url>`                       | string | no       | API base URL                                                               |
 
 #### Notes
 

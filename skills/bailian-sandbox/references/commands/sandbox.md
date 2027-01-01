@@ -38,15 +38,15 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                                            |
-| ------------------------------ | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`          | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--sandbox-id <id>`            | string | yes      | Sandbox instance ID                                                                    |
-| `--body <json\|@path>`         | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it     |
-| `--instance-timeout <seconds>` | number | no       | Sandbox lifetime after this operation (300-604800 seconds)                             |
-| `--show-credentials`           | switch | no       | Print envd and traffic access tokens instead of redacting them                         |
-| `--api-key <key>`              | string | no       | API key                                                                                |
-| `--base-url <url>`             | string | no       | API base URL                                                                           |
+| Flag                           | Type   | Required | Description                                                                        |
+| ------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------- |
+| `--workspace-id <id>`          | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.         |
+| `--sandbox-id <id>`            | string | yes      | Sandbox instance ID                                                                |
+| `--body <json\|@path>`         | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it |
+| `--instance-timeout <seconds>` | number | no       | Sandbox lifetime after this operation (300-604800 seconds)                         |
+| `--show-credentials`           | switch | no       | Print envd and traffic access tokens instead of redacting them                     |
+| `--api-key <key>`              | string | no       | API key                                                                            |
+| `--base-url <url>`             | string | no       | API base URL                                                                       |
 
 #### Notes
 
@@ -77,23 +77,23 @@ bl sandbox connect --sandbox-id sbx-xxx --show-credentials --output json
 
 #### Flags
 
-| Flag                             | Type    | Required | Description                                                                            |
-| -------------------------------- | ------- | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`            | string  | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--body <json\|@path>`           | string  | no       | JSON request body, inline or loaded from an @file path; explicit flags override it     |
-| `--template-id <id>`             | string  | no       | Ready template ID; may alternatively be supplied as templateID in --body               |
-| `--instance-timeout <seconds>`   | number  | no       | Sandbox lifetime after this operation (300-604800 seconds)                             |
-| `--allow-internet-access <bool>` | boolean | no       | Allow public internet access                                                           |
-| `--metadata <key=value>`         | array   | no       | Instance metadata entry; repeat for multiple values                                    |
-| `--env <key=value>`              | array   | no       | Instance environment variable; repeat for multiple values                              |
-| `--auto-pause <bool>`            | boolean | no       | Pause the instance when its timeout expires                                            |
-| `--auto-resume <bool>`           | boolean | no       | Automatically resume a paused instance when connecting                                 |
-| `--allow-out <address>`          | array   | no       | Outbound allow-list entry; repeat for multiple values                                  |
-| `--deny-out <address>`           | array   | no       | Outbound deny-list entry; repeat for multiple values                                   |
-| `--mask-request-host <host>`     | string  | no       | Override the outbound request Host header                                              |
-| `--show-credentials`             | switch  | no       | Print envd and traffic access tokens instead of redacting them                         |
-| `--api-key <key>`                | string  | no       | API key                                                                                |
-| `--base-url <url>`               | string  | no       | API base URL                                                                           |
+| Flag                             | Type    | Required | Description                                                                        |
+| -------------------------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `--workspace-id <id>`            | string  | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.         |
+| `--body <json\|@path>`           | string  | no       | JSON request body, inline or loaded from an @file path; explicit flags override it |
+| `--template-id <id>`             | string  | no       | Ready template ID; may alternatively be supplied as templateID in --body           |
+| `--instance-timeout <seconds>`   | number  | no       | Sandbox lifetime after this operation (300-604800 seconds)                         |
+| `--allow-internet-access <bool>` | boolean | no       | Allow public internet access                                                       |
+| `--metadata <key=value>`         | array   | no       | Instance metadata entry; repeat for multiple values                                |
+| `--env <key=value>`              | array   | no       | Instance environment variable; repeat for multiple values                          |
+| `--auto-pause <bool>`            | boolean | no       | Pause the instance when its timeout expires                                        |
+| `--auto-resume <bool>`           | boolean | no       | Automatically resume a paused instance when connecting                             |
+| `--allow-out <address>`          | array   | no       | Outbound allow-list entry; repeat for multiple values                              |
+| `--deny-out <address>`           | array   | no       | Outbound deny-list entry; repeat for multiple values                               |
+| `--mask-request-host <host>`     | string  | no       | Override the outbound request Host header                                          |
+| `--show-credentials`             | switch  | no       | Print envd and traffic access tokens instead of redacting them                     |
+| `--api-key <key>`                | string  | no       | API key                                                                            |
+| `--base-url <url>`               | string  | no       | API base URL                                                                       |
 
 #### Notes
 
@@ -136,13 +136,13 @@ bl sandbox create --template-id tpl-xxx --show-credentials --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                                    |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                        |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                           |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -174,14 +174,14 @@ bl sandbox delete --sandbox-id sbx-xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--path <path>`       | string | yes      | Local file path                                                                        |
-| `--filename <name>`   | string | no       | Remote filename override                                                               |
-| `--mime-type <type>`  | string | no       | Multipart file MIME type (default: application/octet-stream)                           |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--path <path>`       | string | yes      | Local file path                                                            |
+| `--filename <name>`   | string | no       | Remote filename override                                                   |
+| `--mime-type <type>`  | string | no       | Multipart file MIME type (default: application/octet-stream)               |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -215,13 +215,13 @@ bl sandbox file upload --path ./notes.txt --filename notes.txt --mime-type text/
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                                    |
-| `--show-credentials`  | switch | no       | Print envd and traffic access tokens instead of redacting them                         |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                        |
+| `--show-credentials`  | switch | no       | Print envd and traffic access tokens instead of redacting them             |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -252,15 +252,15 @@ bl sandbox get --sandbox-id sbx-xxx --show-credentials --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--template-id <id>`  | string | no       | Filter by template ID                                                                  |
-| `--sandbox-id <id>`   | string | no       | Filter by sandbox ID                                                                   |
-| `--state <state>`     | string | no       | Filter by state, for example running or paused                                         |
-| `--limit <n>`         | number | no       | Maximum results (1-50)                                                                 |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--template-id <id>`  | string | no       | Filter by template ID                                                      |
+| `--sandbox-id <id>`   | string | no       | Filter by sandbox ID                                                       |
+| `--state <state>`     | string | no       | Filter by state, for example running or paused                             |
+| `--limit <n>`         | number | no       | Maximum results (1-50)                                                     |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -329,12 +329,12 @@ bl sandbox official-images --quiet
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                                    |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--sandbox-id <id>`   | string | yes      | Sandbox instance ID                                                        |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -365,15 +365,15 @@ bl sandbox pause --sandbox-id sbx-xxx --dry-run --output json
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                                            |
-| ------------------------------ | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`          | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--sandbox-id <id>`            | string | yes      | Sandbox instance ID                                                                    |
-| `--body <json\|@path>`         | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it     |
-| `--instance-timeout <seconds>` | number | no       | Sandbox lifetime after this operation (300-604800 seconds)                             |
-| `--show-credentials`           | switch | no       | Print envd and traffic access tokens instead of redacting them                         |
-| `--api-key <key>`              | string | no       | API key                                                                                |
-| `--base-url <url>`             | string | no       | API base URL                                                                           |
+| Flag                           | Type   | Required | Description                                                                        |
+| ------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------- |
+| `--workspace-id <id>`          | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.         |
+| `--sandbox-id <id>`            | string | yes      | Sandbox instance ID                                                                |
+| `--body <json\|@path>`         | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it |
+| `--instance-timeout <seconds>` | number | no       | Sandbox lifetime after this operation (300-604800 seconds)                         |
+| `--show-credentials`           | switch | no       | Print envd and traffic access tokens instead of redacting them                     |
+| `--api-key <key>`              | string | no       | API key                                                                            |
+| `--base-url <url>`             | string | no       | API base URL                                                                       |
 
 #### Notes
 
@@ -404,13 +404,13 @@ bl sandbox resume --sandbox-id sbx-xxx --show-credentials --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--template-id <id>`  | string | yes      | Sandbox template ID                                                                    |
-| `--build-id <id>`     | string | yes      | Template build ID                                                                      |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--template-id <id>`  | string | yes      | Sandbox template ID                                                        |
+| `--build-id <id>`     | string | yes      | Template build ID                                                          |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -441,28 +441,28 @@ bl sandbox template build-status --template-id tpl-xxx --build-id build-xxx --ou
 
 #### Flags
 
-| Flag                                                                          | Type   | Required | Description                                                                            |
-| ----------------------------------------------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                                                         | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--body <json\|@path>`                                                        | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it     |
-| `--image <code-interpreter\|代码解释器\|browser\|浏览器\|all-in-one\|全能型>` | string | no       | Built-in image ID or Chinese name; fills fromImage and imageName                       |
-| `--name <name>`                                                               | string | no       | Template name                                                                          |
-| `--cpu-count <cores>`                                                         | number | no       | vCPU count                                                                             |
-| `--memory-mb <mb>`                                                            | number | no       | Memory in MB                                                                           |
-| `--from-image <image>`                                                        | string | no       | Base image identifier                                                                  |
-| `--image-name <name>`                                                         | string | no       | Base image display name                                                                |
-| `--env <key=value>`                                                           | array  | no       | Template environment variable; repeat for multiple values                              |
-| `--allow-out <address>`                                                       | array  | no       | Outbound allow-list entry; repeat for multiple values                                  |
-| `--deny-out <address>`                                                        | array  | no       | Outbound deny-list entry; repeat for multiple values                                   |
-| `--auto-pause-time <seconds>`                                                 | number | no       | Automatically pause after 300-604800 seconds                                           |
-| `--max-running-time <seconds>`                                                | number | no       | Maximum running lifetime in seconds (300-604800)                                       |
-| `--description <text>`                                                        | string | no       | Template description                                                                   |
-| `--tag <tag>`                                                                 | array  | no       | E2B tag; repeat for multiple values                                                    |
-| `--alias <alias>`                                                             | string | no       | E2B template alias                                                                     |
-| `--async`                                                                     | switch | no       | Return the submitted templateID/buildID immediately without polling                    |
-| `--poll-interval <seconds>`                                                   | number | no       | Template build polling interval (default: 5 seconds)                                   |
-| `--api-key <key>`                                                             | string | no       | API key                                                                                |
-| `--base-url <url>`                                                            | string | no       | API base URL                                                                           |
+| Flag                                                                          | Type   | Required | Description                                                                        |
+| ----------------------------------------------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                                                         | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.         |
+| `--body <json\|@path>`                                                        | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it |
+| `--image <code-interpreter\|代码解释器\|browser\|浏览器\|all-in-one\|全能型>` | string | no       | Built-in image ID or Chinese name; fills fromImage and imageName                   |
+| `--name <name>`                                                               | string | no       | Template name                                                                      |
+| `--cpu-count <cores>`                                                         | number | no       | vCPU count                                                                         |
+| `--memory-mb <mb>`                                                            | number | no       | Memory in MB                                                                       |
+| `--from-image <image>`                                                        | string | no       | Base image identifier                                                              |
+| `--image-name <name>`                                                         | string | no       | Base image display name                                                            |
+| `--env <key=value>`                                                           | array  | no       | Template environment variable; repeat for multiple values                          |
+| `--allow-out <address>`                                                       | array  | no       | Outbound allow-list entry; repeat for multiple values                              |
+| `--deny-out <address>`                                                        | array  | no       | Outbound deny-list entry; repeat for multiple values                               |
+| `--auto-pause-time <seconds>`                                                 | number | no       | Automatically pause after 300-604800 seconds                                       |
+| `--max-running-time <seconds>`                                                | number | no       | Maximum running lifetime in seconds (300-604800)                                   |
+| `--description <text>`                                                        | string | no       | Template description                                                               |
+| `--tag <tag>`                                                                 | array  | no       | E2B tag; repeat for multiple values                                                |
+| `--alias <alias>`                                                             | string | no       | E2B template alias                                                                 |
+| `--async`                                                                     | switch | no       | Return the submitted templateID/buildID immediately without polling                |
+| `--poll-interval <seconds>`                                                   | number | no       | Template build polling interval (default: 5 seconds)                               |
+| `--api-key <key>`                                                             | string | no       | API key                                                                            |
+| `--base-url <url>`                                                            | string | no       | API base URL                                                                       |
 
 #### Notes
 
@@ -511,13 +511,13 @@ bl sandbox template create --name browser --cpu-count 4 --memory-mb 8192 --dry-r
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--template-id <id>`  | string | yes      | Sandbox template ID                                                                    |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                                       |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--template-id <id>`  | string | yes      | Sandbox template ID                                                        |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                           |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -550,12 +550,12 @@ bl sandbox template delete --template-id tpl-xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--template-id <id>`  | string | yes      | Sandbox template ID                                                                    |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--template-id <id>`  | string | yes      | Sandbox template ID                                                        |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -586,13 +586,13 @@ bl sandbox template get --template-id tpl-xxx --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                                            |
-| --------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--limit <n>`         | number | no       | Maximum results (1-100)                                                                |
-| `--cursor <cursor>`   | string | no       | Server-side pagination cursor                                                          |
-| `--api-key <key>`     | string | no       | API key                                                                                |
-| `--base-url <url>`    | string | no       | API base URL                                                                           |
+| Flag                  | Type   | Required | Description                                                                |
+| --------------------- | ------ | -------- | -------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint. |
+| `--limit <n>`         | number | no       | Maximum results (1-100)                                                    |
+| `--cursor <cursor>`   | string | no       | Server-side pagination cursor                                              |
+| `--api-key <key>`     | string | no       | API key                                                                    |
+| `--base-url <url>`    | string | no       | API base URL                                                               |
 
 #### Notes
 
@@ -624,27 +624,27 @@ bl sandbox template list --limit 100 --output json
 
 #### Flags
 
-| Flag                                                                          | Type   | Required | Description                                                                            |
-| ----------------------------------------------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--workspace-id <id>`                                                         | string | no       | --workspace-id is deprecated and ignored. Use --base-url to select the model endpoint. |
-| `--template-id <id>`                                                          | string | yes      | Sandbox template ID                                                                    |
-| `--body <json\|@path>`                                                        | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it     |
-| `--image <code-interpreter\|代码解释器\|browser\|浏览器\|all-in-one\|全能型>` | string | no       | Built-in image ID or Chinese name; fills fromImage and imageName                       |
-| `--name <name>`                                                               | string | no       | Template name                                                                          |
-| `--cpu-count <cores>`                                                         | number | no       | vCPU count                                                                             |
-| `--memory-mb <mb>`                                                            | number | no       | Memory in MB                                                                           |
-| `--from-image <image>`                                                        | string | no       | Base image identifier                                                                  |
-| `--image-name <name>`                                                         | string | no       | Base image display name                                                                |
-| `--env <key=value>`                                                           | array  | no       | Template environment variable; repeat for multiple values                              |
-| `--allow-out <address>`                                                       | array  | no       | Outbound allow-list entry; repeat for multiple values                                  |
-| `--deny-out <address>`                                                        | array  | no       | Outbound deny-list entry; repeat for multiple values                                   |
-| `--auto-pause-time <seconds>`                                                 | number | no       | Automatically pause after 300-604800 seconds                                           |
-| `--max-running-time <seconds>`                                                | number | no       | Maximum running lifetime in seconds (300-604800)                                       |
-| `--description <text>`                                                        | string | no       | Template description                                                                   |
-| `--async`                                                                     | switch | no       | Return the submitted templateID/buildID immediately without polling                    |
-| `--poll-interval <seconds>`                                                   | number | no       | Template build polling interval (default: 5 seconds)                                   |
-| `--api-key <key>`                                                             | string | no       | API key                                                                                |
-| `--base-url <url>`                                                            | string | no       | API base URL                                                                           |
+| Flag                                                                          | Type   | Required | Description                                                                        |
+| ----------------------------------------------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                                                         | string | no       | --workspace-id is deprecated. Use --base-url to select the model endpoint.         |
+| `--template-id <id>`                                                          | string | yes      | Sandbox template ID                                                                |
+| `--body <json\|@path>`                                                        | string | no       | JSON request body, inline or loaded from an @file path; explicit flags override it |
+| `--image <code-interpreter\|代码解释器\|browser\|浏览器\|all-in-one\|全能型>` | string | no       | Built-in image ID or Chinese name; fills fromImage and imageName                   |
+| `--name <name>`                                                               | string | no       | Template name                                                                      |
+| `--cpu-count <cores>`                                                         | number | no       | vCPU count                                                                         |
+| `--memory-mb <mb>`                                                            | number | no       | Memory in MB                                                                       |
+| `--from-image <image>`                                                        | string | no       | Base image identifier                                                              |
+| `--image-name <name>`                                                         | string | no       | Base image display name                                                            |
+| `--env <key=value>`                                                           | array  | no       | Template environment variable; repeat for multiple values                          |
+| `--allow-out <address>`                                                       | array  | no       | Outbound allow-list entry; repeat for multiple values                              |
+| `--deny-out <address>`                                                        | array  | no       | Outbound deny-list entry; repeat for multiple values                               |
+| `--auto-pause-time <seconds>`                                                 | number | no       | Automatically pause after 300-604800 seconds                                       |
+| `--max-running-time <seconds>`                                                | number | no       | Maximum running lifetime in seconds (300-604800)                                   |
+| `--description <text>`                                                        | string | no       | Template description                                                               |
+| `--async`                                                                     | switch | no       | Return the submitted templateID/buildID immediately without polling                |
+| `--poll-interval <seconds>`                                                   | number | no       | Template build polling interval (default: 5 seconds)                               |
+| `--api-key <key>`                                                             | string | no       | API key                                                                            |
+| `--base-url <url>`                                                            | string | no       | API base URL                                                                       |
 
 #### Notes
 
